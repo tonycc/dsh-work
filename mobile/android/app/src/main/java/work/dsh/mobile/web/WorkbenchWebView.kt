@@ -36,6 +36,10 @@ class WorkbenchWebView(
         /** 页面的 `<input type=file>`：原生打开文件选择器，结果交回 [callback]。 */
         fun onChooseFiles(callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams): Boolean
         fun onHistoryChanged(canGoBack: Boolean)
+        /** 网页要打开与 AI 同事的单聊（原生页面）。 */
+        fun onOpenAgentChat(agentId: String, sessionId: String?) {}
+        /** 网页要回到对话列表（原生页面）。 */
+        fun onOpenChatList() {}
     }
 
     @Volatile
@@ -58,6 +62,8 @@ class WorkbenchWebView(
                 onAuthExpired = callbacks::onAuthExpired,
                 onPasswordChangeRequired = callbacks::onPasswordChangeRequired,
                 onSaveFile = callbacks::onSaveFile,
+                onOpenAgentChat = callbacks::onOpenAgentChat,
+                onOpenChatList = callbacks::onOpenChatList,
             ),
             WebBridge.NAME,
         )
