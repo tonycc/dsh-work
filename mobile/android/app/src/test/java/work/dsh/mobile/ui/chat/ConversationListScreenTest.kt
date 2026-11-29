@@ -1,14 +1,12 @@
 package work.dsh.mobile.ui.chat
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -28,11 +26,6 @@ import work.dsh.mobile.ui.DshTheme
 class ConversationListScreenTest {
     @get:Rule
     val compose = createComposeRule()
-
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-
-    @After
-    fun tearDown() = scope.cancel()
 
     private val backend = object : ConversationBackend {
         override suspend fun conversationTargets(query: String?, cursor: String?) = Page(
@@ -55,12 +48,15 @@ class ConversationListScreenTest {
     @Test
     fun `shows agent chats and groups with previews and opens them`() {
         val opened = mutableListOf<String>()
-        val controller = ConversationListController(backend, cache, scope)
+        var controller: ConversationListController? = null
+        // 控制器跑在界面的协程作用域里，由 Compose 测试时钟驱动。
         compose.setContent {
-            DshTheme { ConversationListScreen(controller, onOpen = { opened += it.key }, onStartAgentChat = { opened += "new:${it.id}" }) }
+            val scope = rememberCoroutineScope()
+            val list = remember { ConversationListController(backend, cache, scope).also { controller = it } }
+            LaunchedEffect(list) { list.start() }
+            DshTheme { ConversationListScreen(list, onOpen = { opened += it.key }, onStartAgentChat = { opened += "new:${it.id}" }) }
         }
-        controller.start()
-        compose.waitUntil(5_000) { controller.state.value.items.isNotEmpty() }
+        compose.waitUntil(5_000) { controller?.state?.value?.items?.isNotEmpty() == true }
 
         compose.onNodeWithText("一号仓有 12 件").assertExists()
         compose.onNodeWithText("2").assertExists()
@@ -72,9 +68,10 @@ class ConversationListScreenTest {
     @Test
     fun `starts a chat with an agent picked from the list`() {
         val opened = mutableListOf<String>()
-        val controller = ConversationListController(backend, cache, scope)
         compose.setContent {
-            DshTheme { ConversationListScreen(controller, onOpen = { opened += it.key }, onStartAgentChat = { opened += "new:${it.id}" }) }
+            val scope = rememberCoroutineScope()
+            val list = remember { ConversationListController(backend, cache, scope) }
+            DshTheme { ConversationListScreen(list, onOpen = { opened += it.key }, onStartAgentChat = { opened += "new:${it.id}" }) }
         }
         compose.onNodeWithContentDescriptionCompat("与 AI 同事新建对话")
         compose.waitUntil(5_000) { runCatching { compose.onNodeWithText("报表助手").assertExists() }.isSuccess }

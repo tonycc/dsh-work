@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Face
-import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Badge
@@ -76,7 +76,7 @@ import java.io.File
  * 没有系统推送（一期不做），“通知”标签的角标在 App 可见时每分钟刷新。
  */
 enum class HomeTab(val label: String, val path: String?, val icon: ImageVector) {
-    Chats("对话", null, Icons.Filled.List),
+    Chats("对话", null, Icons.AutoMirrored.Filled.List),
     Groups("群组", "/c/groups", Icons.Filled.Face),
     Notifications("通知", "/c/notifications", Icons.Filled.Notifications),
     Me("我", null, Icons.Filled.Person),
