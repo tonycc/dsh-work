@@ -57,7 +57,7 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
-    var server: HttpUrl = ServerAddress.parse(preferences.getString("server", null) ?: BuildConfig.DEFAULT_BASE_URL)
+    var server: HttpUrl = ServerAddress.parse(preferences.getString("server", null) ?: BuildConfig.DEFAULT_BASE_URL, BuildConfig.DEBUG)
         ?: ServerAddress.parse("https://m.example.com:4174")!!
         private set
 
@@ -90,7 +90,11 @@ class SessionViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun login(serverInput: String, username: String, password: String) = perform {
-        val address = ServerAddress.parse(serverInput) ?: throw ApiException(0, "invalid_server", "服务器地址必须是 https:// 开头的地址")
+        val address = ServerAddress.parse(serverInput, BuildConfig.DEBUG) ?: throw ApiException(
+            0,
+            "invalid_server",
+            if (BuildConfig.DEBUG) "服务器地址必须是 https:// 开头的地址（测试包也可用 http://localhost、10.0.2.2）" else "服务器地址必须是 https:// 开头的地址",
+        )
         if (address != server) {
             server = address
             preferences.edit().putString("server", address.toString()).apply()
