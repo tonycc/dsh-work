@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -46,6 +47,9 @@ class WorkbenchWebView(
     private var lastUrl: String? = null
 
     init {
+        // 必须撑满父容器：没有 layoutParams 时 AndroidView 按 WRAP_CONTENT 量，网页里 100vh 会变成 0，
+        // 员工端靠视口高度撑开的页面（群组、通知）就整页空白。
+        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.allowFileAccess = false
