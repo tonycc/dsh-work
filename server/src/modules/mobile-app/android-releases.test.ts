@@ -44,7 +44,7 @@ function fakeGitHub(releases: unknown[], files: Record<string, Buffer | unknown>
     if (url.startsWith('https://api.github.com/repos/acme/app/releases')) return Response.json(releases)
     const body = files[url]
     if (body === undefined) return new Response('missing', { status: 404 })
-    return Buffer.isBuffer(body) ? new Response(body) : Response.json(body)
+    return Buffer.isBuffer(body) ? new Response(new Uint8Array(body)) : Response.json(body)
   }
   return { fetch, requested }
 }
