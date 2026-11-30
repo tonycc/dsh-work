@@ -314,7 +314,8 @@ test('MODE-E2E-06/07: narrow screens go from the list to a full-screen chat and 
   await expect(navigation).toBeHidden()
   await expect(page.getByRole('button', { name: '打开用户菜单' })).toBeHidden()
   expect((await page.getByRole('heading', { name: 'dsh-work Assistant', level: 1 }).boundingBox())?.y ?? 99).toBeLessThan(40)
-  expect((await page.getByLabel('对话输入').boundingBox())?.y ?? 0).toBeGreaterThan(600)
+  // 窄屏输入框收起为胶囊，贴近底部。
+  expect((await page.getByRole('button', { name: '展开对话输入' }).boundingBox())?.y ?? 0).toBeGreaterThan(600)
   await page.getByRole('button', { name: '返回对话列表' }).click()
   await expect(page).toHaveURL(/\/c\/chats$/)
   await expect(page.getByRole('list', { name: '对话' })).toBeVisible()
@@ -695,17 +696,26 @@ test('MODE-E2E-03: inside DingTalk on a phone, chats fill the screen and inputs 
 
     await page.getByRole('list', { name: '对话' }).getByRole('button', { name: /^dsh-work Assistant/ }).click()
     await expect(navigation).toBeHidden()
-    const input = page.getByLabel('对话输入')
-    await expect(input).toBeVisible()
+    // 输入框平时收起为一行胶囊（不显示语音按钮），点按展开为输入卡片并聚焦。
+    const pill = page.getByRole('button', { name: '展开对话输入' })
+    await expect(pill).toHaveText('发消息…')
+    expect((await pill.boundingBox())?.height ?? 999).toBeLessThanOrEqual(56)
+    await expect(page.getByRole('button', { name: '语音输入' })).toHaveCount(0)
+    await pill.click()
+    const input = page.getByLabel('对话输入', { exact: true })
+    await expect(input).toBeFocused()
     expect(await input.evaluate(element => getComputedStyle(element).fontSize)).toBe('16px')
-    // 输入框一行起步、随内容增高；知识库按钮只显示图标，可访问名称不变。
-    const collapsed = (await input.boundingBox())?.height ?? 999
-    expect(collapsed).toBeLessThanOrEqual(52)
     await expect(page.getByRole('button', { name: '添加知识库' })).toBeVisible()
+    // 随内容增高；收起后胶囊显示草稿，再次展开内容仍在。
+    const oneLine = (await input.boundingBox())?.height ?? 999
+    expect(oneLine).toBeLessThanOrEqual(52)
     await input.fill(Array.from({ length: 6 }, (_, index) => `第 ${index + 1} 行：核对委外加工发料与库存扣减`).join('\n'))
-    await expect.poll(async () => (await input.boundingBox())?.height ?? 0).toBeGreaterThan(collapsed + 60)
-    await input.fill('')
-    await expect.poll(async () => (await input.boundingBox())?.height ?? 999).toBeLessThanOrEqual(52)
+    await expect.poll(async () => (await input.boundingBox())?.height ?? 0).toBeGreaterThan(oneLine + 60)
+    await page.getByRole('button', { name: '收起输入框' }).click()
+    await expect(input).toBeHidden()
+    await expect(pill).toHaveText(/^第 1 行：核对委外加工发料与库存扣减/)
+    await pill.click()
+    await expect(input).toHaveValue(/第 6 行/)
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
     expect(overflow).toBeLessThanOrEqual(0)
   } finally {

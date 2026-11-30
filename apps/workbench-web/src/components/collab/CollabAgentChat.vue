@@ -687,7 +687,8 @@ watch(() => latestTask.value?.messages.at(-1)?.content.length, (length, previous
   .collab-agent-chat__header { padding: 8px 12px; }
   .collab-agent-chat__back { display: grid; }
   .collab-agent-chat__scroll { padding: 14px 12px 18px; }
-  .collab-agent-chat__dock { padding: 6px 8px 6px; }
+  /* 手机窄屏：输入框是浮起的胶囊，底部区域不再画分隔线。 */
+  .collab-agent-chat__dock { padding: 6px 12px 6px; border-top: 0; }
   .collab-agent-chat__dock-inner { gap: 4px; }
   /* 手机窄屏：免责提示改为一行短句（完整说明保留在宽屏）。 */
   .collab-agent-chat__disclaimer-full { display: none; }

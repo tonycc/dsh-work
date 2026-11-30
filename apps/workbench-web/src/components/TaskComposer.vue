@@ -105,6 +105,28 @@ const isDragging = ref(false)
 const narrow = useMediaQuery('(max-width: 640px)')
 const inputRows = computed(() => (props.compact ? (narrow.value ? 1 : 2) : 4))
 
+/**
+ * 手机窄屏的对话输入框是“胶囊”：平时收起为一行（草稿或“发消息…”、添加；执行中保留停止），
+ * 点按展开为输入卡片。已选文件或 Skill 时保持展开，避免看不到将要随消息发送的内容。
+ */
+const pillCapable = computed(() => narrow.value && props.compact)
+const expanded = ref(false)
+const collapsed = computed(() => pillCapable.value && !expanded.value && !files.value.length && !props.selectedSkillName)
+
+function expandComposer() {
+  expanded.value = true
+  void nextTick(() => {
+    autosize()
+    inputRef.value?.focus()
+  })
+}
+
+function collapseComposer() {
+  expanded.value = false
+  mentionQuery.value = null
+  inputRef.value?.blur()
+}
+
 function autosize() {
   const input = inputRef.value
   if (!input) return
@@ -307,6 +329,7 @@ function insertReference(reference: string) {
 
 function onAddCommand(command: string | number | object) {
   const value = String(command)
+  if (value !== 'upload' && collapsed.value) expandComposer()
   if (value === 'upload') openFilePicker()
   if (value === 'workspace-file') {
     if (props.showWorkspaceContext) insertReference('@工作空间文件')
@@ -342,6 +365,7 @@ function submit() {
 }
 
 function clearComposer() {
+  expanded.value = false
   prompt.value = ''
   files.value = []
   mentionQuery.value = null
@@ -387,7 +411,7 @@ function performPrimaryAction() {
 <template>
   <section
     class="composer"
-    :class="{ 'composer--compact': compact, 'composer--dragging': isDragging }"
+    :class="{ 'composer--compact': compact, 'composer--dragging': isDragging, 'composer--pill': collapsed, 'composer--running': running }"
     @dragenter.prevent="isDragging = true"
     @dragover.prevent="isDragging = true"
     @dragleave.prevent="isDragging = false"
@@ -417,7 +441,11 @@ function performPrimaryAction() {
       </div>
 
       <!-- 调用方附加的输入上方内容（如对话中添加的知识库标签）。 -->
-      <slot name="attachments" />
+      <slot v-if="!collapsed" name="attachments" />
+
+      <button v-if="collapsed" class="composer__pill-label" :class="{ 'composer__pill-label--draft': prompt.trim() }" type="button" aria-label="展开对话输入" @click="expandComposer">
+        {{ prompt.trim() || '发消息…' }}
+      </button>
 
       <textarea
         ref="inputRef"
@@ -447,7 +475,7 @@ function performPrimaryAction() {
             accept=".pdf,.docx,.xlsx,.csv,.txt,.md"
             @change="onFileChange"
           />
-          <el-dropdown trigger="click" placement="top-start" @command="onAddCommand">
+          <el-dropdown class="composer__add-menu" trigger="click" placement="top-start" @command="onAddCommand">
             <button class="composer__icon-action" type="button" aria-label="添加内容">
               <el-icon><Plus /></el-icon>
             </button>
@@ -494,6 +522,16 @@ function performPrimaryAction() {
 
         <div class="composer__trailing-actions">
           <button
+            v-if="pillCapable"
+            class="composer__icon-action composer__collapse"
+            type="button"
+            aria-label="收起输入框"
+            @click="collapseComposer"
+          >
+            <el-icon><ArrowDown /></el-icon>
+          </button>
+          <button
+            v-else
             class="composer__icon-action composer__voice"
             type="button"
             aria-label="语音输入"
@@ -1091,12 +1129,83 @@ function performPrimaryAction() {
     display: none;
   }
 
-  /* 对话中的输入框（compact）：一行起步，随内容增高到约三分之一屏后框内滚动；操作行收紧。 */
+  /* 对话中的输入框（compact）是胶囊卡片：大圆角、无描边、浮起阴影。 */
+  .composer--compact .composer__surface {
+    border: 0;
+    border-radius: 24px;
+    box-shadow: 0 6px 24px rgb(0 0 0 / 7%), 0 1px 3px rgb(0 0 0 / 5%);
+  }
+
+  .composer--compact:focus-within .composer__surface {
+    box-shadow: 0 6px 24px rgb(0 0 0 / 9%), 0 1px 3px rgb(0 0 0 / 6%);
+  }
+
+  .composer--compact .composer__compact-trust {
+    display: none;
+  }
+
+  /* 收起：一行胶囊，只留草稿 /“发消息…”与添加；执行中再留停止按钮。 */
+  .composer--pill .composer__surface {
+    display: flex;
+    align-items: center;
+    min-height: 56px;
+    padding: 0 6px 0 4px;
+    border-radius: 28px;
+  }
+
+  .composer--pill .composer__input,
+  .composer--pill .composer__leading-actions > :not(.composer__add-menu),
+  .composer--pill .composer__blocked,
+  .composer--pill .composer__collapse {
+    display: none;
+  }
+
+  .composer--pill:not(.composer--running) .composer__trailing-actions {
+    display: none;
+  }
+
+  .composer--pill .composer__action-row {
+    min-height: 0;
+    padding: 0;
+  }
+
+  .composer--pill .composer__icon-action {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+  }
+
+  .composer__pill-label {
+    overflow: hidden;
+    min-width: 0;
+    height: 44px;
+    flex: 1;
+    padding: 0 14px;
+    border: 0;
+    color: #969a96;
+    background: transparent;
+    cursor: text;
+    font-size: 16px;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .composer__pill-label--draft {
+    color: #222522;
+  }
+
+  .composer--compact .composer__send {
+    width: 40px;
+    height: 40px;
+  }
+
+  /* 展开后：输入一行起步，随内容增高到约三分之一屏后框内滚动；操作行收紧。 */
   .composer--compact .composer__input {
     min-height: 44px;
     max-height: 35vh;
     overflow-y: auto;
-    padding: 11px 13px 2px;
+    padding: 14px 16px 2px;
     line-height: 1.5;
   }
 

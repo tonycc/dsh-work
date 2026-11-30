@@ -697,7 +697,8 @@ onBeforeUnmount(() => {
 
 @media (max-width: 820px) {
   .collab-group-timeline__scroll { padding: 12px; }
-  .collab-group-timeline__dock { padding: 6px 8px 6px; }
+  /* 手机窄屏：输入框是浮起的胶囊，底部区域不再画分隔线。 */
+  .collab-group-timeline__dock { padding: 6px 12px 6px; border-top: 0; }
   .collab-group-timeline__dock-inner { gap: 4px; }
   /* 手机窄屏：免责提示改为一行短句（完整说明保留在宽屏）。 */
   .collab-group-timeline__disclaimer-full { display: none; }
