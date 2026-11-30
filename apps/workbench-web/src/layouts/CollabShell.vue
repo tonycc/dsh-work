@@ -48,6 +48,12 @@ function mentionDot(path: string) {
   return path === '/c/chats' && conversations.hasMention
 }
 
+/**
+ * 窄屏进入单聊或群聊（含群内任务、执行详情）时整页显示对话（钉钉内 H5 体验）：隐藏顶栏与底部标签栏，
+ * 由页内返回回到列表。只用样式隐藏，铃铛等组件保持挂载；宽屏不受影响。
+ */
+const immersive = computed(() => route.matched.some(record => record.name === 'collab-agent-chat' || record.name === 'collab-group-chat'))
+
 function isActive(path: string) {
   return route.path === path || route.path.startsWith(`${path}/`)
 }
@@ -93,7 +99,7 @@ onMounted(() => {
 
 <template>
   <!-- Android App 内导航由原生提供（移动端方案 M0），不渲染图标栏、顶栏与底部标签栏。 -->
-  <div class="collab-shell" :class="{ 'collab-shell--app': authStore.inAndroidApp }">
+  <div class="collab-shell" :class="{ 'collab-shell--app': authStore.inAndroidApp, 'collab-shell--immersive': immersive }">
     <aside v-if="!authStore.inAndroidApp" class="collab-rail">
       <div class="collab-rail__logo">
         <ModeSwitchMenu placement="right-start">
@@ -315,13 +321,14 @@ onMounted(() => {
     position: fixed;
     z-index: 30;
     inset: auto 0 0 0;
-    height: var(--collab-tabbar-height);
+    /* 全面屏底部有 Home 指示条：宿主 WebView 报告安全区时，标签栏向上让出（没有时为 0）。 */
+    height: calc(var(--collab-tabbar-height) + env(safe-area-inset-bottom, 0px));
     flex: none;
     flex-direction: row;
     justify-content: space-around;
     gap: 0;
     margin: 0;
-    padding: 0 8px;
+    padding: 0 8px env(safe-area-inset-bottom, 0px);
     border-top: 1px solid var(--collab-nav-border);
     background: var(--collab-nav-bg);
   }
@@ -332,14 +339,24 @@ onMounted(() => {
   .collab-nav-item--active,
   .collab-nav-item--active:hover { color: var(--collab-nav-active-text); background: var(--collab-nav-active); }
 
+  .collab-shell--immersive .collab-rail,
+  .collab-shell--immersive .collab-rail__nav { display: none; }
+
+  .collab-shell--immersive .collab-main {
+    --dsh-page-topbar-offset: 0px;
+    --collab-chrome-height: env(safe-area-inset-bottom, 0px);
+    padding-top: 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
   .collab-main {
     /* 统一页头吸在固定顶栏之下。 */
     --dsh-page-topbar-offset: 52px;
     /* 顶栏 52px + 底部标签栏 60px，整页高度的页面（对话、通讯录）要扣掉。 */
-    --collab-chrome-height: 112px;
+    --collab-chrome-height: calc(112px + env(safe-area-inset-bottom, 0px));
     margin-left: 0;
     padding-top: 52px;
-    padding-bottom: var(--collab-tabbar-height);
+    padding-bottom: calc(var(--collab-tabbar-height) + env(safe-area-inset-bottom, 0px));
   }
 }
 </style>

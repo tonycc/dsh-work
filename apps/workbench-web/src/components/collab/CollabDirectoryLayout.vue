@@ -105,7 +105,11 @@ const emit = defineEmits<{ back: [] }>()
 
 @media (max-width: 820px) {
   /* 壳层在窄屏留出顶栏（52px）与底部标签栏（60px）。 */
-  .dir-layout { height: calc(100vh - var(--collab-chrome-height, 112px)); grid-template-columns: minmax(0, 1fr); }
+  .dir-layout {
+    height: calc(100vh - var(--collab-chrome-height, 112px));
+    height: calc(100dvh - var(--collab-chrome-height, 112px));
+    grid-template-columns: minmax(0, 1fr);
+  }
   .dir-layout__list { border-right: 0; }
   .dir-layout.is-detail .dir-layout__list { display: none; }
   .dir-layout:not(.is-detail) .dir-layout__detail { display: none; }

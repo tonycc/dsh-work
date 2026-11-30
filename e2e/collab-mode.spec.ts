@@ -303,15 +303,32 @@ test('MODE-E2E-07: a 1:1 chat shows its sessions with topic dividers and offers 
   await expect(page.getByLabel('对话输入')).toBeVisible()
 })
 
-test('MODE-E2E-06/07: narrow screens go from the list to a chat and back', async ({ page }) => {
+test('MODE-E2E-06/07: narrow screens go from the list to a full-screen chat and back', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await switchToCollab(page, { narrow: true })
+  const navigation = page.getByRole('navigation', { name: '协作模式主导航' })
   await page.getByRole('list', { name: '对话' }).getByRole('button', { name: /^dsh-work Assistant/ }).click()
   await expect(page.getByRole('list', { name: '对话' })).toBeHidden()
   await expect(page.getByRole('heading', { name: 'dsh-work Assistant', level: 1 })).toBeVisible()
+  // 对话整页显示：顶栏与底部标签栏隐藏，页头贴顶、输入框贴近底部。
+  await expect(navigation).toBeHidden()
+  await expect(page.getByRole('button', { name: '打开用户菜单' })).toBeHidden()
+  expect((await page.getByRole('heading', { name: 'dsh-work Assistant', level: 1 }).boundingBox())?.y ?? 99).toBeLessThan(40)
+  expect((await page.getByLabel('对话输入').boundingBox())?.y ?? 0).toBeGreaterThan(600)
   await page.getByRole('button', { name: '返回对话列表' }).click()
   await expect(page).toHaveURL(/\/c\/chats$/)
   await expect(page.getByRole('list', { name: '对话' })).toBeVisible()
+  await expect(navigation).toBeVisible()
+
+  // 群聊同样整页显示，切换群内页签不恢复标签栏。
+  await page.getByRole('list', { name: '对话' }).getByRole('button', { name: /^供应链经营分析/ }).click()
+  await expect(page).toHaveURL(/\/c\/chats\/group\/ws-supply$/)
+  await expect(navigation).toBeHidden()
+  await page.getByRole('tab', { name: '任务' }).click()
+  await expect(page).toHaveURL(/tab=tasks/)
+  await expect(navigation).toBeHidden()
+  await page.getByRole('button', { name: '返回对话列表' }).click()
+  await expect(navigation).toBeVisible()
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
   expect(overflow).toBeLessThanOrEqual(0)
 })
