@@ -20,6 +20,7 @@ import { AppLogo } from '@dsh-work/ui-core'
 import DingTalkFlashBanner from '@/components/DingTalkFlashBanner.vue'
 import ModeSwitchMenu from '@/components/ModeSwitchMenu.vue'
 import NotificationCenter from '@/components/NotificationCenter.vue'
+import { useMediaQuery } from '@/composables/useMediaQuery'
 import { useWorkbenchBootstrap } from '@/composables/useWorkbenchBootstrap'
 import { isAndroidAppContainer } from '@/container/android'
 import { isDingTalkContainer } from '@/container/dingtalk'
@@ -53,6 +54,9 @@ function mentionDot(path: string) {
  * 由页内返回回到列表。只用样式隐藏，铃铛等组件保持挂载；宽屏不受影响。
  */
 const immersive = computed(() => route.matched.some(record => record.name === 'collab-agent-chat' || record.name === 'collab-group-chat'))
+
+// 窄屏底部标签栏已显示入口名称，不再弹悬停提示（触屏点按后提示会停留在标签上）。
+const narrow = useMediaQuery('(max-width: 820px)')
 
 function isActive(path: string) {
   return route.path === path || route.path.startsWith(`${path}/`)
@@ -108,7 +112,7 @@ onMounted(() => {
       </div>
 
       <nav class="collab-rail__nav" aria-label="协作模式主导航">
-        <el-tooltip v-for="item in navigation" :key="item.path" :content="item.label" placement="right" :show-after="300">
+        <el-tooltip v-for="item in navigation" :key="item.path" :content="item.label" placement="right" :show-after="300" :disabled="narrow">
           <button
             class="collab-nav-item"
             :class="{ 'collab-nav-item--active': isActive(item.path) }"
