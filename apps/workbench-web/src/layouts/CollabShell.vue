@@ -79,7 +79,8 @@ function siblingApplicationUrl(configured: string | undefined, port: string) {
 }
 
 // 手机 App 下载页：App 和钉钉里不显示（已经在手机上用）。
-const showAppDownload = !isAndroidAppContainer() && !isDingTalkContainer()
+const inDingTalk = isDingTalkContainer()
+const showAppDownload = !isAndroidAppContainer() && !inDingTalk
 
 function openAppDownload() {
   window.open(router.resolve('/app/android').href, '_blank', 'noopener')
@@ -103,7 +104,7 @@ onMounted(() => {
 
 <template>
   <!-- Android App 内导航由原生提供（移动端方案 M0），不渲染图标栏、顶栏与底部标签栏。 -->
-  <div class="collab-shell" :class="{ 'collab-shell--app': authStore.inAndroidApp, 'collab-shell--immersive': immersive }">
+  <div class="collab-shell" :class="{ 'collab-shell--app': authStore.inAndroidApp, 'collab-shell--immersive': immersive, 'collab-shell--dingtalk': inDingTalk }">
     <aside v-if="!authStore.inAndroidApp" class="collab-rail">
       <div class="collab-rail__logo">
         <ModeSwitchMenu placement="right-start">
@@ -350,6 +351,26 @@ onMounted(() => {
 
   .collab-shell--immersive .collab-rail,
   .collab-shell--immersive .collab-rail__nav { display: none; }
+
+  /*
+   * 钉钉内对话页：标题与返回由钉钉导航栏提供（useContainerPageTitle 设置标题，返回键即浏览器后退）。
+   * 单聊对话头整行只留给读屏（名称仍是一级标题）；群聊隐藏返回与群名，保留成员数、添加成员与群信息。
+   */
+  .collab-shell--dingtalk :deep(.collab-agent-chat__header),
+  .collab-shell--dingtalk :deep(.collab-group-header__title h1) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .collab-shell--dingtalk :deep(.collab-agent-chat__back),
+  .collab-shell--dingtalk :deep(.collab-group-header__back) {
+    display: none;
+  }
 
   .collab-shell--immersive .collab-main {
     --dsh-page-topbar-offset: var(--collab-safe-top);

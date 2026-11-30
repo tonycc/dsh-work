@@ -716,6 +716,23 @@ test('MODE-E2E-03: inside DingTalk on a phone, chats fill the screen and inputs 
     await expect(pill).toHaveText(/^第 1 行：核对委外加工发料与库存扣减/)
     await pill.click()
     await expect(input).toHaveValue(/第 6 行/)
+
+    // 钉钉内不显示页内返回与名称，标题交给钉钉导航栏；返回用钉钉的返回键（浏览器后退）。
+    await expect(page.getByRole('button', { name: '返回对话列表' })).toBeHidden()
+    await expect(page.getByRole('heading', { name: 'dsh-work Assistant', level: 1 })).toBeAttached()
+    await expect(page).toHaveTitle('dsh-work Assistant · dsh-work')
+    await page.goBack()
+    await expect(page).toHaveURL(/\/c\/chats$/)
+    await expect(page.getByRole('list', { name: '对话' })).toBeVisible()
+
+    // 群聊同样：群名在钉钉导航栏，页签、成员与群信息保留。
+    await page.getByRole('list', { name: '对话' }).getByRole('button', { name: /^供应链经营分析/ }).click()
+    await expect(page).toHaveTitle('供应链经营分析 · dsh-work')
+    await expect(page.getByRole('button', { name: '返回对话列表' })).toBeHidden()
+    await expect(page.getByRole('button', { name: '群信息', exact: true })).toBeVisible()
+    await page.getByRole('tab', { name: '任务' }).click()
+    await expect(page).toHaveURL(/tab=tasks/)
+    await expect(page).toHaveTitle('供应链经营分析 · dsh-work')
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
     expect(overflow).toBeLessThanOrEqual(0)
   } finally {

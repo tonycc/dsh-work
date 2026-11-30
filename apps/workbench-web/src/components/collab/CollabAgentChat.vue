@@ -5,6 +5,7 @@ import { ArrowLeft } from '@element-plus/icons-vue'
 import ArtifactPreviewPanel from '@/components/conversation/ArtifactPreviewPanel.vue'
 import RunComposer from '@/components/conversation/RunComposer.vue'
 import RunMessageList from '@/components/conversation/RunMessageList.vue'
+import { useContainerPageTitle } from '@/composables/useContainerPageTitle'
 import { useMediaQuery } from '@/composables/useMediaQuery'
 import { useRunActions } from '@/composables/useRunActions'
 import { useOpenRecommendedAgent } from '@/composables/useOpenRecommendedAgent'
@@ -62,6 +63,8 @@ let generation = 0
 
 const agent = computed(() => conversation.value?.agent)
 const agentProfile = computed(() => contentStore.agents.find(item => item.id === props.agentId))
+// 钉钉内导航栏显示 AI 同事名称（页内对话头在钉钉窄屏隐藏）。
+useContainerPageTitle(() => agent.value?.name ?? agentProfile.value?.name)
 const displaySegments = computed(() => [...segments.value].reverse())
 const newestSegment = computed(() => segments.value[0])
 const continueSessionId = computed(() => conversation.value?.continueSessionId ?? null)
