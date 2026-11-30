@@ -1200,7 +1200,7 @@ function performPrimaryAction() {
     color: #969a96;
     background: transparent;
     cursor: text;
-    font-size: 16px;
+    font-size: var(--dsh-font-size-subheading);
     text-align: left;
     text-overflow: ellipsis;
     white-space: nowrap;

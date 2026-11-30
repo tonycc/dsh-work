@@ -100,12 +100,12 @@ onMounted(() => void notifications.refreshUnread())
   border-radius: 14px;
   color: #124d3f;
   background: #bcebdc;
-  font-size: 20px;
+  font-size: var(--dsh-font-size-header);
   font-weight: 700;
 }
 
 .collab-me__who { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
-.collab-me__name { color: var(--dsh-color-ink); font-size: 18px; font-weight: 700; }
+.collab-me__name { color: var(--dsh-color-ink); font-size: var(--dsh-font-size-section); font-weight: 700; }
 .collab-me__meta { color: var(--dsh-color-muted); font-size: var(--dsh-font-size-caption); }
 
 .collab-me__group {
@@ -128,8 +128,8 @@ onMounted(() => void notifications.refreshUnread())
 
 .collab-me__row + .collab-me__row { border-top: 1px solid #f0f0ee; }
 .collab-me__row:active { background: #f4f4f2; }
-.collab-me__icon { font-size: 20px; }
-.collab-me__label { flex: 1; font-size: 16px; }
+.collab-me__icon { font-size: var(--dsh-font-size-header); }
+.collab-me__label { flex: 1; font-size: var(--dsh-font-size-subheading); }
 
 .collab-me__badge {
   min-width: 20px;
@@ -139,13 +139,13 @@ onMounted(() => void notifications.refreshUnread())
   border-radius: 10px;
   color: #fff;
   background: var(--el-color-danger);
-  font-size: 12px;
+  font-size: var(--dsh-font-size-badge);
   font-weight: 700;
   line-height: 20px;
   text-align: center;
 }
 
-.collab-me__chevron { color: #8a8e8a; font-size: 14px; }
+.collab-me__chevron { color: #8a8e8a; font-size: var(--dsh-font-size-body); }
 
 .collab-me__logout {
   min-height: 52px;
@@ -153,7 +153,7 @@ onMounted(() => void notifications.refreshUnread())
   border-radius: 16px;
   color: #b42c2c;
   background: #fff;
-  font-size: 16px;
+  font-size: var(--dsh-font-size-subheading);
   cursor: pointer;
 }
 

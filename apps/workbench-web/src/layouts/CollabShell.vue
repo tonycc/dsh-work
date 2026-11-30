@@ -405,7 +405,7 @@ onMounted(() => {
     border-radius: 8px;
     color: #fff;
     background: var(--el-color-danger);
-    font-size: 10px;
+    font-size: var(--dsh-font-size-micro);
     font-weight: 700;
     line-height: 16px;
     text-align: center;
