@@ -13,6 +13,7 @@ import {
   Notebook,
   Setting,
   SwitchButton,
+  User,
   UserFilled,
 } from '@element-plus/icons-vue'
 
@@ -27,6 +28,7 @@ import { isDingTalkContainer } from '@/container/dingtalk'
 import { roleLabels, useAuthStore } from '@/stores/auth'
 import { useCollabConversationStore } from '@/stores/collab-conversations'
 import { useKnowledgeStore } from '@/stores/knowledge'
+import { useNotificationStore } from '@/stores/notifications'
 
 /** 协作模式壳层（项目空间方案 12.3）：窄图标栏（只显示图标）+ 主内容；窄屏改为底部标签栏。 */
 const route = useRoute()
@@ -35,32 +37,68 @@ const authStore = useAuthStore()
 const conversations = useCollabConversationStore()
 
 const knowledge = useKnowledgeStore()
+const notifications = useNotificationStore()
+const inDingTalk = isDingTalkContainer()
+// 窄屏底部标签栏已显示入口名称，不再弹悬停提示（触屏点按后提示会停留在标签上）。
+const narrow = useMediaQuery('(max-width: 820px)')
+
+/**
+ * 钉钉容器内窄屏复用钉钉导航栏（功能规则：B 主导航的钉钉例外）：不显示网页顶栏，底部四个标签——
+ * 对话、通讯录（AI 同事与群组，页内切换）、知识库、我的；铃铛与头像菜单的入口收进“我的”。
+ */
+const dingTalkNav = computed(() => inDingTalk && narrow.value)
+
+interface NavItem { label: string; path: string; icon: unknown; match?: string[] }
 // B 协作模式主导航（WK12）：知识库排在群组之后；企业知识库未启用或本人不能查看时不显示。
-const navigation = computed(() => [
-  { label: '对话', path: '/c/chats', icon: ChatDotRound },
-  { label: 'AI 同事', path: '/c/agents', icon: UserFilled },
-  { label: '群组', path: '/c/groups', icon: Collection },
-  ...(knowledge.enabled ? [{ label: '知识库', path: '/knowledge', icon: Notebook }] : []),
-  { label: '定时任务', path: '/automations', icon: AlarmClock },
-])
+const navigation = computed<NavItem[]>(() => dingTalkNav.value
+  ? [
+      { label: '对话', path: '/c/chats', icon: ChatDotRound },
+      { label: '通讯录', path: '/c/agents', icon: UserFilled, match: ['/c/agents', '/c/groups'] },
+      ...(knowledge.enabled ? [{ label: '知识库', path: '/knowledge', icon: Notebook }] : []),
+      { label: '我的', path: '/c/me', icon: User },
+    ]
+  : [
+      { label: '对话', path: '/c/chats', icon: ChatDotRound },
+      { label: 'AI 同事', path: '/c/agents', icon: UserFilled },
+      { label: '群组', path: '/c/groups', icon: Collection },
+      ...(knowledge.enabled ? [{ label: '知识库', path: '/knowledge', icon: Notebook }] : []),
+      { label: '定时任务', path: '/automations', icon: AlarmClock },
+    ])
 
 /** “对话”入口的 @ 提醒圆点（D38）。 */
 function mentionDot(path: string) {
   return path === '/c/chats' && conversations.hasMention
 }
 
+/** 钉钉“我的”标签上的未读通知数（没有网页顶栏的铃铛时由它提示）。 */
+function unreadBadge(path: string) {
+  if (path !== '/c/me' || notifications.unread <= 0) return ''
+  return notifications.unread > 99 ? '99+' : String(notifications.unread)
+}
+
+function itemLabel(item: NavItem) {
+  if (mentionDot(item.path)) return `${item.label}，有人@我`
+  const badge = unreadBadge(item.path)
+  return badge ? `${item.label}，${badge} 条未读通知` : item.label
+}
+
+function matches(path: string) {
+  return route.path === path || route.path.startsWith(`${path}/`)
+}
+
+function isActive(item: NavItem) {
+  return (item.match ?? [item.path]).some(matches)
+}
+
+/** 钉钉内从“我的”进入的页面：不显示底部标签栏，用钉钉返回键回到“我的”。 */
+const meSubpages = ['/c/notifications', '/automations', '/skills', '/files', '/history', '/settings']
+
 /**
  * 窄屏进入单聊或群聊（含群内任务、执行详情）时整页显示对话（钉钉内 H5 体验）：隐藏顶栏与底部标签栏，
  * 由页内返回回到列表。只用样式隐藏，铃铛等组件保持挂载；宽屏不受影响。
  */
-const immersive = computed(() => route.matched.some(record => record.name === 'collab-agent-chat' || record.name === 'collab-group-chat'))
-
-// 窄屏底部标签栏已显示入口名称，不再弹悬停提示（触屏点按后提示会停留在标签上）。
-const narrow = useMediaQuery('(max-width: 820px)')
-
-function isActive(path: string) {
-  return route.path === path || route.path.startsWith(`${path}/`)
-}
+const immersive = computed(() => route.matched.some(record => record.name === 'collab-agent-chat' || record.name === 'collab-group-chat')
+  || (dingTalkNav.value && meSubpages.some(matches)))
 
 function navigate(path: string) {
   void router.push(path)
@@ -79,7 +117,6 @@ function siblingApplicationUrl(configured: string | undefined, port: string) {
 }
 
 // 手机 App 下载页：App 和钉钉里不显示（已经在手机上用）。
-const inDingTalk = isDingTalkContainer()
 const showAppDownload = !isAndroidAppContainer() && !inDingTalk
 
 function openAppDownload() {
@@ -116,14 +153,15 @@ onMounted(() => {
         <el-tooltip v-for="item in navigation" :key="item.path" :content="item.label" placement="right" :show-after="300" :disabled="narrow">
           <button
             class="collab-nav-item"
-            :class="{ 'collab-nav-item--active': isActive(item.path) }"
+            :class="{ 'collab-nav-item--active': isActive(item) }"
             type="button"
-            :aria-label="mentionDot(item.path) ? `${item.label}，有人@我` : item.label"
-            :aria-current="isActive(item.path) ? 'page' : undefined"
+            :aria-label="itemLabel(item)"
+            :aria-current="isActive(item) ? 'page' : undefined"
             @click="navigate(item.path)"
           >
             <el-icon aria-hidden="true"><component :is="item.icon" /></el-icon>
             <span v-if="mentionDot(item.path)" class="collab-nav-item__dot" aria-hidden="true" data-testid="nav-mention-dot"></span>
+            <span v-if="unreadBadge(item.path)" class="collab-nav-item__badge" aria-hidden="true">{{ unreadBadge(item.path) }}</span>
             <!-- 宽屏只显示图标（名称在悬停提示与可访问名称中）；窄屏底部标签栏显示名称。 -->
             <span class="collab-nav-item__label" aria-hidden="true">{{ item.label }}</span>
           </button>
@@ -345,9 +383,56 @@ onMounted(() => {
 
   .collab-nav-item { flex: 1; width: auto; height: auto; padding: 8px 0 6px; border-radius: var(--dsh-radius-sm); }
   .collab-nav-item__dot { top: 5px; right: calc(50% - 15px); }
+  .collab-nav-item__badge {
+    position: absolute;
+    top: 2px;
+    left: calc(50% + 6px);
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    box-sizing: border-box;
+    border-radius: 8px;
+    color: #fff;
+    background: var(--el-color-danger);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+  }
   .collab-nav-item__label { display: block; }
   .collab-nav-item--active,
   .collab-nav-item--active:hover { color: var(--collab-nav-active-text); background: var(--collab-nav-active); }
+
+  /* 钉钉内：没有网页顶栏（logo、铃铛、头像收起但保持挂载，铃铛继续刷新未读数）。 */
+  .collab-shell--dingtalk .collab-rail {
+    height: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .collab-shell--dingtalk .collab-rail__logo,
+  .collab-shell--dingtalk .collab-rail__account { display: none; }
+
+  .collab-shell--dingtalk .collab-main {
+    --dsh-page-topbar-offset: var(--collab-safe-top);
+    --collab-chrome-height: calc(var(--collab-tabbar-height) + var(--collab-safe-top) + var(--collab-safe-bottom));
+    padding-top: var(--collab-safe-top);
+  }
+
+  /* 页面标题由钉钉导航栏显示：页头与目录标题只留给读屏，页头只剩操作按钮（没有操作时整行不显示）。 */
+  .collab-shell--dingtalk :deep(.page-topbar__title),
+  .collab-shell--dingtalk :deep(.dir-layout__title) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .collab-shell--dingtalk :deep(.page-topbar) { justify-content: flex-end; }
+  .collab-shell--dingtalk :deep(.page-topbar:not(:has(.page-topbar__actions))) { display: none; }
+  .collab-shell--dingtalk :deep(.dir-layout__title-row) { justify-content: flex-end; }
 
   .collab-shell--immersive .collab-rail,
   .collab-shell--immersive .collab-rail__nav { display: none; }

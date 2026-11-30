@@ -692,6 +692,11 @@ test('MODE-E2E-03: inside DingTalk on a phone, chats fill the screen and inputs 
     await expect(page).toHaveURL(/\/c\/chats$/)
     const navigation = page.getByRole('navigation', { name: '协作模式主导航' })
     await expect(navigation).toBeVisible()
+    // 钉钉内不显示网页顶栏（logo、铃铛、头像），底部四个标签；冒烟夹具有 2 条未读通知，角标在“我的”上。
+    await expect(navigation.getByRole('button')).toHaveText(['对话', '通讯录', '知识库', /我的/])
+    await expect(navigation.getByRole('button', { name: '我的，2 条未读通知' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '打开用户菜单' })).toBeHidden()
+    await expect(page.getByRole('button', { name: /^通知/ })).toBeHidden()
     expect(await page.getByRole('searchbox', { name: '搜索对话' }).evaluate(element => getComputedStyle(element).fontSize)).toBe('16px')
 
     await page.getByRole('list', { name: '对话' }).getByRole('button', { name: /^dsh-work Assistant/ }).click()
@@ -733,6 +738,33 @@ test('MODE-E2E-03: inside DingTalk on a phone, chats fill the screen and inputs 
     await page.getByRole('tab', { name: '任务' }).click()
     await expect(page).toHaveURL(/tab=tasks/)
     await expect(page).toHaveTitle('供应链经营分析 · dsh-work')
+
+    // 通讯录：AI 同事与群组合并，页内切换，两者都高亮“通讯录”；钉钉导航栏标题为“通讯录”。
+    await page.goto('/c/chats')
+    await navigation.getByRole('button', { name: '通讯录' }).click()
+    await expect(page).toHaveURL(/\/c\/agents$/)
+    await expect(page).toHaveTitle('通讯录 · dsh-work')
+    const contacts = page.getByRole('navigation', { name: '通讯录分类' })
+    await expect(contacts.getByRole('link', { name: 'AI 同事' })).toHaveAttribute('aria-current', 'page')
+    await contacts.getByRole('link', { name: '群组' }).click()
+    await expect(page).toHaveURL(/\/c\/groups$/)
+    await expect(navigation.getByRole('button', { name: '通讯录' })).toHaveAttribute('aria-current', 'page')
+    await expect(page.getByRole('button', { name: '新建群组' })).toBeVisible()
+
+    // 我的：通知（带未读数）、定时任务与原头像菜单入口；子页不显示底部标签栏，钉钉返回键回到“我的”。
+    await navigation.getByRole('button', { name: /^我的/ }).click()
+    await expect(page).toHaveURL(/\/c\/me$/)
+    await expect(page.getByText('林岚', { exact: true })).toBeVisible()
+    for (const name of ['通知，2 条未读', '定时任务', 'Skill 广场', '我的文件', '历史对话', '用户中心']) {
+      await expect(page.getByRole('link', { name, exact: true })).toBeVisible()
+    }
+    await page.getByRole('link', { name: '定时任务', exact: true }).click()
+    await expect(page).toHaveURL(/\/automations$/)
+    await expect(navigation).toBeHidden()
+    await expect(page.getByRole('button', { name: '新建定时任务' }).first()).toBeVisible()
+    await page.goBack()
+    await expect(page).toHaveURL(/\/c\/me$/)
+    await expect(navigation).toBeVisible()
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
     expect(overflow).toBeLessThanOrEqual(0)
   } finally {
