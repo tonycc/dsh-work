@@ -191,10 +191,14 @@ onMounted(() => {
   --collab-row-active: #ededeb;
   --collab-divider: #e7e7e5;
   --collab-canvas: #f7f7f5;
+  /* 全面屏安全区（index.html 设置 viewport-fit=cover 后由宿主报告，没有时为 0）。 */
+  --collab-safe-top: env(safe-area-inset-top, 0px);
+  --collab-safe-bottom: env(safe-area-inset-bottom, 0px);
   --collab-chip-active-text: #1f5a49;
   --collab-chip-active-bg: #eaf4f0;
   --collab-chip-active-border: #cfe3db;
   min-height: 100vh;
+  min-height: 100dvh;
   background: #fff;
 }
 
@@ -285,6 +289,7 @@ onMounted(() => {
 .collab-main {
   min-width: 0;
   min-height: 100vh;
+  min-height: 100dvh;
   margin-left: var(--collab-rail-width);
   background: #fff;
 }
@@ -295,20 +300,20 @@ onMounted(() => {
 
 @media (max-width: 820px) {
   .collab-shell--app .collab-main {
-    --dsh-page-topbar-offset: 0px;
-    /* App 里没有网页顶栏和底部标签栏，整页高度不用再扣掉它们。 */
-    --collab-chrome-height: 0px;
-    padding-top: 0;
-    padding-bottom: env(safe-area-inset-bottom);
+    --dsh-page-topbar-offset: var(--collab-safe-top);
+    /* App 里没有网页顶栏和底部标签栏，整页高度只扣安全区。 */
+    --collab-chrome-height: calc(var(--collab-safe-top) + var(--collab-safe-bottom));
+    padding-top: var(--collab-safe-top);
+    padding-bottom: var(--collab-safe-bottom);
   }
 
   .collab-rail {
     inset: 0 0 auto 0;
     width: auto;
-    height: 52px;
+    height: calc(52px + var(--collab-safe-top));
     flex-direction: row;
     justify-content: space-between;
-    padding: 0 16px;
+    padding: var(--collab-safe-top) 16px 0;
     /* 不用 backdrop-filter：它会让下方 fixed 的底部标签栏以本栏为包含块，标签栏被顶到页面上方。 */
     border-bottom: 1px solid var(--dsh-color-border);
     background: #fff;
@@ -322,13 +327,13 @@ onMounted(() => {
     z-index: 30;
     inset: auto 0 0 0;
     /* 全面屏底部有 Home 指示条：宿主 WebView 报告安全区时，标签栏向上让出（没有时为 0）。 */
-    height: calc(var(--collab-tabbar-height) + env(safe-area-inset-bottom, 0px));
+    height: calc(var(--collab-tabbar-height) + var(--collab-safe-bottom));
     flex: none;
     flex-direction: row;
     justify-content: space-around;
     gap: 0;
     margin: 0;
-    padding: 0 8px env(safe-area-inset-bottom, 0px);
+    padding: 0 8px var(--collab-safe-bottom);
     border-top: 1px solid var(--collab-nav-border);
     background: var(--collab-nav-bg);
   }
@@ -343,20 +348,20 @@ onMounted(() => {
   .collab-shell--immersive .collab-rail__nav { display: none; }
 
   .collab-shell--immersive .collab-main {
-    --dsh-page-topbar-offset: 0px;
-    --collab-chrome-height: env(safe-area-inset-bottom, 0px);
-    padding-top: 0;
-    padding-bottom: env(safe-area-inset-bottom, 0px);
+    --dsh-page-topbar-offset: var(--collab-safe-top);
+    --collab-chrome-height: calc(var(--collab-safe-top) + var(--collab-safe-bottom));
+    padding-top: var(--collab-safe-top);
+    padding-bottom: var(--collab-safe-bottom);
   }
 
   .collab-main {
     /* 统一页头吸在固定顶栏之下。 */
-    --dsh-page-topbar-offset: 52px;
-    /* 顶栏 52px + 底部标签栏 60px，整页高度的页面（对话、通讯录）要扣掉。 */
-    --collab-chrome-height: calc(112px + env(safe-area-inset-bottom, 0px));
+    --dsh-page-topbar-offset: calc(52px + var(--collab-safe-top));
+    /* 顶栏 52px + 底部标签栏 60px（各加安全区），整页高度的页面（对话、通讯录）要扣掉。 */
+    --collab-chrome-height: calc(112px + var(--collab-safe-top) + var(--collab-safe-bottom));
     margin-left: 0;
-    padding-top: 52px;
-    padding-bottom: calc(var(--collab-tabbar-height) + env(safe-area-inset-bottom, 0px));
+    padding-top: calc(52px + var(--collab-safe-top));
+    padding-bottom: calc(var(--collab-tabbar-height) + var(--collab-safe-bottom));
   }
 }
 </style>

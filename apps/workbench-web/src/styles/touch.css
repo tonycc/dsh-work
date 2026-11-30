@@ -10,7 +10,15 @@
     text-size-adjust: 100%;
   }
 
-  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
+  /*
+   * Element Plus 可搜索下拉框按隐藏的测量元素（继承外框字号）计算输入宽度，只改输入框会裁掉输入的文字，
+   * 所以下拉框改外框字号，输入框与测量元素一起继承。
+   */
+  .el-select__wrapper {
+    font-size: 16px !important;
+  }
+
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not(.el-select__input),
   textarea,
   select {
     font-size: 16px !important;

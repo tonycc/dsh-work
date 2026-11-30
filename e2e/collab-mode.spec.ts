@@ -675,3 +675,32 @@ test('MODE-E2E-19: inside the Android App the WebView is locked to collaboration
   await expect(page.getByRole('button', { name: '登录' })).toHaveCount(0)
   await context.close()
 })
+
+test('MODE-E2E-03: inside DingTalk on a phone, chats fill the screen and inputs do not trigger iOS focus zoom', async ({ browser, baseURL }) => {
+  // 钉钉 iOS 容器：UA 含 DingTalk（锁定协作模式），触屏设备（命中 touch.css 的触屏规则）。
+  const context = await browser.newContext({
+    baseURL,
+    viewport: { width: 375, height: 760 },
+    hasTouch: true,
+    isMobile: true,
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 AliApp(DingTalk/7.6.0) DingTalk/7.6.0',
+  })
+  const page = await context.newPage()
+  try {
+    await page.goto('/workbench')
+    await expect(page).toHaveURL(/\/c\/chats$/)
+    const navigation = page.getByRole('navigation', { name: '协作模式主导航' })
+    await expect(navigation).toBeVisible()
+    expect(await page.getByRole('searchbox', { name: '搜索对话' }).evaluate(element => getComputedStyle(element).fontSize)).toBe('16px')
+
+    await page.getByRole('list', { name: '对话' }).getByRole('button', { name: /^dsh-work Assistant/ }).click()
+    await expect(navigation).toBeHidden()
+    const input = page.getByLabel('对话输入')
+    await expect(input).toBeVisible()
+    expect(await input.evaluate(element => getComputedStyle(element).fontSize)).toBe('16px')
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    expect(overflow).toBeLessThanOrEqual(0)
+  } finally {
+    await context.close()
+  }
+})
