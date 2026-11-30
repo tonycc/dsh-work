@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   ArrowDown,
@@ -17,6 +17,8 @@ import {
   User,
   VideoPause,
 } from '@element-plus/icons-vue'
+
+import { useMediaQuery } from '@/composables/useMediaQuery'
 
 const props = withDefaults(
   defineProps<{
@@ -95,6 +97,27 @@ const files = ref<File[]>([])
 const fileInput = ref<HTMLInputElement>()
 const inputRef = ref<HTMLTextAreaElement>()
 const isDragging = ref(false)
+
+/**
+ * 手机窄屏（钉钉内 H5）：对话中的输入框从一行起步、随内容增高（上限由样式 max-height 控制，超出后框内滚动），
+ * 不再固定占两到三行。宽屏保持原有行数。
+ */
+const narrow = useMediaQuery('(max-width: 640px)')
+const inputRows = computed(() => (props.compact ? (narrow.value ? 1 : 2) : 4))
+
+function autosize() {
+  const input = inputRef.value
+  if (!input) return
+  if (!narrow.value || !props.compact) {
+    input.style.height = ''
+    return
+  }
+  input.style.height = 'auto'
+  input.style.height = `${input.scrollHeight}px`
+}
+
+watch([prompt, narrow], () => void nextTick(autosize))
+onMounted(autosize)
 
 // ---- TW-10 @Agent 提及补全 ----
 // 光标前最近的 `@非空白*` 片段即提及查询；选中后把该片段替换为 `@名称 `，
@@ -400,7 +423,7 @@ function performPrimaryAction() {
         ref="inputRef"
         v-model="prompt"
         class="composer__input"
-        :rows="compact ? 2 : 4"
+        :rows="inputRows"
         aria-label="对话输入"
         :placeholder="
           placeholder
@@ -1066,6 +1089,21 @@ function performPrimaryAction() {
 
   .composer__compact-trust span {
     display: none;
+  }
+
+  /* 对话中的输入框（compact）：一行起步，随内容增高到约三分之一屏后框内滚动；操作行收紧。 */
+  .composer--compact .composer__input {
+    min-height: 44px;
+    max-height: 35vh;
+    overflow-y: auto;
+    padding: 11px 13px 2px;
+    line-height: 1.5;
+  }
+
+  .composer--compact .composer__action-row {
+    min-height: 40px;
+    gap: 6px;
+    padding: 2px 6px 6px 7px;
   }
 
   .composer__shortcut-hint {

@@ -698,6 +698,14 @@ test('MODE-E2E-03: inside DingTalk on a phone, chats fill the screen and inputs 
     const input = page.getByLabel('对话输入')
     await expect(input).toBeVisible()
     expect(await input.evaluate(element => getComputedStyle(element).fontSize)).toBe('16px')
+    // 输入框一行起步、随内容增高；知识库按钮只显示图标，可访问名称不变。
+    const collapsed = (await input.boundingBox())?.height ?? 999
+    expect(collapsed).toBeLessThanOrEqual(52)
+    await expect(page.getByRole('button', { name: '添加知识库' })).toBeVisible()
+    await input.fill(Array.from({ length: 6 }, (_, index) => `第 ${index + 1} 行：核对委外加工发料与库存扣减`).join('\n'))
+    await expect.poll(async () => (await input.boundingBox())?.height ?? 0).toBeGreaterThan(collapsed + 60)
+    await input.fill('')
+    await expect.poll(async () => (await input.boundingBox())?.height ?? 999).toBeLessThanOrEqual(52)
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
     expect(overflow).toBeLessThanOrEqual(0)
   } finally {

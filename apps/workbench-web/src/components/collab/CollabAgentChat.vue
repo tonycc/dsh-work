@@ -489,7 +489,7 @@ watch(() => latestTask.value?.messages.at(-1)?.content.length, (length, previous
           <p v-else-if="agent" class="collab-agent-chat__notice collab-agent-chat__notice--blocked" data-testid="agent-unavailable-notice">
             该 AI 同事当前不可用，历史对话仍可查看；如需继续，请联系管理员或选择其他 AI 同事。
           </p>
-          <p class="collab-agent-chat__disclaimer">AI 生成内容可能存在误差，重要业务结论请结合来源与企业制度确认。</p>
+          <p class="collab-agent-chat__disclaimer"><span class="collab-agent-chat__disclaimer-full">AI 生成内容可能存在误差，重要业务结论请结合来源与企业制度确认。</span><span class="collab-agent-chat__disclaimer-short">AI 内容可能有误，重要结论请核实来源与制度。</span></p>
         </div>
       </div>
     </section>
@@ -674,6 +674,8 @@ watch(() => latestTask.value?.messages.at(-1)?.content.length, (length, previous
   background: var(--collab-canvas, var(--dsh-color-canvas));
 }
 
+.collab-agent-chat__disclaimer-short { display: none; }
+
 .collab-agent-chat__disclaimer {
   margin: 0;
   color: var(--dsh-color-muted);
@@ -685,6 +687,10 @@ watch(() => latestTask.value?.messages.at(-1)?.content.length, (length, previous
   .collab-agent-chat__header { padding: 8px 12px; }
   .collab-agent-chat__back { display: grid; }
   .collab-agent-chat__scroll { padding: 14px 12px 18px; }
-  .collab-agent-chat__dock { padding: 8px 10px 10px; }
+  .collab-agent-chat__dock { padding: 6px 8px 6px; }
+  .collab-agent-chat__dock-inner { gap: 4px; }
+  /* 手机窄屏：免责提示改为一行短句（完整说明保留在宽屏）。 */
+  .collab-agent-chat__disclaimer-full { display: none; }
+  .collab-agent-chat__disclaimer-short { display: inline; }
 }
 </style>
