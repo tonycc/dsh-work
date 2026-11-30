@@ -64,6 +64,7 @@ onMounted(() => void notifications.refreshUnread())
 <style scoped>
 .collab-me {
   display: flex;
+  min-height: calc(100vh - var(--collab-chrome-height, 112px));
   min-height: calc(100dvh - var(--collab-chrome-height, 112px));
   box-sizing: border-box;
   flex-direction: column;

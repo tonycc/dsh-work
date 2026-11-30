@@ -2,6 +2,7 @@
 import { useRoute } from 'vue-router'
 
 import { useContainerPageTitle } from '@/composables/useContainerPageTitle'
+import { useMediaQuery } from '@/composables/useMediaQuery'
 import { isDingTalkContainer } from '@/container/dingtalk'
 
 /**
@@ -36,7 +37,9 @@ const contactTabs = [
 function isCurrent(path: string) {
   return route.path === path || route.path.startsWith(`${path}/`)
 }
-useContainerPageTitle(() => '通讯录')
+// 钉钉宽屏（PC 客户端）仍是左侧图标栏的两个入口，标题保持“AI 同事”“群组”。
+const narrow = useMediaQuery('(max-width: 820px)')
+useContainerPageTitle(() => (narrow.value ? '通讯录' : undefined))
 </script>
 
 <template>

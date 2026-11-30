@@ -53,6 +53,8 @@ const props = withDefaults(
     filesRequireMention?: boolean
     /** 输入框占位文字；缺省按 compact 使用通用提示（如项目任务对话按发送方式给出专门提示）。 */
     placeholder?: string
+    /** 窄屏胶囊保持展开（如已添加知识库：收起后看不到，但每次提问仍会检索）。 */
+    pinExpanded?: boolean
   }>(),
   {
     initialPrompt: '',
@@ -70,6 +72,7 @@ const props = withDefaults(
     blockedReason: '',
     mentionOptions: () => [],
     filesRequireMention: false,
+    pinExpanded: false,
   },
 )
 
@@ -102,7 +105,7 @@ const isDragging = ref(false)
  * 手机窄屏（钉钉内 H5）：对话中的输入框从一行起步、随内容增高（上限由样式 max-height 控制，超出后框内滚动），
  * 不再固定占两到三行。宽屏保持原有行数。
  */
-const narrow = useMediaQuery('(max-width: 640px)')
+const narrow = useMediaQuery('(max-width: 820px)')
 const inputRows = computed(() => (props.compact ? (narrow.value ? 1 : 2) : 4))
 
 /**
@@ -111,7 +114,11 @@ const inputRows = computed(() => (props.compact ? (narrow.value ? 1 : 2) : 4))
  */
 const pillCapable = computed(() => narrow.value && props.compact)
 const expanded = ref(false)
-const collapsed = computed(() => pillCapable.value && !expanded.value && !files.value.length && !props.selectedSkillName)
+// 有要随消息发送的内容（文件、Skill、知识库）或不能发送的原因时保持展开，收起会把它们藏起来。
+const mustStayOpen = computed(() => files.value.length > 0 || !!props.selectedSkillName || props.pinExpanded || !!props.blockedReason)
+const collapsed = computed(() => pillCapable.value && !expanded.value && !mustStayOpen.value)
+// 添加了文件或选中 Skill 即视为展开：之后移除它们时，正在输入的卡片不会突然收起。
+watch(mustStayOpen, open => { if (open) expanded.value = true }, { immediate: true })
 
 function expandComposer() {
   expanded.value = true
@@ -522,7 +529,7 @@ function performPrimaryAction() {
 
         <div class="composer__trailing-actions">
           <button
-            v-if="pillCapable"
+            v-if="pillCapable && !mustStayOpen"
             class="composer__icon-action composer__collapse"
             type="button"
             aria-label="收起输入框"
@@ -531,7 +538,7 @@ function performPrimaryAction() {
             <el-icon><ArrowDown /></el-icon>
           </button>
           <button
-            v-else
+            v-else-if="!pillCapable"
             class="composer__icon-action composer__voice"
             type="button"
             aria-label="语音输入"
@@ -1129,6 +1136,14 @@ function performPrimaryAction() {
     display: none;
   }
 
+
+  .composer__shortcut-hint {
+    display: none;
+  }
+}
+
+/* 窄屏（与协作模式底部标签栏同一断点）：对话中的输入框为胶囊，宽屏不受影响。 */
+@media (max-width: 820px) {
   /* 对话中的输入框（compact）是胶囊卡片：大圆角、无描边、浮起阴影。 */
   .composer--compact .composer__surface {
     border: 0;
@@ -1213,10 +1228,6 @@ function performPrimaryAction() {
     min-height: 40px;
     gap: 6px;
     padding: 2px 6px 6px 7px;
-  }
-
-  .composer__shortcut-hint {
-    display: none;
   }
 }
 </style>

@@ -466,6 +466,7 @@ watch(() => latestTask.value?.messages.at(-1)?.content.length, (length, previous
             :placeholder="`发消息给 ${agent?.name ?? 'AI 同事'}`"
             :initial-prompt="recommendationPrefill || skillPrefill"
             :selected-skill-name="selectedSkill?.name"
+            :pin-expanded="showKnowledge && selectedKnowledge.length > 0"
             @clear-skill="emit('skill-cleared')"
             @remove-reference="removeReferencedArtifact"
             @submit="submit"

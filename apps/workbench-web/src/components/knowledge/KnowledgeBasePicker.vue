@@ -126,8 +126,8 @@ function confirm() {
   font-size: var(--dsh-font-size-badge);
 }
 
-/* 手机窄屏：对话输入框旁只显示图标，名称在可访问名称与提示中。 */
-@media (max-width: 640px) {
+/* 窄屏（与对话输入框胶囊同一断点）：输入框旁只显示图标，名称在可访问名称与提示中。 */
+@media (max-width: 820px) {
   .knowledge-picker__trigger { width: 32px; height: 32px; padding: 0; justify-content: center; border-color: transparent; background: transparent; font-size: var(--dsh-font-size-section); }
   .knowledge-picker__label { display: none; }
 }

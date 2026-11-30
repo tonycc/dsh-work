@@ -721,6 +721,13 @@ test('MODE-E2E-03: inside DingTalk on a phone, chats fill the screen and inputs 
     await expect(pill).toHaveText(/^第 1 行：核对委外加工发料与库存扣减/)
     await pill.click()
     await expect(input).toHaveValue(/第 6 行/)
+    // 添加文件后保持展开（不显示“收起”），移除最后一个文件时正在输入的卡片不会突然收起。
+    await page.locator('input[type="file"]').setInputFiles({ name: '发料清单.txt', mimeType: 'text/plain', buffer: Buffer.from('SO20260821001') })
+    await expect(page.getByRole('button', { name: '移除 发料清单.txt' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '收起输入框' })).toHaveCount(0)
+    await page.getByRole('button', { name: '移除 发料清单.txt' }).click()
+    await expect(input).toBeVisible()
+    await expect(page.getByRole('button', { name: '收起输入框' })).toBeVisible()
 
     // 钉钉内不显示页内返回与名称，标题交给钉钉导航栏；返回用钉钉的返回键（浏览器后退）。
     await expect(page.getByRole('button', { name: '返回对话列表' })).toBeHidden()
@@ -729,6 +736,8 @@ test('MODE-E2E-03: inside DingTalk on a phone, chats fill the screen and inputs 
     await page.goBack()
     await expect(page).toHaveURL(/\/c\/chats$/)
     await expect(page.getByRole('list', { name: '对话' })).toBeVisible()
+    // 离开对话后标题恢复为路由的通用标题，不停在 AI 同事名称上。
+    await expect(page).toHaveTitle('对话 · dsh-work')
 
     // 群聊同样：群名在钉钉导航栏，页签、成员与群信息保留。
     await page.getByRole('list', { name: '对话' }).getByRole('button', { name: /^供应链经营分析/ }).click()
@@ -764,6 +773,14 @@ test('MODE-E2E-03: inside DingTalk on a phone, chats fill the screen and inputs 
     await expect(page.getByRole('button', { name: '新建定时任务' }).first()).toBeVisible()
     await page.goBack()
     await expect(page).toHaveURL(/\/c\/me$/)
+    await expect(navigation).toBeVisible()
+
+    // 直接打开链接（没有应用内上一页）：对话页保留页内返回，“我的”的子页保留底部标签栏。
+    await page.goto('/c/chats/group/ws-supply')
+    await expect(page.getByRole('button', { name: '返回对话列表' })).toBeVisible()
+    await page.getByRole('button', { name: '返回对话列表' }).click()
+    await expect(page).toHaveURL(/\/c\/chats$/)
+    await page.goto('/automations')
     await expect(navigation).toBeVisible()
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
     expect(overflow).toBeLessThanOrEqual(0)
