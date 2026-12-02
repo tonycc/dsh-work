@@ -740,8 +740,11 @@ describe('DSH ACP Runtime Adapter', () => {
     const layout = /# 回答排版[\s\S]*## 标题[\s\S]*不要用单独一行加粗文字[\s\S]*一条不超过两行[\s\S]*以其要求为准/
     assert.match(renderSystemPrompt(base), layout)
     assert.match(renderSystemPrompt({ ...base, purpose: 'automation' }), layout)
+    assert.match(renderSystemPrompt({ ...base, purpose: 'agent-routine' }), layout)
     assert.match(renderSystemPrompt({ ...base, purpose: 'agent-release-trial' }), layout, 'release trials see the production text (F-02)')
-    assert.doesNotMatch(renderSystemPrompt({ ...base, purpose: 'admin-assistant' }), /# 回答排版/)
+    for (const purpose of ['admin-assistant', 'admin-skill-install', 'session-summary', 'project-archive'] as const) {
+      assert.doesNotMatch(renderSystemPrompt({ ...base, purpose }), /# 回答排版/, `${purpose} output is not read by employees as a reply`)
+    }
   })
   it('passes the execution container toolchain into the Worker system prompt (2b-1)', async () => {
     const log = join(await mkdtemp(join(tmpdir(), 'dsh-work-prompt-log-')), 'prompt.log')
