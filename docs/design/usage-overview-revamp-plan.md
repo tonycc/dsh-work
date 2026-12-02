@@ -1,7 +1,7 @@
 # 运营概览改版与终端统计方案
 
 **状态：** 原型已确认（2026-12-03，Design 画布“运营概览精简原型”：运营概览与员工使用两页、终端分布、员工详情）。第 3 节 UO1～UO11 全部确认（UO1～UO8 为原型确认时拍板，UO9～UO11 同日按建议确认）。尚未实施。
-**更新日期：** 2026-12-03（初稿）
+**更新日期：** 2026-12-03（按 PR #217 评审修订：运行的终端在新记录上一律写值（不来自终端的写 `none`），空值只代表上线前的历史记录，避免按计划自动执行的项目任务被计为电脑浏览器；“重新运行”本人运行时沿用原终端；“钉钉内人数”改按终端口径；列出需要携带终端的编排入口；删除已不存在的 OpenAPI 文件引用）；2026-12-03（初稿）
 **依据：** [错误记录与使用情况方案](error-tracking-usage-plan.md) 6.5“运营概览（使用情况）”（OBS-S2，已实现）；2026-12-03 对现有运营概览页面信息量的评估与原型评审。
 **关联：** [功能规则第 1 节](../development/feature-rules.md#1-跨功能约束)“使用情况”、[功能规则第 13 节](../development/feature-rules.md#13-管理端模块权限amp-s1amp-s2)、[内部端口与契约](../development/internal-ports.md)、[数据模型](data-model.md)、[移动端方案](android-app-plan.md)、验收目录 `e2e/catalog/admin-platform.md`。
 
@@ -32,7 +32,7 @@ OBS-S2 把“运营概览”改成了使用情况页，但一页里放了 7 块�
 
 | 编号 | 决策 | 结论 |
 | --- | --- | --- |
-| UO1 | 运营概览保留什么 | **已确认（2026-12-03，原型）：** 4 个指标（活跃员工及覆盖率、日均活跃（含钉钉内人数）、新建对话及人均、运行成功率及运行与失败次数）；每日趋势；AI 同事使用排行、部门覆盖、终端分布三张卡片；页面访问排行收进默认折叠的“更多统计”。去掉 Token 指标（看“模型用量”）与运行失败原因列表；入口分布缩成趋势图下的一行文字；部门覆盖由表格改为进度条，覆盖率低于 50% 标橙色 |
+| UO1 | 运营概览保留什么 | **已确认（2026-12-03，原型）：** 4 个指标（活跃员工及覆盖率、日均活跃（含钉钉内人数，按终端口径计，见 6.3）、新建对话及人均、运行成功率及运行与失败次数）；每日趋势；AI 同事使用排行、部门覆盖、终端分布三张卡片；页面访问排行收进默认折叠的“更多统计”。去掉 Token 指标（看“模型用量”）与运行失败原因列表；入口分布缩成趋势图下的一行文字；部门覆盖由表格改为进度条，覆盖率低于 50% 标橙色 |
 | UO2 | 员工明细放哪里 | **已确认（2026-12-03，原型）：** 独立成“员工使用”页，放在导航“运行治理”分组、排在“Session 列表”之后；页面保留统计周期与部门筛选、“期间活跃 / 期间内未使用”两个列表与按姓名搜索。期间活跃列表由 9 列减为 7 列（员工、部门、最近活跃、活跃天数、对话、运行（成功率）、常用 AI 同事），Token 与常访问页面移到员工详情 |
 | UO3 | 每日趋势怎么画 | **已确认（2026-12-03，原型）：** 活跃员工与运行数合在一张图内，左轴为人、右轴为次，各自标刻度（不再“÷10”）；横轴标完整日期（`YYYY-MM-DD`），近 7 天每天标、近 30 天每 5 天、近 90 天每 15 天标一个；鼠标移动时显示竖线、两条线上的点，以及当天日期、活跃人数与运行次数 |
 | UO4 | 终端统计什么 | **已确认（2026-12-03）：** 同时统计**使用人数**与**运行次数**。一人用了多个终端时每个终端都计入，占比按各终端人数之和计算；定时任务与主动任务的运行不来自终端，不计入任何终端，在卡片说明中单独写出次数 |
@@ -50,7 +50,7 @@ OBS-S2 把“运营概览”改成了使用情况页，但一页里放了 7 块�
 | --- | --- | --- |
 | 页面访问 | `product_events` 只有 `in_dingtalk`（浏览器按 User-Agent 含 DingTalk 判断后上报）；同一员工同一端同一页面 30 分钟内只记一次 | 迁移 `0134_product_events.sql`；`packages/ui-core/src/error-reporting.ts`；`postgres-usage-analytics-service.ts` 的 `recordPageViews` |
 | 运行来源 | `runs` 不记从哪个终端发起；入口（个人对话、项目空间、定时任务、主动任务）由 `tasks.source_type` 与工作空间类型推出 | `postgres-run-repository.ts` 的 `createRun`；使用情况查询的 `employee_runs` |
-| 登录来源 | 请求身份带 `identityProvider`（`local-password`、`dingtalk`、`mobile-app`） | `server/src/modules/identity/types.ts` |
+| 登录来源 | 请求身份带 `identityProvider`（`local-password`、`dingtalk`、`mobile-app`，以及只用于开发原型的 `prototype-sso`） | `server/src/modules/identity/types.ts` |
 | 员工详情每日运行 | 只返回日期与运行次数（全部入口、成功与失败不分） | `UsagePersonDetail.daily` |
 | Session 列表 | 只有文本搜索（Session、用户、Agent、运行或链路编号），没有按员工筛选；页面不读路由参数 | `operations-routes.ts`；`SessionManagementView.vue` |
 | 错误记录 | “运行问题”视图与周期由页面内状态控制，不读路由参数 | `ErrorRecordsView.vue` |
@@ -73,20 +73,27 @@ OBS-S2 把“运营概览”改成了使用情况页，但一页里放了 7 块�
 迁移 `0143_usage_terminals`（编号以实施时为准）：
 
 - `product_events.terminal text null`，取值 `desktop-browser`、`dingtalk-desktop`、`dingtalk-mobile`、`mobile-browser`、`android-app`（check 约束）；`in_dingtalk` 保留并继续写入（由终端推出），不改已有行。
-- `runs.client_terminal text null`，取值同上；只在员工通过员工端或安卓 App 发起运行时写入，定时任务、主动任务、会话总结、项目归档、管理助手与发布试运行为空。
-- 查询口径：页面访问的 `terminal` 为空、以及入口为个人对话或项目空间的运行 `client_terminal` 为空时，按 `desktop-browser` 计（UO5）。
+- `runs.client_terminal text null`，取值为上述五类加 `none`。上线后**新建的运行一律写值**：员工通过员工端或安卓 App 发起时写对应终端；不来自终端的运行写 `none`，包括定时任务、主动任务、按计划自动执行的项目任务（`startRun({ scheduled: true })`，其入口在统计中属于“项目空间”）、会话总结、项目归档、管理助手与发布试运行。`createRun` 未传时按 `none` 写入，因此只有迁移前的旧行为空。
+- 查询口径（UO5）：页面访问 `terminal` 为空、员工侧运行 `client_terminal` 为空（即上线前的记录），按 `desktop-browser` 计；但入口为定时任务或主动任务的运行始终不计入终端。由此，上线前按计划自动执行的项目任务会被计为电脑浏览器（旧数据无法区分），在卡片说明中写明。
 
 ### 6.2 采集
 
-- **分类函数：** `classifyTerminal(identityProvider, userAgent)`，与 `clientSummary` 一起放在 `modules/observability/client-error-report.ts`（或拆出同目录的新文件），规则见 UO10。
+- **分类函数：** `classifyTerminal(identityProvider, userAgent)`，与 `clientSummary` 一起放在 `modules/observability/client-error-report.ts`（或拆出同目录的新文件），规则见 UO10；`prototype-sso` 与其他来源一样按 User-Agent 判定。
 - **页面访问：** `POST /auth/{workbench|admin}/page-views` 的请求体不变；服务端按请求身份与 User-Agent 算出终端后写入，去重键加上终端（UO11）。浏览器上报的 `inDingtalk` 字段继续接受，但不再使用（以服务端判定为准）。
-- **运行：** 员工端发起运行的接口（个人与项目空间对话发消息、群组与任务对话、任务执行、“重新运行”）在 HTTP 层算出终端，经编排服务的输入传到 `createRun`；“重新运行”记当前操作者这次请求的终端。其他入口不传，保持为空。
+- **运行：** 员工发起运行的 HTTP 接口算出终端，经各服务的输入一路传到 `createRun`。需要增加终端字段的入口至少有：
+  - `RunOrchestrationService` 的对话发消息（个人对话、项目空间对话与任务对话）与任务执行；
+  - `PostgresProjectService` 的项目任务“立即执行”（按计划自动执行的不传，记 `none`）；
+  - 群组消息 `postDiscussionMessage` 触发的运行；
+  - 安卓 App 原生单聊（与网页端共用接口，随请求身份判定）。
+  实施时以 `createRun` 的全部调用方为准逐一核对，未列出的入口按 `none`。
+- **“重新运行”：** 他人重新运行时会新建一条属于当前操作者的运行，记当前这次请求的终端；员工重新运行**本人**的运行时，是在原运行上增加一次 Attempt，终端沿用原运行发起时的终端（终端记在运行上而不是 Attempt 上，统计按运行计数，与现有运行数口径一致）。
 
 ### 6.3 接口
 
 `GET /api/admin/v1/usage-analytics/overview`：
 
-- 新增 `terminals: Array<{ terminal, people, runs }>`（运行只计个人对话与项目空间入口）与 `scheduledRuns`（定时任务与主动任务的运行次数）；
+- 新增 `terminals: Array<{ terminal, people, runs }>`（运行不含 `client_terminal = none` 与定时、主动任务入口）与 `scheduledRuns`（不来自终端的员工侧运行次数：定时任务、主动任务，以及上线后 `client_terminal = none` 的运行）；
+- `totals.dingtalkEmployees` 改按终端口径（钉钉电脑端或钉钉手机端），与终端卡片一致；因历史记录计为电脑浏览器，上线前的钉钉内访问不再计入这个数（UO5 的直接结果，卡片与指标说明写明）；
 - 删除 `failures`（页面不再显示，失败原因在错误记录中看）。
 
 `GET /api/admin/v1/usage-analytics/people/:userId`：
@@ -96,7 +103,6 @@ OBS-S2 把“运营概览”改成了使用情况页，但一页里放了 7 块�
 
 `GET /api/admin/v1/sessions` 增加 `user`（员工 ID）筛选参数（6.5）。
 
-OpenAPI 同步更新（`openapi-coverage.test.ts` 会检查）。
 
 ### 6.4 管理端页面
 
@@ -117,7 +123,7 @@ Session 列表页读取路由参数 `user`，请求时带上 `user` 参数，并
 
 | 切片 | 内容 |
 | --- | --- |
-| UO-S1 终端采集与接口 | 迁移；分类函数与单元测试；页面访问写入终端并改去重键；员工端与安卓 App 发起运行时记录终端（HTTP 层到 `createRun`）；使用情况查询增加终端、`scheduledRuns`、员工每日失败数与终端，删除 `failures`；Session 列表接口 `user` 参数；OpenAPI |
+| UO-S1 终端采集与接口 | 迁移；分类函数与单元测试；页面访问写入终端并改去重键；员工端与安卓 App 发起运行时记录终端（HTTP 层到 `createRun`）；使用情况查询增加终端、`scheduledRuns`、员工每日失败数与终端，钉钉内人数改按终端口径，删除 `failures`；Session 列表接口 `user` 参数 |
 | UO-S2 页面改版 | 运营概览改版（指标、合并趋势图与悬停、三张卡片、更多统计）；新增“员工使用”页、路由与导航；员工详情（终端比例、每日失败、Token 与常访问页面）；错误记录与 Session 列表读取路由参数；P0 冒烟服务的确定性数据补终端 |
 
 UO-S2 依赖 UO-S1 的接口字段，按顺序合入。
@@ -127,7 +133,7 @@ UO-S2 依赖 UO-S1 的接口字段，按顺序合入。
 只做本机验证。
 
 - **单元：** 终端分类（钉钉 iOS/Android/macOS/Windows、iOS Safari、Android Chrome、桌面 Chrome/Edge/Safari、`mobile-app` 会话、缺少 User-Agent）；趋势图坐标与刻度间隔（7/30/90 天）；跳转参数解析。
-- **P1（PostgreSQL 集成）：** 页面访问按终端写入、不同终端同一页面 30 分钟内各记一次；员工发起的运行带终端，定时与主动任务、会话总结、管理助手、发布试运行为空；历史无终端记录计为电脑浏览器；一人多端的人数计算；`scheduledRuns`；员工详情每日失败数与终端占比；Session 列表按员工筛选；非 `ops` 管理员被拒绝。
+- **P1（PostgreSQL 集成）：** 页面访问按终端写入、不同终端同一页面 30 分钟内各记一次；员工发起的运行带终端（含项目任务立即执行与群组消息），定时与主动任务、按计划自动执行的项目任务、会话总结、管理助手、发布试运行记为 `none` 且不计入终端；本人重新运行沿用原终端；历史无终端记录计为电脑浏览器；钉钉内人数与终端卡片一致；一人多端的人数计算；`scheduledRuns`；员工详情每日失败数与终端占比；Session 列表按员工筛选；非 `ops` 管理员被拒绝。
 - **P0 浏览器冒烟：** 运营概览显示 4 个指标、合并趋势图（悬停出现竖线与提示）、终端分布、更多统计可展开；成功率跳到错误记录运行问题且周期一致；“运行治理 › 员工使用”可打开，切换列表、搜索、打开详情并看到终端占比；详情跳转 Session 列表时已按员工筛选。
 - **P2：** 钉钉真机（手机与电脑）与安卓 App 各发一条消息，运营概览的终端分布与员工详情分别计入对应终端（需用户在场）。
 - 验收旅程先写入 `e2e/catalog/admin-platform.md`（更新 OBS-E2E-04 起的使用情况条目，Spec 先行），对应 spec `e2e/usage-overview.spec.ts`。
@@ -140,7 +146,6 @@ UO-S2 依赖 UO-S1 的接口字段，按顺序合入。
 - [内部端口与契约](../development/internal-ports.md)：页面访问由服务端判定终端；创建运行的输入增加终端。
 - [错误记录与使用情况方案](error-tracking-usage-plan.md) 6.5：注明运营概览已按本方案改版、按人明细移到“员工使用”。
 - [架构总览第 10 节](../development/overview.md#10-当前边界与独立开发)：登记 UO-S1、UO-S2 为待实施。
-- `docs/development/openapi-admin.json`（使用情况、Session 列表）。
 - 管理端导航 `apps/admin-web/src/layouts/AdminShell.vue`（“运行治理”分组新增“员工使用”）、路由 `apps/admin-web/src/router/index.ts` 与 `apps/admin-web/src/App.test.ts`。
 - 管理端接口路径对照表不变（`usage-analytics`、`sessions` 已登记）。
 - 员工端主导航不变，不涉及 `personal-workbench.spec.ts`、`collab-mode.spec.ts`。
