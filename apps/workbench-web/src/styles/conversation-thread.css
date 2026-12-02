@@ -272,6 +272,11 @@
   margin-top: 0;
 }
 
+/* 段落、列表的 12px 上边距会与标题下边距合并，标题后的第一块去掉上边距，实际间距才是 6px。 */
+.assistant-answer.assistant-reply .assistant-message-content :is(h3, h4) + * {
+  margin-top: 0;
+}
+
 .assistant-answer.assistant-reply .assistant-message-content h3 {
   font-size: var(--dsh-font-size-header);
 }
@@ -280,7 +285,7 @@
   font-size: var(--dsh-font-size-section);
 }
 
-.assistant-answer.assistant-reply .assistant-message-content strong {
+.assistant-answer.assistant-reply .assistant-message-content li strong {
   color: var(--dsh-color-ink);
 }
 
