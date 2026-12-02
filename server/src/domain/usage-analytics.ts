@@ -27,7 +27,8 @@ export type RunClientTerminal = ClientTerminal | 'none'
 export function classifyTerminal(identityProvider: string | undefined, userAgent: string | string[] | undefined): ClientTerminal {
   if (identityProvider === 'mobile-app') return 'android-app'
   const ua = (Array.isArray(userAgent) ? userAgent[0] : userAgent)?.slice(0, 512) ?? ''
-  const mobile = /iPhone|iPad|iPod|Android/.test(ua)
+  // 鸿蒙（HarmonyOS / OpenHarmony）手机与平板按手机端；iPadOS 的 Safari 默认伪装成 Mac，只能判为电脑。
+  const mobile = /iPhone|iPad|iPod|Android|OpenHarmony|HarmonyOS/.test(ua)
   if (/DingTalk/i.test(ua)) return mobile ? 'dingtalk-mobile' : 'dingtalk-desktop'
   return mobile ? 'mobile-browser' : 'desktop-browser'
 }
