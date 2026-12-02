@@ -600,6 +600,11 @@
   color: #5d625d;
 }
 
+/* 等待审批时卡片不显示，文字单独放在审批说明上方，与卡片中的位置对齐。 */
+.run-progress__live--waiting {
+  margin: 10px 0 0 42px;
+}
+
 .run-progress__live .assistant-message-content {
   color: inherit;
   font-size: var(--dsh-font-size-title);
@@ -848,6 +853,7 @@
 
   .assistant-answer:not(.message-bubble),
   .run-progress,
+  .run-progress__live--waiting,
   .run-progress-summary {
     margin-left: 0;
   }

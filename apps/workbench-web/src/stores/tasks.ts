@@ -7,6 +7,12 @@ import type { RunStatus, TaskRun } from '../types/domain'
 import { isMissingResource } from '@/utils/missing-resource'
 import { runAgentName } from '@/utils/run-agent-name'
 
+/** 实时回复的 AI 同事名称；只能退回 dsh-work 时留空，等完成事件或快照再补，不把占位名写死在消息上。 */
+function liveAgentName(task: TaskRun) {
+  const name = runAgentName(task)
+  return name === 'dsh-work' ? undefined : name
+}
+
 interface RuntimeEvent {
   event_id: string
   run_id: string
@@ -474,7 +480,7 @@ export const useTaskStore = defineStore('tasks', () => {
       const message = task.messages.find((item) => item.id === messageId)
       if (message) message.content += event.display_message
       // 实时回复带上本轮 AI 同事名称（与“正在处理”卡片同一取法），否则身份行会退回 dsh-work。
-      else task.messages.push({ id: messageId, role: 'assistant', content: event.display_message, createdAt: '刚刚', runId: event.run_id, agentName: runAgentName(task) })
+      else task.messages.push({ id: messageId, role: 'assistant', content: event.display_message, createdAt: '刚刚', runId: event.run_id, agentName: liveAgentName(task) })
     }
     if (event.event_type === 'assistant.completed' && event.display_message) {
       const messageId = `${event.attempt_id}-streaming`
@@ -482,8 +488,8 @@ export const useTaskStore = defineStore('tasks', () => {
       if (message) {
         message.content = event.display_message
         message.runId = event.run_id
-        message.agentName ??= runAgentName(task)
-      } else task.messages.push({ id: messageId, role: 'assistant', content: event.display_message, createdAt: '刚刚', runId: event.run_id, agentName: runAgentName(task) })
+        message.agentName = liveAgentName(task) ?? message.agentName
+      } else task.messages.push({ id: messageId, role: 'assistant', content: event.display_message, createdAt: '刚刚', runId: event.run_id, agentName: liveAgentName(task) })
     }
 
     // EX-01：工具调用实时显示为“正在调用”，结果到达后在同一行原地更新。

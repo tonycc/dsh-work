@@ -613,6 +613,24 @@ describe('RunMessageList', () => {
     expect(finished.find('[data-testid="run-progress-card"]').exists()).toBe(false)
     expect(finished.findAll('[aria-label="复制回答"]')).toHaveLength(2)
     expect(finished.text()).toContain('我先激活呆滞库存分析技能')
+
+    // 等待审批时卡片不显示：文字留在审批说明上方，仍不成为一条单独的回复。
+    const waiting = mount(RunMessageList, {
+      global,
+      props: { task: run({ status: 'awaiting_approval', messages: thread, result: result({ outcome: 'pending' }) }), isOwn: () => false },
+    })
+    expect(waiting.get('[data-testid="run-progress-live-text"]').text()).toContain('我先激活呆滞库存分析技能')
+    expect(waiting.find('[data-testid="run-approval-notice"]').exists()).toBe(true)
+    expect(waiting.findAll('[aria-label="复制回答"]')).toHaveLength(1)
+
+    // 重试：上一个 Attempt 已保存的回复属于同一 Run，照常显示，不并进本次 Attempt 的卡片。
+    const savedBeforeRetry: ChatMessage = { id: 'message-assistant-old', role: 'assistant', content: '上一次尝试的回答', createdAt: '10:01', runId: 'run-1', agentName: '库存助手' }
+    const retrying = mount(RunMessageList, {
+      global,
+      props: { task: run({ status: 'running', attemptId: 'attempt-2', messages: [messages[0]!, savedBeforeRetry], result: result({ outcome: 'pending' }), steps: liveSteps }), isOwn: () => false },
+    })
+    expect(retrying.text()).toContain('上一次尝试的回答')
+    expect(retrying.find('[data-testid="run-progress-live-text"]').exists()).toBe(false)
   })
 
   it('EX-STATE-01: keeps a note under earlier rounds that were stopped or failed without a reply', () => {

@@ -577,6 +577,21 @@ describe('task store', () => {
     store.reset()
   })
 
+  it('leaves the live reply unnamed when only the dsh-work placeholder is known', async () => {
+    const { useTaskStore } = await import('./tasks')
+    api.getTasks.mockResolvedValue([{ ...structuredClone(baseTask), agentVersion: '', messages: [] }])
+    const store = useTaskStore()
+    await store.load()
+    FakeEventSource.instances[0]?.emit('assistant.delta', {
+      event_id: 'event-team-live', run_id: baseTask.id, attempt_id: baseTask.attemptId,
+      sequence: 1, event_type: 'assistant.delta', occurred_at: new Date().toISOString(),
+      display_message: '正在核对', safe_metadata: {}, trace_id: 'trace-team-live',
+    })
+    await vi.waitFor(() => expect(store.tasks[0]?.messages.at(-1)?.content).toBe('正在核对'))
+    expect(store.tasks[0]?.messages.at(-1)?.agentName).toBeUndefined()
+    store.reset()
+  })
+
   it('deletes every Run in the archived conversation and closes their event streams', async () => {
     const { useTaskStore } = await import('./tasks')
     const secondRun = { ...structuredClone(baseTask), id: 'run-002', attemptId: 'attempt-002' }
