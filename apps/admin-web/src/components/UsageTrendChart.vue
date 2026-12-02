@@ -38,10 +38,12 @@ const padRight = computed(() => hasRight.value ? 44 : 16)
 const plotWidth = computed(() => width.value - pad.left - padRight.value)
 const plotHeight = computed(() => props.height - pad.top - pad.bottom)
 
+// 纵轴分四格，每格取 1/2/5×10ⁿ 的整数，刻度文字与网格线一一对应。
 function niceMax(value: number) {
-  if (value <= 4) return 4
-  const step = 10 ** Math.floor(Math.log10(value))
-  return Math.ceil(value / step) * step
+  const raw = Math.max(1, value / 4)
+  const magnitude = 10 ** Math.floor(Math.log10(raw))
+  const step = [1, 2, 5, 10].map(item => item * magnitude).find(item => item >= raw) ?? 10 * magnitude
+  return Math.max(1, Math.round(step)) * 4
 }
 const leftMax = computed(() => niceMax(Math.max(0, ...props.series.filter(item => item.axis === 'left').flatMap(item => item.values))))
 const rightMax = computed(() => niceMax(Math.max(0, ...props.series.filter(item => item.axis === 'right').flatMap(item => item.values))))
@@ -55,8 +57,8 @@ function y(value: number, axis: 'left' | 'right') {
 }
 const gridLines = computed(() => [0, 0.25, 0.5, 0.75, 1].map(ratio => ({
   y: pad.top + plotHeight.value - ratio * plotHeight.value,
-  left: Math.round(leftMax.value * ratio),
-  right: Math.round(rightMax.value * ratio),
+  left: leftMax.value * ratio,
+  right: rightMax.value * ratio,
 })))
 // 刻度间隔按 UO3（7/30/90 天每 1/5/15 天）；容器太窄放不下完整日期时成倍放宽。
 const ticks = computed(() => {
@@ -64,6 +66,12 @@ const ticks = computed(() => {
   while (multiple < props.days.length && plotWidth.value / Math.ceil(props.days.length / (trendTickStep(props.days.length) * multiple)) < 76) multiple *= 2
   return props.days.map((day, index) => ({ day, index })).filter(item => isTrendTick(item.index, props.days.length, multiple))
 })
+// 首尾两天的日期贴边对齐，不伸出绘图区。
+function tickAnchor(index: number) {
+  if (props.days.length > 1 && index === props.days.length - 1 && x(index) + 32 > width.value) return 'end'
+  if (index === 0 && x(index) - 32 < 0) return 'start'
+  return 'middle'
+}
 const paths = computed(() => props.series.map(item => ({
   ...item,
   d: item.values.map((value, index) => `${index ? 'L' : 'M'}${x(index).toFixed(1)},${y(value, item.axis).toFixed(1)}`).join(' '),
@@ -114,7 +122,7 @@ function step(delta: number) {
           <template v-if="hasRight">
             <text v-for="line in gridLines" :key="`r${line.y}`" :x="width - padRight + 6" :y="line.y + 4">{{ line.right }}</text>
           </template>
-          <text v-for="tick in ticks" :key="tick.day" :x="x(tick.index)" :y="height - 8" text-anchor="middle">{{ tick.day }}</text>
+          <text v-for="tick in ticks" :key="tick.day" :x="x(tick.index)" :y="height - 8" :text-anchor="tickAnchor(tick.index)">{{ tick.day }}</text>
         </g>
         <path v-for="item in paths" :key="item.key" :d="item.d" class="trend__line" :class="{ 'is-dashed': item.dashed }" :style="{ stroke: item.color }" />
         <g v-if="active !== null">

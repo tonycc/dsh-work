@@ -40,7 +40,7 @@ test('administrator reads the slimmed usage overview with terminals', async ({ p
   await expect(page.getByRole('region', { name: '部门覆盖' }).getByText('行政部')).toBeVisible()
   const terminals = page.getByRole('region', { name: '终端分布' })
   for (const name of ['电脑浏览器', '钉钉电脑端', '钉钉手机端', '手机浏览器', '安卓 App']) await expect(terminals.getByRole('listitem', { name: new RegExp(`^${name}：`) })).toBeVisible()
-  await expect(terminals.getByText(/定时任务与主动任务的 [\d,]+ 次运行不来自终端/)).toBeVisible()
+  await expect(terminals.getByText(/按计划自动执行的项目任务共 [\d,]+ 次运行不来自终端/)).toBeVisible()
 
   const more = page.getByRole('region', { name: '更多统计' })
   await expect(more.getByText('页面访问排行', { exact: true }).last()).toBeHidden()
@@ -60,6 +60,10 @@ test('administrator reviews people in employee usage and jumps to their sessions
   const people = page.getByRole('region', { name: '员工列表' })
   for (const column of ['员工', '部门', '最近活跃', '活跃天数', '对话', '运行（成功率）', '常用 AI 同事']) await expect(people.getByRole('columnheader', { name: column, exact: true })).toBeVisible()
   await expect(people.getByRole('columnheader', { name: 'Token' })).toHaveCount(0)
+  await page.getByRole('radio', { name: '近 7 天' }).check({ force: true })
+  await expect(page.getByRole('radio', { name: '近 7 天' })).toBeChecked()
+  await expect(people.getByRole('button', { name: '查看 林岚 的使用详情' })).toBeVisible()
+  await page.getByRole('radio', { name: '近 30 天' }).check({ force: true })
 
   await pickDepartment(page, '财务部')
   await expect(people.getByRole('button', { name: '查看 周航 的使用详情' })).toBeVisible()
@@ -94,6 +98,14 @@ test('administrator reviews people in employee usage and jumps to their sessions
   await page.getByRole('button', { name: '清除员工筛选：林岚' }).click()
   await expect(page).toHaveURL(`${adminUrl}/sessions`)
   await expect(page.getByText('员工：林岚')).toHaveCount(0)
+})
+
+test('an administrator without ops access neither sees nor opens employee usage', async ({ page }) => {
+  await page.context().addCookies([{ name: 'dsh_test_admin_identity', value: 'knowledge-admin', url: adminUrl }])
+  await page.goto(`${adminUrl}/knowledge`)
+  await expect(page.getByRole('navigation', { name: '管理后台主导航' }).getByRole('button', { name: '员工使用', exact: true })).toHaveCount(0)
+  await page.goto(`${adminUrl}/employee-usage`)
+  await expect(page.getByText('无权访问“运营”')).toBeVisible()
 })
 
 test('workbench records page views by route name only', async ({ page }) => {

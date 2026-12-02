@@ -24,6 +24,7 @@ const drawerOpen = ref(false)
 const detail = ref<UsagePersonDetail>()
 const detailLoading = ref(false)
 let request = 0
+let detailRequest = 0
 
 const filteredActive = computed(() => filterByName(active.value))
 const filteredIdle = computed(() => filterByName(idle.value))
@@ -50,13 +51,8 @@ async function load() {
   loading.value = true
   try {
     const dept = department.value || undefined
-    const [summary, people] = await Promise.all([
-      // 部门选项与运营概览同源；概览接口只用其 departmentOptions。
-      departmentOptions.value.length ? Promise.resolve(undefined) : adminApi.getUsageOverview(range.value),
-      adminApi.getUsagePeople(range.value, dept),
-    ])
+    const people = await adminApi.getUsagePeople(range.value, dept)
     if (current !== request) return
-    if (summary) departmentOptions.value = summary.departmentOptions
     active.value = people.active
     idle.value = people.idle
   } catch (cause) {
@@ -66,21 +62,36 @@ async function load() {
   }
 }
 
+/** 部门选项与运营概览同源（概览接口的 departmentOptions），只在进入页面时取一次；失败不影响员工列表。 */
+async function loadDepartments() {
+  try {
+    departmentOptions.value = (await adminApi.getUsageOverview(range.value)).departmentOptions
+  } catch {
+    departmentOptions.value = []
+  }
+}
+
 async function openPerson(person: UsagePerson) {
+  const current = ++detailRequest
   drawerOpen.value = true
   detail.value = undefined
   detailLoading.value = true
   try {
-    detail.value = await adminApi.getUsagePerson(person.userId, range.value)
+    const result = await adminApi.getUsagePerson(person.userId, range.value)
+    if (current === detailRequest) detail.value = result
   } catch (cause) {
+    if (current !== detailRequest) return
     drawerOpen.value = false
     contentStore.error = cause instanceof Error ? cause.message : '员工详情加载失败'
   } finally {
-    detailLoading.value = false
+    if (current === detailRequest) detailLoading.value = false
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  void load()
+  void loadDepartments()
+})
 </script>
 
 <template>

@@ -23,7 +23,8 @@ const totals = computed(() => overview.value?.totals)
 const metrics = computed(() => {
   const value = totals.value
   if (!value) return []
-  const failed = value.finishedRuns - value.succeededRuns
+  // 结束的运行含取消，未成功 = 失败 + 取消（与成功率同一分母）。
+  const unsucceeded = value.finishedRuns - value.succeededRuns
   return [
     { label: '活跃员工', value: formatNumber(value.activeEmployees), sub: `共 ${value.employees} 个账号，覆盖 ${percent(value.activeEmployees, value.employees)}` },
     { label: '日均活跃', value: formatNumber(value.averageDailyActive), sub: `用过钉钉 ${value.dingtalkEmployees} 人` },
@@ -31,7 +32,7 @@ const metrics = computed(() => {
     {
       label: '运行成功率',
       value: value.finishedRuns ? `${(value.succeededRuns / value.finishedRuns * 100).toFixed(1)}%` : '—',
-      sub: `运行 ${formatNumber(value.runs)} 次，失败 ${formatNumber(failed)} 次`,
+      sub: `运行 ${formatNumber(value.runs)} 次，失败或取消 ${formatNumber(unsucceeded)} 次`,
       to: { path: '/error-records', query: { view: 'runs', range: range.value } },
     },
   ]
@@ -149,7 +150,7 @@ onMounted(load)
             </div>
           </div>
         </template>
-        <p class="usage-note">一人用了多个终端时各终端都计入，占比按人数计算；定时任务与主动任务的 {{ formatNumber(totals?.scheduledRuns ?? 0) }} 次运行不来自终端、不计入；上线前没有终端信息的记录计为电脑浏览器。</p>
+        <p class="usage-note">一人用了多个终端时各终端都计入，占比按人数计算；定时任务、主动任务与按计划自动执行的项目任务共 {{ formatNumber(totals?.scheduledRuns ?? 0) }} 次运行不来自终端、不计入；上线前没有终端信息的记录计为电脑浏览器。</p>
       </div>
     </section>
 

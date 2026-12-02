@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { Search, View } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -63,6 +63,13 @@ function formatTokens(value: number) {
 }
 
 onMounted(() => reloadSessions())
+// 同一页面内地址的员工参数变化（导航进入、浏览器后退）时跟着更新筛选。
+watch(() => route.query.user, value => {
+  const next = typeof value === 'string' ? value : ''
+  if (next === userFilter.value) return
+  userFilter.value = next
+  void reloadSessions(true)
+})
 </script>
 
 <template>
