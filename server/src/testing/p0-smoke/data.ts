@@ -125,6 +125,9 @@ export const mockTasks: TaskRun[] = [
         role: 'assistant',
         content: '正在核对订单、生产工单、库存和采购到货计划。我会在数据准备完成后给出风险清单和建议。',
         createdAt: '10:42',
+        // 与真实接口一致带 runId 与名称：执行中本轮文字收进“正在处理”卡片（EX-PROGRESS-01 第 5 条）。
+        runId: 'run-260828-002',
+        agentName: 'dsh-work-assistant',
       },
     ],
     steps: shortageSteps,

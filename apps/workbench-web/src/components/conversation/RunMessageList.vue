@@ -73,6 +73,20 @@ const lastAssistantMessageId = computed(() => lastAssistantIdByRun.value.get(tas
 const firstAssistantMessageId = computed(() =>
   task.value.messages.find(message => message.role === 'assistant' && belongsToCurrentRun(message))?.id)
 
+/**
+ * EX-PROGRESS-01：执行中（排队或运行）本轮已收到的回答文字收进“正在处理”卡片，不单独成为一条
+ * 带身份行和复制、分享按钮的回复，避免看起来像另一位同事已经答完；结束后按正常回复显示。
+ */
+const isWorking = computed(() => ['queued', 'running'].includes(task.value.status))
+
+const visibleMessages = computed(() => isWorking.value
+  ? task.value.messages.filter(message => !(message.role === 'assistant' && belongsToCurrentRun(message)))
+  : task.value.messages)
+
+const liveText = computed(() => isWorking.value
+  ? task.value.messages.filter(message => message.role === 'assistant' && belongsToCurrentRun(message)).map(message => message.content).join('\n\n')
+  : '')
+
 /** 大多数消息下没有卡片：返回同一个空数组，父组件重渲染时不让每条历史消息的卡片组件都拿到“新”属性。 */
 const NONE: never[] = []
 
@@ -165,7 +179,7 @@ function messageBadge(message: ChatMessage) {
 </script>
 
 <template>
-  <template v-for="message in task.messages" :key="message.id">
+  <template v-for="message in visibleMessages" :key="message.id">
     <ConversationMessageItem
       :message="message"
       :own="isOwn(message)"
@@ -227,8 +241,9 @@ function messageBadge(message: ChatMessage) {
   </template>
 
   <RunProgressCard
-    v-if="['queued', 'running'].includes(task.status)"
+    v-if="isWorking"
     :task="task"
+    :live-text="liveText"
     @open-details="emit('open-details')"
   />
 
