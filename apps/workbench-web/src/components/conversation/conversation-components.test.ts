@@ -516,7 +516,9 @@ describe('RunMessageList', () => {
     // 已结束的步骤默认收起为一行，当前步骤始终可见；展开后看到同一份列表。
     const finished = running.get('[data-testid="run-progress-finished"]')
     expect(finished.attributes('open')).toBeUndefined()
-    expect(finished.get('summary').text()).toBe('已完成 3 个步骤（调用工具 2 次）')
+    // 正在调用的 erp.query 显示在下方，不计入收起行的调用次数。
+    expect(finished.get('summary').text()).toBe('已完成 3 个步骤（调用工具 1 次）')
+    expect(finished.get('ol').attributes('aria-label')).toBe('已完成的步骤')
     expect(finished.findAll('[data-testid="run-progress-step"]')).toHaveLength(3)
     expect(running.findAll('[data-testid="run-progress-card"] > .run-progress > .run-progress-steps [data-testid="run-progress-step"]')
       .map(row => row.find('.run-progress-step__label').text())).toEqual(['正在调用 erp.query，进行中'])

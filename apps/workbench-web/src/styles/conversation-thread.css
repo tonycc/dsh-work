@@ -652,6 +652,15 @@
   cursor: pointer;
 }
 
+/* 触屏上整行可点，点击区域至少 32px 高。 */
+@media (pointer: coarse) {
+  .run-progress__finished > summary {
+    display: flex;
+    align-items: center;
+    min-height: 32px;
+  }
+}
+
 .run-progress__finished > summary:hover {
   color: #34705f;
 }
