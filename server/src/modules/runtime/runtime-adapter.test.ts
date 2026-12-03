@@ -23,6 +23,7 @@ import {
   readSessionEvidence,
   isUnconfirmedMcpFailure,
   countedKnowledgeSearch,
+  type RuntimeAttemptFailure,
 } from './dsh-acp-runtime-adapter.ts'
 import { createManagedDshAcpProcessConfiguration } from './dsh-acp-process-configuration.ts'
 import { prepareMcpProcess } from './dsh-attempt-patch.ts'
@@ -589,6 +590,90 @@ describe('DSH ACP Runtime Adapter', () => {
     assert.equal(isUnconfirmedMcpFailure('mcp__crm__put', denied, false), false)
     assert.equal(isUnconfirmedMcpFailure('mcp__crm__put', skipped, true), false, 'never dispatched')
     assert.equal(isUnconfirmedMcpFailure('bash', noResponse, true), false, 'only MCP calls')
+  })
+
+  it('hands structured DSH failure info and matched diagnostic rules to the error records, never the raw text (EL8)', async () => {
+    const failures: RuntimeAttemptFailure[] = []
+    const adapter = await createAdapter(500, undefined, undefined, { onAttemptFailed: failure => { failures.push(failure) } })
+    const execution = await adapter.execute(manifest('run-el8-internal', 'attempt-el8-internal', 'please [internal-error]'))
+    const events: RuntimeEvent[] = []
+    adapter.subscribe('run-el8-internal', event => { events.push(event) })
+    const result = await execution.done
+    await waitForCondition(() => failures.length === 1)
+    assert.equal(result.status, 'failed')
+    assert.equal(result.errorCode, 'RUNTIME_EXECUTION_FAILED')
+    const [failure] = failures
+    assert.equal(failure!.manifest.run_id, 'run-el8-internal')
+    assert.deepEqual({ ...failure, manifest: undefined }, {
+      manifest: undefined, errorCode: 'RUNTIME_EXECUTION_FAILED', rpcCode: -32603, category: 'internal', exitCode: null, exitSignal: null,
+      rules: [{ rule: 'fs_permission_denied', value: '报价单.xlsx' }],
+    })
+    // 诊断原文不进运行事件，也不进交出的失败信息。
+    const serialized = JSON.stringify([result, events, failures.map(item => ({ ...item, manifest: undefined }))])
+    assert.doesNotMatch(serialized, /林岚|10\.0\.0\.8|\/srv\/dsh|permission denied/)
+
+    // 进程在写出诊断后直接退出：退出码与仍按规则比对的诊断（可能晚于退出事件到达）。
+    const crash = await (await adapter.execute(manifest('run-el8-crash', 'attempt-el8-crash', '[internal-error-crash]'))).done
+    await waitForCondition(() => failures.length === 2)
+    assert.equal(crash.errorCode, 'RUNTIME_WORKER_CRASH')
+    assert.deepEqual({ ...failures[1], manifest: undefined }, {
+      manifest: undefined, errorCode: 'RUNTIME_WORKER_CRASH', rpcCode: null, category: null, exitCode: 3, exitSignal: null,
+      rules: [{ rule: 'fs_permission_denied', value: '报价单.xlsx' }],
+    })
+  })
+
+  it('hands diagnostic output over in whole lines and every close waits for it (EL8)', async () => {
+    // 一行跨两个数据块（含一个被拆开的多字节字符），退出前再写出不带换行的最后一行。
+    const worker = `
+      const write = text => new Promise(resolve => process.stderr.write(text, resolve))
+      process.stdin.resume()
+      // 关闭时先结束标准输入再发 SIGTERM：用定时器保持进程存活，只由 SIGTERM 结束，否则标准输入结束时进程可能先自行退出。
+      setInterval(() => undefined, 1_000)
+      process.on('SIGTERM', async () => {
+        await write('connect ECONNREFUSED 10.0.0.1:54')
+        await new Promise(resolve => setTimeout(resolve, 30))
+        await write(Buffer.concat([Buffer.from('32\\nEACCES: permission denied, open \\'/a/'), Buffer.from('报').subarray(0, 2)]))
+        await new Promise(resolve => setTimeout(resolve, 30))
+        await write(Buffer.concat([Buffer.from('报').subarray(2), Buffer.from('告.xlsx\\'')]))
+        process.exit(0)
+      })
+      // 处理函数装好后才告诉测试可以关闭（不用固定等待，CI 上进程启动较慢）。
+      process.stderr.write('ready\\n')`
+    const lines: string[] = []
+    const client = AcpJsonRpcClient.launch({ command: process.execPath, args: ['-e', worker], cwd: moduleDirectory, shutdownGraceMs: 2_000 }, {
+      onSessionUpdate: () => undefined,
+      onPermissionRequest: async () => ({ outcome: { outcome: 'cancelled' } }),
+      onDiagnosticLine: line => { lines.push(line) },
+    })
+    await waitForCondition(() => lines.includes('ready'), 10_000)
+    const first = client.close()
+    // 第二次关闭共用同一次关闭，同样等到诊断输出读完才返回。
+    assert.equal(client.close(), first)
+    await client.close()
+    assert.deepEqual(lines, ['ready', 'connect ECONNREFUSED 10.0.0.1:5432', "EACCES: permission denied, open '/a/报告.xlsx'"])
+  })
+
+  it('a failing error-record writer leaves the run status and events unchanged (EL8)', async () => {
+    const runOnce = async (adapter: DshAcpRuntimeAdapter, runId: string) => {
+      const execution = await adapter.execute(manifest(runId, `attempt-${runId}`, '[internal-error]'))
+      const events: RuntimeEvent[] = []
+      adapter.subscribe(runId, event => { events.push(event) })
+      const result = await execution.done
+      return { result, types: events.map(event => event.event_type), last: events.at(-1)?.safe_metadata }
+    }
+    const baseline = await runOnce(await createAdapter(500), 'run-el8-baseline')
+    for (const onAttemptFailed of [() => { throw new Error('db down') }, async () => { throw new Error('db down') }]) {
+      const observed = await runOnce(await createAdapter(500, undefined, undefined, { onAttemptFailed }), 'run-el8-throws')
+      assert.equal(observed.result.status, 'failed')
+      assert.equal(observed.result.errorCode, baseline.result.errorCode)
+      assert.deepEqual(observed.types, baseline.types)
+      assert.equal(observed.last?.['error_code'], baseline.last?.['error_code'])
+    }
+    // 成功与取消的运行不交出。
+    const failures: RuntimeAttemptFailure[] = []
+    const adapter = await createAdapter(500, undefined, undefined, { onAttemptFailed: failure => { failures.push(failure) } })
+    assert.equal((await (await adapter.execute(manifest('run-el8-ok', 'attempt-el8-ok', 'hello'))).done).status, 'completed')
+    assert.deepEqual(failures, [])
   })
 
   it('audits MCP calls that may have taken effect as unknown, by each tool result', async () => {
@@ -2069,13 +2154,17 @@ describe('DSH ACP Runtime Adapter', () => {
   })
 
   it('marks an active execution as a retryable service shutdown failure', async () => {
-    const adapter = await createAdapter(100)
+    const failures: unknown[] = []
+    const adapter = await createAdapter(100, undefined, undefined, { onAttemptFailed: failure => { failures.push(failure) } })
     const handle = await adapter.execute(manifest('run-shutdown', 'attempt-1', '[hang] service shutdown'))
     await waitForStatus(adapter, 'run-shutdown', 'running')
     await adapter.close()
     const result = await handle.done
     assert.equal(result.status, 'failed')
     assert.equal(result.errorCode, 'SERVICE_SHUTDOWN')
+    // EL8：服务停机不是 DSH 的失败，不写运行失败记录。
+    await new Promise(resolve => setTimeout(resolve, 50))
+    assert.deepEqual(failures, [])
   })
 })
 

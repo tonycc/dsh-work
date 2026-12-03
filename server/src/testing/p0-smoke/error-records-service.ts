@@ -11,6 +11,7 @@ import {
   type RunProblemDetail,
   type RunProblemFilter,
   type RunProblemPage,
+  type RunDiagnostic,
 } from '../../domain/error-records.ts'
 import { endpointName } from '../../modules/observability/endpoint-names.ts'
 import { occurrenceExplanation } from '../../modules/observability/occurrence-explanation.ts'
@@ -114,10 +115,10 @@ function matches(item: SmokeOccurrence, filter: ErrorOccurrenceFilter) {
 
 type SmokeRunProblem = RunProblem & { hoursAgo: number }
 
-function runProblem(input: Omit<RunProblem, 'occurredAt' | 'cursor' | 'label' | 'timeoutPhase' | 'cancelCause' | 'lastTool' | 'sessionId'> & Partial<Pick<RunProblem, 'timeoutPhase' | 'cancelCause' | 'lastTool' | 'sessionId'>> & { hoursAgo: number }): SmokeRunProblem {
+function runProblem(input: Omit<RunProblem, 'occurredAt' | 'cursor' | 'label' | 'timeoutPhase' | 'cancelCause' | 'lastTool' | 'sessionId' | 'rule'> & Partial<Pick<RunProblem, 'timeoutPhase' | 'cancelCause' | 'lastTool' | 'sessionId' | 'rule'>> & { hoursAgo: number }): SmokeRunProblem {
   const occurredAt = hoursAgo(input.hoursAgo)
   return {
-    sessionId: 'session-smoke-run-problem', timeoutPhase: null, cancelCause: null, lastTool: null,
+    sessionId: 'session-smoke-run-problem', timeoutPhase: null, cancelCause: null, lastTool: null, rule: null,
     ...input, label: errorLabel(input.code), occurredAt, cursor: `${Date.parse(occurredAt) * 1000}:${input.runId}`,
   }
 }
@@ -130,7 +131,7 @@ const runProblems: SmokeRunProblem[] = [
   }),
   runProblem({
     runId: 'run-smoke-runtime-failed', hoursAgo: 5, userId: 'U00002', userName: '赵宁', agentName: '文件分析', entry: 'project',
-    reason: 'failed', code: 'RUNTIME_EXECUTION_FAILED', elapsedMs: 1_375,
+    reason: 'failed', code: 'RUNTIME_EXECUTION_FAILED', elapsedMs: 1_375, rule: { name: 'fs_permission_denied', label: '文件无权限' },
   }),
   runProblem({
     runId: 'run-smoke-cancelled', hoursAgo: 8, userId: 'U00001', userName: '林岚', agentName: '数据分析', entry: 'personal',
@@ -149,6 +150,14 @@ const runProblems: SmokeRunProblem[] = [
     reason: 'timeout', code: 'RUN_TIMEOUT', elapsedMs: 120_000, timeoutPhase: 'setup',
   }),
 ]
+
+// DSH 失败信息（EL8）：运行时执行失败的那次命中“文件无权限”规则。
+const runDiagnostics: Record<string, RunDiagnostic> = {
+  'run-smoke-runtime-failed': {
+    rpcCode: -32603, category: 'internal', exitCode: null, exitSignal: null,
+    rules: [{ rule: 'fs_permission_denied', label: '文件无权限', value: '报价单.xlsx' }],
+  },
+}
 
 export class SmokeErrorRecordsService implements ErrorRecordsQueryPort {
   async listOccurrences(filter: ErrorOccurrenceFilter): Promise<ErrorOccurrencePage> {
@@ -183,7 +192,8 @@ export class SmokeErrorRecordsService implements ErrorRecordsQueryPort {
     const inRange = runProblems.filter(item => item.hoursAgo <= ERROR_RANGE_DAYS[filter.range] * 24)
     const runId = filter.q === SMOKE_TRACE_ID ? SMOKE_RUN_ID : filter.q?.startsWith('trace-') ? filter.q.slice('trace-'.length) : filter.q
     const items = inRange
-      .filter(item => (!filter.reason || item.reason === filter.reason) && (!filter.code || item.code === filter.code) && (!runId || item.runId === runId))
+      .filter(item => (!filter.reason || item.reason === filter.reason) && (!filter.code || item.code === filter.code)
+        && (!filter.rule || item.rule?.name === filter.rule) && (!runId || item.runId === runId))
       .map(({ hoursAgo: _hours, ...item }) => item)
     const count = (reason: RunProblem['reason']) => inRange.filter(item => item.reason === reason).length
     return {
@@ -197,8 +207,12 @@ export class SmokeErrorRecordsService implements ErrorRecordsQueryPort {
     const item = runProblems.find(candidate => candidate.runId === runId)
     if (!item) return null
     const { hoursAgo: _hours, ...problem } = item
-    const sameCodeCount = runProblems.filter(candidate => candidate.code === item.code && candidate.hoursAgo <= ERROR_RANGE_DAYS[range] * 24).length
-    return { ...problem, explanation: explainError(problem.code), sameCodeCount, errorCount: runId === SMOKE_RUN_ID ? 1 : 0 }
+    const sameCodeCount = runProblems.filter(candidate => (item.rule ? candidate.rule?.name === item.rule.name : candidate.code === item.code)
+      && candidate.hoursAgo <= ERROR_RANGE_DAYS[range] * 24).length
+    return {
+      ...problem, explanation: explainError(problem.code), sameCodeCount, errorCount: runId === SMOKE_RUN_ID ? 1 : 0,
+      diagnostic: runDiagnostics[runId] ?? null, ruleExplanation: problem.rule ? explainError(`rule:${problem.rule.name}`) : null,
+    }
   }
 
   async lookup(query: string): Promise<ErrorLookupResult> {

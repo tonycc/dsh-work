@@ -17,6 +17,7 @@ import type { ContainerCommand, ContainerCommandResult } from './execution-backe
 import type { ExecutionTool } from './execution-toolchain.ts'
 import { formatBytes, WORKSPACE_LIMITS } from './workspace-usage.ts'
 import { retireAttemptWorkspace, sweepAttemptWorkspaces } from './attempt-workspace-retention.ts'
+import { collectDiagnosticMatches, type DiagnosticRuleMatch } from './dsh-diagnostic-rules.ts'
 import {
   MAX_TOOL_CALL_EVENTS,
   liveToolCallSummary,
@@ -107,6 +108,10 @@ interface ExecutionRecord {
   /** 运行参数 `web_fetch.max_per_attempt`，Attempt 受理时固定，系统提示与复核共用。 */
   webFetchLimit: number
   cancelCause?: RuntimeCancelCause | 'timeout' | 'shutdown'
+  /** EL8：诊断输出命中的白名单规则（最近 5 条，只在内存中，Attempt 结束即释放；原文不保存）。 */
+  diagnosticMatches: DiagnosticRuleMatch[]
+  /** EL8：DSH 失败时的结构化字段（JSON-RPC 错误码、错误分类、退出码与信号）。 */
+  failureDetail?: Omit<RuntimeAttemptFailure, 'manifest' | 'errorCode' | 'rules'>
   assistantText: string
   outputTruncated: boolean
   terminal: boolean
@@ -144,6 +149,20 @@ export interface DurableWaitDecision {
   expiresAt: string
 }
 
+/** Attempt 失败的结构化信息（EL8）：不含诊断原文与失败消息。 */
+export interface RuntimeAttemptFailure {
+  manifest: RuntimeManifest
+  errorCode: string
+  /** DSH 返回的 JSON-RPC 错误码。 */
+  rpcCode: number | null
+  /** DSH 错误分类（`AcpProtocolError.data.category`，只接受 `^[a-z_]{1,40}$`）。 */
+  category: string | null
+  exitCode: number | null
+  exitSignal: string | null
+  /** 诊断输出命中的规则，按出现先后。 */
+  rules: DiagnosticRuleMatch[]
+}
+
 export interface DshAcpRuntimeAdapterConfiguration {
   runtimeId: string
   runtimeRoot: string
@@ -163,6 +182,11 @@ export interface DshAcpRuntimeAdapterConfiguration {
   setupTimeoutMs?: number
   /** Supplied by the production composition root; isolated adapter tests may omit it. */
   authorizeExecution?: (manifest: RuntimeManifest) => Promise<void>
+  /**
+   * 错误记录定位优化 EL8：Attempt 失败收尾后（进程已退出、诊断输出已读完）交出结构化失败信息，由组合根写入错误记录。
+   * 只是平台侧记录：不改运行状态与事件，调用方的失败只写 stderr。授权撤销与取消不交出。
+   */
+  onAttemptFailed?: (failure: RuntimeAttemptFailure) => void | Promise<void>
   /** 运行参数（运行参数配置方案 RP-S1）：读取网页上限、失败工作区保留天数。未配置时按默认值。 */
   platformSettings?: PlatformSettingsReader
   /**
@@ -410,6 +434,7 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
       done,
       resolveDone,
       assistantText: '',
+      diagnosticMatches: [],
       outputTruncated: false,
       terminal: false,
       acceptedMono,
@@ -811,8 +836,9 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
         {
           onSessionUpdate: update => { this.onSessionUpdate(record, update) },
           onPermissionRequest: request => this.onPermissionRequest(record, request),
-          onDiagnostic: message => {
-            this.emitDiagnostic(record, message)
+          // EL8：按完整行比对白名单规则（跨数据块的行已拼接）。
+          onDiagnosticLine: line => {
+            this.emitDiagnostic(record, line)
           },
         },
       )
@@ -930,6 +956,7 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
       if (record.durableWait) this.finishWaiting(record)
       else if (record.cancelCause !== undefined) this.finishFromCancellationCause(record)
       else {
+        record.failureDetail = runtimeFailureDetail(error)
         const failure = await this.classifyFailure(record, error)
         await this.reportToolCallsBestEffort(record)
         this.finishFailed(record, failure.code, failure.message)
@@ -938,6 +965,8 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
       if (record.authorizationTimer !== undefined) clearTimeout(record.authorizationTimer)
       if (record.timeout !== undefined) clearTimeout(record.timeout)
       await record.client?.close().catch(() => undefined)
+      this.reportAttemptFailure(record)
+      record.diagnosticMatches = []
       // 模型路由方案 4.5：Attempt 终态即吊销令牌；Worker 已关闭，不会再有模型请求。
       if (record.modelGatewayTokenIssued) this.configuration.modelGateway?.revokeToken(record.manifest.attempt_id)
       await record.bridge?.close()
@@ -1517,9 +1546,35 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
   }
 
   private emitDiagnostic(record: ExecutionRecord, message: string): void {
-    if (message.length === 0 || record.terminal) return
+    if (message.length === 0) return
     // Diagnostics are intentionally not exposed as a Run Event. They may contain
     // filesystem paths or provider details and belong in a redacted operator log.
+    // EL8：只按白名单规则记下规则名与允许提取的值；收尾后（进程退出时）到达的输出同样比对。
+    collectDiagnosticMatches(record.diagnosticMatches, message)
+  }
+
+  /** EL8：失败收尾后交出结构化失败信息（进程已关闭、诊断输出已读完）；记录失败不影响运行。 */
+  private reportAttemptFailure(record: ExecutionRecord): void {
+    const report = this.configuration.onAttemptFailed
+    const errorCode = record.snapshot.errorCode
+    // 授权撤销与服务停机不是 DSH 的失败；停机时数据库也可能正在关闭。
+    if (!report || record.snapshot.status !== 'failed' || !errorCode || errorCode === 'AUTHORIZATION_REVOKED' || errorCode === 'SERVICE_SHUTDOWN') return
+    const failure: RuntimeAttemptFailure = {
+      manifest: record.manifest,
+      errorCode,
+      rpcCode: record.failureDetail?.rpcCode ?? null,
+      category: record.failureDetail?.category ?? null,
+      exitCode: record.failureDetail?.exitCode ?? null,
+      exitSignal: record.failureDetail?.exitSignal ?? null,
+      rules: record.diagnosticMatches.map(match => ({ ...match })),
+    }
+    try {
+      void Promise.resolve(report(failure)).catch((error: unknown) => {
+        console.warn('runtime failure record failed', safeErrorMessage(error))
+      })
+    } catch (error) {
+      console.warn('runtime failure record failed', safeErrorMessage(error))
+    }
   }
 
   private setStatus(record: ExecutionRecord, status: RuntimeRunStatus): void {
@@ -1819,6 +1874,18 @@ function truncateUtf8(value: string, maxBytes: number): string {
 function safeErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error)
   return redactSensitiveText(message).slice(0, 1000)
+}
+
+/** EL8：从 DSH 的失败中取结构化字段；不取失败消息。 */
+export function runtimeFailureDetail(error: unknown): NonNullable<ExecutionRecord['failureDetail']> {
+  if (!(error instanceof AcpProtocolError)) return { rpcCode: null, category: null, exitCode: null, exitSignal: null }
+  const category = isRecord(error.data) ? error.data['category'] : undefined
+  return {
+    rpcCode: Number.isInteger(error.rpcCode) ? error.rpcCode! : null,
+    category: typeof category === 'string' && /^[a-z_]{1,40}$/.test(category) ? category : null,
+    exitCode: Number.isInteger(error.exitCode) ? error.exitCode! : null,
+    exitSignal: typeof error.exitSignal === 'string' && /^SIG[A-Z0-9]{1,12}$/.test(error.exitSignal) ? error.exitSignal : null,
+  }
 }
 
 export function classifyRuntimeFailure(error: unknown): { code: string; message: string } {

@@ -6,13 +6,14 @@
 import type { ErrorExplanation, RuntimeHealthSummary } from './error-explanations.ts'
 import type { UsageEntry } from './usage-analytics.ts'
 
-export const ERROR_SOURCES = ['workbench', 'admin', 'server', 'process'] as const
+/** `runtime`：运行失败时 Runtime Adapter 写入的 DSH 失败信息（EL8），只在“运行问题”详情中按运行编号读取，不在“错误”标签出现。 */
+export const ERROR_SOURCES = ['workbench', 'admin', 'server', 'process', 'runtime'] as const
 export type ErrorSource = typeof ERROR_SOURCES[number]
 
-/** 浏览器可上报的类型；`http`、`uncaught` 只由服务端写入，`overflow` 是新增问题过多时的汇总组。 */
+/** 浏览器可上报的类型；`http`、`uncaught` 只由服务端写入，`run` 只由运行失败写入，`overflow` 是新增问题过多时的汇总组。 */
 export const CLIENT_ERROR_KINDS = ['render', 'script', 'promise', 'api', 'notice', 'load', 'stream'] as const
 export type ClientErrorKind = typeof CLIENT_ERROR_KINDS[number]
-export type ErrorKind = ClientErrorKind | 'http' | 'uncaught' | 'overflow'
+export type ErrorKind = ClientErrorKind | 'http' | 'uncaught' | 'overflow' | 'run'
 
 export const ERROR_RANGE_DAYS = { '7d': 7, '30d': 30, '90d': 90 } as const
 export type ErrorRange = keyof typeof ERROR_RANGE_DAYS
@@ -148,6 +149,8 @@ export interface RunProblemFilter {
   reason?: RunProblemReason
   /** 只看同类（同一错误码；取消为 `CANCELLED`，没有回答为 `EMPTY_ANSWER`）。 */
   code?: string
+  /** 只看同类（命中同一条 DSH 诊断规则，EL8）。 */
+  rule?: string
   /** 运行编号、`trace-<runId>` 或接口链路编号精确匹配；其他内容不匹配任何运行。 */
   q?: string
   cursor?: string
@@ -176,7 +179,19 @@ export interface RunProblem {
   cancelCause: 'user' | 'system_revoke' | null
   /** 最后一次工具调用；被拒绝为 `denied`，未结束为 `running`。 */
   lastTool: { name: string; status: 'running' | 'succeeded' | 'failed' | 'denied' } | null
+  /** DSH 诊断输出命中的第一条规则（EL8，取该运行最近一次失败的记录）；没有时为 null。 */
+  rule: { name: string; label: string } | null
   cursor: string
+}
+
+/** DSH 失败信息（EL8）：只有结构化字段与白名单规则命中，没有诊断原文。 */
+export interface RunDiagnostic {
+  rpcCode: number | null
+  category: string | null
+  exitCode: number | null
+  exitSignal: string | null
+  /** 命中的规则（按出现先后），值为规则允许提取的文件名、端口号或模块名。 */
+  rules: Array<{ rule: string; label: string; value: string | null }>
 }
 
 export interface RunProblemPage {
@@ -188,8 +203,12 @@ export interface RunProblemPage {
 
 export interface RunProblemDetail extends RunProblem {
   explanation: ErrorExplanation | null
-  /** 同一错误码在当前时间范围内的运行问题条数。 */
+  /** 同类（命中诊断规则时为同一规则，否则为同一错误码）在当前时间范围内的运行问题条数。 */
   sameCodeCount: number
+  /** DSH 失败信息（EL8）；没有记录时（如服务重启、EL-S3 之前的运行）为 null。 */
+  diagnostic: RunDiagnostic | null
+  /** 第一条命中规则的说明。 */
+  ruleExplanation: ErrorExplanation | null
   /** 带此运行编号的错误记录条数（近 90 天）。 */
   errorCount: number
   /** 执行与运行时类错误时的当前系统健康（由接口层补上）。 */
@@ -242,12 +261,14 @@ export function parseErrorOccurrenceFilter(params: URLSearchParams): ErrorOccurr
 export function parseRunProblemFilter(params: URLSearchParams): RunProblemFilter {
   const reason = params.get('reason')
   const code = params.get('code')?.trim()
+  const rule = params.get('rule')?.trim()
   const q = params.get('q')?.trim()
   const cursor = params.get('cursor')?.trim()
   return {
     range: parseErrorRange(params.get('range')),
     ...(reason && (RUN_PROBLEM_REASONS as readonly string[]).includes(reason) ? { reason: reason as RunProblemReason } : {}),
     ...(code && /^[A-Za-z0-9_]{1,80}$/.test(code) ? { code } : {}),
+    ...(rule && /^[a-z_]{1,40}$/.test(rule) ? { rule } : {}),
     ...(q ? { q: q.slice(0, 128) } : {}),
     ...(cursor && CURSOR.test(cursor) ? { cursor } : {}),
   }

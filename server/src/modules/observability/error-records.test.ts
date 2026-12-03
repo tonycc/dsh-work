@@ -27,6 +27,8 @@ import path from 'node:path'
 import { explainError } from '../../domain/error-explanations.ts'
 import { EMPLOYEE_RUN_ERRORS } from '../workbench/application/postgres-conversation-repository.ts'
 import { occurrenceExplanation } from './occurrence-explanation.ts'
+import { runtimeFailureRecord } from './runtime-failure-records.ts'
+import { DIAGNOSTIC_RULE_NAMES } from '../runtime/dsh-diagnostic-rules.ts'
 import { createSourceMapStackResolver, decodeSourceMap, originalPosition } from './source-map-resolver.ts'
 
 const traceId = 'trace-http-7c1e9d20-0f3b-4a8e-9b61-5d2c88e4b42a'
@@ -370,6 +372,56 @@ test('every 5xx API error code the server throws has an explanation', async () =
   }
   assert.ok(codes.size >= 5, `只收集到 ${codes.size} 个错误码`)
   assert.deepEqual([...codes].filter(code => !explainError(code)).sort(), [])
+})
+
+test('a run failure record keeps only structured DSH fields and whitelisted rule matches (EL8)', () => {
+  const record = runtimeFailureRecord({
+    runId: 'run-el8', userId: 'U00001', errorCode: 'RUNTIME_EXECUTION_FAILED', rpcCode: -32603, category: 'internal',
+    exitCode: null, exitSignal: null,
+    rules: [
+      { rule: 'fs_permission_denied', value: '报价单.xlsx' },
+      { rule: 'connection_refused', value: '5432' },
+      { rule: 'free_text', value: 'should not pass' },
+      { rule: 'fs_not_found', value: '/etc/passwd' },
+      { rule: 'module_not_found', value: '13800138000.js' },
+    ],
+  }, '2026.12.03-01')!
+  assert.equal(record.source, 'runtime')
+  assert.equal(record.kind, 'run')
+  assert.equal(record.message, '运行时执行失败 · 文件无权限')
+  assert.equal(record.traceId, null)
+  assert.equal(record.runId, 'run-el8')
+  assert.deepEqual(record.diagnostic, {
+    rpcCode: -32603, category: 'internal', exitCode: null, exitSignal: null,
+    rules: [
+      { rule: 'fs_permission_denied', value: '报价单.xlsx' },
+      { rule: 'connection_refused', value: '5432' },
+      { rule: 'fs_not_found', value: null },
+      { rule: 'module_not_found', value: '[个人信息].js' },
+    ],
+  })
+  assert.ok(Buffer.byteLength(JSON.stringify(record.diagnostic)) <= 2048)
+  // 指纹：错误码 + 第一条规则；没有规则时取 DSH 错误分类，再没有时取 JSON-RPC 错误码。
+  const base = { runId: 'run-el8', userId: null, errorCode: 'RUNTIME_EXECUTION_FAILED', rpcCode: -32603, exitCode: null, exitSignal: null }
+  const byRule = runtimeFailureRecord({ ...base, category: 'internal', rules: [{ rule: 'fs_permission_denied', value: 'a.txt' }] }, null)!
+  const byRuleOther = runtimeFailureRecord({ ...base, category: 'other', rules: [{ rule: 'fs_permission_denied', value: 'b.txt' }] }, null)!
+  const byCategory = runtimeFailureRecord({ ...base, category: 'internal', rules: [] }, null)!
+  const byRpc = runtimeFailureRecord({ ...base, category: null, rules: [] }, null)!
+  assert.equal(byRule.fingerprint, byRuleOther.fingerprint)
+  assert.equal(new Set([byRule.fingerprint, byCategory.fingerprint, byRpc.fingerprint]).size, 3)
+  // 非法值不入库。
+  const odd = runtimeFailureRecord({ ...base, errorCode: 'bad code!', category: 'Bad Category', rpcCode: 1.5, exitCode: 999, exitSignal: 'kill', rules: [] }, null)!
+  assert.deepEqual(odd.diagnostic, { rpcCode: null, category: null, exitCode: null, exitSignal: null, rules: [] })
+  assert.equal(odd.message, '未记录原因')
+  assert.equal(runtimeFailureRecord({ ...base, runId: 'bad id', category: null, rules: [] }, null), null)
+})
+
+test('every DSH diagnostic rule has an explanation (EL8)', () => {
+  for (const name of DIAGNOSTIC_RULE_NAMES) {
+    const explanation = explainError(`rule:${name}`)
+    assert.ok(explanation, name)
+    assert.ok(explanation.name && explanation.cause && explanation.advice, name)
+  }
 })
 
 test('an error record is explained by the server code first, then the browser code, failure type or kind', () => {

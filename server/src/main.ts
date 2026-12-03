@@ -142,6 +142,7 @@ import { LocalObjectStorage } from './infrastructure/storage/local-object-storag
 import { validateRequestOrigin } from './modules/identity/request-security.ts'
 import { PostgresErrorRecordsService } from './modules/observability/postgres-error-records-service.ts'
 import { installProcessFailureHandlers, serverFailureRecord } from './modules/observability/server-failure-records.ts'
+import { runtimeFailureRecord } from './modules/observability/runtime-failure-records.ts'
 import { createSourceMapStackResolver } from './modules/observability/source-map-resolver.ts'
 import { registerClientErrorRoutes } from './http/client-error-routes.ts'
 import { registerMobileAppRoutes } from './http/mobile-app-routes.ts'
@@ -436,6 +437,16 @@ async function start() {
     launchMode: dshInstallation.launchMode,
     process: dshInstallation.process,
     modelGateway,
+    // 错误记录定位优化 EL8：运行失败的结构化信息与诊断规则命中写入错误记录（只是平台侧记录，不改执行链路与运行状态）。
+    onAttemptFailed: async failure => {
+      const input = runtimeFailureRecord({
+        runId: failure.manifest.run_id,
+        userId: failure.manifest.principal_context?.initiated_by ?? failure.manifest.user_context.user_id,
+        errorCode: failure.errorCode, rpcCode: failure.rpcCode, category: failure.category,
+        exitCode: failure.exitCode, exitSignal: failure.exitSignal, rules: failure.rules,
+      }, releaseVersion)
+      if (input) await errorRecords.record(input)
+    },
     // 读取网页方案 6.2：网址的数据防护检测（只返回类别）。
     detectDataProtectionCategories: (tenantId, texts) => modelGatewayDataProtection.detectCategories(tenantId, texts),
     authorizeExecution: async manifest => {
