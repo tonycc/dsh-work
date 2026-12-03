@@ -64,7 +64,7 @@ export interface ClientErrorBatch {
 
 const ITEM_FIELDS = new Set([
   'kind', 'message', 'stack', 'route', 'traceId', 'runId', 'code', 'template', 'release', 'count',
-  'endpoint', 'failure', 'background', 'elapsedMs', 'occurredAt',
+  'endpoint', 'failure', 'background', 'elapsedMs', 'occurredAt', 'errorName',
 ])
 const ENDPOINT_FIELDS = new Set(['method', 'path'])
 const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
@@ -81,6 +81,9 @@ const CODE = /^[A-Za-z0-9_]{1,80}$/
 // 失败提示的动作名是界面固定文案（如“发送消息”），允许中文；入库前仍按数据防护规则遮盖。
 const TEMPLATE = /^[\p{Script=Han}A-Za-z0-9 _.:-]{1,40}$/u
 const RELEASE = /^[A-Za-z0-9_.+-]{1,64}$|^开发构建$/
+/** 失败提示的原因为脚本异常时的错误类型名（错误记录定位优化方案 6.3）。 */
+const ERROR_NAME = /^[A-Za-z][A-Za-z0-9_]{0,40}$/
+const NOTICE_FAILURE_LABELS: Partial<Record<ApiFailureType, string>> = { network: '网络失败', timeout: '请求超时', offline: '设备离线' }
 
 function invalid(message: string): never {
   throw new ClientErrorReportInvalid(message)
@@ -126,7 +129,11 @@ export function parseClientErrorBatch(body: unknown, options: { resolveEndpoint?
     const rawStack = optionalString(item, 'stack', 16_000)
     const endpoint = parseEndpoint(item.endpoint, app, kind, options.resolveEndpoint)
     const failure = item.failure === undefined || item.failure === null ? null : item.failure
-    if (failure !== null && (kind !== 'api' || !(API_FAILURE_TYPES as readonly unknown[]).includes(failure))) invalid('failure 不符合要求')
+    // 失败提示只接受网络类失败（引发提示的是网络失败，EL6）；`http` 失败带错误码。
+    if (failure !== null && !(kind === 'api' && (API_FAILURE_TYPES as readonly unknown[]).includes(failure))
+      && !(kind === 'notice' && typeof failure === 'string' && Object.hasOwn(NOTICE_FAILURE_LABELS, failure))) invalid('failure 不符合要求')
+    const errorName = optionalString(item, 'errorName', 41, ERROR_NAME)
+    if (errorName !== null && kind !== 'notice') invalid('errorName 只用于失败提示')
     if (item.background !== undefined && typeof item.background !== 'boolean') invalid('background 不符合要求')
     const background = item.background === true
     const elapsedMs = item.elapsedMs === undefined || item.elapsedMs === null ? null : item.elapsedMs
@@ -136,13 +143,16 @@ export function parseClientErrorBatch(body: unknown, options: { resolveEndpoint?
     const extra = { endpoint, failure: failure as ApiFailureType | null, background, elapsedMs: elapsedMs as number | null, occurredAt: occurredAtValue === null ? null : new Date(occurredAtValue as number) }
 
     if (kind === 'notice') {
-      // 失败提示只存错误码与提示模板编号，不收提示原文与堆栈（评审第 3 条）。
+      // 失败提示只存错误码与提示模板编号，不收提示原文与堆栈（评审第 3 条）。引发提示的原错误（EL6）：
+      // 接口业务失败为错误码；网络失败为失败类型（带接口）；脚本异常为错误类型名。同类按“页面 + 动作 + 错误码或原因类型”。
       if (rawMessage !== null || rawStack !== null) invalid('失败提示不能包含提示原文或堆栈')
-      if (!code) invalid('失败提示必须带错误码')
-      const message = maskPersonalData(`失败提示 ${template ?? '未命名'}（${code}）`)
+      const noticeFailure = failure as ApiFailureType | null
+      if ([code, noticeFailure, errorName].filter(value => value !== null).length !== 1) invalid('失败提示必须且只能带错误码、失败类型或错误类型名之一')
+      const reason = code ?? (noticeFailure ? NOTICE_FAILURE_LABELS[noticeFailure]! : `脚本异常 ${errorName}`)
+      const message = maskPersonalData(`失败提示 ${template ?? '未命名'}（${reason}）`)
       return {
         kind, message, stack: null, route, traceId, runId, release, count, ...extra,
-        fingerprint: fingerprintOf([app, 'notice', route ?? '', template ?? '', code]),
+        fingerprint: fingerprintOf([app, 'notice', route ?? '', template ?? '', code ?? noticeFailure ?? 'script']),
       }
     }
     if (template !== null) invalid('template 只用于失败提示')
@@ -171,7 +181,7 @@ export function parseClientErrorBatch(body: unknown, options: { resolveEndpoint?
 
 function parseEndpoint(value: unknown, app: 'workbench' | 'admin', kind: string, resolve: EndpointResolver | undefined): string | null {
   if (value === undefined || value === null) return null
-  if (kind !== 'api' && kind !== 'stream') invalid('endpoint 只用于接口失败与实时流')
+  if (kind !== 'api' && kind !== 'stream' && kind !== 'notice') invalid('endpoint 只用于接口失败、实时流与失败提示')
   if (typeof value !== 'object' || Array.isArray(value)) invalid('endpoint 不符合要求')
   const record = value as Record<string, unknown>
   if (Object.keys(record).some(key => !ENDPOINT_FIELDS.has(key))) invalid('endpoint 包含未知字段')

@@ -13,13 +13,18 @@ import type {
   ErrorRange,
   ErrorSource,
   OccurrenceSource,
-  RunProblemSummary,
+  RunEntry,
+  RunProblem,
+  RunProblemDetail,
+  RunProblemPage,
+  RunProblemReason,
 } from '@/types/domain'
+import ErrorExplanationPanel from '@/components/ErrorExplanationPanel.vue'
 
 /**
- * 错误记录（错误记录方案 6.5；逐条展示见错误记录定位优化方案 6.4，EL-S1）：“错误”标签逐条列出每次失败，
- * 链路编号相同的员工端、管理端与服务端记录合并为一条；“运行问题”读取已有运行记录（EL-S2 前仍为汇总）。
- * 只读，不显示请求体、对话正文、查询参数或接口原始路径。
+ * 错误记录（错误记录方案 6.5；逐条展示见错误记录定位优化方案 6.4）：“错误”标签逐条列出每次失败，
+ * 链路编号相同的员工端、管理端与服务端记录合并为一条（EL-S1）；“运行问题”逐条列出失败、超时、取消与没有回答的
+ * 员工运行（EL-S2）。详情给出可能原因与处理。只读，不显示请求体、对话正文、查询参数或接口原始路径。
  */
 type ViewMode = 'issues' | 'runs'
 
@@ -39,7 +44,13 @@ const sameGroup = ref<{ id: string; label: string }>()
 const items = ref<ErrorOccurrence[]>([])
 const nextCursor = ref<string | null>(null)
 const hidden = ref({ offline: 0, notice: 0 })
-const runProblems = ref<RunProblemSummary>()
+const reason = ref<RunProblemReason | 'all'>('all')
+const sameCode = ref<{ code: string; label: string }>()
+const runPage = ref<RunProblemPage>()
+const runItems = ref<RunProblem[]>([])
+const runNextCursor = ref<string | null>(null)
+const runDrawerOpen = ref(false)
+const runDetail = ref<RunProblemDetail>()
 const loading = ref(false)
 const loadingMore = ref(false)
 const error = ref('')
@@ -71,17 +82,40 @@ const runStatusLabels: Record<string, string> = {
   queued: '排队中', running: '执行中', cancel_requested: '取消中', succeeded: '已完成', failed: '失败', cancelled: '已取消',
 }
 
-const runCards = computed(() => {
-  const summary = runProblems.value
-  if (!summary) return []
-  const share = (value: number) => summary.totalRuns ? `占全部运行 ${(value / summary.totalRuns * 100).toFixed(1)}%` : '本周期没有运行'
-  return [
-    { label: '失败', value: summary.failed, sub: share(summary.failed) },
-    { label: '超时', value: summary.timedOut, sub: '运行时长达到上限' },
-    { label: '取消', value: summary.cancelled, sub: share(summary.cancelled) },
-    { label: '成功但没有回答', value: summary.emptyAnswer, sub: '运行完成、回答为空' },
-  ]
+const reasonOptions: Array<{ value: RunProblemReason | 'all'; label: string }> = [
+  { value: 'all', label: '全部' },
+  { value: 'failed', label: '失败' },
+  { value: 'timeout', label: '超时' },
+  { value: 'cancelled', label: '取消' },
+  { value: 'empty', label: '没有回答' },
+]
+const entryLabels: Record<RunEntry, string> = { personal: '个人对话', project: '项目空间', automation: '定时任务', routine: '主动任务' }
+const toolStatusLabels = { running: '进行中', succeeded: '成功', failed: '失败', denied: '被拒绝' } as const
+
+const rangeLabel = computed(() => rangeOptions.find(option => option.value === range.value)?.label ?? '')
+const runSummaryText = computed(() => {
+  const summary = runPage.value?.summary
+  if (!summary) return ''
+  return `${rangeLabel.value}共 ${summary.totalRuns} 次员工运行（按开始时间），其中失败 ${summary.failed} · 超时 ${summary.timedOut} · 取消 ${summary.cancelled} · 没有回答 ${summary.emptyAnswer}`
 })
+
+/** 耗时：一分钟以上显示“分 秒”。 */
+function durationText(ms: number | null) {
+  if (ms === null) return '—'
+  if (ms < 60_000) return elapsedText(ms)
+  const seconds = Math.round(ms / 1000)
+  return `${Math.floor(seconds / 60)} 分 ${String(seconds % 60).padStart(2, '0')} 秒`
+}
+
+/** 卡在哪里：超时阶段、取消方与最后一次工具调用。 */
+function stuckText(item: RunProblem) {
+  const parts = [
+    item.timeoutPhase === 'setup' ? 'Worker 启动阶段超时' : item.timeoutPhase === 'execution' ? '执行中超时' : '',
+    item.reason === 'cancelled' ? (item.cancelCause === 'user' ? '员工取消' : item.cancelCause === 'system_revoke' ? '授权撤销' : '已取消') : '',
+    item.lastTool ? `最后工具 ${item.lastTool.name}（${toolStatusLabels[item.lastTool.status]}）` : '',
+  ].filter(Boolean)
+  return parts.join(' · ') || '—'
+}
 
 function time(value: string, seconds = false) {
   const date = new Date(value)
@@ -202,15 +236,90 @@ async function loadMore() {
   }
 }
 
+function runFilter(cursor?: string) {
+  return {
+    range: range.value,
+    ...(reason.value === 'all' ? {} : { reason: reason.value }),
+    ...(sameCode.value ? { code: sameCode.value.code } : {}),
+    ...(search.value ? { q: search.value } : {}),
+    ...(cursor ? { cursor } : {}),
+  }
+}
+
 async function loadRunProblems() {
+  const current = ++listRequest
   loading.value = true
   try {
-    runProblems.value = await adminApi.getRunProblems(range.value)
+    const query = search.value
+    const [page, related] = await Promise.all([
+      adminApi.getRunProblems(runFilter()),
+      query && /^[A-Za-z0-9_.:-]{1,128}$/.test(query) ? adminApi.lookupErrorRecords(query).catch(() => undefined) : Promise.resolve(undefined),
+    ])
+    if (current !== listRequest) return
+    runPage.value = page
+    runItems.value = page.items
+    runNextCursor.value = page.nextCursor
+    lookup.value = related?.runs.length ? related : undefined
+  } catch (cause) {
+    if (current === listRequest) error.value = cause instanceof Error ? cause.message : '运行问题加载失败'
+  } finally {
+    if (current === listRequest) loading.value = false
+  }
+}
+
+async function loadMoreRuns() {
+  if (!runNextCursor.value) return
+  const current = listRequest
+  loadingMore.value = true
+  try {
+    const page = await adminApi.getRunProblems(runFilter(runNextCursor.value))
+    if (current !== listRequest) return
+    runItems.value = [...runItems.value, ...page.items]
+    runNextCursor.value = page.nextCursor
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '运行问题加载失败'
   } finally {
-    loading.value = false
+    loadingMore.value = false
   }
+}
+
+/** 详情请求序号：两个抽屉共用，连续点开时只采用最后一次的结果。 */
+let detailRequest = 0
+
+async function openRunProblem(item: RunProblem) {
+  const current = ++detailRequest
+  runDrawerOpen.value = true
+  runDetail.value = undefined
+  detailLoading.value = true
+  try {
+    const result = await adminApi.getRunProblem(item.runId, range.value)
+    if (current === detailRequest) runDetail.value = result
+  } catch (cause) {
+    if (current !== detailRequest) return
+    runDrawerOpen.value = false
+    error.value = cause instanceof Error ? cause.message : '运行详情加载失败'
+  } finally {
+    if (current === detailRequest) detailLoading.value = false
+  }
+}
+
+function showSameCode() {
+  if (!runDetail.value) return
+  sameCode.value = { code: runDetail.value.code, label: runDetail.value.label }
+  runDrawerOpen.value = false
+  void loadRunProblems()
+}
+
+function clearSameCode() {
+  sameCode.value = undefined
+  void loadRunProblems()
+}
+
+/** 从运行详情查看该运行的错误记录：与条数同一口径（近 90 天，含设备离线与失败提示）。 */
+function openRunErrors() {
+  if (!runDetail.value) return
+  runDrawerOpen.value = false
+  void router.replace({ query: { q: runDetail.value.runId, range: '90d', offline: '1', notice: '1' } })
 }
 
 function reload() {
@@ -234,12 +343,11 @@ function changeFilters() {
   reload()
 }
 
+/** 搜索留在当前标签（EL-S2）：“运行问题”只按编号精确匹配。切标签已写回地址，地址里的 `view` 与当前标签一致。 */
 function runSearch() {
   search.value = searchInput.value.trim().slice(0, 128)
-  if (view.value !== 'issues') view.value = 'issues'
-  // 去掉 `view`：否则地址仍是 `view=runs`，下面的地址监听会切回“运行问题”。
-  void router.replace({ query: { ...route.query, view: undefined, q: search.value || undefined } })
-  void loadOccurrences()
+  void router.replace({ query: { ...route.query, view: view.value === 'runs' ? 'runs' : undefined, q: search.value || undefined } })
+  reload()
 }
 
 function clearSearch() {
@@ -248,16 +356,19 @@ function clearSearch() {
 }
 
 async function openOccurrence(item: ErrorOccurrence) {
+  const current = ++detailRequest
   drawerOpen.value = true
   detail.value = undefined
   detailLoading.value = true
   try {
-    detail.value = await adminApi.getErrorOccurrence(item.id, range.value)
+    const result = await adminApi.getErrorOccurrence(item.id, range.value)
+    if (current === detailRequest) detail.value = result
   } catch (cause) {
+    if (current !== detailRequest) return
     drawerOpen.value = false
     error.value = cause instanceof Error ? cause.message : '错误详情加载失败'
   } finally {
-    detailLoading.value = false
+    if (current === detailRequest) detailLoading.value = false
   }
 }
 
@@ -290,6 +401,10 @@ watch(() => [route.query.view, route.query.range, route.query.q, route.query.off
   searchInput.value = targetQuery
   includeOffline.value = targetOffline
   includeNotice.value = targetNotice
+  // 按地址带来的新参数查看时，不沿用页面上已有的原因与“只看同类”筛选，免得目标记录被筛掉。
+  reason.value = 'all'
+  sameGroup.value = undefined
+  sameCode.value = undefined
   reload()
 })
 </script>
@@ -314,7 +429,9 @@ watch(() => [route.query.view, route.query.range, route.query.q, route.query.off
           @clear="clearSearch"
         />
         <el-button type="primary" native-type="submit" :icon="Search">搜索</el-button>
-        <span class="error-hint">员工报错提示里的“链路编号”可以直接粘贴到这里；员工姓名与接口按开头匹配。</span>
+        <span class="error-hint">{{ view === 'runs'
+          ? '“运行问题”只按运行编号或链路编号查找。'
+          : '员工报错提示里的“链路编号”可以直接粘贴到这里；员工姓名与接口按开头匹配。' }}</span>
       </form>
 
       <div class="error-filters">
@@ -329,6 +446,9 @@ watch(() => [route.query.view, route.query.range, route.query.q, route.query.off
           <el-checkbox v-model="includeNotice" @change="changeFilters">显示员工看到的失败提示</el-checkbox>
           <span v-if="hiddenText" class="error-hint" role="status">{{ hiddenText }}</span>
         </template>
+        <el-radio-group v-else v-model="reason" aria-label="原因" @change="loadRunProblems">
+          <el-radio-button v-for="option in reasonOptions" :key="option.value" :value="option.value">{{ option.label }}</el-radio-button>
+        </el-radio-group>
       </div>
 
       <template v-if="view === 'issues'">
@@ -368,35 +488,40 @@ watch(() => [route.query.view, route.query.range, route.query.q, route.query.off
       </template>
 
       <template v-else>
-        <div v-loading="loading" class="run-problems">
-          <div class="run-problems__cards" aria-label="运行问题概况" role="region">
-            <div v-for="card in runCards" :key="card.label" class="run-problems__card">
-              <span>{{ card.label }}</span>
-              <strong>{{ card.value }}</strong>
-              <small>{{ card.sub }}</small>
-            </div>
-          </div>
-          <div class="run-problems__tables">
-            <section aria-label="按原因">
-              <h3>按原因</h3>
-              <el-table class="data-table" :data="runProblems?.reasons ?? []" empty-text="本周期没有运行问题">
-                <el-table-column label="原因" min-width="200"><template #default="scope"><div class="stack-cell"><span>{{ scope.row.label }}</span><small class="mono">{{ scope.row.code }}</small></div></template></el-table-column>
-                <el-table-column prop="runs" label="运行数" min-width="90" />
-                <el-table-column prop="people" label="员工" min-width="80" />
-                <el-table-column label="最近" min-width="120"><template #default="scope">{{ time(scope.row.lastAt) }}</template></el-table-column>
-              </el-table>
-            </section>
-            <section aria-label="工具调用失败或被拒绝">
-              <h3>工具调用失败或被拒绝</h3>
-              <el-table class="data-table" :data="runProblems?.tools ?? []" empty-text="本周期没有工具调用失败">
-                <el-table-column label="工具" min-width="140"><template #default="scope"><span class="mono">{{ scope.row.tool }}</span></template></el-table-column>
-                <el-table-column prop="failed" label="失败" min-width="80" />
-                <el-table-column prop="denied" label="被拒绝" min-width="90" />
-                <el-table-column label="主要原因" min-width="160"><template #default="scope"><span class="mono">{{ scope.row.topReason }}</span></template></el-table-column>
-              </el-table>
-            </section>
-          </div>
+        <p v-if="runSummaryText" class="run-summary" role="region" aria-label="运行问题概况">{{ runSummaryText }}</p>
+        <div v-if="sameCode || search" class="error-active-filters">
+          <span v-if="sameCode" class="error-chip">只看同类：{{ sameCode.label }}<el-button link type="primary" aria-label="清除同类筛选" @click="clearSameCode">清除</el-button></span>
+          <span v-if="search" class="error-chip">搜索：<span class="mono">{{ search }}</span><el-button link type="primary" aria-label="清除搜索" @click="clearSearch">清除</el-button></span>
         </div>
+        <section v-if="lookup && search && !runItems.length" class="error-related" aria-label="关联运行">
+          <div v-for="run in lookup.runs" :key="run.runId" class="error-related__run">
+            <span>关联运行 <span class="mono">{{ run.runId }}</span> · {{ run.agentName ?? '—' }} · {{ run.requestedBy ?? '—' }} ·
+              <span :class="{ 'is-danger': run.status === 'failed' }">{{ runStatusLabels[run.status] ?? run.status }}{{ run.errorCode ? ` · ${run.errorCode}` : '' }}</span>
+              · 不在当前列表中（可能在时间范围或筛选之外，或不是员工运行）</span>
+            <router-link class="error-link" :to="sessionLink(run.runId)">在 Session 列表中打开该运行</router-link>
+          </div>
+        </section>
+        <el-table v-loading="loading" class="data-table error-table" :data="runItems" row-key="runId" empty-text="当前筛选范围内没有运行问题" @row-click="openRunProblem">
+          <el-table-column label="时间" width="128"><template #default="scope"><span class="nowrap">{{ time(scope.row.occurredAt, true) }}</span></template></el-table-column>
+          <el-table-column label="员工 · AI 同事" width="190">
+            <template #default="scope"><div class="stack-cell"><span>{{ scope.row.userName ?? scope.row.userId }}</span><small>{{ scope.row.agentName ?? '—' }} · {{ entryLabels[scope.row.entry as RunEntry] }}</small></div></template>
+          </el-table-column>
+          <el-table-column label="结果与原因" min-width="260">
+            <template #default="scope">
+              <div class="stack-cell">
+                <el-button link class="error-title" :aria-label="`查看运行详情：${scope.row.label}`" @click.stop="openRunProblem(scope.row)">{{ scope.row.label }}</el-button>
+                <small class="mono">{{ scope.row.code }}</small>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="耗时 · 卡在哪里" min-width="220">
+            <template #default="scope"><div class="stack-cell"><span>{{ durationText(scope.row.elapsedMs) }}</span><small>{{ stuckText(scope.row) }}</small></div></template>
+          </el-table-column>
+          <el-table-column label="关联" width="100">
+            <template #default="scope"><router-link class="error-link" :to="sessionLink(scope.row.runId)" @click.stop>打开运行</router-link></template>
+          </el-table-column>
+        </el-table>
+        <div v-if="runNextCursor" class="error-more"><el-button :loading="loadingMore" @click="loadMoreRuns">加载更多</el-button></div>
       </template>
     </section>
 
@@ -419,6 +544,7 @@ watch(() => [route.query.view, route.query.range, route.query.q, route.query.off
             <div><dt>运行编号</dt><dd><span class="mono">{{ detail.runId ?? '—' }}</span>
               <router-link v-if="detail.runId" class="error-link" :to="sessionLink(detail.runId)">在 Session 列表中打开该运行</router-link></dd></div>
           </dl>
+          <ErrorExplanationPanel :explanation="detail.explanation" :code="detail.code" :health="detail.health" />
           <section v-if="detail.parts.length > 1" aria-label="同一次失败的两端">
             <h3>同一次失败的两端</h3>
             <div v-for="part in detail.parts" :key="part.id" class="error-card">
@@ -432,8 +558,36 @@ watch(() => [route.query.view, route.query.range, route.query.q, route.query.off
             <pre class="error-stack">{{ detail.stack }}</pre>
           </section>
           <section class="error-same" aria-label="同类记录">
-            <span>同类记录 {{ detail.sameGroupCount }} 条（{{ rangeOptions.find(option => option.value === range)?.label }}）</span>
+            <span>同类记录 {{ detail.sameGroupCount }} 条（{{ rangeLabel }}）</span>
             <el-button @click="showSameGroup">在列表中只看同类</el-button>
+          </section>
+        </template>
+      </div>
+    </el-drawer>
+
+    <el-drawer v-model="runDrawerOpen" size="min(600px, 100vw)" title="运行详情">
+      <div v-loading="detailLoading" class="error-detail">
+        <template v-if="runDetail">
+          <div class="error-detail__hero">
+            <div class="error-tags"><el-tag type="warning" effect="light" size="small">运行</el-tag></div>
+            <h2>{{ runDetail.label }}</h2>
+            <p class="mono">{{ runDetail.code }}</p>
+          </div>
+          <dl class="error-facts">
+            <div><dt>时间</dt><dd>{{ time(runDetail.occurredAt, true) }}</dd></div>
+            <div><dt>员工</dt><dd>{{ runDetail.userName ?? runDetail.userId }}</dd></div>
+            <div><dt>AI 同事</dt><dd>{{ runDetail.agentName ?? '—' }}</dd></div>
+            <div><dt>入口</dt><dd>{{ entryLabels[runDetail.entry] }}</dd></div>
+            <div><dt>耗时</dt><dd>{{ durationText(runDetail.elapsedMs) }}</dd></div>
+            <div><dt>卡在哪里</dt><dd>{{ stuckText(runDetail) }}</dd></div>
+            <div><dt>运行编号</dt><dd><span class="mono">{{ runDetail.runId }}</span>
+              <router-link class="error-link" :to="sessionLink(runDetail.runId)">在 Session 列表中打开该运行</router-link></dd></div>
+          </dl>
+          <ErrorExplanationPanel :explanation="runDetail.explanation" :code="runDetail.code" :health="runDetail.health" />
+          <el-button v-if="runDetail.errorCount" class="error-run-errors" @click="openRunErrors">查看该运行的错误记录（{{ runDetail.errorCount }} 条）</el-button>
+          <section class="error-same" aria-label="同类记录">
+            <span>同类记录 {{ runDetail.sameCodeCount }} 条（{{ rangeLabel }}）</span>
+            <el-button @click="showSameCode">在列表中只看同类</el-button>
           </section>
         </template>
       </div>
@@ -457,7 +611,7 @@ watch(() => [route.query.view, route.query.range, route.query.q, route.query.off
 .error-facts dt { color: var(--color-text-secondary); }
 .error-facts dd { margin: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; word-break: break-all; }
 .error-same { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding-top: 12px; border-top: 1px solid var(--color-border); font-size: var(--font-size-caption); }
-.run-problems h3, .error-detail h3 { margin: 0 0 8px; font-size: var(--font-size-title); color: var(--color-text-heading); }
+.error-detail h3 { margin: 0 0 8px; font-size: var(--font-size-title); color: var(--color-text-heading); }
 .error-hint { margin: 0; color: var(--color-text-secondary); font-size: var(--font-size-caption); }
 .error-card { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--color-border); border-radius: 8px; margin-bottom: 8px; font-size: var(--font-size-caption); }
 .error-card small { color: var(--color-text-secondary); word-break: break-all; }
@@ -473,12 +627,8 @@ watch(() => [route.query.view, route.query.range, route.query.q, route.query.off
 .error-records-page :deep(.el-table th .cell) { white-space: nowrap; }
 .is-success { color: var(--color-success); font-weight: 400; }
 .is-muted { color: var(--color-text-secondary); font-weight: 400; }
-.run-problems { display: flex; flex-direction: column; gap: 16px; padding: 16px; }
-.run-problems__cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
-.run-problems__card { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 1px solid var(--color-border); border-radius: 12px; }
-.run-problems__card span, .run-problems__card small { color: var(--color-text-secondary); font-size: var(--font-size-caption); }
-.run-problems__card strong { font-size: var(--font-size-metric, 30px); color: var(--color-text-heading); font-weight: 600; }
-.run-problems__tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
+.run-summary { margin: 0; padding: 10px 16px; border-bottom: 1px solid var(--color-border); background: var(--color-bg-subtle); font-size: var(--font-size-caption); color: var(--color-text-primary); }
+.error-run-errors { align-self: flex-start; }
 .error-detail { display: flex; flex-direction: column; gap: 16px; min-height: 120px; }
 .error-detail__hero h2 { margin: 8px 0 4px; font-size: var(--font-size-section); color: var(--color-text-heading); word-break: break-word; }
 .error-detail__hero p { margin: 0; color: var(--color-text-secondary); font-size: var(--font-size-caption); }

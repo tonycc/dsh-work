@@ -78,7 +78,11 @@ export function createSmokeRouter() {
   const modelUsage = new SmokeModelUsageService()
   registerAdminRoutes(router, new AdminQueryService(repository, modelUsage))
   registerModelUsageRoutes(router, modelUsage, 'prototype-memory')
-  registerErrorRecordsRoutes(router, new SmokeErrorRecordsService(), 'prototype-memory')
+  registerErrorRecordsRoutes(router, new SmokeErrorRecordsService(), {
+    adapter: 'prototype-memory',
+    // 冒烟环境的确定性健康摘要：执行镜像缺失、磁盘余量正常。
+    health: async () => ({ dsh: 'available', executionContainer: 'unavailable', diskLow: false }),
+  })
   // 冒烟只校验上报能发出并通过结构校验（OBS-E2E-03）；不入库，来源校验由服务端单测覆盖。
   registerClientErrorRoutes(router, { record: async () => undefined, recordPageViews: async (_userId, _app, views) => views.length, authenticate: testApiAuthenticator, validateOrigin: () => undefined })
   registerUsageAnalyticsRoutes(router, new SmokeUsageAnalyticsService(), 'prototype-memory')

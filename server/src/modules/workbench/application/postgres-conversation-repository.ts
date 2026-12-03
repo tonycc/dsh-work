@@ -1809,114 +1809,116 @@ function mapToolAuditRow(audit: ToolAuditRow) {
   }
 }
 
+/** 员工端看到的运行失败说明（错误码 → 提示、原因与建议）；管理端说明见 domain/error-explanations.ts。 */
+export const EMPLOYEE_RUN_ERRORS: Record<string, Omit<TaskRunError, 'code' | 'object'>> = {
+  RUN_TIMEOUT: {
+    message: '本轮执行超时',
+    reason: '执行时间超过当前 Agent 与运行时配置中的较短时限。',
+    suggestion: '已生成的部分内容会保留并带入重新执行；可减少问题范围或文件数量后重试，若持续超时请联系管理员检查运行时容量。',
+    retryable: true,
+  },
+  CONNECTOR_TIMEOUT: {
+    message: '企业系统连接超时',
+    reason: '连接器在规定时间内没有返回结果，本轮已安全停止。',
+    suggestion: '稍后重新执行；若持续失败，请管理员在连接器页面执行健康检查。',
+    retryable: true,
+  },
+  CONNECTOR_UNAVAILABLE: {
+    message: '企业系统连接器不可用',
+    reason: '本轮所需连接器离线、已停用或未通过健康检查。',
+    suggestion: '请管理员恢复连接器后再重新执行，本轮不会绕过连接器直接访问企业系统。',
+    retryable: true,
+  },
+  TOOL_PERMISSION_DENIED: {
+    message: '工具权限请求被拒绝',
+    reason: '当前角色、数据范围或审批策略不允许执行所请求的工具操作。',
+    suggestion: '调整问题范围，或联系管理员核对 Agent、工具和工作空间授权。',
+    retryable: false,
+  },
+  MODEL_INVOCATION_FAILED: {
+    message: '模型调用失败',
+    reason: '当前批准模型没有正常完成本轮生成。',
+    suggestion: '稍后重新执行；若持续失败，请管理员检查模型服务商和密钥引用状态。',
+    retryable: true,
+  },
+  // 模型路由方案 4.7：四类模型错误分开提示——限流与上游故障可稍后重试，凭据与额度需要管理员处理。
+  MODEL_ROUTE_UNAVAILABLE: {
+    message: '模型路由不可用',
+    reason: '本轮请求的模型与平台为本次运行固定的模型路由不符，或本次运行创建于模型路由生效之前。',
+    suggestion: '重新执行即可按当前默认模型路由运行；若持续失败，请管理员检查模型管理中的默认路由。',
+    retryable: true,
+  },
+  MODEL_CREDENTIAL_INVALID: {
+    message: '模型厂商密钥不可用',
+    reason: '平台保存的模型厂商密钥缺失、无效或已被吊销。',
+    suggestion: '请管理员在模型管理中重新录入该厂商的 API Key，修复后重新执行。',
+    retryable: true,
+  },
+  MODEL_QUOTA_EXHAUSTED: {
+    message: '模型厂商额度已用尽',
+    reason: '模型厂商返回额度或余额不足。',
+    suggestion: '请管理员充值或更换默认模型路由，处理后重新执行。',
+    retryable: true,
+  },
+  MODEL_RATE_LIMITED: {
+    message: '模型厂商限流',
+    reason: '模型厂商限制了请求频率，自动重试后仍未成功。',
+    suggestion: '稍后重新执行；若频繁出现，请管理员检查厂商配额。',
+    retryable: true,
+  },
+  MODEL_UPSTREAM_UNAVAILABLE: {
+    message: '模型服务暂时不可用',
+    reason: '连接模型厂商失败、超时或厂商服务端出错。',
+    suggestion: '稍后重新执行；若持续失败，请管理员检查模型厂商状态或更换默认模型路由。',
+    retryable: true,
+  },
+  RUNTIME_UNAVAILABLE: {
+    message: '执行服务暂时不可用',
+    reason: '执行服务（DSH 或平台模型网关）暂时不可用，本轮没有完成。',
+    suggestion: '稍后重新执行；若持续失败，请把运行编号交给管理员检查执行服务。',
+    retryable: true,
+  },
+  TOOL_TIMEOUT: {
+    message: '工具调用超时',
+    reason: '调用工具时超过了允许时限，本轮已安全停止。',
+    suggestion: '稍后重新执行；若持续失败，请管理员检查工具健康状态和超时配置。',
+    retryable: true,
+  },
+  NETWORK_UNAVAILABLE: {
+    message: '运行网络暂时不可用',
+    reason: '执行过程中与模型或企业服务的连接中断。',
+    suggestion: '网络恢复后重新执行；若持续失败，请管理员检查模型出口和代理配置。',
+    retryable: true,
+  },
+  RUNTIME_WORKER_CRASH: {
+    message: '执行进程异常退出',
+    reason: '负责本轮的执行进程在完成前意外退出。',
+    suggestion: '可以重新执行；若再次发生，请把运行编号交给管理员检查执行日志。',
+    retryable: true,
+  },
+  SERVICE_SHUTDOWN: {
+    message: '服务停止导致执行中断',
+    reason: '平台服务在本轮执行期间停止。',
+    suggestion: '服务恢复后重新执行，本轮不会被误标为员工主动取消。',
+    retryable: true,
+  },
+  SERVICE_RESTARTED: {
+    message: '服务重启后执行已安全终止',
+    reason: '平台服务重启，本轮无法从中断处继续。',
+    suggestion: '可以重新执行；原有对话和审计记录会保留。',
+    retryable: true,
+  },
+  RUNTIME_EXECUTION_FAILED: {
+    message: '本轮执行失败',
+    reason: '执行服务没有正常完成本轮。',
+    suggestion: '可以重新执行；若再次失败，请展开“技术详情”复制运行编号交给管理员排查。',
+    retryable: true,
+  },
+}
+
 export function toRunError(runId: string, errorCode: string | null | undefined): TaskRunError {
   const code = errorCode ?? 'RUNTIME_EXECUTION_FAILED'
-  const catalog: Record<string, Omit<TaskRunError, 'code' | 'object'>> = {
-    RUN_TIMEOUT: {
-      message: '本轮执行超时',
-      reason: '执行时间超过当前 Agent 与运行时配置中的较短时限。',
-      suggestion: '已生成的部分内容会保留并带入重新执行；可减少问题范围或文件数量后重试，若持续超时请联系管理员检查运行时容量。',
-      retryable: true,
-    },
-    CONNECTOR_TIMEOUT: {
-      message: '企业系统连接超时',
-      reason: '连接器在规定时间内没有返回结果，本轮已安全停止。',
-      suggestion: '稍后重新执行；若持续失败，请管理员在连接器页面执行健康检查。',
-      retryable: true,
-    },
-    CONNECTOR_UNAVAILABLE: {
-      message: '企业系统连接器不可用',
-      reason: '本轮所需连接器离线、已停用或未通过健康检查。',
-      suggestion: '请管理员恢复连接器后再重新执行，本轮不会绕过连接器直接访问企业系统。',
-      retryable: true,
-    },
-    TOOL_PERMISSION_DENIED: {
-      message: '工具权限请求被拒绝',
-      reason: '当前角色、数据范围或审批策略不允许执行所请求的工具操作。',
-      suggestion: '调整问题范围，或联系管理员核对 Agent、工具和工作空间授权。',
-      retryable: false,
-    },
-    MODEL_INVOCATION_FAILED: {
-      message: '模型调用失败',
-      reason: '当前批准模型没有正常完成本轮生成。',
-      suggestion: '稍后重新执行；若持续失败，请管理员检查模型服务商和密钥引用状态。',
-      retryable: true,
-    },
-    // 模型路由方案 4.7：四类模型错误分开提示——限流与上游故障可稍后重试，凭据与额度需要管理员处理。
-    MODEL_ROUTE_UNAVAILABLE: {
-      message: '模型路由不可用',
-      reason: '本轮请求的模型与平台为本次运行固定的模型路由不符，或本次运行创建于模型路由生效之前。',
-      suggestion: '重新执行即可按当前默认模型路由运行；若持续失败，请管理员检查模型管理中的默认路由。',
-      retryable: true,
-    },
-    MODEL_CREDENTIAL_INVALID: {
-      message: '模型厂商密钥不可用',
-      reason: '平台保存的模型厂商密钥缺失、无效或已被吊销。',
-      suggestion: '请管理员在模型管理中重新录入该厂商的 API Key，修复后重新执行。',
-      retryable: true,
-    },
-    MODEL_QUOTA_EXHAUSTED: {
-      message: '模型厂商额度已用尽',
-      reason: '模型厂商返回额度或余额不足。',
-      suggestion: '请管理员充值或更换默认模型路由，处理后重新执行。',
-      retryable: true,
-    },
-    MODEL_RATE_LIMITED: {
-      message: '模型厂商限流',
-      reason: '模型厂商限制了请求频率，自动重试后仍未成功。',
-      suggestion: '稍后重新执行；若频繁出现，请管理员检查厂商配额。',
-      retryable: true,
-    },
-    MODEL_UPSTREAM_UNAVAILABLE: {
-      message: '模型服务暂时不可用',
-      reason: '连接模型厂商失败、超时或厂商服务端出错。',
-      suggestion: '稍后重新执行；若持续失败，请管理员检查模型厂商状态或更换默认模型路由。',
-      retryable: true,
-    },
-    RUNTIME_UNAVAILABLE: {
-      message: '执行服务暂时不可用',
-      reason: '执行服务（DSH 或平台模型网关）暂时不可用，本轮没有完成。',
-      suggestion: '稍后重新执行；若持续失败，请把运行编号交给管理员检查执行服务。',
-      retryable: true,
-    },
-    TOOL_TIMEOUT: {
-      message: '工具调用超时',
-      reason: '调用工具时超过了允许时限，本轮已安全停止。',
-      suggestion: '稍后重新执行；若持续失败，请管理员检查工具健康状态和超时配置。',
-      retryable: true,
-    },
-    NETWORK_UNAVAILABLE: {
-      message: '运行网络暂时不可用',
-      reason: '执行过程中与模型或企业服务的连接中断。',
-      suggestion: '网络恢复后重新执行；若持续失败，请管理员检查模型出口和代理配置。',
-      retryable: true,
-    },
-    RUNTIME_WORKER_CRASH: {
-      message: '执行进程异常退出',
-      reason: '负责本轮的执行进程在完成前意外退出。',
-      suggestion: '可以重新执行；若再次发生，请把运行编号交给管理员检查执行日志。',
-      retryable: true,
-    },
-    SERVICE_SHUTDOWN: {
-      message: '服务停止导致执行中断',
-      reason: '平台服务在本轮执行期间停止。',
-      suggestion: '服务恢复后重新执行，本轮不会被误标为员工主动取消。',
-      retryable: true,
-    },
-    SERVICE_RESTARTED: {
-      message: '服务重启后执行已安全终止',
-      reason: '平台服务重启，本轮无法从中断处继续。',
-      suggestion: '可以重新执行；原有对话和审计记录会保留。',
-      retryable: true,
-    },
-    RUNTIME_EXECUTION_FAILED: {
-      message: '本轮执行失败',
-      reason: '执行服务没有正常完成本轮。',
-      suggestion: '可以重新执行；若再次失败，请展开“技术详情”复制运行编号交给管理员排查。',
-      retryable: true,
-    },
-  }
-  const detail = catalog[code] ?? {
+  const detail = (Object.hasOwn(EMPLOYEE_RUN_ERRORS, code) ? EMPLOYEE_RUN_ERRORS[code] : undefined) ?? {
     message: '本轮执行失败',
     reason: `执行服务返回了未识别的错误（错误码 ${code}）。`,
     suggestion: '可重新执行；若再次失败，请将运行编号和错误码交给管理员排查。',

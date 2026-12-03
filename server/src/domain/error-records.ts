@@ -3,6 +3,9 @@
  * 纯类型与常量，不访问数据库；PostgreSQL 实现在 modules/observability，P0 冒烟实现在 testing/p0-smoke。
  */
 
+import type { ErrorExplanation, RuntimeHealthSummary } from './error-explanations.ts'
+import type { UsageEntry } from './usage-analytics.ts'
+
 export const ERROR_SOURCES = ['workbench', 'admin', 'server', 'process'] as const
 export type ErrorSource = typeof ERROR_SOURCES[number]
 
@@ -114,6 +117,12 @@ export interface ErrorOccurrenceDetail extends ErrorOccurrence {
   stackResolved: boolean
   /** 同一问题组在当前时间范围内的样本行数（不含 1 分钟内重复）。 */
   sameGroupCount: number
+  /** 可能原因与处理（EL7）；未登记的错误码为 null。 */
+  explanation: ErrorExplanation | null
+  /** 错误码（服务端或浏览器样本带的），没有时为 null。 */
+  code: string | null
+  /** 执行与运行时类错误时的当前系统健康（由接口层补上）。 */
+  health?: RuntimeHealthSummary
 }
 
 export interface ErrorSample {
@@ -128,14 +137,63 @@ export interface ErrorSample {
   repeatCount: number
 }
 
-export interface RunProblemSummary {
-  failed: number
-  timedOut: number
-  cancelled: number
-  emptyAnswer: number
-  totalRuns: number
-  reasons: Array<{ code: string; label: string; runs: number; people: number; lastAt: string }>
-  tools: Array<{ tool: string; failed: number; denied: number; topReason: string }>
+/** 运行问题的四类原因（EL5），互斥：超时为 `RUN_TIMEOUT`，失败为其余失败，取消，成功但没有回答。 */
+export const RUN_PROBLEM_REASONS = ['failed', 'timeout', 'cancelled', 'empty'] as const
+export type RunProblemReason = typeof RUN_PROBLEM_REASONS[number]
+/** 运行问题每页条数。 */
+export const RUN_PROBLEM_PAGE_SIZE = 50
+
+export interface RunProblemFilter {
+  range: ErrorRange
+  reason?: RunProblemReason
+  /** 只看同类（同一错误码；取消为 `CANCELLED`，没有回答为 `EMPTY_ANSWER`）。 */
+  code?: string
+  /** 运行编号、`trace-<runId>` 或接口链路编号精确匹配；其他内容不匹配任何运行。 */
+  q?: string
+  cursor?: string
+}
+
+/** 运行问题中的一条：一次失败、超时、取消或没有回答的员工运行（EL5）。 */
+export interface RunProblem {
+  runId: string
+  sessionId: string
+  /** 运行开始时间（时间范围与排序按它）。 */
+  occurredAt: string
+  userId: string
+  userName: string | null
+  agentName: string | null
+  entry: UsageEntry
+  reason: RunProblemReason
+  /** 错误码；取消为 `CANCELLED`，没有回答为 `EMPTY_ANSWER`，失败但没记错误码为 `UNKNOWN`。 */
+  code: string
+  /** 错误码中文名（错误码说明，未登记时为错误码本身）。 */
+  label: string
+  /** 耗时：取失败事件记录的耗时，没有时按运行的开始与最后更新时间。 */
+  elapsedMs: number | null
+  /** 超时阶段：Worker 启动（setup）或执行中（execution）。 */
+  timeoutPhase: 'setup' | 'execution' | null
+  /** 取消方：员工（user）、授权撤销（system_revoke）；未记录时为 null。 */
+  cancelCause: 'user' | 'system_revoke' | null
+  /** 最后一次工具调用；被拒绝为 `denied`，未结束为 `running`。 */
+  lastTool: { name: string; status: 'running' | 'succeeded' | 'failed' | 'denied' } | null
+  cursor: string
+}
+
+export interface RunProblemPage {
+  /** 所选时间范围内的员工运行数与四类问题各自的次数（互斥）。 */
+  summary: { totalRuns: number; failed: number; timedOut: number; cancelled: number; emptyAnswer: number }
+  items: RunProblem[]
+  nextCursor: string | null
+}
+
+export interface RunProblemDetail extends RunProblem {
+  explanation: ErrorExplanation | null
+  /** 同一错误码在当前时间范围内的运行问题条数。 */
+  sameCodeCount: number
+  /** 带此运行编号的错误记录条数（近 90 天）。 */
+  errorCount: number
+  /** 执行与运行时类错误时的当前系统健康（由接口层补上）。 */
+  health?: RuntimeHealthSummary
 }
 
 export interface LookupRun {
@@ -158,7 +216,8 @@ export interface ErrorLookupResult {
 export interface ErrorRecordsQueryPort {
   listOccurrences(filter: ErrorOccurrenceFilter): Promise<ErrorOccurrencePage>
   getOccurrence(id: string, range: ErrorRange): Promise<ErrorOccurrenceDetail | null>
-  runProblems(range: ErrorRange): Promise<RunProblemSummary>
+  listRunProblems(filter: RunProblemFilter): Promise<RunProblemPage>
+  getRunProblem(runId: string, range: ErrorRange): Promise<RunProblemDetail | null>
   lookup(query: string): Promise<ErrorLookupResult>
 }
 
@@ -180,21 +239,22 @@ export function parseErrorOccurrenceFilter(params: URLSearchParams): ErrorOccurr
   }
 }
 
-export function parseErrorRange(value: string | null): ErrorRange {
-  return value && value in ERROR_RANGE_DAYS ? value as ErrorRange : '7d'
+export function parseRunProblemFilter(params: URLSearchParams): RunProblemFilter {
+  const reason = params.get('reason')
+  const code = params.get('code')?.trim()
+  const q = params.get('q')?.trim()
+  const cursor = params.get('cursor')?.trim()
+  return {
+    range: parseErrorRange(params.get('range')),
+    ...(reason && (RUN_PROBLEM_REASONS as readonly string[]).includes(reason) ? { reason: reason as RunProblemReason } : {}),
+    ...(code && /^[A-Za-z0-9_]{1,80}$/.test(code) ? { code } : {}),
+    ...(q ? { q: q.slice(0, 128) } : {}),
+    ...(cursor && CURSOR.test(cursor) ? { cursor } : {}),
+  }
 }
 
-/** 运行失败原因的中文说明；未登记的错误码原样显示。 */
-export const RUN_ERROR_LABELS: Record<string, string> = {
-  RUN_TIMEOUT: '运行超时',
-  SERVICE_RESTARTED: '服务重启中断',
-  RUNTIME_UNAVAILABLE: '运行时不可用',
-  RUNTIME_EXECUTION_FAILED: '运行时执行失败',
-  MODEL_CREDENTIAL_INVALID: '模型凭据无效',
-  MODEL_ROUTE_UNAVAILABLE: '模型路由不可用',
-  EXECUTION_CONTAINER_UNAVAILABLE: '执行容器不可用',
-  BACKGROUND_CAPACITY_EXHAUSTED: '后台容量已满',
-  EMPTY_ANSWER: '成功但没有回答',
+export function parseErrorRange(value: string | null): ErrorRange {
+  return value && value in ERROR_RANGE_DAYS ? value as ErrorRange : '7d'
 }
 
 /** 服务端 5xx 的安全摘要，交给错误记录（错误记录方案 6.2）；不含请求体与原始错误对象。 */

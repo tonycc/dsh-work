@@ -1,17 +1,22 @@
+import { errorLabel, explainError } from '../../domain/error-explanations.ts'
 import {
   ERROR_RANGE_DAYS,
-  RUN_ERROR_LABELS,
   type ErrorLookupResult,
   type ErrorOccurrenceDetail,
   type ErrorOccurrenceFilter,
   type ErrorOccurrencePage,
+  type ErrorRange,
   type ErrorRecordsQueryPort,
-  type RunProblemSummary,
+  type RunProblem,
+  type RunProblemDetail,
+  type RunProblemFilter,
+  type RunProblemPage,
 } from '../../domain/error-records.ts'
 import { endpointName } from '../../modules/observability/endpoint-names.ts'
+import { occurrenceExplanation } from '../../modules/observability/occurrence-explanation.ts'
 
 /**
- * P0 冒烟的错误记录（EL-E2E-01、EL-E2E-02，运行问题仍为 OBS-E2E-01 第 4 步）：确定性内存数据，已按合并后的
+ * P0 冒烟的错误记录（EL-E2E-01、EL-E2E-02、EL-E2E-04）：确定性内存数据，已按合并后的
  * 逐条结果给出，不代表真实口径；合并、分页、去重与关联口径由 error-records.integration.test.ts 覆盖。
  */
 export const SMOKE_TRACE_ID = 'trace-http-7c1e9d20-0f3b-4a8e-9b61-5d2c88e4b42a'
@@ -29,6 +34,7 @@ function occurrence(input: Partial<ErrorOccurrenceDetail> & Pick<ErrorOccurrence
     notice: false, noticeOnly: false, endpoint: null, endpointName: null, failure: null, background: false, elapsedMs: null,
     userId: 'U00001', userName: '林岚', client: UA_MAC, route: 'conversation', release: '2026.12.03-01',
     traceId: null, runId: null, repeatCount: 1, parts: [], stack: null, stackResolved: false, sameGroupCount: 1,
+    code: null, explanation: null,
     ...input,
     occurredAt,
     cursor: `${Date.parse(occurredAt) * 1000}:${input.id}`,
@@ -106,6 +112,44 @@ function matches(item: SmokeOccurrence, filter: ErrorOccurrenceFilter) {
   return true
 }
 
+type SmokeRunProblem = RunProblem & { hoursAgo: number }
+
+function runProblem(input: Omit<RunProblem, 'occurredAt' | 'cursor' | 'label' | 'timeoutPhase' | 'cancelCause' | 'lastTool' | 'sessionId'> & Partial<Pick<RunProblem, 'timeoutPhase' | 'cancelCause' | 'lastTool' | 'sessionId'>> & { hoursAgo: number }): SmokeRunProblem {
+  const occurredAt = hoursAgo(input.hoursAgo)
+  return {
+    sessionId: 'session-smoke-run-problem', timeoutPhase: null, cancelCause: null, lastTool: null,
+    ...input, label: errorLabel(input.code), occurredAt, cursor: `${Date.parse(occurredAt) * 1000}:${input.runId}`,
+  }
+}
+
+// 运行问题（EL-E2E-04）：四类原因与三种入口各有覆盖，SMOKE_RUN_ID 为一次执行中超时。
+const runProblems: SmokeRunProblem[] = [
+  runProblem({
+    runId: SMOKE_RUN_ID, hoursAgo: 1, userId: 'U00001', userName: '林岚', agentName: '合同审阅助手', entry: 'personal',
+    reason: 'timeout', code: 'RUN_TIMEOUT', elapsedMs: 301_500, timeoutPhase: 'execution', lastTool: { name: 'bash', status: 'running' },
+  }),
+  runProblem({
+    runId: 'run-smoke-runtime-failed', hoursAgo: 5, userId: 'U00002', userName: '赵宁', agentName: '文件分析', entry: 'project',
+    reason: 'failed', code: 'RUNTIME_EXECUTION_FAILED', elapsedMs: 1_375,
+  }),
+  runProblem({
+    runId: 'run-smoke-cancelled', hoursAgo: 8, userId: 'U00001', userName: '林岚', agentName: '数据分析', entry: 'personal',
+    reason: 'cancelled', code: 'CANCELLED', elapsedMs: 130_000, cancelCause: 'user', lastTool: { name: 'bash', status: 'running' },
+  }),
+  runProblem({
+    runId: 'run-smoke-empty', hoursAgo: 26, userId: 'U00002', userName: '赵宁', agentName: '文件分析', entry: 'automation',
+    reason: 'empty', code: 'EMPTY_ANSWER', elapsedMs: 32_000, lastTool: { name: 'bash', status: 'denied' },
+  }),
+  runProblem({
+    runId: 'run-smoke-model', hoursAgo: 30, userId: 'U00001', userName: '林岚', agentName: '通用助手', entry: 'routine',
+    reason: 'failed', code: 'MODEL_INVOCATION_FAILED', elapsedMs: 6_200,
+  }),
+  runProblem({
+    runId: 'run-smoke-setup-timeout', hoursAgo: 50, userId: 'U00002', userName: '赵宁', agentName: '数据分析', entry: 'personal',
+    reason: 'timeout', code: 'RUN_TIMEOUT', elapsedMs: 120_000, timeoutPhase: 'setup',
+  }),
+]
+
 export class SmokeErrorRecordsService implements ErrorRecordsQueryPort {
   async listOccurrences(filter: ErrorOccurrenceFilter): Promise<ErrorOccurrencePage> {
     const matched = occurrences.filter(item => matches(item, filter)).sort((a, b) => a.hoursAgo - b.hoursAgo)
@@ -126,29 +170,35 @@ export class SmokeErrorRecordsService implements ErrorRecordsQueryPort {
     const item = occurrences.find(candidate => candidate.id === id)
     if (!item) return null
     const { hoursAgo: _hours, ...detail } = item
-    return detail.parts.length ? detail : {
-      ...detail,
-      parts: [{
-        id: detail.id, side: detail.sources.includes('server') ? 'server' : 'browser',
-        source: detail.sources.includes('server') ? 'server' : detail.sources[0]!, kind: detail.kind, occurredAt: detail.occurredAt,
-        message: detail.message, endpoint: detail.endpoint, failure: detail.failure, elapsedMs: detail.elapsedMs, background: detail.background, route: detail.route,
-      }],
+    const parts = detail.parts.length ? detail.parts : [{
+      id: detail.id, side: detail.sources.includes('server') ? 'server' as const : 'browser' as const,
+      source: detail.sources.includes('server') ? 'server' as const : detail.sources[0]!, kind: detail.kind, occurredAt: detail.occurredAt,
+      message: detail.message, endpoint: detail.endpoint, failure: detail.failure, elapsedMs: detail.elapsedMs, background: detail.background, route: detail.route,
+    }]
+    const explained = occurrenceExplanation(detail, parts)
+    return { ...detail, parts, code: explained.code, explanation: explainError(explained.key) }
+  }
+
+  async listRunProblems(filter: RunProblemFilter): Promise<RunProblemPage> {
+    const inRange = runProblems.filter(item => item.hoursAgo <= ERROR_RANGE_DAYS[filter.range] * 24)
+    const runId = filter.q === SMOKE_TRACE_ID ? SMOKE_RUN_ID : filter.q?.startsWith('trace-') ? filter.q.slice('trace-'.length) : filter.q
+    const items = inRange
+      .filter(item => (!filter.reason || item.reason === filter.reason) && (!filter.code || item.code === filter.code) && (!runId || item.runId === runId))
+      .map(({ hoursAgo: _hours, ...item }) => item)
+    const count = (reason: RunProblem['reason']) => inRange.filter(item => item.reason === reason).length
+    return {
+      summary: { totalRuns: 240, failed: count('failed'), timedOut: count('timeout'), cancelled: count('cancelled'), emptyAnswer: count('empty') },
+      items,
+      nextCursor: null,
     }
   }
 
-  async runProblems(): Promise<RunProblemSummary> {
-    return {
-      totalRuns: 3_902, failed: 142, timedOut: 61, cancelled: 35, emptyAnswer: 18,
-      reasons: [
-        { code: 'RUN_TIMEOUT', label: RUN_ERROR_LABELS.RUN_TIMEOUT!, runs: 61, people: 23, lastAt: hoursAgo(2) },
-        { code: 'EXECUTION_CONTAINER_UNAVAILABLE', label: RUN_ERROR_LABELS.EXECUTION_CONTAINER_UNAVAILABLE!, runs: 38, people: 30, lastAt: hoursAgo(40) },
-        { code: 'EMPTY_ANSWER', label: RUN_ERROR_LABELS.EMPTY_ANSWER!, runs: 18, people: 11, lastAt: hoursAgo(3) },
-      ],
-      tools: [
-        { tool: 'bash', failed: 44, denied: 6, topReason: 'TOOL_TIMEOUT' },
-        { tool: 'web_fetch', failed: 7, denied: 19, topReason: 'TOOL_PERMISSION_DENIED' },
-      ],
-    }
+  async getRunProblem(runId: string, range: ErrorRange): Promise<RunProblemDetail | null> {
+    const item = runProblems.find(candidate => candidate.runId === runId)
+    if (!item) return null
+    const { hoursAgo: _hours, ...problem } = item
+    const sameCodeCount = runProblems.filter(candidate => candidate.code === item.code && candidate.hoursAgo <= ERROR_RANGE_DAYS[range] * 24).length
+    return { ...problem, explanation: explainError(problem.code), sameCodeCount, errorCount: runId === SMOKE_RUN_ID ? 1 : 0 }
   }
 
   async lookup(query: string): Promise<ErrorLookupResult> {

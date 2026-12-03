@@ -20,10 +20,13 @@ import {
 } from './error-sanitize.ts'
 import { FixedWindowLimiter } from './fixed-window-limiter.ts'
 import { installProcessFailureHandlers, serverFailureRecord } from './server-failure-records.ts'
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
+import { explainError } from '../../domain/error-explanations.ts'
+import { EMPLOYEE_RUN_ERRORS } from '../workbench/application/postgres-conversation-repository.ts'
+import { occurrenceExplanation } from './occurrence-explanation.ts'
 import { createSourceMapStackResolver, decodeSourceMap, originalPosition } from './source-map-resolver.ts'
 
 const traceId = 'trace-http-7c1e9d20-0f3b-4a8e-9b61-5d2c88e4b42a'
@@ -289,4 +292,96 @@ test('every endpoint with a display name is a registered route', async () => {
   const [method, template] = 'POST /api/workbench/v1/sessions/:sessionId/runs'.split(' ') as [string, string]
   assert.equal(router.matchTemplate(method, '/api/workbench/v1/sessions/session-1/runs'), template)
   assert.equal(router.matchTemplate('GET', '/api/workbench/v1/no-such-route'), null)
+})
+
+test('failure notices carry the original error: code with endpoint, network failure type, or script error name', () => {
+  const resolveEndpoint = (_method: string, pathname: string) => pathname.startsWith('/api/workbench/v1/sessions/') ? '/api/workbench/v1/sessions/:sessionId/runs' : null
+  const batch = parseClientErrorBatch({ app: 'workbench', reports: [
+    { kind: 'notice', template: '发送消息', code: 'forbidden', traceId, endpoint: { method: 'POST', path: '/sessions/s-1/runs' }, route: 'conversation' },
+    { kind: 'notice', template: '发送消息', failure: 'network', endpoint: { method: 'POST', path: '/sessions/s-2/runs' }, route: 'conversation' },
+    { kind: 'notice', template: '发送消息', failure: 'network', endpoint: { method: 'POST', path: '/sessions/s-3/runs' }, route: 'conversation' },
+    { kind: 'notice', template: '发送消息', errorName: 'TypeError', route: 'conversation' },
+    { kind: 'notice', template: '发送消息', errorName: 'RangeError', route: 'conversation' },
+    // 旧版本页面仍可能只报 client_failure。
+    { kind: 'notice', template: '发送消息', code: 'client_failure', route: 'conversation' },
+  ] }, { resolveEndpoint })
+  const [api, network, network2, script, script2, legacy] = batch.reports
+  assert.deepEqual([api!.message, api!.endpoint, api!.traceId], ['失败提示 发送消息（forbidden）', 'POST /api/workbench/v1/sessions/:sessionId/runs', traceId])
+  assert.deepEqual([network!.message, network!.failure, network!.endpoint], ['失败提示 发送消息（网络失败）', 'network', 'POST /api/workbench/v1/sessions/:sessionId/runs'])
+  assert.equal(script!.message, '失败提示 发送消息（脚本异常 TypeError）')
+  assert.equal(legacy!.message, '失败提示 发送消息（client_failure）')
+  // 同类：页面 + 动作 + 错误码或原因类型（脚本异常不区分类型名）。
+  assert.equal(network!.fingerprint, network2!.fingerprint)
+  assert.equal(script!.fingerprint, script2!.fingerprint)
+  assert.notEqual(network!.fingerprint, script!.fingerprint)
+  assert.ok(!JSON.stringify(batch).includes('s-2'))
+
+  const invalid = [
+    { kind: 'notice', template: '发送消息' },
+    { kind: 'notice', template: '发送消息', code: 'forbidden', failure: 'network' },
+    { kind: 'notice', template: '发送消息', failure: 'http' },
+    { kind: 'notice', template: '发送消息', errorName: 'TypeError: 张三' },
+    { kind: 'render', errorName: 'TypeError' },
+    { kind: 'notice', template: '发送消息', failure: 'constructor' },
+    { kind: 'notice', template: '发送消息', failure: 'toString' },
+  ]
+  for (const report of invalid) assert.throws(() => parseClientErrorBatch({ app: 'workbench', reports: [report] }), ClientErrorReportInvalid)
+})
+
+test('every run failure code the platform emits has an explanation', async () => {
+  // 从实际产生失败的代码中收集错误码，而不是手写清单：运行时适配器、运行编排与模型网关。
+  const sources = [
+    'src/modules/runtime/dsh-acp-runtime-adapter.ts',
+    'src/modules/runtime/attempt-execution-containers.ts',
+    'src/modules/model-gateway/model-gateway-failure.ts',
+    ...(await readdir(new URL('../run/', import.meta.url))).filter(name => name.endsWith('.ts') && !name.includes('.test.')).map(name => `src/modules/run/${name}`),
+    ...(await readdir(new URL('../run/orchestration/', import.meta.url))).filter(name => name.endsWith('.ts') && !name.includes('.test.')).map(name => `src/modules/run/orchestration/${name}`),
+  ]
+  const codes = new Set<string>()
+  for (const source of sources) {
+    const text = await readFile(new URL(`../../../${source}`, import.meta.url), 'utf8')
+    for (const match of text.matchAll(/'((?:RUN|RUNTIME|MODEL|TOOL|NETWORK|SERVICE|EXECUTION|AUTHORIZATION|BACKGROUND|AUTOMATION|CONNECTOR)_[A-Z0-9_]+)'/g)) {
+      codes.add(match[1]!)
+    }
+  }
+  assert.ok(codes.size >= 20, `只收集到 ${codes.size} 个错误码`)
+  // 员工端失败提示登记过的错误码也都要有管理端说明。
+  for (const code of Object.keys(EMPLOYEE_RUN_ERRORS)) codes.add(code)
+  const missing = [...codes].filter(code => !explainError(code)).sort()
+  assert.deepEqual(missing, [])
+  for (const key of ['CANCELLED', 'EMPTY_ANSWER', 'UNKNOWN', 'failure:network', 'failure:timeout', 'failure:offline', 'kind:render', 'kind:uncaught']) {
+    assert.ok(explainError(key), key)
+  }
+  assert.equal(explainError('NOT_A_CODE'), null)
+  assert.equal(explainError('constructor'), null)
+  assert.equal(explainError('EXECUTION_CONTAINER_UNAVAILABLE')!.health, true)
+  assert.ok(explainError('MODEL_CREDENTIAL_INVALID')!.links.every(link => link.path.startsWith('/')))
+})
+
+test('every 5xx API error code the server throws has an explanation', async () => {
+  // 5xx 接口错误会进错误记录：扫描服务端源码中所有 `RequestError(5xx, 'CODE'`，避免新增错误码只显示“暂无说明”。
+  const root = new URL('../../', import.meta.url)
+  const files = (await readdir(root, { recursive: true }))
+    .filter(name => name.endsWith('.ts') && !name.includes('.test.') && !name.startsWith('testing'))
+  const codes = new Set<string>()
+  for (const name of files) {
+    const text = await readFile(new URL(name, root), 'utf8')
+    for (const match of text.matchAll(/RequestError\(\s*5\d\d\s*,\s*'([A-Za-z0-9_]+)'/g)) codes.add(match[1]!)
+  }
+  assert.ok(codes.size >= 5, `只收集到 ${codes.size} 个错误码`)
+  assert.deepEqual([...codes].filter(code => !explainError(code)).sort(), [])
+})
+
+test('an error record is explained by the server code first, then the browser code, failure type or kind', () => {
+  const server = { side: 'server' as const, kind: 'http' as const, message: '503 EXECUTION_CONTAINER_UNAVAILABLE：执行容器不可用', failure: null }
+  const api = { side: 'browser' as const, kind: 'api' as const, message: '接口返回 503 (EXECUTION_CONTAINER_UNAVAILABLE)', failure: 'http' as const }
+  const network = { side: 'browser' as const, kind: 'api' as const, message: '网络请求失败', failure: 'network' as const }
+  const notice = { side: 'browser' as const, kind: 'notice' as const, message: '失败提示 打开项目（forbidden）', failure: null }
+  const scriptNotice = { side: 'browser' as const, kind: 'notice' as const, message: '失败提示 发送消息（脚本异常 TypeError）', failure: null }
+  assert.deepEqual(occurrenceExplanation({ kind: 'http', failure: 'http' }, [server, api]), { key: 'EXECUTION_CONTAINER_UNAVAILABLE', code: 'EXECUTION_CONTAINER_UNAVAILABLE' })
+  assert.deepEqual(occurrenceExplanation({ kind: 'api', failure: 'http' }, [api]), { key: 'EXECUTION_CONTAINER_UNAVAILABLE', code: 'EXECUTION_CONTAINER_UNAVAILABLE' })
+  assert.deepEqual(occurrenceExplanation({ kind: 'api', failure: 'network' }, [network]), { key: 'failure:network', code: null })
+  assert.deepEqual(occurrenceExplanation({ kind: 'notice', failure: null }, [notice]), { key: 'forbidden', code: 'forbidden' })
+  assert.deepEqual(occurrenceExplanation({ kind: 'notice', failure: null }, [scriptNotice]), { key: 'kind:script', code: null })
+  assert.deepEqual(occurrenceExplanation({ kind: 'render', failure: null }, []), { key: 'kind:render', code: null })
 })

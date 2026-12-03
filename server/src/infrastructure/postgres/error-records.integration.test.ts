@@ -6,6 +6,7 @@ import { fingerprintOf, parseClientErrorBatch, type ErrorRecordInput } from '../
 import { PostgresErrorRecordsService } from '../../modules/observability/postgres-error-records-service.ts'
 import { serverFailureRecord } from '../../modules/observability/server-failure-records.ts'
 import { NEW_GROUPS_PER_HOUR } from '../../domain/error-records.ts'
+import { PostgresTaskRepository } from '../../modules/task/postgres-task-repository.ts'
 import type { DatabaseClient } from './database.ts'
 import { createThrowawayDatabase, type ThrowawayDatabase } from './test-database.ts'
 
@@ -17,6 +18,7 @@ const tenantId = 'tenant-dsh-work'
 let throwaway: ThrowawayDatabase
 let database: DatabaseClient
 let records: PostgresErrorRecordsService
+const teamWorkspace = `ws-team-err-${randomUUID()}`
 
 before(async () => {
   throwaway = await createThrowawayDatabase({ namePrefix: 'dsh_work_error_records', maxConnections: 4 })
@@ -24,6 +26,10 @@ before(async () => {
   records = new PostgresErrorRecordsService(database, {
     resolveStack: async stack => ({ stack: stack.replace('index-aaaaaaaa.js:1:5', 'src/views/ConversationView.vue:312:9'), resolved: true }),
   })
+  await database`
+    insert into workspaces (id, tenant_id, name, workspace_type, created_by, status)
+    values (${teamWorkspace}, ${tenantId}, '错误记录测试项目', 'team', 'U00001', 'active')
+  `
 })
 
 after(async () => {
@@ -42,23 +48,41 @@ function clientRecord(overrides: Partial<ErrorRecordInput> = {}): ErrorRecordInp
   return { ...report!, source: 'workbench', client: 'Chrome 131 / macOS', userId: 'U00001', ...overrides } as ErrorRecordInput
 }
 
-async function seedRun(input: { status: 'succeeded' | 'failed' | 'cancelled'; errorCode?: string; answer?: string; daysAgo?: number }) {
+async function seedRun(input: {
+  status: 'succeeded' | 'failed' | 'cancelled'; errorCode?: string; answer?: string; daysAgo?: number
+  workspace?: string; automation?: boolean; trial?: boolean; adminSession?: boolean
+  /** 固定开始时间（同一微秒多行的分页用例）。 */
+  createdAt?: string
+  durationSeconds?: number
+  events?: Array<{ type: string; metadata: Record<string, unknown> }>
+}) {
   const runId = `run-err-${randomUUID()}`
   const attemptId = `attempt-err-${randomUUID()}`
-  const sessionId = `session-err-${randomUUID()}`
-  const createdAt = database`now() - make_interval(days => ${input.daysAgo ?? 0})`
+  const createdAt = input.createdAt ? database`${input.createdAt}::timestamptz` : database`now() - make_interval(days => ${input.daysAgo ?? 0})`
+  let sessionId: string | null = null
+  let taskId: string | null = null
+  if (input.automation) {
+    taskId = (await new PostgresTaskRepository(database).createTask({
+      tenantId, requestedBy: 'U00001', sourceType: 'automation', correlationKey: `err-${randomUUID()}`,
+    })).id
+  } else {
+    sessionId = `session-err-${randomUUID()}`
+    await database`
+      insert into sessions (id, tenant_id, workspace_id, created_by, agent_version_id, title, status, audience)
+      values (${sessionId}, ${tenantId}, ${input.adminSession ? null : input.workspace ?? 'ws-personal-U00001'}, 'U00001',
+              ${input.adminSession ? null : 'agent-version-dsh-work-assistant-1'}, '错误记录测试', 'active', ${input.adminSession ? 'admin' : 'workbench'})
+    `
+  }
   await database`
-    insert into sessions (id, tenant_id, workspace_id, created_by, agent_version_id, title, status)
-    values (${sessionId}, ${tenantId}, 'ws-personal-U00001', 'U00001', 'agent-version-dsh-work-assistant-1', '错误记录测试', 'active')
-  `
-  await database`
-    insert into runs (id, tenant_id, session_id, requested_by, idempotency_key, status, created_at, updated_at)
-    values (${runId}, ${tenantId}, ${sessionId}, 'U00001', ${`idem-${runId}`}, ${input.status}, ${createdAt}, ${createdAt})
+    insert into runs (id, tenant_id, task_id, session_id, requested_by, idempotency_key, status, created_at, updated_at)
+    values (${runId}, ${tenantId}, ${taskId}, ${sessionId}, 'U00001', ${`idem-${runId}`}, ${input.status}, ${createdAt},
+            ${createdAt} + make_interval(secs => ${input.durationSeconds ?? 0}))
   `
   await database`
     insert into run_attempts (id, tenant_id, run_id, attempt_no, manifest, manifest_sha256, model_route_snapshot, status, error_code)
-    values (${attemptId}, ${tenantId}, ${runId}, 1, ${database.json({ agent_version_id: 'agent-version-dsh-work-assistant-1' })}, 'sha256-test',
-            ${database.json({ routeKey: 'default' })}, ${input.status}, ${input.errorCode ?? null})
+    values (${attemptId}, ${tenantId}, ${runId}, 1,
+            ${database.json({ agent_version_id: 'agent-version-dsh-work-assistant-1', ...(input.trial ? { purpose: 'agent-release-trial' } : {}) })},
+            'sha256-test', ${database.json({ routeKey: 'default' })}, ${input.status}, ${input.errorCode ?? null})
   `
   await database`update runs set current_attempt_id = ${attemptId} where tenant_id = ${tenantId} and id = ${runId}`
   if (input.answer !== undefined) {
@@ -67,15 +91,14 @@ async function seedRun(input: { status: 'succeeded' | 'failed' | 'cancelled'; er
       values (${`msg-${randomUUID()}`}, ${tenantId}, ${sessionId}, ${runId}, 'assistant', ${input.answer})
     `
   }
+  for (const [index, event] of (input.events ?? []).entries()) {
+    await database`
+      insert into run_events (id, tenant_id, run_id, attempt_id, sequence, event_type, safe_metadata, trace_id, occurred_at)
+      values (${`evt-${randomUUID()}`}, ${tenantId}, ${runId}, ${attemptId}, ${index + 1}, ${event.type},
+              ${database.json(event.metadata as never)}, ${`trace-${runId}`}, now())
+    `
+  }
   return { runId, attemptId }
-}
-
-async function toolEvent(runId: string, attemptId: string, sequence: number, tool: string, errorCode: string) {
-  await database`
-    insert into run_events (id, tenant_id, run_id, attempt_id, sequence, event_type, safe_metadata, trace_id, occurred_at)
-    values (${`evt-${randomUUID()}`}, ${tenantId}, ${runId}, ${attemptId}, ${sequence}, 'tool.completed',
-            ${database.json({ tool_name: tool, status: 'failed', error_code: errorCode })}, ${`trace-${runId}`}, now())
-  `
 }
 
 test('repeats within a minute only add to the count; each failure is its own entry with a same-type count', async () => {
@@ -315,39 +338,100 @@ test('trace and run lookup link server failures, browser reports and the run onl
   assert.equal((await records.lookup("x'; drop table runs; --")).kind, 'unknown')
 })
 
-test('run problems count failures, timeouts, cancellations, empty answers and tool failures', async () => {
-  // 其他用例也会写入运行：按差值断言。
-  const before = await records.runProblems('7d')
-  const before90 = await records.runProblems('90d')
-  const reasonRuns = (summary: typeof before, code: string) => summary.reasons.find(reason => reason.code === code)?.runs ?? 0
-  const toolCounts = (summary: typeof before, tool: string) => {
-    const row = summary.tools.find(item => item.tool === tool)
-    return [row?.failed ?? 0, row?.denied ?? 0]
-  }
-  await seedRun({ status: 'failed', errorCode: 'RUN_TIMEOUT' })
-  await seedRun({ status: 'failed', errorCode: 'RUNTIME_UNAVAILABLE' })
-  await seedRun({ status: 'cancelled' })
-  await seedRun({ status: 'succeeded', answer: '   ' })
+test('run problems list each employee run once, in four exclusive classes, with entry and where it stopped', async () => {
+  // 其他用例也会写入运行：汇总按差值断言，条目按运行编号查找。
+  const before = (await records.listRunProblems({ range: '7d' })).summary
+  const before90 = (await records.listRunProblems({ range: '90d' })).summary
+  const timeout = await seedRun({ status: 'failed', errorCode: 'RUN_TIMEOUT', durationSeconds: 400, events: [
+    { type: 'tool.started', metadata: { tool_name: 'web_search', status: 'running' } },
+    { type: 'tool.completed', metadata: { tool_name: 'web_search', status: 'succeeded', error_code: null } },
+    { type: 'tool.started', metadata: { tool_name: 'bash', status: 'running' } },
+    { type: 'run.failed', metadata: { error_code: 'RUN_TIMEOUT', elapsed_ms: 301_500, timeout_phase: 'execution' } },
+  ] })
+  const failed = await seedRun({ status: 'failed', errorCode: 'RUNTIME_EXECUTION_FAILED', durationSeconds: 2 })
+  const cancelled = await seedRun({ status: 'cancelled', durationSeconds: 130, events: [
+    { type: 'run.cancel_requested', metadata: { requested_by: 'U00001', cause: 'user' } },
+    { type: 'run.cancelled', metadata: { cause: 'user' } },
+  ] })
+  const empty = await seedRun({ status: 'succeeded', answer: '   ', events: [
+    { type: 'tool.completed', metadata: { tool_name: 'bash', status: 'failed', error_code: 'TOOL_PERMISSION_DENIED' } },
+  ] })
   await seedRun({ status: 'succeeded', answer: '正常回答' })
-  await seedRun({ status: 'failed', errorCode: 'RUN_TIMEOUT', daysAgo: 40 })
-  const tooled = await seedRun({ status: 'succeeded', answer: '有回答' })
-  await toolEvent(tooled.runId, tooled.attemptId, 1, 'bash', 'TOOL_TIMEOUT')
-  await toolEvent(tooled.runId, tooled.attemptId, 2, 'bash', 'TOOL_PERMISSION_DENIED')
-  await toolEvent(tooled.runId, tooled.attemptId, 3, 'web_fetch', 'TOOL_PERMISSION_DENIED')
+  const scheduled = await seedRun({ status: 'failed', errorCode: 'MODEL_INVOCATION_FAILED', automation: true })
+  const project = await seedRun({ status: 'failed', errorCode: 'RUNTIME_EXECUTION_FAILED', workspace: teamWorkspace })
+  // 发布试运行与管理端助手不是员工运行。
+  const trial = await seedRun({ status: 'failed', errorCode: 'RUN_TIMEOUT', trial: true })
+  const assistant = await seedRun({ status: 'failed', errorCode: 'RUN_TIMEOUT', adminSession: true })
+  const old = await seedRun({ status: 'failed', errorCode: 'RUN_TIMEOUT', daysAgo: 40 })
 
-  const summary = await records.runProblems('7d')
-  assert.equal(summary.totalRuns - before.totalRuns, 6)
-  assert.equal(summary.failed - before.failed, 2)
-  assert.equal(summary.timedOut - before.timedOut, 1)
-  assert.equal(summary.cancelled - before.cancelled, 1)
-  assert.equal(summary.emptyAnswer - before.emptyAnswer, 1)
-  for (const code of ['RUN_TIMEOUT', 'RUNTIME_UNAVAILABLE', 'CANCELLED', 'EMPTY_ANSWER']) {
-    assert.equal(reasonRuns(summary, code) - reasonRuns(before, code), 1, code)
+  const page = await records.listRunProblems({ range: '7d' })
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(page.summary).map(([key, value]) => [key, value - before[key as keyof typeof before]])),
+    { totalRuns: 7, failed: 3, timedOut: 1, cancelled: 1, emptyAnswer: 1 },
+  )
+  const find = (runId: string) => page.items.find(item => item.runId === runId)
+  assert.equal(find(trial.runId), undefined)
+  assert.equal(find(assistant.runId), undefined)
+  assert.equal(find(old.runId), undefined)
+  assert.deepEqual(
+    [find(timeout.runId)!.reason, find(timeout.runId)!.code, find(timeout.runId)!.label, find(timeout.runId)!.elapsedMs,
+      find(timeout.runId)!.timeoutPhase, find(timeout.runId)!.lastTool, find(timeout.runId)!.entry],
+    ['timeout', 'RUN_TIMEOUT', '运行超时', 301_500, 'execution', { name: 'bash', status: 'running' }, 'personal'],
+  )
+  // 没有失败事件时按运行的开始与最后更新时间算耗时。
+  assert.deepEqual([find(failed.runId)!.reason, find(failed.runId)!.elapsedMs, find(failed.runId)!.lastTool], ['failed', 2_000, null])
+  assert.deepEqual([find(cancelled.runId)!.reason, find(cancelled.runId)!.code, find(cancelled.runId)!.cancelCause], ['cancelled', 'CANCELLED', 'user'])
+  assert.deepEqual([find(empty.runId)!.reason, find(empty.runId)!.code, find(empty.runId)!.lastTool], ['empty', 'EMPTY_ANSWER', { name: 'bash', status: 'denied' }])
+  assert.deepEqual([find(scheduled.runId)!.entry, find(project.runId)!.entry], ['automation', 'project'])
+  assert.equal(find(scheduled.runId)!.agentName, 'dsh-work 助手')
+  assert.equal(find(project.runId)!.userName, '林岚')
+  assert.equal((await records.listRunProblems({ range: '90d' })).summary.timedOut - before90.timedOut, 2)
+
+  // 按原因与错误码（同类）筛选。
+  const timeouts = await records.listRunProblems({ range: '7d', reason: 'timeout' })
+  assert.ok(timeouts.items.every(item => item.reason === 'timeout'))
+  assert.ok(timeouts.items.some(item => item.runId === timeout.runId))
+  const sameCode = await records.listRunProblems({ range: '7d', code: 'RUNTIME_EXECUTION_FAILED' })
+  assert.ok(sameCode.items.every(item => item.code === 'RUNTIME_EXECUTION_FAILED'))
+  assert.ok([failed.runId, project.runId].every(id => sameCode.items.some(item => item.runId === id)))
+
+  // 搜索：运行编号、trace-<runId>、样本上带此运行编号的接口链路编号；其他内容不匹配。
+  for (const q of [timeout.runId, `trace-${timeout.runId}`]) {
+    assert.deepEqual((await records.listRunProblems({ range: '7d', q })).items.map(item => item.runId), [timeout.runId])
   }
-  assert.equal(summary.reasons.find(reason => reason.code === 'EMPTY_ANSWER')!.label, '成功但没有回答')
-  assert.deepEqual(toolCounts(summary, 'bash').map((value, index) => value - toolCounts(before, 'bash')[index]!), [1, 1])
-  assert.deepEqual(toolCounts(summary, 'web_fetch').map((value, index) => value - toolCounts(before, 'web_fetch')[index]!), [0, 1])
-  assert.equal((await records.runProblems('90d')).timedOut - before90.timedOut, 2)
+  const traceId = 'trace-http-7c1e9d20-0f3b-4a8e-9b61-aaaaaaaaaaaa'
+  await records.record(serverFailureRecord({ traceId, method: 'GET', routePath: '/api/workbench/v1/runs/:runId/events',
+    status: 503, code: 'EXECUTION_CONTAINER_UNAVAILABLE', errorMessage: '执行容器不可用', params: { runId: failed.runId }, userId: 'U00001' }, null))
+  assert.deepEqual((await records.listRunProblems({ range: '7d', q: traceId })).items.map(item => item.runId), [failed.runId])
+  const nothing = await records.listRunProblems({ range: '7d', q: '测试员工' })
+  assert.deepEqual([nothing.items.length, nothing.summary.totalRuns >= 7], [0, true])
+
+  // 详情：可能原因与处理、同类条数、该运行的错误记录条数；不是问题的运行没有详情。
+  const detail = await records.getRunProblem(failed.runId, '7d')
+  assert.equal(detail!.explanation!.name, '运行时执行失败')
+  assert.equal(detail!.explanation!.health, true)
+  assert.equal(detail!.sameCodeCount, sameCode.items.length)
+  assert.equal(detail!.errorCount, 1)
+  assert.equal((await records.getRunProblem(cancelled.runId, '7d'))!.explanation!.name, '已取消')
+  assert.equal(await records.getRunProblem('run-does-not-exist', '7d'), null)
+})
+
+test('run problems page by cursor without repeats when many runs start in the same microsecond', async () => {
+  const createdAt = new Date(Date.now() - 3_600_000).toISOString()
+  const seeded = new Set<string>()
+  for (let index = 0; index < 120; index += 1) {
+    seeded.add((await seedRun({ status: 'failed', errorCode: 'PAGE_TEST_CODE', createdAt })).runId)
+  }
+  const seen: string[] = []
+  let cursor: string | undefined
+  for (let pageNo = 0; pageNo < 5; pageNo += 1) {
+    const page = await records.listRunProblems({ range: '7d', code: 'PAGE_TEST_CODE', ...(cursor ? { cursor } : {}) })
+    seen.push(...page.items.map(item => item.runId))
+    if (!page.nextCursor) break
+    cursor = page.nextCursor
+  }
+  assert.equal(seen.length, 120)
+  assert.deepEqual(new Set(seen), seeded)
 })
 
 test('server failures are never folded by the browser new-group cap, and each browser source has its own cap', async () => {
