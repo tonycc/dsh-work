@@ -94,10 +94,30 @@ test('administrator searches a trace id and a run id, then locates the run in th
   await expect(page.getByText('1 个 Session')).toBeVisible()
   const detail = page.getByRole('dialog', { name: 'Session 治理详情' })
   await expect(detail.getByText(runId)).toBeVisible()
-  await expect(detail.getByRole('button', { name: '查看该运行的错误记录（1 条）' })).toBeVisible()
+  // 按钮条数与点开后的列表同一口径（近 90 天，含离线与只有失败提示的记录）。
+  await detail.getByRole('button', { name: '查看该运行的错误记录（1 条）' }).click()
+  await expect(page).toHaveURL(/\/error-records\?.*range=90d/)
+  await expect(panel.getByRole('radio', { name: '近 90 天' })).toBeChecked()
+  await expect(panel.getByRole('button', { name: /^查看错误详情：/ })).toHaveCount(1)
+  await page.goBack()
   await detail.getByRole('button', { name: /Close|关闭/ }).click()
   await located.getByRole('button', { name: '返回错误记录' }).click()
   await expect(page).toHaveURL(new RegExp('/error-records'))
+
+  // 从“运行问题”入口（地址带 view=runs）搜索，留在“错误”标签看结果。
+  await page.goto(`${adminUrl}/error-records?view=runs&range=30d`)
+  await expect(panel.getByRole('tab', { name: '运行问题' })).toHaveAttribute('aria-selected', 'true')
+  await search.fill(traceId)
+  await search.press('Enter')
+  await expect(panel.getByRole('tab', { name: '错误' })).toHaveAttribute('aria-selected', 'true')
+  await expect(panel.getByRole('button', { name: `查看错误详情：${mergedTitle}` })).toBeVisible()
+  await expect(page).not.toHaveURL(/view=runs/)
+
+  // 定位时忽略 Session 列表的其余筛选。
+  await page.goto(`${adminUrl}/sessions?user=user-not-here&runId=${runId}`)
+  await expect(page.getByRole('status', { name: '定位结果' }).getByText('已按运行编号定位')).toBeVisible()
+  await expect(page.getByText('1 个 Session')).toBeVisible()
+  await page.getByRole('dialog', { name: 'Session 治理详情' }).getByRole('button', { name: /Close|关闭/ }).click()
 
   await page.goto(`${adminUrl}/sessions?runId=run-not-here`)
   await expect(page.getByRole('status', { name: '定位结果' }).getByText('未找到该运行')).toBeVisible()

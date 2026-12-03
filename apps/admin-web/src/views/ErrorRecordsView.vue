@@ -26,12 +26,13 @@ type ViewMode = 'issues' | 'runs'
 const route = useRoute()
 const router = useRouter()
 const queryText = (value: unknown) => typeof value === 'string' ? value.trim().slice(0, 128) : ''
-// 运营概览“运行成功率”跳转带 `?view=runs&range=<周期>`（运营概览改版方案 6.4）；Session 详情回到本页带 `?q=<运行编号>`。
+// 运营概览“运行成功率”跳转带 `?view=runs&range=<周期>`（运营概览改版方案 6.4）；Session 详情回到本页带
+// `?q=<运行编号>&range=90d&offline=1&notice=1`，与按钮上的条数同一口径。
 const view = ref<ViewMode>(route.query.view === 'runs' ? 'runs' : 'issues')
 const range = ref<ErrorRange>(['7d', '30d', '90d'].includes(String(route.query.range)) ? route.query.range as ErrorRange : '7d')
 const source = ref<OccurrenceSource | 'all'>('all')
-const includeOffline = ref(false)
-const includeNotice = ref(false)
+const includeOffline = ref(route.query.offline === '1')
+const includeNotice = ref(route.query.notice === '1')
 const searchInput = ref(queryText(route.query.q))
 const search = ref(searchInput.value)
 const sameGroup = ref<{ id: string; label: string }>()
@@ -218,13 +219,26 @@ function reload() {
 
 function switchView(mode: ViewMode) {
   view.value = mode
+  void router.replace({ query: { ...route.query, view: mode === 'runs' ? 'runs' : undefined } })
+  reload()
+}
+
+/** 周期与隐藏项写回地址，免得之后搜索或切标签时地址监听按旧参数改回去。 */
+function changeFilters() {
+  void router.replace({ query: {
+    ...route.query,
+    range: route.query.range === undefined && range.value === '7d' ? undefined : range.value,
+    offline: includeOffline.value ? '1' : undefined,
+    notice: includeNotice.value ? '1' : undefined,
+  } })
   reload()
 }
 
 function runSearch() {
   search.value = searchInput.value.trim().slice(0, 128)
   if (view.value !== 'issues') view.value = 'issues'
-  void router.replace({ query: { ...route.query, q: search.value || undefined } })
+  // 去掉 `view`：否则地址仍是 `view=runs`，下面的地址监听会切回“运行问题”。
+  void router.replace({ query: { ...route.query, view: undefined, q: search.value || undefined } })
   void loadOccurrences()
 }
 
@@ -261,16 +275,21 @@ function clearSameGroup() {
 
 onMounted(reload)
 // 已在本页时从运营概览、Session 详情等处带参数进入，按新参数切换视图、周期与搜索。
-watch(() => [route.query.view, route.query.range, route.query.q], ([nextView, nextRange, nextQuery]) => {
-  if (nextView === undefined && nextRange === undefined && nextQuery === undefined) return
+watch(() => [route.query.view, route.query.range, route.query.q, route.query.offline, route.query.notice], ([nextView, nextRange, nextQuery, nextOffline, nextNotice]) => {
+  if ([nextView, nextRange, nextQuery, nextOffline, nextNotice].every(value => value === undefined)) return
   const targetView: ViewMode = nextView === 'runs' ? 'runs' : 'issues'
   const targetRange = ['7d', '30d', '90d'].includes(String(nextRange)) ? nextRange as ErrorRange : range.value
   const targetQuery = queryText(nextQuery)
-  if (targetView === view.value && targetRange === range.value && targetQuery === search.value) return
+  const targetOffline = nextOffline === '1' || (nextOffline === undefined && includeOffline.value)
+  const targetNotice = nextNotice === '1' || (nextNotice === undefined && includeNotice.value)
+  if (targetView === view.value && targetRange === range.value && targetQuery === search.value
+    && targetOffline === includeOffline.value && targetNotice === includeNotice.value) return
   view.value = targetView
   range.value = targetRange
   search.value = targetQuery
   searchInput.value = targetQuery
+  includeOffline.value = targetOffline
+  includeNotice.value = targetNotice
   reload()
 })
 </script>
@@ -299,15 +318,15 @@ watch(() => [route.query.view, route.query.range, route.query.q], ([nextView, ne
       </form>
 
       <div class="error-filters">
-        <el-radio-group v-model="range" aria-label="时间范围" @change="reload">
+        <el-radio-group v-model="range" aria-label="时间范围" @change="changeFilters">
           <el-radio-button v-for="option in rangeOptions" :key="option.value" :value="option.value">{{ option.label }}</el-radio-button>
         </el-radio-group>
         <template v-if="view === 'issues'">
           <el-radio-group v-model="source" aria-label="来源" @change="loadOccurrences">
             <el-radio-button v-for="option in sourceOptions" :key="option.value" :value="option.value">{{ option.label }}</el-radio-button>
           </el-radio-group>
-          <el-checkbox v-model="includeOffline" @change="loadOccurrences">显示“设备离线”</el-checkbox>
-          <el-checkbox v-model="includeNotice" @change="loadOccurrences">显示员工看到的失败提示</el-checkbox>
+          <el-checkbox v-model="includeOffline" @change="changeFilters">显示“设备离线”</el-checkbox>
+          <el-checkbox v-model="includeNotice" @change="changeFilters">显示员工看到的失败提示</el-checkbox>
           <span v-if="hiddenText" class="error-hint" role="status">{{ hiddenText }}</span>
         </template>
       </div>

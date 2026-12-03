@@ -287,10 +287,12 @@ export class PostgresOperationsService {
   }
 
   async getSessions(input: SessionListQuery = {}): Promise<SessionListPage> {
-    const query = input.query?.trim().slice(0, 100) ?? ''
-    const status = sessionStatusFilters.has(input.status ?? '') ? (input.status ?? '') : ''
-    const workspace = input.workspace?.trim().slice(0, 100) ?? ''
-    const user = input.user?.trim().slice(0, 100) ?? ''
+    // 按运行或会话定位时忽略其余筛选，免得“已定位”却被员工、状态等筛选挡掉。
+    const targeted = Boolean(input.runId?.trim() || input.sessionId?.trim())
+    const query = targeted ? '' : input.query?.trim().slice(0, 100) ?? ''
+    const status = !targeted && sessionStatusFilters.has(input.status ?? '') ? (input.status ?? '') : ''
+    const workspace = targeted ? '' : input.workspace?.trim().slice(0, 100) ?? ''
+    const user = targeted ? '' : input.user?.trim().slice(0, 100) ?? ''
     // 按运行编号或会话编号定位（错误记录定位优化 EL3）：只列该运行所在的会话；找不到时列表为空。
     const runId = input.runId?.trim().slice(0, 128) ?? ''
     const sessionId = input.sessionId?.trim().slice(0, 128) ?? ''

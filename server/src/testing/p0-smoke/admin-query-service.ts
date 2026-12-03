@@ -149,12 +149,12 @@ export class AdminQueryService {
     const located = input.runId
       ? (runTarget ? { runId: input.runId, sessionId: runTarget.id } : null)
       : input.sessionId ? (sessions.some((session) => session.id === input.sessionId) ? { runId: null, sessionId: input.sessionId } : null) : undefined
-    const filtered = sessions.filter((session) =>
-      (!target || session.id === target)
-      && (!keyword || `${session.title} ${session.id} ${session.user} ${session.agentName} ${session.runId} ${session.traceId}`.toLowerCase().includes(keyword))
+    // 定位时忽略其余筛选，与 PostgreSQL 实现一致。
+    const filtered = sessions.filter((session) => target ? session.id === target : (
+      (!keyword || `${session.title} ${session.id} ${session.user} ${session.agentName} ${session.runId} ${session.traceId}`.toLowerCase().includes(keyword))
       && (!input.status || session.status === input.status)
       && (!input.workspace || session.workspaceId === input.workspace)
-      && (filterUser === undefined || session.user === filterUser?.name),
+      && (filterUser === undefined || session.user === filterUser?.name)),
     )
     const workspaceFacets = new Map<string, string>()
     for (const session of sessions) workspaceFacets.set(session.workspaceId, session.workspaceName)

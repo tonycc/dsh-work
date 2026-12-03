@@ -20,6 +20,8 @@ const sessionTarget = ref(runTarget.value ? '' : queryText(route.query.sessionId
 const fromErrorRecords = computed(() => route.query.from === 'error-records')
 /** 定位到的运行有错误记录时，详情中链接回错误记录。 */
 const runErrorCount = ref(0)
+/** 一页最多 50 条，还有下一页时按钮显示“50+ 条”。 */
+const runErrorMore = ref(false)
 const statusFilter = ref('all')
 const workspaceFilter = ref('all')
 const selectedSession = ref<SessionDefinition>()
@@ -79,12 +81,18 @@ async function openLocated() {
   if (session) inspect(session)
 }
 
+let runErrorsRequest = 0
 async function loadRunErrors(runId: string | null) {
+  const request = ++runErrorsRequest
   runErrorCount.value = 0
+  runErrorMore.value = false
   if (!runId || runId === '—') return
   try {
     const page = await adminApi.getErrorOccurrences({ range: '90d', q: runId, includeOffline: true, includeNotice: true })
+    // 快速连开两个 Session 时，只认最后一次的结果。
+    if (request !== runErrorsRequest) return
     runErrorCount.value = page.items.length
+    runErrorMore.value = Boolean(page.nextCursor)
   } catch {
     // 没有“运营”查看权限时不显示链接。
   }
@@ -108,7 +116,8 @@ const detailRunId = computed(() => {
 
 function openRunErrors() {
   drawerOpen.value = false
-  void router.push({ path: '/error-records', query: { q: detailRunId.value } })
+  // 与按钮条数同一口径：近 90 天，含设备离线与只有失败提示的记录。
+  void router.push({ path: '/error-records', query: { q: detailRunId.value, range: '90d', offline: '1', notice: '1' } })
 }
 
 function openAudit(session: SessionDefinition) {
@@ -211,7 +220,7 @@ watch(() => [route.query.runId, route.query.sessionId], async ([runId, sessionId
         <el-alert type="info" :closable="false" show-icon title="平台管理员默认不能查看消息正文；需要排障时应通过审计流程获取最小必要信息。" />
         <div class="session-detail__actions">
           <el-button type="primary" data-action="view-session-audit" @click="openAudit(selectedSession)">查看审计链路</el-button>
-          <el-button v-if="runErrorCount" @click="openRunErrors">查看该运行的错误记录（{{ runErrorCount }} 条）</el-button>
+          <el-button v-if="runErrorCount" @click="openRunErrors">查看该运行的错误记录（{{ runErrorCount }}{{ runErrorMore ? '+' : '' }} 条）</el-button>
         </div>
       </template>
     </el-drawer>

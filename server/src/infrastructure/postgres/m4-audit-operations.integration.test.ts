@@ -208,6 +208,9 @@ test('admin list endpoints paginate and filter on the server', async () => {
   assert.equal(byRun.items[0]!.id, byRun.located?.sessionId)
   const bySession = await operations.getSessions({ sessionId: byRun.located!.sessionId })
   assert.deepEqual([bySession.total, bySession.located?.runId], [1, null])
+  // 定位时忽略员工、状态与搜索词等其余筛选。
+  const filteredAway = await operations.getSessions({ runId, user: 'user-not-here', status: 'failed', query: 'no-such-title' })
+  assert.deepEqual([filteredAway.total, filteredAway.items[0]?.id], [1, byRun.located?.sessionId])
   const missing = await operations.getSessions({ runId: 'run-does-not-exist' })
   assert.deepEqual([missing.total, missing.located], [0, null])
   assert.equal(sessionPage.located, undefined)
