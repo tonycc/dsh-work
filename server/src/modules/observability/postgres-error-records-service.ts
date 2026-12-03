@@ -163,7 +163,6 @@ export class PostgresErrorRecordsService implements ErrorRecordsQueryPort {
    */
   async listOccurrences(filter: ErrorOccurrenceFilter): Promise<ErrorOccurrencePage> {
     const sql = this.database
-    const rows = this.mergedRows(filter.range)
     const where = this.occurrenceConditions(filter)
     const visible = sql`
       ${filter.includeOffline ? sql`` : sql`and not m.offline`}
@@ -171,19 +170,21 @@ export class PostgresErrorRecordsService implements ErrorRecordsQueryPort {
     let cursor = sql``
     if (filter.cursor) {
       const separator = filter.cursor.indexOf(':')
-      cursor = sql`and (m.micros, m.id) < (${filter.cursor.slice(0, separator)}::bigint, ${filter.cursor.slice(separator + 1)})`
+      cursor = sql`and (a.occurred_at, a.id) < ('epoch'::timestamptz + ${filter.cursor.slice(0, separator)}::bigint * interval '1 microsecond',
+                                                ${filter.cursor.slice(separator + 1)})`
     }
     const [page, hidden] = await Promise.all([
       sql<MergedRow[]>`
-        ${rows}
-        select m.* from merged m where true ${where} ${visible} ${cursor}
-         order by m.micros desc, m.id desc limit ${OCCURRENCE_PAGE_SIZE + 1}
+        select m.* from (${this.mergedRows(filter.range, cursor)}) m
+         where true ${where} ${visible}
+         order by m."occurredAt" desc, m.id desc limit ${OCCURRENCE_PAGE_SIZE + 1}
       `,
+      // 被隐藏条数只可能来自设备离线或失败提示的样本，先按类型缩小范围再合并。
       sql<{ offline: number; notice: number }[]>`
-        ${rows}
         select count(*) filter (where m.offline)::integer as offline,
                count(*) filter (where m."noticeOnly")::integer as notice
-          from merged m where true ${where}
+          from (${this.mergedRows(filter.range, sql`and (a.kind = 'notice' or a.failure = 'offline')`)}) m
+         where true ${where}
       `,
     ])
     const items = page.slice(0, OCCURRENCE_PAGE_SIZE).map(toOccurrence)
@@ -196,7 +197,7 @@ export class PostgresErrorRecordsService implements ErrorRecordsQueryPort {
 
   async getOccurrence(id: string, range: ErrorRange): Promise<ErrorOccurrenceDetail | null> {
     const sql = this.database
-    const [row] = await sql<MergedRow[]>`${this.mergedRows(range)} select m.* from merged m where m.id = ${id}`
+    const [row] = await sql<MergedRow[]>`select m.* from (${this.mergedRows(range, sql`and a.id = ${id}`)}) m`
     if (!row) return null
     const occurrence = toOccurrence(row)
     const parts = await sql<(Omit<ErrorOccurrencePart, 'occurredAt'> & { occurredAt: Date; stack: string | null; release: string | null })[]>`
@@ -234,61 +235,59 @@ export class PostgresErrorRecordsService implements ErrorRecordsQueryPort {
     }
   }
 
-  /** 时间范围内的合并行（`merged`）；调用方接 `select … from merged m`。 */
-  private mergedRows(range: ErrorRange) {
+  /**
+   * 时间范围内的合并行（每个主行一行）。主行与对端都按链路编号索引逐行查找，排序与游标取主行的
+   * `(occurred_at, id)`，可沿 `error_occurrences_by_time_id` 索引取到第一页即停。`narrow` 为加在主行上的额外条件。
+   */
+  private mergedRows(range: ErrorRange, narrow = this.database``) {
     const sql = this.database
     const since = sql`now() - make_interval(days => ${ERROR_RANGE_DAYS[range]})`
     return sql`
-      with base as (
-        select o.id, o.occurred_at, o.source, o.kind, o.trace_id, o.run_id, o.user_id, o.group_id, o.failure, o.background,
-               o.elapsed_ms, o.route, o.client, o.release, o.repeat_count
-          from error_occurrences o
-         where o.tenant_id = ${tenantId} and o.occurred_at > ${since}
-           and o.source in ('workbench', 'admin', 'server', 'process')
-      ),
-      browser_ranked as (
-        select b.id, b.trace_id,
-               row_number() over (partition by b.trace_id order by (b.kind = 'api') desc, b.occurred_at, b.id) as rank
-          from base b where b.source in ('workbench', 'admin') and b.trace_id is not null
-      ),
-      server_traces as (
-        select distinct s.trace_id from error_occurrences s
-         where s.tenant_id = ${tenantId} and s.trace_id in (select trace_id from browser_ranked)
-           and s.source in ('server', 'process') and s.occurred_at > ${since}
-      ),
-      anchors as (
-        select a.id,
-               case when a.source in ('server', 'process')
-                    then (select r.id from browser_ranked r where r.trace_id = a.trace_id and r.rank = 1)
-                    else a.id end as browser_id
-          from base a
-         where a.source in ('server', 'process')
-            or a.trace_id is null
-            or (exists (select 1 from browser_ranked r where r.id = a.id and r.rank = 1)
-                and not exists (select 1 from server_traces st where st.trace_id = a.trace_id))
-      ),
-      merged as (
-        select a.id, (extract(epoch from a.occurred_at) * 1000000)::bigint as micros, a.occurred_at as "occurredAt",
-               a.source as "anchorSource", a.kind as "anchorKind", b.source as "browserSource", a.trace_id as "traceId",
-               coalesce(a.run_id, b.run_id) as "runId",
-               coalesce(b.user_id, a.user_id) as "userId", u.display_name as "userName",
-               coalesce(b.client, a.client) as client, coalesce(b.route, a.route) as route,
-               coalesce(b.release, a.release) as release,
-               coalesce(b.failure, a.failure) as failure, coalesce(b.background, a.background) as background,
-               coalesce(b.elapsed_ms, a.elapsed_ms) as "elapsedMs", a.repeat_count as "repeatCount",
-               coalesce(b.group_id, a.group_id) as "groupId", a.group_id as "anchorGroupId",
-               (a.kind = 'notice' or (a.trace_id is not null and exists (
-                 select 1 from base n where n.trace_id = a.trace_id and n.kind = 'notice'))) as notice,
-               (a.kind = 'notice') as "noticeOnly",
-               (coalesce(b.failure, a.failure) is not distinct from 'offline') as offline,
-               ga.message, coalesce(ga.endpoint, gb.endpoint) as endpoint
-          from anchors x
-          join base a on a.id = x.id
-          left join base b on b.id = x.browser_id
-          join error_groups ga on ga.tenant_id = ${tenantId} and ga.id = a.group_id
-          left join error_groups gb on gb.tenant_id = ${tenantId} and gb.id = b.group_id
-          left join users u on u.tenant_id = ${tenantId} and u.id = coalesce(b.user_id, a.user_id)
-      )`
+      select a.id, (extract(epoch from a.occurred_at) * 1000000)::bigint as micros, a.occurred_at as "occurredAt",
+             a.source as "anchorSource", a.kind as "anchorKind",
+             case when a.source in ('workbench', 'admin') then a.source else b.source end as "browserSource",
+             a.trace_id as "traceId", coalesce(a.run_id, b.run_id) as "runId",
+             coalesce(b.user_id, a.user_id) as "userId", u.display_name as "userName",
+             coalesce(b.client, a.client) as client, coalesce(b.route, a.route) as route,
+             coalesce(b.release, a.release) as release,
+             coalesce(b.failure, a.failure) as failure, coalesce(b.background, a.background) as background,
+             coalesce(b.elapsed_ms, a.elapsed_ms) as "elapsedMs", a.repeat_count as "repeatCount",
+             coalesce(b.group_id, a.group_id) as "groupId", a.group_id as "anchorGroupId",
+             (a.kind = 'notice' or (a.trace_id is not null and exists (
+               select 1 from error_occurrences n
+                where n.tenant_id = a.tenant_id and n.trace_id = a.trace_id and n.kind = 'notice'
+                  and n.source in ('workbench', 'admin') and n.occurred_at > ${since}))) as notice,
+             (a.kind = 'notice') as "noticeOnly",
+             -- 只有浏览器一端、且失败类型为设备离线；服务端收到过的请求不算离线。
+             (a.failure is not distinct from 'offline') as offline,
+             ga.message, coalesce(ga.endpoint, gb.endpoint) as endpoint
+        from error_occurrences a
+        left join lateral (
+          select b.* from error_occurrences b
+           where a.source in ('server', 'process') and a.trace_id is not null
+             and b.tenant_id = a.tenant_id and b.trace_id = a.trace_id and b.source in ('workbench', 'admin')
+             and b.occurred_at > ${since}
+           order by (b.kind = 'api') desc, b.occurred_at, b.id limit 1
+        ) b on true
+        join error_groups ga on ga.tenant_id = a.tenant_id and ga.id = a.group_id
+        left join error_groups gb on gb.tenant_id = a.tenant_id and gb.id = b.group_id
+        left join users u on u.tenant_id = a.tenant_id and u.id = coalesce(b.user_id, a.user_id)
+       where a.tenant_id = ${tenantId} and a.occurred_at > ${since}
+         and a.source in ('workbench', 'admin', 'server', 'process')
+         ${narrow}
+         -- 主行：服务端样本；没有链路编号的浏览器样本；或链路编号上没有服务端样本、且是该编号最优先的浏览器样本
+         -- （有接口失败时取接口失败，再按时间与编号）。
+         and (a.source in ('server', 'process') or a.trace_id is null or (
+           not exists (
+             select 1 from error_occurrences s
+              where s.tenant_id = a.tenant_id and s.trace_id = a.trace_id
+                and s.source in ('server', 'process') and s.occurred_at > ${since})
+           and not exists (
+             select 1 from error_occurrences r
+              where r.tenant_id = a.tenant_id and r.trace_id = a.trace_id and r.id <> a.id
+                and r.source in ('workbench', 'admin') and r.occurred_at > ${since}
+                and ((r.kind = 'api') > (a.kind = 'api')
+                     or ((r.kind = 'api') = (a.kind = 'api') and (r.occurred_at, r.id) < (a.occurred_at, a.id))))))`
   }
 
   private occurrenceConditions(filter: ErrorOccurrenceFilter) {
