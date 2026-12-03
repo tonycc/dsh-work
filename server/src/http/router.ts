@@ -109,6 +109,14 @@ export class Router {
     return this.routes.map(({ method, path }) => ({ method, path }))
   }
 
+  /**
+   * 只读的模板匹配（错误记录定位优化 EL1）：按与分发相同的顺序找到 `method + 完整路径` 对应的注册模板，
+   * 匹配不到时为 null。不改变分发逻辑；调用方不得保存或记录传入的原始路径。
+   */
+  matchTemplate(method: string, pathname: string): string | null {
+    return this.routes.find(candidate => candidate.method === method && candidate.pattern.test(pathname))?.path ?? null
+  }
+
   private register(method: string, path: string, handler: RouteHandler) {
     const parameterNames: string[] = []
     const source = path
@@ -178,7 +186,11 @@ export class Router {
       if (failure.status >= 500) {
         this.reportServerFailure({ traceId: failure.error.traceId, method, routePath: route.path, status: failure.status,
           code: failure.error.code, errorMessage: error instanceof Error ? error.message : failure.error.message,
-          params, userId: identity?.userId ?? null })
+          params, userId: identity?.userId ?? null,
+          // 未预期异常带上堆栈与错误类型名（EL4）；类型化错误按“路由模板 + 错误码”归类，不存堆栈。
+          ...(failure.error.code === 'operation_failed' && error instanceof Error
+            ? { errorName: error.name, ...(typeof error.stack === 'string' ? { stack: error.stack } : {}) }
+            : {}) })
       }
       if (response.headersSent || response.writableEnded) {
         response.end()

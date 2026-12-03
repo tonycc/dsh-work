@@ -8,7 +8,16 @@ import {
   clientSummary,
   parseClientErrorBatch,
 } from './client-error-report.ts'
-import { maskPersonalData, maskQuotedText, normalizeForFingerprint, sanitizeErrorMessage, sanitizeStack } from './error-sanitize.ts'
+import {
+  maskPersonalData,
+  maskQuotedText,
+  normalizeForFingerprint,
+  parseServerStackFrames,
+  projectFrameKey,
+  sanitizeErrorMessage,
+  sanitizeServerStack,
+  sanitizeStack,
+} from './error-sanitize.ts'
 import { FixedWindowLimiter } from './fixed-window-limiter.ts'
 import { installProcessFailureHandlers, serverFailureRecord } from './server-failure-records.ts'
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
@@ -183,4 +192,101 @@ test('source map lookups never leave the source map directory', async () => {
   assert.equal((await resolve(stack, '../outside')).resolved, false)
   assert.equal((await resolve(stack, 'v1..')).resolved, false)
   assert.equal((await resolve(stack, 'v1')).resolved, true)
+})
+
+// EL-E2E-03：接口失败上报的新字段、接口模板与服务端堆栈（错误记录定位优化 EL1、EL4）。
+test('api failures carry the endpoint template, failure type, background and timing; raw paths are never kept', () => {
+  const seen: string[] = []
+  const resolveEndpoint = (method: string, pathname: string) => {
+    seen.push(`${method} ${pathname}`)
+    return pathname.startsWith('/api/workbench/v1/sessions/') ? '/api/workbench/v1/sessions/:sessionId/runs' : null
+  }
+  const batch = parseClientErrorBatch({ app: 'workbench', reports: [
+    { kind: 'api', message: '网络请求失败', endpoint: { method: 'POST', path: '/sessions/session-9f3/runs' }, failure: 'network', background: true, elapsedMs: 30_000, occurredAt: 1_764_700_000_000 },
+    { kind: 'api', message: '网络请求失败', endpoint: { method: 'POST', path: '/sessions/session-other/runs' }, failure: 'network' },
+    { kind: 'api', message: '网络请求失败', endpoint: { method: 'POST', path: '/sessions/session-9f3/runs' }, failure: 'timeout' },
+    { kind: 'api', message: '接口返回 503', endpoint: { method: 'GET', path: '/unknown/abc' }, failure: 'http', code: 'EXECUTION_CONTAINER_UNAVAILABLE' },
+    { kind: 'stream', message: '运行进度实时流已断开且不再重连', endpoint: { method: 'POST', path: '/sessions/s/runs' } },
+  ] }, { resolveEndpoint })
+  const [first, second, timeout, unknown, stream] = batch.reports
+  assert.deepEqual(seen.slice(0, 2), ['POST /api/workbench/v1/sessions/session-9f3/runs', 'POST /api/workbench/v1/sessions/session-other/runs'])
+  assert.equal(first!.endpoint, 'POST /api/workbench/v1/sessions/:sessionId/runs')
+  assert.deepEqual([first!.failure, first!.background, first!.elapsedMs, first!.occurredAt?.getTime()], ['network', true, 30_000, 1_764_700_000_000])
+  assert.ok(!JSON.stringify(batch).includes('session-9f3'))
+  // 同类：端 + 接口模板 + 错误码（没有时为失败类型）。
+  assert.equal(first!.fingerprint, second!.fingerprint)
+  assert.notEqual(first!.fingerprint, timeout!.fingerprint)
+  assert.equal(unknown!.endpoint, '未登记接口')
+  assert.equal(stream!.endpoint, 'POST /api/workbench/v1/sessions/:sessionId/runs')
+  assert.deepEqual([second!.background, second!.elapsedMs, second!.occurredAt], [false, null, null])
+
+  const invalid = [
+    { kind: 'api', endpoint: { method: 'POST', path: '/sessions/x?q=客户' } },
+    { kind: 'api', endpoint: { method: 'TRACE', path: '/sessions' } },
+    { kind: 'api', endpoint: { method: 'GET', path: '/sessions', body: 'x' } },
+    { kind: 'render', endpoint: { method: 'GET', path: '/sessions' } },
+    { kind: 'render', failure: 'network' },
+    { kind: 'api', failure: 'lost' },
+    { kind: 'api', background: 'yes' },
+    { kind: 'api', elapsedMs: -1 },
+    { kind: 'api', occurredAt: '2026-12-03' },
+  ]
+  for (const report of invalid) {
+    assert.throws(() => parseClientErrorBatch({ app: 'workbench', reports: [report] }, { resolveEndpoint }), (error: Error) => {
+      assert.ok(error instanceof ClientErrorReportInvalid)
+      assert.ok(!error.message.includes('客户') && !error.message.includes('/sessions'))
+      return true
+    })
+  }
+})
+
+test('server stacks use paths relative to the server root and group by the first project frame without line numbers', () => {
+  const root = '/srv/app/server'
+  const stack = [
+    'TypeError: x is undefined',
+    `    at saveFile (file://${root}/src/modules/workbench/files.ts:212:18)`,
+    `    at query (${root}/node_modules/postgres/src/query.js:10:2)`,
+    `    at scoped (/srv/app/node_modules/@scope/pkg/dist/index.js:1:1)`,
+    '    at other (/home/someone/secret-project/tool.js:3:4)',
+    '    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)',
+  ].join('\n')
+  assert.equal(sanitizeServerStack(stack, root), [
+    '  at saveFile (src/modules/workbench/files.ts:212:18)',
+    '  at query (node_modules/postgres/query.js:10:2)',
+    '  at scoped (node_modules/@scope/pkg/index.js:1:1)',
+    '  at other (<外部>/tool.js:3:4)',
+    '  at process.processTicksAndRejections (node:internal/process/task_queues:95:5)',
+  ].join('\n'))
+  assert.equal(projectFrameKey(parseServerStackFrames(stack, root)), 'src/modules/workbench/files.ts:saveFile')
+  assert.equal(projectFrameKey(parseServerStackFrames(`    at query (${root}/node_modules/postgres/src/query.js:10:2)`, root)), 'node_modules/postgres/query.js:query')
+
+  const failure = { traceId, method: 'POST', routePath: '/api/workbench/v1/sessions/:sessionId/files', status: 500, code: 'operation_failed',
+    errorMessage: 'x is undefined', params: {}, userId: 'U00001', errorName: 'TypeError' }
+  const real = (line: number) => `TypeError: x\n    at saveFile (${new URL('../../../', import.meta.url).pathname}src/modules/workbench/files.ts:${line}:1)`
+  const a = serverFailureRecord({ ...failure, stack: real(10) }, null)
+  const b = serverFailureRecord({ ...failure, stack: real(99) }, null)
+  const typed = serverFailureRecord({ ...failure, code: 'EXECUTION_CONTAINER_UNAVAILABLE', status: 503, errorName: undefined }, null)
+  assert.equal(a.fingerprint, b.fingerprint)
+  assert.notEqual(a.fingerprint, serverFailureRecord({ ...failure }, null).fingerprint)
+  assert.match(a.stack!, /^ {2}at saveFile \(src\/modules\/workbench\/files\.ts:10:1\)$/)
+  assert.match(a.message, /^500 operation_failed：TypeError: x is undefined/)
+  assert.equal(a.endpoint, 'POST /api/workbench/v1/sessions/:sessionId/files')
+  assert.equal(typed.stack, null)
+  assert.equal(serverFailureRecord({ ...failure, errorName: 'Bad name!' }, null).message.includes('Bad name'), false)
+})
+
+test('every endpoint with a display name is a registered route', async () => {
+  const { Router } = await import('../../http/router.ts')
+  const { registerConversationRoutes } = await import('../../http/workbench/conversation-routes.ts')
+  const { registerContentRoutes } = await import('../../http/workbench/content-routes.ts')
+  const { ENDPOINT_NAMES } = await import('./endpoint-names.ts')
+  const router = new Router()
+  const stub = {} as never
+  registerConversationRoutes(router, stub, stub, stub, stub, stub)
+  registerContentRoutes(router, stub, stub)
+  const registered = new Set(router.listRoutes().map(route => `${route.method} ${route.path}`))
+  for (const endpoint of Object.keys(ENDPOINT_NAMES)) assert.ok(registered.has(endpoint), `${endpoint} 未注册`)
+  const [method, template] = 'POST /api/workbench/v1/sessions/:sessionId/runs'.split(' ') as [string, string]
+  assert.equal(router.matchTemplate(method, '/api/workbench/v1/sessions/session-1/runs'), template)
+  assert.equal(router.matchTemplate('GET', '/api/workbench/v1/no-such-route'), null)
 })

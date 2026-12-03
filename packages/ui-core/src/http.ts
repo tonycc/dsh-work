@@ -48,18 +48,37 @@ export interface ApiClientOptions<E extends ApiError> {
   failureMessage: (status: number) => string
   createError: (payload: ApiErrorPayload, status: number, fallback: string) => E
   /** 非 2xx 响应的上报；缺省按接口失败上报。网络失败统一按接口失败上报。 */
-  reportFailure?: (path: string, error: E) => void
+  reportFailure?: (path: string, error: E, request: FailedRequest) => void
   /** 401 时调用（`/session` 探测除外），一般跳转登录页。 */
   onUnauthorized: () => void
+}
+
+/** 失败请求的方法、路径（不含基础地址与查询参数）与耗时，随接口失败上报（错误记录定位优化 EL1）。 */
+export interface FailedRequest {
+  method: string
+  path: string
+  elapsedMs: number
 }
 
 function isAbort(cause: unknown) {
   return cause instanceof DOMException && cause.name === 'AbortError'
 }
 
+function isTimeout(cause: unknown) {
+  return cause instanceof DOMException && cause.name === 'TimeoutError'
+}
+
+function failedRequest(path: string, init: RequestInit | undefined, startedAt: number): FailedRequest {
+  return {
+    method: (init?.method ?? 'GET').toUpperCase(),
+    path: path.split(/[?#]/, 1)[0]!,
+    elapsedMs: Math.max(0, Math.round(Date.now() - startedAt)),
+  }
+}
+
 export function createApiClient<E extends ApiError>(options: ApiClientOptions<E>) {
-  const reportFailure = options.reportFailure ?? ((_path: string, error: E) => {
-    errorReporter()?.reportApiFailure({ status: error.status, code: error.code, traceId: error.traceId })
+  const reportFailure = options.reportFailure ?? ((_path: string, error: E, failed: FailedRequest) => {
+    errorReporter()?.reportApiFailure({ status: error.status, code: error.code, traceId: error.traceId, request: failed })
   })
 
   async function readError(response: Response, fallback: string) {
@@ -70,6 +89,7 @@ export function createApiClient<E extends ApiError>(options: ApiClientOptions<E>
   /** JSON 请求：带 Cookie，返回信封中的 data。 */
   async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let response: Response
+    const startedAt = Date.now()
     try {
       response = await fetch(`${options.baseUrl}${path}`, {
         ...init,
@@ -81,13 +101,15 @@ export function createApiClient<E extends ApiError>(options: ApiClientOptions<E>
         },
       })
     } catch (cause) {
-      if (!isAbort(cause)) errorReporter()?.reportApiFailure({ networkError: true })
+      if (!isAbort(cause)) {
+        errorReporter()?.reportApiFailure({ networkError: true, timeout: isTimeout(cause), request: failedRequest(path, init, startedAt) })
+      }
       throw cause
     }
 
     if (!response.ok) {
       const error = await readError(response, options.failureMessage(response.status))
-      reportFailure(path, error)
+      reportFailure(path, error, failedRequest(path, init, startedAt))
       if (response.status === 401 && path !== '/session') options.onUnauthorized()
       throw error
     }

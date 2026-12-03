@@ -723,6 +723,10 @@ export interface SessionListQuery extends ListPageQuery {
   workspace?: string
   /** 员工 ID：只列该员工创建或发起过运行的会话（运营概览改版方案 6.5）。 */
   user?: string
+  /** 运行编号：只列该运行所在的会话（错误记录定位优化 EL3）。 */
+  runId?: string
+  /** 会话编号：只列该会话。 */
+  sessionId?: string
 }
 
 export interface SessionListPage extends ListPage<SessionDefinition> {
@@ -737,6 +741,8 @@ export interface SessionListPage extends ListPage<SessionDefinition> {
   }
   /** 按员工筛选时的员工姓名，供页面显示筛选标签；员工不存在时为 null。 */
   filterUser?: { id: string; name: string } | null
+  /** 按运行编号或会话编号定位时的结果；找不到时为 null。 */
+  located?: { runId: string | null; sessionId: string } | null
 }
 
 export interface AuditEventListQuery extends ListPageQuery {

@@ -1,4 +1,4 @@
-import { ApiError, createApiClient, errorReporter, redirectToLogin, type ApiErrorPayload } from '@dsh-work/ui-core'
+import { ApiError, createApiClient, errorReporter, redirectToLogin, type ApiErrorPayload, type FailedRequest } from '@dsh-work/ui-core'
 import type {
   KnowledgeAdminBaseList,
   KnowledgeAdminDepartment,
@@ -77,9 +77,9 @@ import type {
   UpdateRuntimeConfigurationInput,
   SkillSubmissionReviewDetail,
   SkillSubmissionReviewItem,
-  ErrorGroupDetail,
-  ErrorGroupFilter,
-  ErrorGroupSummary,
+  ErrorOccurrenceDetail,
+  ErrorOccurrenceFilter,
+  ErrorOccurrencePage,
   ErrorLookupResult,
   ErrorRange,
   PlatformConfig,
@@ -106,11 +106,11 @@ export class AdminApiError extends ApiError {
  * 错误记录（OBS-S1）：管理端没有统一的失败提示入口，页面都经此请求函数拿到失败；
  * 5xx 按接口失败上报，其余（401 跳登录除外）按“提示”类上报，模板取接口的第一段路径。
  */
-function reportAdminFailure(path: string, error: AdminApiError) {
+function reportAdminFailure(path: string, error: AdminApiError, failed: FailedRequest) {
   const reporter = errorReporter()
   if (!reporter || error.status === 401) return
   if (error.status >= 500) {
-    reporter.reportApiFailure({ status: error.status, code: error.code, traceId: error.traceId })
+    reporter.reportApiFailure({ status: error.status, code: error.code, traceId: error.traceId, request: failed })
     return
   }
   const segment = path.split('?')[0]!.split('/').filter(Boolean)[0] ?? 'admin'
@@ -207,8 +207,10 @@ export const adminApi = {
     request<RuntimeDefinition>('/runtimes/check', { method: 'POST', body: JSON.stringify(input) }),
   updateRuntimeConfiguration: (input: UpdateRuntimeConfigurationInput) =>
     request<RuntimeDefinition>('/runtimes/configuration', { method: 'PATCH', body: JSON.stringify(input) }),
-  getSessions: (input: { query?: string; status?: string; workspace?: string; user?: string; page?: number; pageSize?: number } = {}) =>
-    request<SessionListPage>(`/sessions${listQuery(input)}`),
+  getSessions: ({ runId, sessionId, ...input }: {
+    query?: string; status?: string; workspace?: string; user?: string; runId?: string; sessionId?: string; page?: number; pageSize?: number
+  } = {}) =>
+    request<SessionListPage>(`/sessions${listQuery({ ...input, run_id: runId, session_id: sessionId })}`),
   getWorkspaces: () => request<ManagedWorkspaceDefinition[]>('/workspaces'),
   getAgents: () => request<AgentDefinition[]>('/agents'),
   getAgentVersions: () => request<AgentVersionRecord[]>('/agent-versions'),
@@ -409,12 +411,14 @@ export const adminApi = {
     request<{ active: UsagePerson[]; idle: UsageIdlePerson[] }>(`/usage-analytics/people${listQuery({ range, department })}`),
   getUsagePerson: (userId: string, range: UsageRange) =>
     request<UsagePersonDetail>(`/usage-analytics/people/${encodeURIComponent(userId)}${listQuery({ range })}`),
-  getErrorGroups: (filter: ErrorGroupFilter) =>
-    request<{ items: ErrorGroupSummary[]; releases: string[] }>(`/error-records/groups${listQuery({
-      range: filter.range, source: filter.source, release: filter.release, sort: filter.sort,
+  getErrorOccurrences: (filter: ErrorOccurrenceFilter) =>
+    request<ErrorOccurrencePage>(`/error-records/occurrences${listQuery({
+      range: filter.range, source: filter.source, q: filter.q, group: filter.groupId, cursor: filter.cursor,
+      include_offline: filter.includeOffline ? 'true' : undefined,
       include_notice: filter.includeNotice ? 'true' : undefined,
     })}`),
-  getErrorGroup: (id: string, range: ErrorRange) => request<ErrorGroupDetail>(`/error-records/groups/${encodeURIComponent(id)}${listQuery({ range })}`),
+  getErrorOccurrence: (id: string, range: ErrorRange) =>
+    request<ErrorOccurrenceDetail>(`/error-records/occurrences/${encodeURIComponent(id)}${listQuery({ range })}`),
   getRunProblems: (range: ErrorRange) => request<RunProblemSummary>(`/error-records/run-problems${listQuery({ range })}`),
   lookupErrorRecords: (query: string) => request<ErrorLookupResult>(`/error-records/lookup${listQuery({ q: query })}`),
   getModelProviders: () => request<ModelProvider[]>('/model-providers'),

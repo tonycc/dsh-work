@@ -4,35 +4,35 @@ import type { DatabaseClient } from '../../infrastructure/postgres/database.ts'
 import { defaultPlatformSettings, type PlatformSettingsReader } from '../../domain/platform-settings.ts'
 import {
   DEDUPE_WINDOW_SECONDS,
-  DETAIL_SAMPLE_LIMIT,
   ERROR_RANGE_DAYS,
   NEW_GROUPS_PER_HOUR,
+  OCCURRENCE_PAGE_SIZE,
   RUN_ERROR_LABELS,
-  type ErrorGroupDetail,
-  type ErrorGroupFilter,
-  type ErrorGroupList,
-  type ErrorGroupSummary,
+  type ApiFailureType,
+  type ErrorKind,
   type ErrorLookupResult,
+  type ErrorOccurrence,
+  type ErrorOccurrenceDetail,
+  type ErrorOccurrenceFilter,
+  type ErrorOccurrencePage,
+  type ErrorOccurrencePart,
   type ErrorRange,
   type ErrorRecordsQueryPort,
   type ErrorSample,
   type ErrorSource,
   type LookupRun,
+  type OccurrenceSourceFilter,
   type RunProblemSummary,
 } from '../../domain/error-records.ts'
 import type { ErrorRecordInput } from './client-error-report.ts'
 import { fingerprintOf } from './client-error-report.ts'
+import { endpointName, endpointsNamed } from './endpoint-names.ts'
 
 const tenantId = 'tenant-dsh-work'
 const PURGE_BATCH = 5_000
 
 /** 浏览器堆栈按版本还原（OB7）；未配置时详情显示原始帧位置。 */
 export type StackResolver = (stack: string, release: string | null) => Promise<{ stack: string; resolved: boolean }>
-
-interface GroupRow {
-  id: string; source: ErrorSource; kind: ErrorGroupSummary['kind']; message: string; route: string | null
-  count: number; people: number; anonymous: boolean; firstSeenAt: Date; lastSeenAt: Date; lastRelease: string | null
-}
 
 interface SampleRow {
   occurredAt: Date; userId: string | null; userName: string | null; route: string | null; client: string | null
@@ -51,11 +51,27 @@ function toSample(row: SampleRow): ErrorSample {
   }
 }
 
-function toSummary(row: GroupRow): ErrorGroupSummary {
+interface MergedRow {
+  id: string; occurredAt: Date; micros: string; anchorSource: ErrorSource; anchorKind: ErrorKind
+  browserSource: ErrorSource | null; traceId: string | null; runId: string | null
+  userId: string | null; userName: string | null; client: string | null; route: string | null; release: string | null
+  failure: ApiFailureType | null; background: boolean; elapsedMs: number | null; repeatCount: number
+  groupId: string; notice: boolean; noticeOnly: boolean; message: string; endpoint: string | null
+}
+
+function toOccurrence(row: MergedRow): ErrorOccurrence {
+  const sources = new Set<OccurrenceSourceFilter>()
+  for (const source of [row.browserSource, row.anchorSource]) {
+    if (source === 'workbench' || source === 'admin') sources.add(source)
+    else if (source === 'server' || source === 'process') sources.add('server')
+  }
   return {
-    id: row.id, source: row.source, kind: row.kind, message: row.message, route: row.route,
-    count: Number(row.count), people: Number(row.people), anonymous: row.anonymous,
-    firstSeenAt: iso(row.firstSeenAt), lastSeenAt: iso(row.lastSeenAt), lastRelease: row.lastRelease,
+    id: row.id, occurredAt: iso(row.occurredAt), sources: [...sources], notice: row.notice, noticeOnly: row.noticeOnly,
+    kind: row.anchorKind, message: row.message, endpoint: row.endpoint, endpointName: endpointName(row.endpoint),
+    failure: row.failure, background: row.background, elapsedMs: row.elapsedMs,
+    userId: row.userId, userName: row.userName, client: row.client, route: row.route, release: row.release,
+    traceId: row.traceId, runId: row.runId, repeatCount: row.repeatCount, groupId: row.groupId,
+    cursor: `${row.micros}:${row.id}`,
   }
 }
 
@@ -76,6 +92,11 @@ export class PostgresErrorRecordsService implements ErrorRecordsQueryPort {
 
   async record(input: ErrorRecordInput): Promise<void> {
     await this.database.begin(async sql => {
+      // 样本时间（EL1）：浏览器记录的发生时间裁剪到收到前 10 分钟以内，超出用收到时刻；服务端记录取入库时刻。
+      const occurredAt = input.occurredAt
+        ? sql`(case when ${input.occurredAt}::timestamptz between now() - interval '10 minutes' and now()
+                    then ${input.occurredAt}::timestamptz else now() end)`
+        : sql`now()`
       const existing = await sql<{ id: string }[]>`
         select id from error_groups where tenant_id = ${tenantId} and fingerprint = ${input.fingerprint} for update
       `
@@ -100,104 +121,107 @@ export class PostgresErrorRecordsService implements ErrorRecordsQueryPort {
         }
       }
       const [group] = await sql<{ id: string }[]>`
-        insert into error_groups (id, tenant_id, fingerprint, source, kind, message, occurrence_count, last_release)
+        insert into error_groups (id, tenant_id, fingerprint, source, kind, message, occurrence_count, last_release, endpoint)
         values (${groupId ?? `err-${randomUUID()}`}, ${tenantId}, ${fingerprint}, ${input.source}, ${kind}, ${message},
-                ${input.count}, ${input.release})
+                ${input.count}, ${input.release}, ${kind === 'overflow' ? null : input.endpoint})
         on conflict (tenant_id, fingerprint) do update
           set last_seen_at = now(),
               occurrence_count = error_groups.occurrence_count + ${input.count},
-              last_release = coalesce(excluded.last_release, error_groups.last_release)
+              last_release = coalesce(excluded.last_release, error_groups.last_release),
+              endpoint = coalesce(excluded.endpoint, error_groups.endpoint)
         returning id
       `
       groupId = group!.id
-      // 同一员工同一问题 1 分钟内的重复只累加次数，不新增样本。
+      // 同一员工同一问题 1 分钟内的重复只累加次数，不新增样本。窗口以本条的样本时间为中心（浏览器批量上报时
+      // 发生时间可能早于收到时刻）；被折叠的重复只计次数，链路编号、耗时等只保留首条。
       const updated = await sql`
         update error_occurrences set repeat_count = repeat_count + ${input.count}
          where id = (
            select id from error_occurrences
             where tenant_id = ${tenantId} and group_id = ${groupId}
               and user_id is not distinct from ${input.userId}
-              and occurred_at > now() - make_interval(secs => ${DEDUPE_WINDOW_SECONDS})
+              and occurred_at > ${occurredAt} - make_interval(secs => ${DEDUPE_WINDOW_SECONDS})
+              and occurred_at <= ${occurredAt} + make_interval(secs => ${DEDUPE_WINDOW_SECONDS})
             order by occurred_at desc limit 1
          )
       `
       if (updated.count > 0) return
       await sql`
-        insert into error_occurrences (id, tenant_id, group_id, user_id, release, route, trace_id, run_id, client, stack, repeat_count)
-        values (${`erro-${randomUUID()}`}, ${tenantId}, ${groupId}, ${input.userId}, ${input.release}, ${input.route},
-                ${input.traceId}, ${input.runId}, ${input.client}, ${input.stack}, ${input.count})
+        insert into error_occurrences (id, tenant_id, group_id, occurred_at, user_id, release, route, trace_id, run_id, client, stack,
+                                       repeat_count, source, kind, failure, background, elapsed_ms)
+        values (${`erro-${randomUUID()}`}, ${tenantId}, ${groupId}, ${occurredAt}, ${input.userId}, ${input.release}, ${input.route},
+                ${input.traceId}, ${input.runId}, ${input.client}, ${input.stack}, ${input.count},
+                ${input.source}, ${kind}, ${input.failure}, ${input.background}, ${input.elapsedMs})
       `
     })
   }
 
-  async listGroups(filter: ErrorGroupFilter): Promise<ErrorGroupList> {
+  /**
+   * 逐条列表（错误记录定位优化 EL2）：链路编号相同的浏览器与服务端样本合并为一条。主行为服务端样本，或没有服务端对端的
+   * 浏览器样本（每个链路编号一条，有接口失败时取接口失败，否则取失败提示），或没有链路编号的样本；合并行的时间、游标
+   * 都取主行，因此排序与分页一致。筛选与被隐藏条数按合并后的行计算。
+   */
+  async listOccurrences(filter: ErrorOccurrenceFilter): Promise<ErrorOccurrencePage> {
     const sql = this.database
-    const days = ERROR_RANGE_DAYS[filter.range]
-    const since = sql`now() - make_interval(days => ${days})`
-    const [rows, releases] = await Promise.all([
-      sql<GroupRow[]>`
-        with window_rows as (
-          select o.group_id, sum(o.repeat_count)::integer as count,
-                 count(distinct o.user_id)::integer as people,
-                 bool_or(o.user_id is null) as anonymous,
-                 min(o.occurred_at) as first_in_window
-            from error_occurrences o
-           where o.tenant_id = ${tenantId} and o.occurred_at > ${since}
-             ${filter.release ? sql`and o.release = ${filter.release}` : sql``}
-           group by o.group_id
-        )
-        select g.id, g.source, g.kind, g.message, w.count, w.people, w.anonymous,
-               g.first_seen_at as "firstSeenAt", g.last_seen_at as "lastSeenAt", g.last_release as "lastRelease",
-               (select o.route from error_occurrences o where o.tenant_id = g.tenant_id and o.group_id = g.id
-                 order by o.occurred_at desc limit 1) as route
-          from error_groups g join window_rows w on w.group_id = g.id
-         where g.tenant_id = ${tenantId}
-           ${filter.source ? sql`and g.source = ${filter.source}` : sql``}
-           ${filter.includeNotice ? sql`` : sql`and g.kind <> 'notice'`}
-         order by ${filter.sort === 'count' ? sql`w.count desc, g.last_seen_at desc` : sql`g.last_seen_at desc`}
-         limit 200
+    const where = this.occurrenceConditions(filter)
+    const visible = sql`
+      ${filter.includeOffline ? sql`` : sql`and not m.offline`}
+      ${filter.includeNotice ? sql`` : sql`and not m."noticeOnly"`}`
+    let cursor = sql``
+    if (filter.cursor) {
+      const separator = filter.cursor.indexOf(':')
+      cursor = sql`and (a.occurred_at, a.id) < ('epoch'::timestamptz + ${filter.cursor.slice(0, separator)}::bigint * interval '1 microsecond',
+                                                ${filter.cursor.slice(separator + 1)})`
+    }
+    const [page, hidden] = await Promise.all([
+      sql<MergedRow[]>`
+        select m.* from (${this.mergedRows(filter.range, cursor)}) m
+         where true ${where} ${visible}
+         order by m."occurredAt" desc, m.id desc limit ${OCCURRENCE_PAGE_SIZE + 1}
       `,
-      sql<{ release: string }[]>`
-        select distinct release from error_occurrences
-         where tenant_id = ${tenantId} and release is not null and occurred_at > ${since}
-         order by release desc limit 50
+      // 被隐藏条数只可能来自设备离线或失败提示的样本，先按类型缩小范围再合并。
+      sql<{ offline: number; notice: number }[]>`
+        select count(*) filter (where m.offline)::integer as offline,
+               count(*) filter (where m."noticeOnly")::integer as notice
+          from (${this.mergedRows(filter.range, sql`and (a.kind = 'notice' or a.failure = 'offline')`)}) m
+         where true ${where}
       `,
     ])
-    return { items: rows.map(toSummary), releases: releases.map(row => row.release) }
+    const items = page.slice(0, OCCURRENCE_PAGE_SIZE).map(toOccurrence)
+    return {
+      items,
+      nextCursor: page.length > OCCURRENCE_PAGE_SIZE ? items.at(-1)!.cursor : null,
+      hidden: { offline: filter.includeOffline ? 0 : hidden[0]?.offline ?? 0, notice: filter.includeNotice ? 0 : hidden[0]?.notice ?? 0 },
+    }
   }
 
-  async getGroup(id: string, range: ErrorRange): Promise<ErrorGroupDetail | null> {
+  async getOccurrence(id: string, range: ErrorRange): Promise<ErrorOccurrenceDetail | null> {
     const sql = this.database
-    // 次数、人数与列表同一周期口径（PR #171 评审）；累计次数另给 totalCount。
-    const since = sql`now() - make_interval(days => ${ERROR_RANGE_DAYS[range]})`
-    const [group] = await sql<(GroupRow & { totalCount: number })[]>`
-      select g.id, g.source, g.kind, g.message,
-             g.occurrence_count as "totalCount",
-             (select coalesce(sum(repeat_count), 0)::integer from error_occurrences o
-               where o.tenant_id = g.tenant_id and o.group_id = g.id and o.occurred_at > ${since}) as count,
-             (select count(distinct user_id)::integer from error_occurrences o
-               where o.tenant_id = g.tenant_id and o.group_id = g.id and o.occurred_at > ${since}) as people,
-             exists (select 1 from error_occurrences o where o.tenant_id = g.tenant_id and o.group_id = g.id
-                      and o.user_id is null and o.occurred_at > ${since}) as anonymous,
-             g.first_seen_at as "firstSeenAt", g.last_seen_at as "lastSeenAt", g.last_release as "lastRelease",
-             null::text as route
-        from error_groups g where g.tenant_id = ${tenantId} and g.id = ${id}
+    const [row] = await sql<MergedRow[]>`select m.* from (${this.mergedRows(range, sql`and a.id = ${id}`)}) m`
+    if (!row) return null
+    const occurrence = toOccurrence(row)
+    const parts = await sql<(Omit<ErrorOccurrencePart, 'occurredAt'> & { occurredAt: Date; stack: string | null; release: string | null })[]>`
+      select o.id, case when o.source in ('server', 'process') then 'server' else 'browser' end as side, o.source, o.kind,
+             o.occurred_at as "occurredAt", g.message, g.endpoint, o.failure, o.elapsed_ms as "elapsedMs", o.background,
+             o.route, o.stack, o.release
+        from error_occurrences o join error_groups g on g.tenant_id = o.tenant_id and g.id = o.group_id
+       where o.tenant_id = ${tenantId}
+         and ${row.traceId ? sql`o.trace_id = ${row.traceId} and o.source in ('workbench', 'admin', 'server', 'process')` : sql`o.id = ${id}`}
+       order by (o.source in ('server', 'process')) desc, (o.kind = 'api') desc, o.occurred_at, o.id
+       limit 10
     `
-    if (!group) return null
-    const samples = await sql<SampleRow[]>`
-      select o.occurred_at as "occurredAt", o.user_id as "userId", u.display_name as "userName", o.route, o.client,
-             o.release, o.trace_id as "traceId", o.run_id as "runId", o.repeat_count as "repeatCount", o.stack
-        from error_occurrences o
-        left join users u on u.tenant_id = o.tenant_id and u.id = o.user_id
-       where o.tenant_id = ${tenantId} and o.group_id = ${id}
-       order by o.occurred_at desc limit ${DETAIL_SAMPLE_LIMIT}
+    const [{ count }] = await sql<{ count: number }[]>`
+      select count(*)::integer as count from error_occurrences
+       where tenant_id = ${tenantId} and group_id = ${row.groupId}
+         and occurred_at > now() - make_interval(days => ${ERROR_RANGE_DAYS[range]})
     `
-    const latestWithStack = samples.find(sample => sample.stack)
-    let stack: string | null = latestWithStack?.stack ?? null
+    // 服务端未预期异常的堆栈优先；否则取浏览器堆栈并按版本还原（OB7）。
+    const withStack = parts.find(part => part.side === 'server' && part.stack) ?? parts.find(part => part.stack)
+    let stack = withStack?.stack ?? null
     let stackResolved = false
-    if (stack && this.resolveStack && (group.source === 'workbench' || group.source === 'admin')) {
+    if (stack && withStack?.side === 'browser' && this.resolveStack) {
       try {
-        const result = await this.resolveStack(stack, latestWithStack?.release ?? null)
+        const result = await this.resolveStack(stack, withStack.release)
         stack = result.stack
         stackResolved = result.resolved
       } catch {
@@ -205,10 +229,88 @@ export class PostgresErrorRecordsService implements ErrorRecordsQueryPort {
       }
     }
     return {
-      ...toSummary({ ...group, route: samples[0]?.route ?? null }),
-      totalCount: Number(group.totalCount),
-      stack, stackResolved, samples: samples.map(toSample),
+      ...occurrence,
+      parts: parts.map(({ stack: _stack, release: _release, ...part }) => ({ ...part, occurredAt: iso(part.occurredAt) })),
+      stack, stackResolved, sameGroupCount: count,
     }
+  }
+
+  /**
+   * 时间范围内的合并行（每个主行一行）。主行与对端都按链路编号索引逐行查找，排序与游标取主行的
+   * `(occurred_at, id)`，可沿 `error_occurrences_by_time_id` 索引取到第一页即停。`narrow` 为加在主行上的额外条件。
+   */
+  private mergedRows(range: ErrorRange, narrow = this.database``) {
+    const sql = this.database
+    const since = sql`now() - make_interval(days => ${ERROR_RANGE_DAYS[range]})`
+    return sql`
+      select a.id, (extract(epoch from a.occurred_at) * 1000000)::bigint as micros, a.occurred_at as "occurredAt",
+             a.source as "anchorSource", a.kind as "anchorKind",
+             case when a.source in ('workbench', 'admin') then a.source else b.source end as "browserSource",
+             a.trace_id as "traceId", coalesce(a.run_id, b.run_id) as "runId",
+             coalesce(b.user_id, a.user_id) as "userId", u.display_name as "userName",
+             coalesce(b.client, a.client) as client, coalesce(b.route, a.route) as route,
+             coalesce(b.release, a.release) as release,
+             coalesce(b.failure, a.failure) as failure, coalesce(b.background, a.background) as background,
+             coalesce(b.elapsed_ms, a.elapsed_ms) as "elapsedMs", a.repeat_count as "repeatCount",
+             coalesce(b.group_id, a.group_id) as "groupId", a.group_id as "anchorGroupId",
+             (a.kind = 'notice' or (a.trace_id is not null and exists (
+               select 1 from error_occurrences n
+                where n.tenant_id = a.tenant_id and n.trace_id = a.trace_id and n.kind = 'notice'
+                  and n.source in ('workbench', 'admin') and n.occurred_at > ${since}))) as notice,
+             (a.kind = 'notice') as "noticeOnly",
+             -- 只有浏览器一端、且失败类型为设备离线；服务端收到过的请求不算离线。
+             (a.failure is not distinct from 'offline') as offline,
+             ga.message, coalesce(ga.endpoint, gb.endpoint) as endpoint
+        from error_occurrences a
+        left join lateral (
+          select b.* from error_occurrences b
+           where a.source in ('server', 'process') and a.trace_id is not null
+             and b.tenant_id = a.tenant_id and b.trace_id = a.trace_id and b.source in ('workbench', 'admin')
+             and b.occurred_at > ${since}
+           order by (b.kind = 'api') desc, b.occurred_at, b.id limit 1
+        ) b on true
+        join error_groups ga on ga.tenant_id = a.tenant_id and ga.id = a.group_id
+        left join error_groups gb on gb.tenant_id = a.tenant_id and gb.id = b.group_id
+        left join users u on u.tenant_id = a.tenant_id and u.id = coalesce(b.user_id, a.user_id)
+       where a.tenant_id = ${tenantId} and a.occurred_at > ${since}
+         and a.source in ('workbench', 'admin', 'server', 'process')
+         ${narrow}
+         -- 主行：服务端样本；没有链路编号的浏览器样本；或链路编号上没有服务端样本、且是该编号最优先的浏览器样本
+         -- （有接口失败时取接口失败，再按时间与编号）。
+         and (a.source in ('server', 'process') or a.trace_id is null or (
+           not exists (
+             select 1 from error_occurrences s
+              where s.tenant_id = a.tenant_id and s.trace_id = a.trace_id
+                and s.source in ('server', 'process') and s.occurred_at > ${since})
+           and not exists (
+             select 1 from error_occurrences r
+              where r.tenant_id = a.tenant_id and r.trace_id = a.trace_id and r.id <> a.id
+                and r.source in ('workbench', 'admin') and r.occurred_at > ${since}
+                and ((r.kind = 'api') > (a.kind = 'api')
+                     or ((r.kind = 'api') = (a.kind = 'api') and (r.occurred_at, r.id) < (a.occurred_at, a.id))))))`
+  }
+
+  private occurrenceConditions(filter: ErrorOccurrenceFilter) {
+    const sql = this.database
+    const source = filter.source === 'server'
+      ? sql`and m."anchorSource" in ('server', 'process')`
+      : filter.source
+        ? sql`and (m."anchorSource" = ${filter.source} or m."browserSource" = ${filter.source})`
+        : sql``
+    const group = filter.groupId ? sql`and (m."groupId" = ${filter.groupId} or m."anchorGroupId" = ${filter.groupId})` : sql``
+    let search = sql``
+    const q = filter.q?.trim()
+    if (q) {
+      // 链路编号、运行编号与 `trace-<runId>` 精确匹配；员工姓名、接口模板（含不带方法的路径）与接口名按前缀匹配。
+      const runId = q.startsWith('trace-') && !q.startsWith('trace-http-') ? q.slice('trace-'.length) : q
+      const named = endpointsNamed(q)
+      search = sql`and (m."traceId" = ${q} or m."runId" = ${q} or m."runId" = ${runId}
+        or starts_with(coalesce(m."userName", ''), ${q})
+        or starts_with(coalesce(m.endpoint, ''), ${q})
+        or starts_with(coalesce(split_part(m.endpoint, ' ', 2), ''), ${q})
+        ${named.length ? sql`or m.endpoint = any(${named})` : sql``})`
+    }
+    return sql`${source} ${group} ${search}`
   }
 
   async runProblems(range: ErrorRange): Promise<RunProblemSummary> {

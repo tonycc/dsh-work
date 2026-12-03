@@ -143,11 +143,18 @@ export class AdminQueryService {
     const filterUser = input.user
       ? Object.values(await this.repository.read('users')).find((user) => user.id === input.user) ?? null
       : undefined
-    const filtered = sessions.filter((session) =>
+    // 按运行编号或会话编号定位（EL3）。
+    const runTarget = input.runId ? sessions.find((session) => session.runId === input.runId) : undefined
+    const target = input.runId ? runTarget?.id ?? '#none' : input.sessionId
+    const located = input.runId
+      ? (runTarget ? { runId: input.runId, sessionId: runTarget.id } : null)
+      : input.sessionId ? (sessions.some((session) => session.id === input.sessionId) ? { runId: null, sessionId: input.sessionId } : null) : undefined
+    // 定位时忽略其余筛选，与 PostgreSQL 实现一致。
+    const filtered = sessions.filter((session) => target ? session.id === target : (
       (!keyword || `${session.title} ${session.id} ${session.user} ${session.agentName} ${session.runId} ${session.traceId}`.toLowerCase().includes(keyword))
       && (!input.status || session.status === input.status)
       && (!input.workspace || session.workspaceId === input.workspace)
-      && (filterUser === undefined || session.user === filterUser?.name),
+      && (filterUser === undefined || session.user === filterUser?.name)),
     )
     const workspaceFacets = new Map<string, string>()
     for (const session of sessions) workspaceFacets.set(session.workspaceId, session.workspaceName)
@@ -168,6 +175,7 @@ export class AdminQueryService {
           .sort((left, right) => left.name.localeCompare(right.name, 'zh-CN')),
       },
       ...(filterUser !== undefined ? { filterUser: filterUser ? { id: filterUser.id, name: filterUser.name } : null } : {}),
+      ...(located !== undefined ? { located } : {}),
     }))
   }
 

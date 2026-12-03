@@ -1,5 +1,5 @@
 /**
- * 错误记录（docs/design/error-tracking-usage-plan.md，OBS-S1）的领域类型与管理端查询端口。
+ * 错误记录（docs/design/error-tracking-usage-plan.md，OBS-S1；逐条展示见 error-records-locating-plan.md，EL-S1）的领域类型与管理端查询端口。
  * 纯类型与常量，不访问数据库；PostgreSQL 实现在 modules/observability，P0 冒烟实现在 testing/p0-smoke。
  */
 
@@ -18,38 +18,102 @@ export type ErrorRange = keyof typeof ERROR_RANGE_DAYS
 export const NEW_GROUPS_PER_HOUR = 200
 /** 同一员工同一问题在该窗口内的重复只累加次数，不新增样本。 */
 export const DEDUPE_WINDOW_SECONDS = 60
-/** 详情中返回的最近样本数。 */
-export const DETAIL_SAMPLE_LIMIT = 20
 
-export interface ErrorGroupFilter {
+/** 逐条列表的来源筛选（错误记录定位优化方案 6.4）：进程异常归入服务端。 */
+export const OCCURRENCE_SOURCE_FILTERS = ['workbench', 'admin', 'server'] as const
+export type OccurrenceSourceFilter = typeof OCCURRENCE_SOURCE_FILTERS[number]
+
+/** 浏览器接口失败的类型（EL1）。 */
+export const API_FAILURE_TYPES = ['http', 'network', 'timeout', 'offline'] as const
+export type ApiFailureType = typeof API_FAILURE_TYPES[number]
+
+/** 逐条列表每页条数。 */
+export const OCCURRENCE_PAGE_SIZE = 50
+/** 匹配不到服务端路由模板的接口。 */
+export const UNREGISTERED_ENDPOINT = '未登记接口'
+
+export interface ErrorOccurrenceFilter {
   range: ErrorRange
-  source?: ErrorSource
-  /** 是否包含“提示”类（员工看到的失败提示）；默认不含。 */
+  source?: OccurrenceSourceFilter
+  /** 是否显示“设备离线”；默认不显示。 */
+  includeOffline: boolean
+  /** 是否显示只有失败提示、没有接口失败的记录；默认不显示。 */
   includeNotice: boolean
-  release?: string
-  sort: 'recent' | 'count'
+  /** 链路编号、运行编号、`trace-<runId>` 精确匹配；员工姓名、接口模板与接口名按前缀匹配。 */
+  q?: string
+  /** 只看同类（同一问题组）。 */
+  groupId?: string
+  /** 上一页最后一条的游标 `<微秒时间>:<编号>`。 */
+  cursor?: string
 }
 
-export interface ErrorGroupSummary {
+/** 逐条列表中的一条：一次失败；链路编号相同的浏览器与服务端样本合并为一条（EL2）。 */
+export interface ErrorOccurrence {
+  /** 主样本编号（有服务端样本时为服务端样本）。 */
   id: string
+  /** 有服务端样本时取服务端时间，否则取浏览器记录的发生时间。 */
+  occurredAt: string
+  /** 来源标签：员工端、管理端、服务端（进程异常归入服务端）。 */
+  sources: OccurrenceSourceFilter[]
+  /** 是否带员工看到的失败提示。 */
+  notice: boolean
+  /** 只有失败提示、没有接口失败。 */
+  noticeOnly: boolean
+  kind: ErrorKind
+  /** 主要说明：有服务端样本时取服务端消息，否则取浏览器消息。 */
+  message: string
+  /** 接口模板（带前缀，如 `POST /api/workbench/v1/sessions/:sessionId/runs`），没有时为 null。 */
+  endpoint: string | null
+  /** 接口中文名；未登记时为 null。 */
+  endpointName: string | null
+  failure: ApiFailureType | null
+  background: boolean
+  elapsedMs: number | null
+  userId: string | null
+  userName: string | null
+  client: string | null
+  /** 页面（前端路由名）；服务端样本为路由模板。 */
+  route: string | null
+  release: string | null
+  traceId: string | null
+  runId: string | null
+  /** 1 分钟内重复次数（含本条）。 */
+  repeatCount: number
+  /** 同类判定所用的问题组（合并行按浏览器样本的组）。 */
+  groupId: string
+  /** 分页游标。 */
+  cursor: string
+}
+
+export interface ErrorOccurrencePage {
+  items: ErrorOccurrence[]
+  nextCursor: string | null
+  /** 当前筛选下被开关隐藏的条数。 */
+  hidden: { offline: number; notice: number }
+}
+
+/** 合并条目中的一端（详情“同一次失败的两端”）。 */
+export interface ErrorOccurrencePart {
+  id: string
+  side: 'browser' | 'server'
   source: ErrorSource
   kind: ErrorKind
+  occurredAt: string
   message: string
-  /** 最近一个样本的页面或路由。 */
+  endpoint: string | null
+  failure: ApiFailureType | null
+  elapsedMs: number | null
+  background: boolean
   route: string | null
-  /** 周期内次数（含 1 分钟内的重复）。 */
-  count: number
-  /** 周期内受影响的员工数；未登录上报不计入。 */
-  people: number
-  anonymous: boolean
-  firstSeenAt: string
-  lastSeenAt: string
-  lastRelease: string | null
 }
 
-export interface ErrorGroupList {
-  items: ErrorGroupSummary[]
-  releases: string[]
+export interface ErrorOccurrenceDetail extends ErrorOccurrence {
+  parts: ErrorOccurrencePart[]
+  /** 服务端未预期异常的堆栈（相对路径），或浏览器堆栈（按源码映射还原，还原不了时为原始帧位置）。 */
+  stack: string | null
+  stackResolved: boolean
+  /** 同一问题组在当前时间范围内的样本行数（不含 1 分钟内重复）。 */
+  sameGroupCount: number
 }
 
 export interface ErrorSample {
@@ -62,15 +126,6 @@ export interface ErrorSample {
   traceId: string | null
   runId: string | null
   repeatCount: number
-}
-
-export interface ErrorGroupDetail extends ErrorGroupSummary {
-  /** 自首次出现以来的累计次数；`count`、`people` 与列表同一周期。 */
-  totalCount: number
-  /** 最近样本的堆栈：浏览器堆栈按源码映射还原（还原不了时为原始帧位置）。 */
-  stack: string | null
-  stackResolved: boolean
-  samples: ErrorSample[]
 }
 
 export interface RunProblemSummary {
@@ -101,22 +156,27 @@ export interface ErrorLookupResult {
 }
 
 export interface ErrorRecordsQueryPort {
-  listGroups(filter: ErrorGroupFilter): Promise<ErrorGroupList>
-  getGroup(id: string, range: ErrorRange): Promise<ErrorGroupDetail | null>
+  listOccurrences(filter: ErrorOccurrenceFilter): Promise<ErrorOccurrencePage>
+  getOccurrence(id: string, range: ErrorRange): Promise<ErrorOccurrenceDetail | null>
   runProblems(range: ErrorRange): Promise<RunProblemSummary>
   lookup(query: string): Promise<ErrorLookupResult>
 }
 
-export function parseErrorGroupFilter(params: URLSearchParams): ErrorGroupFilter {
-  const range = params.get('range')
+const CURSOR = /^\d{1,20}:[A-Za-z0-9_.:-]{1,128}$/
+
+export function parseErrorOccurrenceFilter(params: URLSearchParams): ErrorOccurrenceFilter {
   const source = params.get('source')
-  const release = params.get('release')?.trim()
+  const q = params.get('q')?.trim()
+  const groupId = params.get('group')?.trim()
+  const cursor = params.get('cursor')?.trim()
   return {
-    range: range && range in ERROR_RANGE_DAYS ? range as ErrorRange : '7d',
-    ...(source && (ERROR_SOURCES as readonly string[]).includes(source) ? { source: source as ErrorSource } : {}),
+    range: parseErrorRange(params.get('range')),
+    ...(source && (OCCURRENCE_SOURCE_FILTERS as readonly string[]).includes(source) ? { source: source as OccurrenceSourceFilter } : {}),
+    includeOffline: params.get('include_offline') === 'true',
     includeNotice: params.get('include_notice') === 'true',
-    ...(release ? { release: release.slice(0, 64) } : {}),
-    sort: params.get('sort') === 'count' ? 'count' : 'recent',
+    ...(q ? { q: q.slice(0, 128) } : {}),
+    ...(groupId && /^[A-Za-z0-9_.:-]{1,128}$/.test(groupId) ? { groupId } : {}),
+    ...(cursor && CURSOR.test(cursor) ? { cursor } : {}),
   }
 }
 
@@ -149,4 +209,7 @@ export interface ServerFailure {
   errorMessage: string
   params: Record<string, string>
   userId: string | null
+  /** 未预期异常（`operation_failed`）的原始堆栈与错误类型名（调用方负责脱敏）；类型化错误不带。 */
+  stack?: string
+  errorName?: string
 }

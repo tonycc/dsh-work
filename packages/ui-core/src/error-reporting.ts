@@ -11,6 +11,8 @@ interface RouterLike { afterEach(guard: (to: { name?: unknown; meta?: Record<str
  * - 同一页面加载内同一问题首次出现时上报，之后只累计次数、最多每分钟（及页面隐藏时）补报一次，每次加载最多 20 个问题；
  * - 批量发送到 `/auth/{app}/client-errors`（登录前的页面也能上报），页面隐藏时用 `sendBeacon`；上报失败直接丢弃，不重试、不再触发上报；
  * - 失败提示只报错误码与提示模板（动作名），不报提示原文；不报请求体、页面文字与查询参数。
+ * - 接口失败带请求方法与路径（不含基础地址与查询参数，服务端换成路由模板后才入库）、失败类型、耗时、
+ *   页面是否在后台与发生时间；页面关闭（`pagehide`）之后的网络中断不上报（错误记录定位优化 EL1）。
  */
 
 export type ReportKind = 'render' | 'script' | 'promise' | 'api' | 'notice' | 'load' | 'stream'
@@ -26,9 +28,21 @@ export interface ErrorReport {
   code?: string
   /** 仅失败提示：动作名等固定文案（如“发送消息”），不含用户内容。 */
   template?: string
+  /** 接口失败与实时流：请求方法与路径（不含基础地址与查询参数）。 */
+  endpoint?: { method: string; path: string }
+  failure?: ApiFailureType
+  elapsedMs?: number
 }
 
-interface QueuedReport extends ErrorReport { release?: string; count: number }
+export type ApiFailureType = 'http' | 'network' | 'timeout' | 'offline'
+
+interface QueuedReport extends Omit<ErrorReport, 'endpoint'> {
+  release?: string
+  count: number
+  endpoint?: { method: string; path: string }
+  background?: boolean
+  occurredAt?: number
+}
 
 export interface ErrorReporterOptions {
   app: 'workbench' | 'admin'
@@ -49,6 +63,9 @@ const TRACE_ID = /^trace-http-[0-9a-f-]{36}$/i
 const SAFE = /^[A-Za-z0-9_.:-]{1,120}$/
 const CODE = /^[A-Za-z0-9_]{1,80}$/
 const TEMPLATE = /^[\p{Script=Han}A-Za-z0-9 _.:-]{1,40}$/u
+const METHOD = /^(GET|POST|PUT|PATCH|DELETE)$/
+const REQUEST_PATH = /^\/[A-Za-z0-9_.~%:@!$&'()*+,;=/-]{0,511}$/
+const FAILURES = new Set<ApiFailureType>(['http', 'network', 'timeout', 'offline'])
 const BATCH_SIZE = 20
 const PAGE_VIEW_DEDUPE_MS = 30 * 60_000
 
@@ -78,6 +95,8 @@ export class ErrorReporter {
   private timer: ReturnType<typeof setTimeout> | undefined
   private repeatTimer: ReturnType<typeof setTimeout> | undefined
   private reporting = false
+  /** 页面已关闭（`pagehide`）：之后被中断的请求不上报（EL-D1）。 */
+  private unloading = false
 
   constructor(options: ErrorReporterOptions) {
     this.options = { endpoint: `/auth/${options.app}/client-errors`, pageViewEndpoint: `/auth/${options.app}/page-views`, flushDelayMs: 2_000, repeatDelayMs: 60_000, maxProblems: 20, ...options }
@@ -89,7 +108,12 @@ export class ErrorReporter {
     try {
       const report = this.normalize(input)
       if (!report) return
-      const key = [report.kind, report.code ?? '', report.template ?? '', report.route ?? '', (report.message ?? '').slice(0, 200), (report.stack ?? '').split('\n', 2)[1] ?? ''].join('|')
+      const key = [
+        report.kind, report.code ?? '', report.template ?? '', report.route ?? '', (report.message ?? '').slice(0, 200),
+        (report.stack ?? '').split('\n', 2)[1] ?? '', report.failure ?? '',
+        // 同一接口不同编号的请求视为同一问题（服务端按路由模板归类）。
+        report.endpoint ? `${report.endpoint.method} ${report.endpoint.path.replace(/[^/]*\d[^/]*/g, ':id')}` : '',
+      ].join('|')
       const entry = this.entries.get(key)
       if (entry) {
         // 再次出现只累加次数：未发出的随首次上报一起发；已发出的按 repeatDelayMs 合并一次（或页面隐藏时）补报。
@@ -123,13 +147,24 @@ export class ErrorReporter {
   }
 
   /** 接口失败：只报 5xx、超时与网络失败（4xx 是业务结果）。 */
-  reportApiFailure(input: { status?: number; code?: string; traceId?: string; message?: string; networkError?: boolean }): void {
+  reportApiFailure(input: {
+    status?: number; code?: string; traceId?: string; message?: string; networkError?: boolean
+    /** 网络失败是否为超时（`AbortSignal.timeout`）。 */
+    timeout?: boolean
+    request?: { method: string; path: string; elapsedMs: number }
+  }): void {
     if (!input.networkError && (input.status === undefined || input.status < 500)) return
+    // 页面关闭后被中断的请求不是员工遇到的失败。
+    if (input.networkError && this.unloading) return
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+    const failure: ApiFailureType = !input.networkError ? 'http' : input.timeout ? 'timeout' : offline ? 'offline' : 'network'
     this.report({
       kind: 'api',
       message: input.networkError ? '网络请求失败' : `接口返回 ${input.status}`,
       code: input.code,
       traceId: input.traceId,
+      failure,
+      ...(input.request ? { endpoint: { method: input.request.method, path: input.request.path }, elapsedMs: input.request.elapsedMs } : {}),
     })
   }
 
@@ -220,7 +255,12 @@ export class ErrorReporter {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') this.flush()
     })
-    window.addEventListener('pagehide', () => this.flush())
+    window.addEventListener('pagehide', () => {
+      this.unloading = true
+      this.flush()
+    })
+    // 从往返缓存恢复的页面重新上报。
+    window.addEventListener('pageshow', () => { this.unloading = false })
   }
 
   private schedule() {
@@ -250,6 +290,16 @@ export class ErrorReporter {
     if (input.runId && SAFE.test(input.runId)) report.runId = input.runId
     if (input.code && CODE.test(input.code)) report.code = input.code
     if (input.kind === 'notice' && !report.code) return null
+    if ((input.kind === 'api' || input.kind === 'stream') && input.endpoint
+      && METHOD.test(input.endpoint.method) && REQUEST_PATH.test(input.endpoint.path)) {
+      report.endpoint = { method: input.endpoint.method, path: input.endpoint.path }
+    }
+    if (input.kind === 'api' && input.failure && FAILURES.has(input.failure)) report.failure = input.failure
+    if (input.kind === 'api' && typeof input.elapsedMs === 'number' && Number.isFinite(input.elapsedMs) && input.elapsedMs >= 0) {
+      report.elapsedMs = Math.min(Math.round(input.elapsedMs), 86_400_000)
+    }
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') report.background = true
+    report.occurredAt = Date.now()
     if (this.options.release) report.release = this.options.release.slice(0, 64)
     return report
   }

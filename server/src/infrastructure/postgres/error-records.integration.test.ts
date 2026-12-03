@@ -10,8 +10,8 @@ import type { DatabaseClient } from './database.ts'
 import { createThrowawayDatabase, type ThrowawayDatabase } from './test-database.ts'
 
 /**
- * 错误记录（OBS-E2E-02、OBS-E2E-03 的 PostgreSQL 部分）：归并、去重、统计、链路编号与运行的关联、
- * 运行问题、新增问题组上限与清理。
+ * 错误记录（OBS-E2E-03、EL-E2E-01～03 的 PostgreSQL 部分）：去重、逐条列表与两端合并、游标分页、搜索与同类、
+ * 链路编号与运行的关联、运行问题、新增问题组上限与清理。
  */
 const tenantId = 'tenant-dsh-work'
 let throwaway: ThrowawayDatabase
@@ -78,55 +78,212 @@ async function toolEvent(runId: string, attemptId: string, sequence: number, too
   `
 }
 
-test('reports of the same problem merge, repeats within a minute only add to the count', async () => {
+test('repeats within a minute only add to the count; each failure is its own entry with a same-type count', async () => {
   await records.record(clientRecord({ count: 2 }))
   await records.record(clientRecord({ message: "Cannot read properties of undefined (reading 'files')" }))
   await records.record(clientRecord({ userId: 'U00002' }))
   await records.record(clientRecord({ userId: null }))
 
-  const list = await records.listGroups({ range: '7d', includeNotice: false, sort: 'recent' })
-  assert.equal(list.items.length, 1)
-  const [group] = list.items
-  assert.equal(group!.count, 5)
-  assert.equal(group!.people, 2)
-  assert.equal(group!.anonymous, true)
-  assert.equal(group!.route, 'conversation')
-  assert.deepEqual(list.releases, ['2026.11.26-01'])
-
-  const samples = await database<{ repeatCount: number }[]>`
-    select repeat_count as "repeatCount" from error_occurrences where tenant_id = ${tenantId} order by repeat_count desc`
+  const samples = await database<{ repeatCount: number; source: string; kind: string }[]>`
+    select repeat_count as "repeatCount", source, kind from error_occurrences where tenant_id = ${tenantId} order by repeat_count desc`
   assert.deepEqual(samples.map(row => row.repeatCount), [3, 1, 1])
+  assert.ok(samples.every(row => row.source === 'workbench' && row.kind === 'render'))
 
-  const detail = await records.getGroup(group!.id, '7d')
-  assert.equal(detail!.samples.length, 3)
+  const list = await records.listOccurrences({ range: '7d', includeOffline: false, includeNotice: false })
+  assert.equal(list.items.length, 3)
+  assert.equal(list.nextCursor, null)
+  const mine = list.items.find(item => item.userId === 'U00001')!
+  assert.deepEqual(mine.sources, ['workbench'])
+  assert.equal(mine.repeatCount, 3)
+  assert.equal(mine.route, 'conversation')
+  assert.ok(mine.userName)
+
+  const detail = await records.getOccurrence(mine.id, '7d')
   assert.equal(detail!.stackResolved, true)
   assert.match(detail!.stack!, /ConversationView\.vue:312:9/)
-  assert.equal(detail!.samples.find(sample => sample.userId === 'U00001')?.userName !== undefined, true)
-  assert.equal(detail!.count, 5)
-  assert.equal(detail!.totalCount, 5)
-  assert.equal(await records.getGroup('err-missing', '7d'), null)
-  // 详情的次数与列表同一周期口径，累计次数另给。
+  assert.equal(detail!.sameGroupCount, 3)
+  assert.equal(await records.getOccurrence('erro-missing', '7d'), null)
+  // 同类条数随时间范围变化；只看同类的筛选同样按范围。
   await database`update error_occurrences set occurred_at = now() - interval '10 days' where tenant_id = ${tenantId} and repeat_count = 3`
-  const week = await records.getGroup(group!.id, '7d')
-  assert.deepEqual([week!.count, week!.totalCount, week!.people], [2, 5, 1])
-  assert.equal((await records.getGroup(group!.id, '30d'))!.count, 5)
+  const other = list.items.find(item => item.userId === 'U00002')!
+  assert.equal((await records.getOccurrence(other.id, '7d'))!.sameGroupCount, 2)
+  assert.equal((await records.getOccurrence(other.id, '30d'))!.sameGroupCount, 3)
+  const sameType = await records.listOccurrences({ range: '30d', includeOffline: false, includeNotice: false, groupId: other.groupId })
+  assert.equal(sameType.items.length, 3)
 })
 
-test('filters: notices are hidden by default, source and sort apply', async () => {
-  const { reports: [notice] } = parseClientErrorBatch({ app: 'workbench', reports: [{ kind: 'notice', code: 'forbidden', template: 'project.open', route: 'project-space' }] })
-  await records.record({ ...notice!, source: 'workbench', client: null, userId: 'U00001' })
-  await records.record(clientRecord())
-  await records.record(serverFailureRecord({ traceId: 'trace-http-11111111-2222-3333-4444-555555555555', method: 'GET',
-    routePath: '/api/workbench/v1/runs/:runId/events', status: 500, code: 'operation_failed', errorMessage: 'db down', params: {}, userId: 'U00001' }, null))
+test('browser reports keep the occurred-at time within 10 minutes and dedupe around it', async () => {
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000)
+  // 两批延迟到达的上报（发生在 3 分钟前、相隔 20 秒）：仍按 1 分钟内的重复折叠。
+  await records.record(clientRecord({ occurredAt: minutesAgo(3) }))
+  await records.record(clientRecord({ occurredAt: new Date(minutesAgo(3).getTime() + 20_000) }))
+  const rows = await database<{ repeatCount: number; age: number }[]>`
+    select repeat_count as "repeatCount", extract(epoch from now() - occurred_at)::integer as age
+      from error_occurrences where tenant_id = ${tenantId}`
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0]!.repeatCount, 2)
+  assert.ok(rows[0]!.age >= 170 && rows[0]!.age <= 190)
+  // 超出 10 分钟或在未来的发生时间改用收到时刻。
+  await database`delete from error_groups where tenant_id = ${tenantId}`
+  await records.record(clientRecord({ occurredAt: minutesAgo(30) }))
+  await records.record(clientRecord({ occurredAt: minutesAgo(-30), userId: 'U00002' }))
+  const clamped = await database<{ age: number }[]>`
+    select abs(extract(epoch from now() - occurred_at))::integer as age from error_occurrences where tenant_id = ${tenantId}`
+  assert.ok(clamped.every(row => row.age <= 5))
+})
 
-  const defaults = await records.listGroups({ range: '7d', includeNotice: false, sort: 'recent' })
+function apiReport(input: { traceId?: string; failure?: string; path?: string; method?: string; code?: string; background?: boolean; elapsedMs?: number }) {
+  const { reports: [report] } = parseClientErrorBatch({ app: 'workbench', reports: [{
+    kind: 'api', message: input.failure === 'http' ? '接口返回 503' : '网络请求失败', route: 'conversation', release: '2026.12.03-01',
+    endpoint: { method: input.method ?? 'POST', path: input.path ?? '/sessions/session-abc/runs' },
+    failure: input.failure ?? 'network',
+    ...(input.traceId ? { traceId: input.traceId } : {}), ...(input.code ? { code: input.code } : {}),
+    ...(input.background ? { background: true } : {}), elapsedMs: input.elapsedMs ?? 1200,
+  }] }, { resolveEndpoint: (method, pathname) => method === 'POST' && /^\/api\/workbench\/v1\/sessions\/[^/]+\/runs$/.test(pathname)
+    ? '/api/workbench/v1/sessions/:sessionId/runs' : null })
+  return { ...report!, source: 'workbench' as const, client: 'Chrome 131 / macOS', userId: 'U00001' }
+}
+
+function serverFailure(traceId: string, overrides: Partial<Parameters<typeof serverFailureRecord>[0]> = {}) {
+  return serverFailureRecord({ traceId, method: 'POST', routePath: '/api/workbench/v1/sessions/:sessionId/runs', status: 503,
+    code: 'EXECUTION_CONTAINER_UNAVAILABLE', errorMessage: '执行容器不可用', params: {}, userId: 'U00001', ...overrides }, '2026.12.03-01')
+}
+
+test('browser and server samples of one trace merge into one entry; filters and hidden counts use the merged entries', async () => {
+  const traceId = 'trace-http-aaaaaaaa-2222-3333-4444-555555555555'
+  const { reports: [notice] } = parseClientErrorBatch({ app: 'workbench', reports: [{ kind: 'notice', code: 'EXECUTION_CONTAINER_UNAVAILABLE', template: '发送消息', traceId, route: 'conversation' }] })
+  await records.record(serverFailure(traceId))
+  await records.record(apiReport({ traceId, failure: 'http', code: 'EXECUTION_CONTAINER_UNAVAILABLE', background: true }))
+  await records.record({ ...notice!, source: 'workbench', client: 'Chrome 131 / macOS', userId: 'U00001' })
+  // 只有提示、没有接口失败；设备离线；只有浏览器一端的网络失败。
+  const { reports: [lonelyNotice] } = parseClientErrorBatch({ app: 'workbench', reports: [{ kind: 'notice', code: 'forbidden', template: '打开项目', route: 'project-space' }] })
+  await records.record({ ...lonelyNotice!, source: 'workbench', client: null, userId: 'U00002' })
+  await records.record({ ...apiReport({ failure: 'offline' }), userId: 'U00003' })
+  await records.record({ ...apiReport({ failure: 'network', path: '/not-a-route/x' }), userId: 'U00004' })
+
+  const stored = await database<{ endpoint: string | null }[]>`select endpoint from error_groups where tenant_id = ${tenantId} and endpoint is not null`
+  assert.ok(stored.every(row => !row.endpoint!.includes('session-abc') && !row.endpoint!.includes('not-a-route')))
+  assert.ok(stored.some(row => row.endpoint === '未登记接口'))
+
+  const defaults = await records.listOccurrences({ range: '7d', includeOffline: false, includeNotice: false })
+  assert.deepEqual(defaults.hidden, { offline: 1, notice: 1 })
   assert.equal(defaults.items.length, 2)
-  assert.ok(defaults.items.every(item => item.kind !== 'notice'))
-  const withNotice = await records.listGroups({ range: '7d', includeNotice: true, sort: 'count' })
-  assert.equal(withNotice.items.length, 3)
-  const server = await records.listGroups({ range: '7d', source: 'server', includeNotice: true, sort: 'recent' })
-  assert.deepEqual(server.items.map(item => item.source), ['server'])
-  assert.equal(server.items[0]!.route, 'GET /api/workbench/v1/runs/:runId/events')
+  const merged = defaults.items.find(item => item.traceId === traceId)!
+  assert.deepEqual(merged.sources.sort(), ['server', 'workbench'])
+  assert.equal(merged.notice, true)
+  assert.equal(merged.kind, 'http')
+  assert.equal(merged.background, true)
+  assert.equal(merged.endpoint, 'POST /api/workbench/v1/sessions/:sessionId/runs')
+  assert.equal(merged.endpointName, '发起运行')
+  assert.match(merged.message, /^503 EXECUTION_CONTAINER_UNAVAILABLE/)
+  assert.equal(merged.client, 'Chrome 131 / macOS')
+  assert.equal(merged.route, 'conversation')
+  // 合并条目的同类按浏览器样本的组。
+  const browserGroup = await database<{ groupId: string }[]>`
+    select group_id as "groupId" from error_occurrences where tenant_id = ${tenantId} and trace_id = ${traceId} and kind = 'api'`
+  assert.equal(merged.groupId, browserGroup[0]!.groupId)
+
+  const detail = await records.getOccurrence(merged.id, '7d')
+  assert.deepEqual(detail!.parts.map(part => [part.side, part.kind]), [['server', 'http'], ['browser', 'api'], ['browser', 'notice']])
+
+  const all = await records.listOccurrences({ range: '7d', includeOffline: true, includeNotice: true })
+  assert.equal(all.items.length, 4)
+  assert.deepEqual(all.hidden, { offline: 0, notice: 0 })
+  const serverOnly = await records.listOccurrences({ range: '7d', source: 'server', includeOffline: true, includeNotice: true })
+  assert.deepEqual(serverOnly.items.map(item => item.traceId), [traceId])
+  const admin = await records.listOccurrences({ range: '7d', source: 'admin', includeOffline: true, includeNotice: true })
+  assert.equal(admin.items.length, 0)
+})
+
+test('a server sample with a browser counterpart never shows on its own, even when the two land on different pages', async () => {
+  const traceId = 'trace-http-bbbbbbbb-2222-3333-4444-555555555555'
+  await records.record(serverFailure(traceId))
+  await records.record(apiReport({ traceId, failure: 'http', code: 'EXECUTION_CONTAINER_UNAVAILABLE' }))
+  // 服务端样本放到较早时刻，再插入 60 条更新的独立失败，使两端落在不同页。
+  await database`update error_occurrences set occurred_at = now() - interval '2 hours' where tenant_id = ${tenantId} and source = 'server'`
+  const [group] = await database<{ id: string }[]>`select id from error_groups where tenant_id = ${tenantId} and source = 'workbench'`
+  await database`
+    insert into error_occurrences (id, tenant_id, group_id, occurred_at, user_id, source, kind)
+    select 'erro-filler-' || n, ${tenantId}, ${group!.id}, now() - make_interval(secs => n), 'U00001', 'workbench', 'api'
+      from generate_series(1, 60) as n`
+  const ids: string[] = []
+  let cursor: string | undefined
+  for (;;) {
+    const page = await records.listOccurrences({ range: '7d', includeOffline: false, includeNotice: false, ...(cursor ? { cursor } : {}) })
+    ids.push(...page.items.map(item => item.id))
+    if (!page.nextCursor) break
+    cursor = page.nextCursor
+  }
+  assert.equal(ids.length, 61)
+  const traced = await records.listOccurrences({ range: '7d', includeOffline: false, includeNotice: false, q: traceId })
+  assert.equal(traced.items.length, 1)
+  assert.deepEqual(traced.items[0]!.sources.sort(), ['server', 'workbench'])
+})
+
+test('cursor pages never repeat or skip entries that share the same millisecond', async () => {
+  await records.record(clientRecord())
+  const [group] = await database<{ id: string }[]>`select id from error_groups where tenant_id = ${tenantId}`
+  await database`delete from error_occurrences where tenant_id = ${tenantId}`
+  // 同一毫秒内的 120 条（微秒不同或完全相同）。
+  await database`
+    insert into error_occurrences (id, tenant_id, group_id, occurred_at, user_id, source, kind)
+    select 'erro-same-' || lpad(n::text, 3, '0'), ${tenantId}, ${group!.id},
+           date_trunc('milliseconds', now()) - interval '1 minute' + make_interval(secs => (n % 3) * 0.0001),
+           'U00001', 'workbench', 'render'
+      from generate_series(1, 120) as n`
+  const seen = new Set<string>()
+  let cursor: string | undefined
+  let pages = 0
+  for (;;) {
+    const page = await records.listOccurrences({ range: '7d', includeOffline: false, includeNotice: false, ...(cursor ? { cursor } : {}) })
+    for (const item of page.items) {
+      assert.ok(!seen.has(item.id), `重复 ${item.id}`)
+      seen.add(item.id)
+    }
+    pages += 1
+    if (!page.nextCursor) break
+    cursor = page.nextCursor
+  }
+  assert.equal(seen.size, 120)
+  assert.equal(pages, 3)
+})
+
+test('search matches trace, run id and trace-<runId> exactly, and employee name and endpoint by prefix', async () => {
+  const { runId } = await seedRun({ status: 'failed', errorCode: 'RUN_TIMEOUT' })
+  const traceId = 'trace-http-cccccccc-2222-3333-4444-555555555555'
+  await records.record(serverFailure(traceId, { method: 'GET', routePath: '/api/workbench/v1/runs/:runId/events', params: { runId } }))
+  await records.record(apiReport({ failure: 'timeout' }))
+  const [{ name }] = await database<{ name: string }[]>`select display_name as name from users where tenant_id = ${tenantId} and id = 'U00001'`
+  const search = (q: string) => records.listOccurrences({ range: '7d', includeOffline: true, includeNotice: true, q }).then(page => page.items.length)
+  assert.equal(await search(traceId), 1)
+  assert.equal(await search(runId), 1)
+  assert.equal(await search(`trace-${runId}`), 1)
+  assert.equal(await search(name.slice(0, 1)), 2)
+  assert.equal(await search('GET /api/workbench/v1/runs'), 1)
+  assert.equal(await search('/api/workbench/v1/sessions/'), 1)
+  assert.equal(await search('发起'), 1)
+  assert.equal(await search('trace-http-00000000-2222-3333-4444-555555555555'), 0)
+})
+
+test('unexpected server errors keep a relative stack and group without line numbers', async () => {
+  const root = '/srv/dsh-work/server'
+  const stackAt = (line: number) => `TypeError: x is undefined\n    at saveFile (${root}/src/modules/workbench/files.ts:${line}:18)\n    at Router.handle (${root}/src/http/router.ts:168:28)`
+  // 真实根目录下的路径：用当前文件推出服务端根目录，确保相对路径与指纹在不同行号下一致。
+  const here = new URL('../../', import.meta.url).pathname.replace(/\/$/, '')
+  const failure = (line: number) => serverFailure(`trace-http-dddddddd-2222-3333-4444-${String(line).padStart(12, '0')}`, {
+    status: 500, code: 'operation_failed', errorMessage: 'x is undefined', errorName: 'TypeError',
+    stack: stackAt(line).replaceAll(root, here.replace(/\/src$/, '')),
+  })
+  await records.record(failure(212))
+  await records.record({ ...failure(215), userId: 'U00002' })
+  const groups = await database<{ id: string }[]>`select id from error_groups where tenant_id = ${tenantId}`
+  assert.equal(groups.length, 1)
+  const list = await records.listOccurrences({ range: '7d', includeOffline: false, includeNotice: false })
+  const detail = await records.getOccurrence(list.items[0]!.id, '7d')
+  assert.match(detail!.stack!, /at saveFile \(src\/modules\/workbench\/files\.ts:21[25]:18\)/)
+  assert.ok(!detail!.stack!.includes('/srv/') && !detail!.stack!.includes(here))
+  assert.match(detail!.message, /TypeError: x is undefined/)
+  assert.equal(detail!.stackResolved, false)
 })
 
 test('trace and run lookup link server failures, browser reports and the run only through the sample run id', async () => {

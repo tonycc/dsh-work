@@ -1,89 +1,139 @@
 import {
   ERROR_RANGE_DAYS,
   RUN_ERROR_LABELS,
-  type ErrorGroupDetail,
-  type ErrorGroupFilter,
-  type ErrorGroupList,
   type ErrorLookupResult,
+  type ErrorOccurrenceDetail,
+  type ErrorOccurrenceFilter,
+  type ErrorOccurrencePage,
   type ErrorRecordsQueryPort,
   type RunProblemSummary,
 } from '../../domain/error-records.ts'
+import { endpointName } from '../../modules/observability/endpoint-names.ts'
 
 /**
- * P0 冒烟的错误记录（OBS-E2E-01、OBS-E2E-02）：确定性内存数据，不代表真实统计口径；
- * 归并、去重与关联口径由 error-records.integration.test.ts 覆盖。
+ * P0 冒烟的错误记录（EL-E2E-01、EL-E2E-02，运行问题仍为 OBS-E2E-01 第 4 步）：确定性内存数据，已按合并后的
+ * 逐条结果给出，不代表真实口径；合并、分页、去重与关联口径由 error-records.integration.test.ts 覆盖。
  */
 export const SMOKE_TRACE_ID = 'trace-http-7c1e9d20-0f3b-4a8e-9b61-5d2c88e4b42a'
-export const SMOKE_RUN_ID = 'run-smoke-err-001'
+// 冒烟数据中真实存在的运行，Session 列表可按它定位（EL-E2E-02）。
+export const SMOKE_RUN_ID = 'run-260828-002'
 
 const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString()
 
-const groups: Array<Omit<ErrorGroupDetail, 'totalCount'> & { totalCount?: number }> = [
-  {
-    id: 'err-smoke-render', source: 'workbench', kind: 'render', route: 'conversation',
-    message: "TypeError: Cannot read properties of undefined (reading 'artifacts')",
-    count: 37, people: 12, anonymous: false, firstSeenAt: hoursAgo(50), lastSeenAt: hoursAgo(1), lastRelease: '2026.11.26-01',
-    stack: '  at renderArtifacts (src/components/ArtifactList.vue:48:22)\n  at setup (src/views/ConversationView.vue:312:9)', stackResolved: true, totalCount: 52,
-    samples: [
-      { occurredAt: hoursAgo(1), userId: 'U00001', userName: '林岚', route: 'conversation', client: 'Chrome 131 / macOS', release: '2026.11.26-01', traceId: null, runId: null, repeatCount: 2 },
-      { occurredAt: hoursAgo(3), userId: 'U00002', userName: '赵宁', route: 'conversation', client: '钉钉 iOS', release: '2026.11.26-01', traceId: null, runId: null, repeatCount: 1 },
+type SmokeOccurrence = ErrorOccurrenceDetail & { hoursAgo: number }
+
+const UA_MAC = 'Chrome 131 / macOS'
+function occurrence(input: Partial<ErrorOccurrenceDetail> & Pick<ErrorOccurrenceDetail, 'id' | 'kind' | 'message' | 'groupId' | 'sources'> & { hoursAgo: number }): SmokeOccurrence {
+  const occurredAt = hoursAgo(input.hoursAgo)
+  return {
+    notice: false, noticeOnly: false, endpoint: null, endpointName: null, failure: null, background: false, elapsedMs: null,
+    userId: 'U00001', userName: '林岚', client: UA_MAC, route: 'conversation', release: '2026.12.03-01',
+    traceId: null, runId: null, repeatCount: 1, parts: [], stack: null, stackResolved: false, sameGroupCount: 1,
+    ...input,
+    occurredAt,
+    cursor: `${Date.parse(occurredAt) * 1000}:${input.id}`,
+  }
+}
+
+const RUNS = 'POST /api/workbench/v1/sessions/:sessionId/runs'
+const EVENTS = 'GET /api/workbench/v1/runs/:runId/events'
+const UPLOAD = 'POST /api/workbench/v1/sessions/:sessionId/files'
+
+const occurrences: SmokeOccurrence[] = [
+  occurrence({
+    id: 'erro-smoke-network', hoursAgo: 0.5, sources: ['workbench'], kind: 'api', message: '网络请求失败', groupId: 'err-smoke-network',
+    endpoint: RUNS, endpointName: endpointName(RUNS), failure: 'network', background: true, elapsedMs: 30_412, repeatCount: 3,
+  }),
+  occurrence({
+    id: 'erro-smoke-503', hoursAgo: 1, sources: ['workbench', 'server'], kind: 'http', notice: true, groupId: 'err-smoke-503',
+    message: '503 EXECUTION_CONTAINER_UNAVAILABLE：执行容器不可用', endpoint: EVENTS, endpointName: endpointName(EVENTS),
+    failure: 'http', elapsedMs: 412, traceId: SMOKE_TRACE_ID, runId: SMOKE_RUN_ID, sameGroupCount: 2,
+    parts: [
+      { id: 'erro-smoke-503', side: 'server', source: 'server', kind: 'http', occurredAt: hoursAgo(1), message: '503 EXECUTION_CONTAINER_UNAVAILABLE：执行容器不可用', endpoint: EVENTS, failure: null, elapsedMs: null, background: false, route: EVENTS },
+      { id: 'erro-smoke-503-browser', side: 'browser', source: 'workbench', kind: 'api', occurredAt: hoursAgo(1), message: '接口返回 503', endpoint: EVENTS, failure: 'http', elapsedMs: 412, background: false, route: 'conversation' },
+      { id: 'erro-smoke-503-notice', side: 'browser', source: 'workbench', kind: 'notice', occurredAt: hoursAgo(1), message: '失败提示 发送消息（EXECUTION_CONTAINER_UNAVAILABLE）', endpoint: null, failure: null, elapsedMs: null, background: false, route: 'conversation' },
     ],
-  },
-  {
-    id: 'err-smoke-server', source: 'server', kind: 'http', route: 'GET /api/workbench/v1/runs/:runId/events',
-    message: '500 operation_failed：会话事件读取失败',
-    count: 21, people: 9, anonymous: false, firstSeenAt: hoursAgo(30), lastSeenAt: hoursAgo(2), lastRelease: '2026.11.26-01',
-    stack: null, stackResolved: false,
-    samples: [
-      { occurredAt: hoursAgo(2), userId: 'U00001', userName: '林岚', route: 'GET /api/workbench/v1/runs/:runId/events', client: null, release: '2026.11.26-01', traceId: SMOKE_TRACE_ID, runId: SMOKE_RUN_ID, repeatCount: 1 },
-    ],
-  },
-  {
-    id: 'err-smoke-load', source: 'workbench', kind: 'load', route: 'project-space',
-    message: '页面资源加载失败（可能刚升级）',
-    count: 14, people: 14, anonymous: false, firstSeenAt: hoursAgo(4), lastSeenAt: hoursAgo(3), lastRelease: '2026.11.16-01',
-    stack: null, stackResolved: false,
-    samples: [{ occurredAt: hoursAgo(3), userId: 'U00003', userName: '周航', route: 'project-space', client: 'Edge 131 / Windows', release: '2026.11.16-01', traceId: null, runId: null, repeatCount: 1 }],
-  },
-  {
-    id: 'err-smoke-dingtalk', source: 'workbench', kind: 'script', route: 'dingtalk-login',
-    message: 'Error: requestAuthCode fail (errorCode 7)',
-    count: 6, people: 0, anonymous: true, firstSeenAt: hoursAgo(26), lastSeenAt: hoursAgo(5), lastRelease: '2026.11.26-01',
-    stack: '  at requestCode (dingtalk-Bx81kQ.js:1:731)', stackResolved: false,
-    samples: [{ occurredAt: hoursAgo(5), userId: null, userName: null, route: 'dingtalk-login', client: '钉钉 Android', release: '2026.11.26-01', traceId: null, runId: null, repeatCount: 1 }],
-  },
-  {
-    id: 'err-smoke-admin', source: 'admin', kind: 'api', route: 'skills',
-    message: '网络请求失败',
-    count: 3, people: 1, anonymous: false, firstSeenAt: hoursAgo(72), lastSeenAt: hoursAgo(70), lastRelease: '2026.11.16-01',
-    stack: null, stackResolved: false,
-    samples: [{ occurredAt: hoursAgo(70), userId: 'admin-001', userName: '平台管理员', route: 'skills', client: 'Chrome 131 / macOS', release: '2026.11.16-01', traceId: null, runId: null, repeatCount: 3 }],
-  },
-  {
-    id: 'err-smoke-notice', source: 'workbench', kind: 'notice', route: 'project-space',
-    message: '失败提示 打开项目（forbidden）',
-    count: 52, people: 17, anonymous: false, firstSeenAt: hoursAgo(120), lastSeenAt: hoursAgo(1), lastRelease: '2026.11.26-01',
-    stack: null, stackResolved: false,
-    samples: [{ occurredAt: hoursAgo(1), userId: 'U00004', userName: '马骏', route: 'project-space', client: '钉钉 iOS', release: '2026.11.26-01', traceId: SMOKE_TRACE_ID, runId: null, repeatCount: 1 }],
-  },
+  }),
+  occurrence({
+    id: 'erro-smoke-503-earlier', hoursAgo: 20, sources: ['server'], kind: 'http', groupId: 'err-smoke-503', userId: 'U00002', userName: '赵宁',
+    message: '503 EXECUTION_CONTAINER_UNAVAILABLE：执行容器不可用', endpoint: EVENTS, endpointName: endpointName(EVENTS), client: null, route: EVENTS,
+    traceId: 'trace-http-1b2c3d4e-0f3b-4a8e-9b61-5d2c88e4b42a', sameGroupCount: 2,
+  }),
+  occurrence({
+    id: 'erro-smoke-unexpected', hoursAgo: 2, sources: ['server'], kind: 'http', groupId: 'err-smoke-unexpected', userId: 'U00003', userName: '周航',
+    message: "500 operation_failed：TypeError: Cannot read properties of undefined (reading 'size')", endpoint: UPLOAD, endpointName: endpointName(UPLOAD),
+    client: null, route: UPLOAD, traceId: 'trace-http-9a8b7c6d-0f3b-4a8e-9b61-5d2c88e4b42a',
+    stack: '  at saveSessionFile (src/modules/workbench/files.ts:212:18)\n  at handler (src/http/workbench/content-routes.ts:296:5)\n  at Router.handle (src/http/router.ts:168:28)',
+  }),
+  occurrence({
+    id: 'erro-smoke-admin', hoursAgo: 3, sources: ['admin'], kind: 'api', message: '网络请求失败', groupId: 'err-smoke-admin',
+    userId: 'admin-001', userName: '平台管理员', route: 'skills', endpoint: 'GET /api/admin/v1/skills', failure: 'timeout', elapsedMs: 30_000,
+  }),
+  occurrence({
+    id: 'erro-smoke-offline', hoursAgo: 4, sources: ['workbench'], kind: 'api', message: '网络请求失败', groupId: 'err-smoke-offline',
+    userId: 'U00004', userName: '马骏', client: '钉钉 iOS', endpoint: RUNS, endpointName: endpointName(RUNS), failure: 'offline',
+  }),
+  occurrence({
+    id: 'erro-smoke-notice', hoursAgo: 5, sources: ['workbench'], kind: 'notice', notice: true, noticeOnly: true, groupId: 'err-smoke-notice',
+    userId: 'U00004', userName: '马骏', client: '钉钉 iOS', route: 'project-space', message: '失败提示 打开项目（forbidden）',
+  }),
+  occurrence({
+    id: 'erro-smoke-render', hoursAgo: 6, sources: ['workbench'], kind: 'render', groupId: 'err-smoke-render', sameGroupCount: 2,
+    message: "TypeError: Cannot read properties of undefined (reading 'artifacts')", repeatCount: 2,
+    stack: '  at renderArtifacts (src/components/ArtifactList.vue:48:22)\n  at setup (src/views/ConversationView.vue:312:9)', stackResolved: true,
+  }),
+  occurrence({
+    id: 'erro-smoke-render-2', hoursAgo: 30, sources: ['workbench'], kind: 'render', groupId: 'err-smoke-render', sameGroupCount: 2,
+    userId: 'U00002', userName: '赵宁', client: '钉钉 iOS', message: "TypeError: Cannot read properties of undefined (reading 'artifacts')",
+  }),
+  occurrence({
+    id: 'erro-smoke-dingtalk', hoursAgo: 8, sources: ['workbench'], kind: 'script', groupId: 'err-smoke-dingtalk',
+    userId: null, userName: null, client: '钉钉 Android', route: 'dingtalk-login', message: 'Error: requestAuthCode fail (errorCode 7)',
+  }),
 ]
 
+function matches(item: SmokeOccurrence, filter: ErrorOccurrenceFilter) {
+  if (item.hoursAgo > ERROR_RANGE_DAYS[filter.range] * 24) return false
+  if (filter.source && !item.sources.includes(filter.source)) return false
+  if (filter.groupId && item.groupId !== filter.groupId) return false
+  const q = filter.q?.trim()
+  if (q) {
+    const runId = q.startsWith('trace-') && !q.startsWith('trace-http-') ? q.slice('trace-'.length) : q
+    const path = item.endpoint?.split(' ')[1] ?? ''
+    if (!(item.traceId === q || item.runId === q || item.runId === runId || (item.userName ?? '').startsWith(q)
+      || (item.endpoint ?? '').startsWith(q) || path.startsWith(q) || (item.endpointName ?? '').startsWith(q))) return false
+  }
+  return true
+}
+
 export class SmokeErrorRecordsService implements ErrorRecordsQueryPort {
-  async listGroups(filter: ErrorGroupFilter): Promise<ErrorGroupList> {
-    const since = Date.now() - ERROR_RANGE_DAYS[filter.range] * 86_400_000
-    const items = groups
-      .filter(group => Date.parse(group.lastSeenAt) > since)
-      .filter(group => !filter.source || group.source === filter.source)
-      .filter(group => filter.includeNotice || group.kind !== 'notice')
-      .filter(group => !filter.release || group.lastRelease === filter.release)
-      .sort((a, b) => filter.sort === 'count' ? b.count - a.count : Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt))
-      .map(({ stack: _stack, stackResolved: _resolved, samples: _samples, totalCount: _total, ...summary }) => summary)
-    return { items, releases: ['2026.11.26-01', '2026.11.16-01'] }
+  async listOccurrences(filter: ErrorOccurrenceFilter): Promise<ErrorOccurrencePage> {
+    const matched = occurrences.filter(item => matches(item, filter)).sort((a, b) => a.hoursAgo - b.hoursAgo)
+    const visible = matched
+      .filter(item => filter.includeOffline || item.failure !== 'offline')
+      .filter(item => filter.includeNotice || !item.noticeOnly)
+    return {
+      items: visible.map(({ hoursAgo: _hours, parts: _parts, stack: _stack, stackResolved: _resolved, sameGroupCount: _same, ...item }) => item),
+      nextCursor: null,
+      hidden: {
+        offline: filter.includeOffline ? 0 : matched.filter(item => item.failure === 'offline').length,
+        notice: filter.includeNotice ? 0 : matched.filter(item => item.noticeOnly).length,
+      },
+    }
   }
 
-  async getGroup(id: string) {
-    const group = groups.find(item => item.id === id)
-    return group ? { ...group, totalCount: group.totalCount ?? group.count } : null
+  async getOccurrence(id: string): Promise<ErrorOccurrenceDetail | null> {
+    const item = occurrences.find(candidate => candidate.id === id)
+    if (!item) return null
+    const { hoursAgo: _hours, ...detail } = item
+    return detail.parts.length ? detail : {
+      ...detail,
+      parts: [{
+        id: detail.id, side: detail.sources.includes('server') ? 'server' : 'browser',
+        source: detail.sources.includes('server') ? 'server' : detail.sources[0]!, kind: detail.kind, occurredAt: detail.occurredAt,
+        message: detail.message, endpoint: detail.endpoint, failure: detail.failure, elapsedMs: detail.elapsedMs, background: detail.background, route: detail.route,
+      }],
+    }
   }
 
   async runProblems(): Promise<RunProblemSummary> {
@@ -103,19 +153,17 @@ export class SmokeErrorRecordsService implements ErrorRecordsQueryPort {
 
   async lookup(query: string): Promise<ErrorLookupResult> {
     const value = query.trim()
-    const run = { runId: SMOKE_RUN_ID, status: 'failed', errorCode: 'RUN_TIMEOUT', agentName: '合同审阅助手', requestedBy: '林岚', createdAt: hoursAgo(2) }
-    const server = groups[1]!
-    const serverFailures = [{ ...server.samples[0]!, groupId: server.id, message: server.message }]
+    const run = { runId: SMOKE_RUN_ID, status: 'failed', errorCode: 'RUN_TIMEOUT', agentName: '合同审阅助手', requestedBy: '林岚', createdAt: hoursAgo(1) }
+    const merged = occurrences[1]!
+    const sample = {
+      occurredAt: merged.occurredAt, userId: merged.userId, userName: merged.userName, route: merged.route, client: merged.client,
+      release: merged.release, traceId: merged.traceId, runId: merged.runId, repeatCount: 1, groupId: merged.groupId, message: merged.message,
+    }
     if (value === SMOKE_TRACE_ID) {
-      const notice = groups[5]!
-      return {
-        query: value, kind: 'trace', serverFailures,
-        clientReports: [{ ...notice.samples[0]!, groupId: notice.id, message: notice.message, source: 'workbench' }],
-        runs: [run],
-      }
+      return { query: value, kind: 'trace', serverFailures: [sample], clientReports: [{ ...sample, source: 'workbench' }], runs: [run] }
     }
     if (value === SMOKE_RUN_ID || value === `trace-${SMOKE_RUN_ID}`) {
-      return { query: value, kind: 'run', serverFailures, clientReports: [], runs: [run] }
+      return { query: value, kind: 'run', serverFailures: [sample], clientReports: [], runs: [run] }
     }
     return { query: value, kind: 'unknown', serverFailures: [], clientReports: [], runs: [] }
   }
