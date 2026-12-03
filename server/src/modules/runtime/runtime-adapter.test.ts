@@ -627,6 +627,8 @@ describe('DSH ACP Runtime Adapter', () => {
     const worker = `
       const write = text => new Promise(resolve => process.stderr.write(text, resolve))
       process.stdin.resume()
+      // 关闭时先结束标准输入再发 SIGTERM：用定时器保持进程存活，只由 SIGTERM 结束，否则标准输入结束时进程可能先自行退出。
+      setInterval(() => undefined, 1_000)
       process.on('SIGTERM', async () => {
         await write('connect ECONNREFUSED 10.0.0.1:54')
         await new Promise(resolve => setTimeout(resolve, 30))
