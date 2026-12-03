@@ -220,7 +220,14 @@ async function start() {
     authenticate: portalAuthenticator(localAuthentication),
     validateOrigin: (request, audience) => validateRequestOrigin(request, identityConfiguration.audiences[audience]),
   })
-  registerErrorRecordsRoutes(router, errorRecords)
+  registerErrorRecordsRoutes(router, errorRecords, {
+    // 请求时才读取（执行能力在启动后段才探测完成）。
+    health: async () => ({
+      dsh: dshCapability.status === 'available' && (!executionRuntime || (await executionRuntime.health()).status !== 'offline') ? 'available' : 'unavailable',
+      executionContainer: await executionContainerStatus(),
+      diskLow: await executionDiskLow(),
+    }),
+  })
   registerUsageAnalyticsRoutes(router, usageAnalytics)
   registerPlatformConfigRoutes(router, platformSettings, {
     // 请求时才读取（启动完成后 dataRoot 已确定）。

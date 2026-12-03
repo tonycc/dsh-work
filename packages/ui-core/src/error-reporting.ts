@@ -28,10 +28,12 @@ export interface ErrorReport {
   code?: string
   /** 仅失败提示：动作名等固定文案（如“发送消息”），不含用户内容。 */
   template?: string
-  /** 接口失败与实时流：请求方法与路径（不含基础地址与查询参数）。 */
+  /** 接口失败、实时流与失败提示：请求方法与路径（不含基础地址与查询参数）。 */
   endpoint?: { method: string; path: string }
   failure?: ApiFailureType
   elapsedMs?: number
+  /** 仅失败提示：引发提示的是脚本异常时的错误类型名（如 `TypeError`），不含消息。 */
+  errorName?: string
 }
 
 export type ApiFailureType = 'http' | 'network' | 'timeout' | 'offline'
@@ -66,6 +68,17 @@ const TEMPLATE = /^[\p{Script=Han}A-Za-z0-9 _.:-]{1,40}$/u
 const METHOD = /^(GET|POST|PUT|PATCH|DELETE)$/
 const REQUEST_PATH = /^\/[A-Za-z0-9_.~%:@!$&'()*+,;=/-]{0,511}$/
 const FAILURES = new Set<ApiFailureType>(['http', 'network', 'timeout', 'offline'])
+const ERROR_NAME = /^[A-Za-z][A-Za-z0-9_]{0,40}$/
+
+/** 网络失败时抛出的原始异常 → 失败的请求（http.ts 记下，失败提示据此带上接口与失败类型，EL6）。 */
+const failedRequests = new WeakMap<object, { method: string; path: string; failure: ApiFailureType }>()
+
+/** 记下网络失败对应的请求；不改变抛出的异常本身。 */
+export function rememberFailedRequest(cause: unknown, request: { method: string; path: string; timeout: boolean }): void {
+  if (!cause || typeof cause !== 'object') return
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+  failedRequests.set(cause, { method: request.method, path: request.path, failure: request.timeout ? 'timeout' : offline ? 'offline' : 'network' })
+}
 const BATCH_SIZE = 20
 const PAGE_VIEW_DEDUPE_MS = 30 * 60_000
 
@@ -109,7 +122,7 @@ export class ErrorReporter {
       const report = this.normalize(input)
       if (!report) return
       const key = [
-        report.kind, report.code ?? '', report.template ?? '', report.route ?? '', (report.message ?? '').slice(0, 200),
+        report.kind, report.code ?? '', report.template ?? '', report.route ?? '', (report.message ?? '').slice(0, 200), report.errorName ?? '',
         (report.stack ?? '').split('\n', 2)[1] ?? '', report.failure ?? '',
         // 同一接口不同编号的请求视为同一问题（服务端按路由模板归类）。
         report.endpoint ? `${report.endpoint.method} ${report.endpoint.path.replace(/[^/]*\d[^/]*/g, ':id')}` : '',
@@ -132,18 +145,37 @@ export class ErrorReporter {
     }
   }
 
-  /** 失败提示：只取错误码、动作名与链路编号。 */
+  /**
+   * 失败提示：只取动作名与引发提示的原错误（EL6）——接口业务失败带错误码、链路编号与接口；
+   * 网络失败带失败类型与接口；脚本异常只带错误类型名。不报提示原文。
+   */
   reportNotice(action: string, cause: unknown): void {
-    const failure = (cause && typeof cause === 'object' ? cause : {}) as { code?: unknown; traceId?: unknown; status?: unknown }
+    const failure = (cause && typeof cause === 'object' ? cause : {}) as { code?: unknown; traceId?: unknown; status?: unknown; endpoint?: unknown }
     const status = typeof failure.status === 'number' ? failure.status : undefined
     // 5xx 已由接口层上报，这里只记员工看到的业务失败提示。
     if (status !== undefined && status >= 500) return
-    this.report({
-      kind: 'notice',
-      code: typeof failure.code === 'string' ? failure.code : 'client_failure',
-      template: action,
-      traceId: typeof failure.traceId === 'string' ? failure.traceId : undefined,
-    })
+    if (typeof failure.code === 'string') {
+      const endpoint = failure.endpoint as { method?: unknown; path?: unknown } | undefined
+      this.report({
+        kind: 'notice',
+        code: failure.code,
+        template: action,
+        traceId: typeof failure.traceId === 'string' ? failure.traceId : undefined,
+        endpoint: endpoint && typeof endpoint.method === 'string' && typeof endpoint.path === 'string'
+          ? { method: endpoint.method, path: endpoint.path } : undefined,
+      })
+      return
+    }
+    const request = cause && typeof cause === 'object' ? failedRequests.get(cause) : undefined
+    if (request) {
+      this.report({ kind: 'notice', template: action, failure: request.failure, endpoint: { method: request.method, path: request.path } })
+      return
+    }
+    if (cause instanceof Error && ERROR_NAME.test(cause.name)) {
+      this.report({ kind: 'notice', template: action, errorName: cause.name })
+      return
+    }
+    this.report({ kind: 'notice', template: action, code: 'client_failure' })
   }
 
   /** 接口失败：只报 5xx、超时与网络失败（4xx 是业务结果）。 */
@@ -289,12 +321,17 @@ export class ErrorReporter {
     if (input.traceId && TRACE_ID.test(input.traceId)) report.traceId = input.traceId
     if (input.runId && SAFE.test(input.runId)) report.runId = input.runId
     if (input.code && CODE.test(input.code)) report.code = input.code
-    if (input.kind === 'notice' && !report.code) return null
-    if ((input.kind === 'api' || input.kind === 'stream') && input.endpoint
+    if ((input.kind === 'api' || input.kind === 'stream' || input.kind === 'notice') && input.endpoint
       && METHOD.test(input.endpoint.method) && REQUEST_PATH.test(input.endpoint.path)) {
       report.endpoint = { method: input.endpoint.method, path: input.endpoint.path }
     }
     if (input.kind === 'api' && input.failure && FAILURES.has(input.failure)) report.failure = input.failure
+    if (input.kind === 'notice' && !report.code) {
+      // 没有错误码的失败提示：网络失败带失败类型，脚本异常带错误类型名；都没有时不报。
+      if (input.failure && input.failure !== 'http' && FAILURES.has(input.failure)) report.failure = input.failure
+      else if (input.errorName && ERROR_NAME.test(input.errorName)) report.errorName = input.errorName
+      else return null
+    }
     if (input.kind === 'api' && typeof input.elapsedMs === 'number' && Number.isFinite(input.elapsedMs) && input.elapsedMs >= 0) {
       report.elapsedMs = Math.min(Math.round(input.elapsedMs), 86_400_000)
     }

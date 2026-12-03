@@ -1,0 +1,359 @@
+/**
+ * 错误码说明（错误记录定位优化方案 6.5，EL7）：错误码 → 中文名、可能原因、处理建议与相关页面。
+ * 服务端随错误记录接口返回，前端不维护第二份。键分三类，互不冲突：
+ * - 错误码原样（运行失败码 `RUN_TIMEOUT`、接口错误码 `internal_error` 等）；
+ * - `failure:<类型>`：浏览器接口失败的失败类型（网络失败、超时、设备离线）；
+ * - `kind:<类型>`：没有错误码的浏览器与进程异常（渲染、脚本、Promise、白屏、实时流、进程异常）。
+ */
+
+export interface ErrorExplanationLink {
+  label: string
+  /** 管理端路由路径。 */
+  path: string
+}
+
+export interface ErrorExplanation {
+  /** 说明所对应的键（错误码、`failure:<类型>` 或 `kind:<类型>`）。 */
+  key: string
+  name: string
+  cause: string
+  advice: string
+  links: ErrorExplanationLink[]
+  /** 执行与运行时类：详情另显示当前系统健康摘要。 */
+  health: boolean
+}
+
+const HEALTH = { label: '系统健康', path: '/health' }
+const RUNTIMES = { label: 'Runtimes', path: '/runtimes' }
+const MODELS = { label: '模型治理', path: '/model-governance' }
+const CONFIG = { label: '平台配置', path: '/platform-config' }
+const CONNECTORS = { label: 'MCP 连接器', path: '/connectors' }
+
+type Entry = Omit<ErrorExplanation, 'key' | 'links' | 'health'> & { links?: ErrorExplanationLink[]; health?: boolean }
+
+const ENTRIES: Record<string, Entry> = {
+  // —— 运行失败码 ——
+  RUN_TIMEOUT: {
+    name: '运行超时',
+    cause: '运行时长达到上限，通常是工具调用卡住、模型长时间没有响应，或任务本身过大。',
+    advice: '看“卡在哪里”：同一工具反复超时时检查该工具；卡在启动阶段时检查执行镜像与 Runtime 容量；任务过大时请员工缩小范围，或在平台配置中调整运行时限。',
+    links: [HEALTH, CONFIG], health: true,
+  },
+  RUNTIME_EXECUTION_FAILED: {
+    name: '运行时执行失败',
+    cause: 'DSH 在执行中返回了内部错误（常见为 Internal error），平台没有拿到更具体的分类。',
+    advice: '对照同一时间的系统健康（磁盘余量、执行镜像）；反复出现时按运行编号在服务器上查看 DSH 日志。',
+    links: [HEALTH, RUNTIMES], health: true,
+  },
+  RUNTIME_WORKER_CRASH: {
+    name: '执行进程异常退出',
+    cause: 'DSH 执行进程在运行中意外退出，常见于内存不足或执行环境被清理。',
+    advice: '检查服务器内存与磁盘余量；集中出现时查看 Runtime 日志中的退出原因。',
+    links: [HEALTH, RUNTIMES], health: true,
+  },
+  RUNTIME_UNAVAILABLE: {
+    name: '执行服务不可用',
+    cause: 'DSH 或平台模型网关暂时不可用，本次运行没有开始执行。',
+    advice: '在系统健康与 Runtimes 中检查 DSH 状态；服务刚重启时稍后重试即可。',
+    links: [HEALTH, RUNTIMES], health: true,
+  },
+  RUNTIME_DISPATCH_FAILED: {
+    name: '运行派发失败',
+    cause: '平台把运行交给执行服务时失败，运行没有开始。',
+    advice: '检查 DSH 与执行镜像状态；持续出现时查看服务端日志。',
+    links: [HEALTH, RUNTIMES], health: true,
+  },
+  RUNTIME_CANCELLED_UNEXPECTEDLY: {
+    name: '执行被意外中止',
+    cause: 'DSH 报告运行被取消，但平台没有发出取消。',
+    advice: '对照同一时间是否有服务重启或执行进程异常；反复出现时查看 Runtime 日志。',
+    links: [HEALTH, RUNTIMES], health: true,
+  },
+  EXECUTION_CONTAINER_UNAVAILABLE: {
+    name: '执行容器不可用',
+    cause: '执行镜像缺失或 Docker 不可用，平台无法为运行启动执行容器（本机曾因每日清理删除执行镜像出现）。',
+    advice: '在系统健康中检查执行镜像与 Docker；重新构建或拉取执行镜像后会自动恢复。',
+    links: [HEALTH], health: true,
+  },
+  EXECUTION_CONTAINER_UNRECOVERABLE: {
+    name: '执行容器无法恢复',
+    cause: '执行容器没能静止或回收，任务被停止，成果没有收集。',
+    advice: '检查 Docker 状态与磁盘余量；必要时清理残留容器后重试。',
+    links: [HEALTH], health: true,
+  },
+  EXECUTION_WORKSPACE_LIMIT: {
+    name: '工作区超出大小上限',
+    cause: '运行中工作区写入的文件超过上限，任务被停止。',
+    advice: '请员工减少一次处理的文件数量或大小；确有需要时调整工作区上限。',
+    links: [CONFIG],
+  },
+  EXECUTION_DISK_LOW: {
+    name: '磁盘余量不足',
+    cause: '数据卷剩余空间低于阈值，平台暂停运行命令。',
+    advice: '清理服务器磁盘空间（旧镜像、日志、过期文件）后重试。',
+    links: [HEALTH, CONFIG], health: true,
+  },
+  BACKGROUND_CAPACITY_EXHAUSTED: {
+    name: '后台容量已满',
+    cause: '同时进行的后台运行达到上限，本次运行没有开始。',
+    advice: '稍后重试；经常出现时在平台配置中调整后台并发上限。',
+    links: [CONFIG],
+  },
+  AUTOMATION_CAPACITY_EXHAUSTED: {
+    name: '定时任务容量已满',
+    cause: '同时进行的定时任务达到上限，本次没有执行。',
+    advice: '错开定时任务的执行时间，或在平台配置中调整并发上限。',
+    links: [CONFIG],
+  },
+  SERVICE_RESTARTED: {
+    name: '服务重启中断',
+    cause: '运行进行中平台服务重启（升级或进程异常退出），运行无法从中断处继续。',
+    advice: '对照同一时间的服务进程异常；升级时选择空闲时段。',
+    links: [HEALTH],
+  },
+  SERVICE_SHUTDOWN: {
+    name: '服务关闭中断',
+    cause: '运行进行中执行服务正在关闭，已生成的内容会保留。',
+    advice: '一般无需处理；升级时选择空闲时段。',
+  },
+  AUTHORIZATION_REVOKED: {
+    name: '执行授权已撤销',
+    cause: '运行中员工的权限或 AI 同事的可用范围被收回，平台停止了运行。',
+    advice: '确认收权是否符合预期；员工仍需使用时重新授权。',
+  },
+  AUTHORIZATION_CHECK_UNAVAILABLE: {
+    name: '授权检查不可用',
+    cause: '平台在运行中复核权限时无法完成检查，为安全起见停止了运行。',
+    advice: '检查数据库与服务端状态后重试。',
+    links: [HEALTH], health: true,
+  },
+  MODEL_INVOCATION_FAILED: {
+    name: '模型调用失败',
+    cause: '模型服务返回错误，本轮生成没有完成。',
+    advice: '在模型治理中检查该模型的密钥与可用性；偶发时稍后重试。',
+    links: [MODELS],
+  },
+  MODEL_UPSTREAM_UNAVAILABLE: {
+    name: '模型服务暂时不可用',
+    cause: '连接模型厂商失败、超时或厂商服务端出错。',
+    advice: '查看模型厂商状态；持续失败时更换默认模型路由。',
+    links: [MODELS],
+  },
+  MODEL_ROUTE_UNAVAILABLE: {
+    name: '模型路由不可用',
+    cause: '请求的模型与本次运行固定的模型路由不符，或运行创建于路由生效之前。',
+    advice: '检查模型治理中的默认路由；重新执行会按当前路由运行。',
+    links: [MODELS],
+  },
+  MODEL_CREDENTIAL_INVALID: {
+    name: '模型厂商密钥不可用',
+    cause: '平台保存的模型厂商密钥缺失、无效或已被吊销。',
+    advice: '在模型治理中重新录入该厂商的 API Key。',
+    links: [MODELS],
+  },
+  MODEL_QUOTA_EXHAUSTED: {
+    name: '模型厂商额度已用尽',
+    cause: '模型厂商返回额度或余额不足。',
+    advice: '充值或更换默认模型路由。',
+    links: [MODELS],
+  },
+  MODEL_RATE_LIMITED: {
+    name: '模型厂商限流',
+    cause: '模型厂商限制了请求频率，自动重试后仍未成功。',
+    advice: '频繁出现时检查厂商配额，或错开定时任务。',
+    links: [MODELS],
+  },
+  NETWORK_UNAVAILABLE: {
+    name: '执行环境网络不可用',
+    cause: '执行中访问外部网络失败或连接中断。',
+    advice: '检查服务器出网与代理设置；只在某个网站失败时多为对方限制。',
+    links: [HEALTH],
+  },
+  CONNECTOR_TIMEOUT: {
+    name: '企业系统连接超时',
+    cause: '调用 MCP 连接器（企业系统）超时。',
+    advice: '检查该连接器的服务状态与网络；必要时调整连接器超时。',
+    links: [CONNECTORS],
+  },
+  CONNECTOR_UNAVAILABLE: {
+    name: '企业系统不可用',
+    cause: 'MCP 连接器（企业系统）不可用或拒绝连接。',
+    advice: '在 MCP 连接器中检查连接状态与凭据。',
+    links: [CONNECTORS],
+  },
+  APPROVAL_EXPIRED: {
+    name: '审批已过期',
+    cause: '等待审批的运行超过有效期，没有继续执行。',
+    advice: '提醒审批人及时处理；员工可重新发起。',
+  },
+  APPROVAL_REJECTED: {
+    name: '审批被拒绝',
+    cause: '审批人拒绝了运行中的操作。',
+    advice: '一般无需处理。',
+  },
+  APPROVAL_ORPHANED: {
+    name: '审批状态不一致',
+    cause: '等待审批的运行与审批记录对不上，平台已结束该运行。',
+    advice: '员工可重新发起；反复出现时查看服务端日志。',
+  },
+  CANCELLED: {
+    name: '已取消',
+    cause: '运行被取消：多为员工点了停止，或权限被收回。',
+    advice: '一般无需处理；同一 AI 同事反复被取消时，检查是否运行过慢。',
+  },
+  EMPTY_ANSWER: {
+    name: '成功但没有回答',
+    cause: '运行完成但没有回答文字，常见于命令被拒绝、模型只调用了工具，或磁盘余量不足时命令被拒绝。',
+    advice: '打开运行查看步骤；同时检查磁盘余量。',
+    links: [HEALTH], health: true,
+  },
+  UNKNOWN: {
+    name: '未记录原因',
+    cause: '运行失败但没有记录错误码，多为较早版本的运行。',
+    advice: '打开运行查看步骤与事件。',
+  },
+  // —— 工具失败码 ——
+  TOOL_TIMEOUT: {
+    name: '工具调用超时',
+    cause: '某个工具在时限内没有返回结果。',
+    advice: '看“卡在哪里”中的工具名：命令类工具检查脚本是否卡住，连接器检查对方服务。',
+  },
+  TOOL_PERMISSION_DENIED: {
+    name: '工具调用被拒绝',
+    cause: '工具调用不在 AI 同事或员工的授权范围内，或命令被安全策略拦截。',
+    advice: '确认 AI 同事的能力配置；确属需要时调整授权。',
+  },
+  TOOL_EXECUTION_FAILED: {
+    name: '工具执行失败',
+    cause: '工具执行返回错误。',
+    advice: '打开运行查看该工具的结果。',
+  },
+  TOOL_INPUT_INVALID: {
+    name: '工具参数不符合要求',
+    cause: '模型给出的工具参数没有通过校验。',
+    advice: '偶发时无需处理；同一工具反复出现时检查工具描述。',
+  },
+  TOOL_UNAVAILABLE: {
+    name: '工具不可用',
+    cause: '调用的工具当前不可用（被停用或所依赖的服务不可用）。',
+    advice: '在 Runtimes 中检查内置工具与停用列表。',
+    links: [RUNTIMES],
+  },
+  TOOL_RESULT_UNKNOWN: {
+    name: '工具结果未知',
+    cause: '工具调用中断，平台无法确认是否已经执行。',
+    advice: '对有副作用的操作（写入企业系统）请到对方系统核对结果。',
+  },
+  // —— 接口错误码 ——
+  internal_error: {
+    name: '服务端未预期异常',
+    cause: '服务端代码遇到未处理的异常，属于平台缺陷。',
+    advice: '按堆栈定位代码并修复。',
+  },
+  operation_failed: {
+    name: '服务端未预期异常',
+    cause: '服务端代码遇到未处理的异常，属于平台缺陷。',
+    advice: '按堆栈定位代码并修复。',
+  },
+  request_failed: {
+    name: '请求失败',
+    cause: '接口返回失败但没有给出错误码。',
+    advice: '对照同一链路编号的服务端记录。',
+  },
+  workbench_runtime_not_configured: {
+    name: '对话服务未配置',
+    cause: '员工端对话所需的执行服务没有配置或不可用。',
+    advice: '在系统健康与 Runtimes 中检查 DSH 配置。',
+    links: [HEALTH, RUNTIMES], health: true,
+  },
+  assistant_unavailable: {
+    name: '管理助手不可用',
+    cause: '管理端助手所需的数据库或执行服务没有配置。',
+    advice: '检查 DSH 配置与数据库连接。',
+    links: [HEALTH], health: true,
+  },
+  forbidden: {
+    name: '没有权限',
+    cause: '员工或管理员没有该操作的权限。',
+    advice: '确认权限设置是否符合预期。',
+  },
+  not_found: {
+    name: '对象不存在',
+    cause: '要操作的对象不存在或已被删除。',
+    advice: '一般无需处理。',
+  },
+  invalid_request: {
+    name: '请求不符合要求',
+    cause: '请求参数没有通过校验。',
+    advice: '同一页面反复出现时检查前端版本是否与服务端一致。',
+  },
+  // —— 浏览器失败类型 ——
+  'failure:network': {
+    name: '网络失败',
+    cause: '请求没有到达服务器或连接中断：员工网络不稳定、服务重启中，或反向代理超时。',
+    advice: '对照同一时间是否有服务重启或服务端失败；集中在某个接口时检查该接口耗时与代理超时。',
+  },
+  'failure:timeout': {
+    name: '请求超时',
+    cause: '浏览器等待超时，服务端没有在时限内响应。',
+    advice: '检查该接口的耗时与服务端负载。',
+  },
+  'failure:offline': {
+    name: '设备离线',
+    cause: '员工设备当时没有网络连接。',
+    advice: '一般无需处理。',
+  },
+  // —— 没有错误码的异常 ——
+  'kind:render': {
+    name: '页面渲染错误',
+    cause: '前端组件渲染时抛出异常，属于前端缺陷。',
+    advice: '按堆栈定位组件并修复。',
+  },
+  'kind:script': {
+    name: '脚本异常',
+    cause: '前端脚本抛出未处理的异常，属于前端缺陷。',
+    advice: '按堆栈定位代码并修复。',
+  },
+  'kind:promise': {
+    name: '未处理的异步异常',
+    cause: '前端异步操作失败且没有被处理。',
+    advice: '按堆栈定位代码，补上失败处理。',
+  },
+  'kind:load': {
+    name: '页面加载失败',
+    cause: '页面脚本或资源没有加载成功（白屏），常见于发版后旧页面请求已删除的资源，或网络中断。',
+    advice: '确认发版后员工已刷新页面；集中出现时检查静态资源服务。',
+  },
+  'kind:stream': {
+    name: '实时进度中断',
+    cause: '运行进度的实时流断开且重连失败，员工看不到最新进度。',
+    advice: '检查反向代理对长连接的超时设置；运行本身不受影响。',
+  },
+  'kind:uncaught': {
+    name: '服务进程异常',
+    cause: '服务端进程出现未处理的异常或 Promise 拒绝，属于平台缺陷。',
+    advice: '按堆栈定位代码并修复。',
+  },
+}
+
+export const ERROR_EXPLANATION_KEYS: readonly string[] = Object.keys(ENTRIES)
+
+/** 查找说明；未登记的返回 null（页面显示原码与“暂无说明”）。 */
+export function explainError(key: string | null | undefined): ErrorExplanation | null {
+  if (!key) return null
+  const entry = Object.hasOwn(ENTRIES, key) ? ENTRIES[key] : undefined
+  if (!entry) return null
+  return { key, name: entry.name, cause: entry.cause, advice: entry.advice, links: entry.links ?? [], health: entry.health ?? false }
+}
+
+/** 错误码的中文名；未登记的原样返回。 */
+export function errorLabel(code: string): string {
+  return explainError(code)?.name ?? code
+}
+
+/** 当前系统健康摘要（执行与运行时类错误的详情中显示；“当前状态，不代表发生时”）。 */
+export interface RuntimeHealthSummary {
+  dsh: 'available' | 'unavailable'
+  executionContainer: 'available' | 'unavailable'
+  diskLow: boolean
+}

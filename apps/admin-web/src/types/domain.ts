@@ -1284,11 +1284,31 @@ export interface ErrorOccurrencePart {
   route: string | null
 }
 
+/** 错误码说明（错误记录定位优化 EL7，由服务端给出）。 */
+export interface ErrorExplanation {
+  key: string
+  name: string
+  cause: string
+  advice: string
+  links: Array<{ label: string; path: string }>
+  health: boolean
+}
+
+/** 当前系统健康摘要（执行与运行时类错误的详情中附上；当前状态，不代表发生时）。 */
+export interface RuntimeHealthSummary {
+  dsh: 'available' | 'unavailable'
+  executionContainer: 'available' | 'unavailable'
+  diskLow: boolean
+}
+
 export interface ErrorOccurrenceDetail extends ErrorOccurrence {
   parts: ErrorOccurrencePart[]
   stack: string | null
   stackResolved: boolean
   sameGroupCount: number
+  code: string | null
+  explanation: ErrorExplanation | null
+  health?: RuntimeHealthSummary
 }
 
 export interface ErrorSample {
@@ -1303,14 +1323,39 @@ export interface ErrorSample {
   repeatCount: number
 }
 
-export interface RunProblemSummary {
-  failed: number
-  timedOut: number
-  cancelled: number
-  emptyAnswer: number
-  totalRuns: number
-  reasons: Array<{ code: string; label: string; runs: number; people: number; lastAt: string }>
-  tools: Array<{ tool: string; failed: number; denied: number; topReason: string }>
+export type RunProblemReason = 'failed' | 'timeout' | 'cancelled' | 'empty'
+export type RunEntry = 'personal' | 'project' | 'automation' | 'routine'
+
+/** 运行问题中的一条（EL5）。 */
+export interface RunProblem {
+  runId: string
+  sessionId: string
+  occurredAt: string
+  userId: string
+  userName: string | null
+  agentName: string | null
+  entry: RunEntry
+  reason: RunProblemReason
+  code: string
+  label: string
+  elapsedMs: number | null
+  timeoutPhase: 'setup' | 'execution' | null
+  cancelCause: 'user' | 'system_revoke' | null
+  lastTool: { name: string; status: 'running' | 'succeeded' | 'failed' | 'denied' } | null
+  cursor: string
+}
+
+export interface RunProblemPage {
+  summary: { totalRuns: number; failed: number; timedOut: number; cancelled: number; emptyAnswer: number }
+  items: RunProblem[]
+  nextCursor: string | null
+}
+
+export interface RunProblemDetail extends RunProblem {
+  explanation: ErrorExplanation | null
+  sameCodeCount: number
+  errorCount: number
+  health?: RuntimeHealthSummary
 }
 
 export interface ErrorLookupResult {

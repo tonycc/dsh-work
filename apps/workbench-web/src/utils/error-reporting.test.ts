@@ -1,7 +1,7 @@
 import { createApp, defineComponent } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ErrorReporter, setupErrorReporter } from '@dsh-work/ui-core'
+import { ApiError, createApiClient, ErrorReporter, setupErrorReporter } from '@dsh-work/ui-core'
 
 import { notifyActionFailure } from './feedback'
 
@@ -115,6 +115,44 @@ describe('ErrorReporter', () => {
     expect(reports).toEqual([{ kind: 'notice', count: 1, template: '打开项目', route: 'project-space', traceId, code: 'forbidden', occurredAt: expect.any(Number) }])
     expect(JSON.stringify(reports)).not.toContain('13800138000')
     expect(JSON.stringify(reports)).not.toContain('机密')
+  })
+
+  it('failure notices carry the original error: endpoint for API errors, failure type for network errors, type name for script errors', async () => {
+    const transport = vi.fn()
+    setupErrorReporter({ app: 'workbench', transport, routeName: () => 'conversation' })
+    const client = createApiClient({
+      baseUrl: '/api/workbench/v1',
+      failureMessage: () => '请求失败',
+      createError: (payload, status, fallback) => new ApiError(payload, status, fallback, '请稍后重试'),
+      onUnauthorized: () => undefined,
+    })
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: 'forbidden', traceId } }), { status: 403 }))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const forbidden = await client.request('/sessions/session-9f3/runs?draft=1', { method: 'POST' }).catch((error: unknown) => error)
+      const network = await client.request('/sessions/session-9f3/runs', { method: 'POST' }).catch((error: unknown) => error)
+      expect(network).toBeInstanceOf(TypeError)
+      notifyActionFailure('发送消息', '对话', forbidden)
+      notifyActionFailure('发送消息', '对话', network)
+      notifyActionFailure('发送消息', '对话', new RangeError('张三 13800138000'))
+      notifyActionFailure('发送消息', '对话', '不是异常')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    vi.advanceTimersByTime(2_000)
+    const notices = captured(transport).flatMap(batch => batch.reports).filter(report => report.kind === 'notice')
+    const endpoint = { method: 'POST', path: '/sessions/session-9f3/runs' }
+    expect(notices).toEqual([
+      expect.objectContaining({ template: '发送消息', code: 'forbidden', traceId, endpoint }),
+      expect.objectContaining({ template: '发送消息', failure: 'network', endpoint }),
+      expect.objectContaining({ template: '发送消息', errorName: 'RangeError' }),
+      expect.objectContaining({ template: '发送消息', code: 'client_failure' }),
+    ])
+    expect(notices[1]).not.toHaveProperty('code')
+    expect(JSON.stringify(notices)).not.toContain('13800138000')
+    expect(JSON.stringify(notices)).not.toContain('draft')
   })
 
   it('reports platform API errors thrown unhandled by code only, never their message', () => {

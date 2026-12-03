@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
+import type { PendingQuery, Row } from 'postgres'
+
 import type { DatabaseClient } from '../../infrastructure/postgres/database.ts'
 import { defaultPlatformSettings, type PlatformSettingsReader } from '../../domain/platform-settings.ts'
 import {
@@ -7,7 +9,7 @@ import {
   ERROR_RANGE_DAYS,
   NEW_GROUPS_PER_HOUR,
   OCCURRENCE_PAGE_SIZE,
-  RUN_ERROR_LABELS,
+  RUN_PROBLEM_PAGE_SIZE,
   type ApiFailureType,
   type ErrorKind,
   type ErrorLookupResult,
@@ -22,11 +24,19 @@ import {
   type ErrorSource,
   type LookupRun,
   type OccurrenceSourceFilter,
-  type RunProblemSummary,
+  type RunProblem,
+  type RunProblemDetail,
+  type RunProblemFilter,
+  type RunProblemPage,
+  type RunProblemReason,
 } from '../../domain/error-records.ts'
+import { errorLabel, explainError } from '../../domain/error-explanations.ts'
+import type { UsageEntry } from '../../domain/usage-analytics.ts'
+import { employeeRunCondition, employeeRunEntry, employeeRunJoins } from './employee-run-scope.ts'
 import type { ErrorRecordInput } from './client-error-report.ts'
 import { fingerprintOf } from './client-error-report.ts'
 import { endpointName, endpointsNamed } from './endpoint-names.ts'
+import { occurrenceExplanation } from './occurrence-explanation.ts'
 
 const tenantId = 'tenant-dsh-work'
 const PURGE_BATCH = 5_000
@@ -49,6 +59,34 @@ function toSample(row: SampleRow): ErrorSample {
     occurredAt: iso(row.occurredAt), userId: row.userId, userName: row.userName, route: row.route, client: row.client,
     release: row.release, traceId: row.traceId, runId: row.runId, repeatCount: row.repeatCount,
   }
+}
+
+interface RunProblemRow {
+  runId: string; sessionId: string; occurredAt: Date; updatedAt: Date; micros: string
+  userId: string; userName: string | null; agentName: string | null; entry: UsageEntry
+  reason: RunProblemReason; code: string; elapsedMs: string | number | null
+  timeoutPhase: 'setup' | 'execution' | null; cancelCause: 'user' | 'system_revoke' | null
+  toolName: string | null; toolStatus: 'running' | 'succeeded' | 'failed' | 'denied' | null
+}
+
+function toRunProblem(row: RunProblemRow): RunProblem {
+  return {
+    runId: row.runId, sessionId: row.sessionId, occurredAt: iso(row.occurredAt),
+    userId: row.userId, userName: row.userName, agentName: row.agentName, entry: row.entry,
+    reason: row.reason, code: row.code, label: errorLabel(row.code),
+    elapsedMs: row.elapsedMs === null ? null : Math.max(0, Number(row.elapsedMs)),
+    timeoutPhase: row.reason === 'timeout' ? row.timeoutPhase : null,
+    cancelCause: row.reason === 'cancelled' ? row.cancelCause : null,
+    lastTool: row.toolName && row.toolStatus ? { name: row.toolName.slice(0, 80), status: row.toolStatus } : null,
+    cursor: `${row.micros}:${row.runId}`,
+  }
+}
+
+/** 运行没有非空的助手回答（“成功但没有回答”）。 */
+function noAnswer(sql: DatabaseClient) {
+  return sql`not exists (
+    select 1 from messages m where m.tenant_id = r.tenant_id and m.run_id = r.id
+       and m.role = 'assistant' and btrim(m.content) <> '')`
 }
 
 interface MergedRow {
@@ -228,10 +266,13 @@ export class PostgresErrorRecordsService implements ErrorRecordsQueryPort {
         // 还原失败时显示原始帧位置。
       }
     }
+    const publicParts = parts.map(({ stack: _stack, release: _release, ...part }) => ({ ...part, occurredAt: iso(part.occurredAt) }))
+    const explained = occurrenceExplanation(occurrence, publicParts)
     return {
       ...occurrence,
-      parts: parts.map(({ stack: _stack, release: _release, ...part }) => ({ ...part, occurredAt: iso(part.occurredAt) })),
+      parts: publicParts,
       stack, stackResolved, sameGroupCount: count,
+      code: explained.code, explanation: explainError(explained.key),
     }
   }
 
@@ -313,65 +354,138 @@ export class PostgresErrorRecordsService implements ErrorRecordsQueryPort {
     return sql`${source} ${group} ${search}`
   }
 
-  async runProblems(range: ErrorRange): Promise<RunProblemSummary> {
+  async listRunProblems(filter: RunProblemFilter): Promise<RunProblemPage> {
     const sql = this.database
-    const since = sql`now() - make_interval(days => ${ERROR_RANGE_DAYS[range]})`
-    const [totals, reasons, tools] = await Promise.all([
+    const since = sql`now() - make_interval(days => ${ERROR_RANGE_DAYS[filter.range]})`
+    const runIds = filter.q ? await this.runIdsFor(filter.q) : null
+    let narrow = sql``
+    if (filter.cursor) {
+      const separator = filter.cursor.indexOf(':')
+      narrow = sql`${narrow} and (r.created_at, r.id) < ('epoch'::timestamptz + ${filter.cursor.slice(0, separator)}::bigint * interval '1 microsecond',
+                                                         ${filter.cursor.slice(separator + 1)})`
+    }
+    if (runIds) narrow = sql`${narrow} and r.id = any(${runIds})`
+    const [summaryRows, page] = await Promise.all([
       sql<{ total: number; failed: number; timedOut: number; cancelled: number; emptyAnswer: number }[]>`
         select count(*)::integer as total,
-               count(*) filter (where r.status = 'failed')::integer as failed,
-               count(*) filter (where ra.error_code = 'RUN_TIMEOUT')::integer as "timedOut",
+               count(*) filter (where r.status = 'failed' and ra.error_code is distinct from 'RUN_TIMEOUT')::integer as failed,
+               count(*) filter (where r.status = 'failed' and ra.error_code = 'RUN_TIMEOUT')::integer as "timedOut",
                count(*) filter (where r.status = 'cancelled')::integer as cancelled,
-               count(*) filter (where r.status = 'succeeded' and not exists (
-                 select 1 from messages m where m.tenant_id = r.tenant_id and m.run_id = r.id
-                    and m.role = 'assistant' and btrim(m.content) <> ''))::integer as "emptyAnswer"
+               count(*) filter (where r.status = 'succeeded' and ${noAnswer(sql)})::integer as "emptyAnswer"
           from runs r
-          left join run_attempts ra on ra.tenant_id = r.tenant_id and ra.id = r.current_attempt_id
+          ${employeeRunJoins(sql)}
          where r.tenant_id = ${tenantId} and r.created_at > ${since}
+           ${employeeRunCondition(sql)}
       `,
-      sql<{ code: string; runs: number; people: number; lastAt: Date }[]>`
-        with problem_runs as (
-          select r.id, r.requested_by, r.updated_at,
-                 case when r.status = 'succeeded' then 'EMPTY_ANSWER'
-                      else coalesce(ra.error_code, case when r.status = 'cancelled' then 'CANCELLED' else 'UNKNOWN' end) end as code
-            from runs r
-            left join run_attempts ra on ra.tenant_id = r.tenant_id and ra.id = r.current_attempt_id
-           where r.tenant_id = ${tenantId} and r.created_at > ${since}
-             and (r.status in ('failed', 'cancelled')
-                  or (r.status = 'succeeded' and not exists (
-                    select 1 from messages m where m.tenant_id = r.tenant_id and m.run_id = r.id
-                       and m.role = 'assistant' and btrim(m.content) <> '')))
-        )
-        select code, count(*)::integer as runs, count(distinct requested_by)::integer as people, max(updated_at) as "lastAt"
-          from problem_runs group by code order by runs desc limit 20
-      `,
-      sql<{ tool: string; failed: number; denied: number; topReason: string | null }[]>`
-        with failures as (
-          select e.safe_metadata->>'tool_name' as tool, coalesce(e.safe_metadata->>'error_code', 'UNKNOWN') as code
-            from run_events e
-           where e.tenant_id = ${tenantId} and e.event_type = 'tool.completed'
-             and e.safe_metadata->>'status' = 'failed' and e.occurred_at > ${since}
-        )
-        select tool,
-               count(*) filter (where code <> 'TOOL_PERMISSION_DENIED')::integer as failed,
-               count(*) filter (where code = 'TOOL_PERMISSION_DENIED')::integer as denied,
-               mode() within group (order by code) as "topReason"
-          from failures where tool is not null group by tool order by count(*) desc limit 20
-      `,
+      runIds && runIds.length === 0 ? Promise.resolve([] as RunProblemRow[]) : this.runProblemRows(sql`
+        select * from (${this.problemRuns(since, narrow)}) p
+         where true
+           ${filter.reason ? sql`and p.reason = ${filter.reason}` : sql``}
+           ${filter.code ? sql`and p.code = ${filter.code}` : sql``}
+         order by p."occurredAt" desc, p."runId" desc
+         limit ${RUN_PROBLEM_PAGE_SIZE + 1}`),
     ])
-    const total = totals[0]
+    const summary = summaryRows[0]
+    const items = page.slice(0, RUN_PROBLEM_PAGE_SIZE).map(toRunProblem)
     return {
-      totalRuns: total?.total ?? 0,
-      failed: total?.failed ?? 0,
-      timedOut: total?.timedOut ?? 0,
-      cancelled: total?.cancelled ?? 0,
-      emptyAnswer: total?.emptyAnswer ?? 0,
-      reasons: reasons.map(row => ({
-        code: row.code, label: RUN_ERROR_LABELS[row.code] ?? (row.code === 'CANCELLED' ? '已取消' : row.code === 'UNKNOWN' ? '未记录原因' : row.code),
-        runs: row.runs, people: row.people, lastAt: iso(row.lastAt),
-      })),
-      tools: tools.map(row => ({ tool: row.tool, failed: row.failed, denied: row.denied, topReason: row.topReason ?? '—' })),
+      summary: {
+        totalRuns: summary?.total ?? 0, failed: summary?.failed ?? 0, timedOut: summary?.timedOut ?? 0,
+        cancelled: summary?.cancelled ?? 0, emptyAnswer: summary?.emptyAnswer ?? 0,
+      },
+      items,
+      nextCursor: page.length > RUN_PROBLEM_PAGE_SIZE ? items.at(-1)!.cursor : null,
     }
+  }
+
+  async getRunProblem(runId: string, range: ErrorRange): Promise<RunProblemDetail | null> {
+    const sql = this.database
+    const [row] = await this.runProblemRows(sql`select * from (${this.problemRuns(null, sql`and r.id = ${runId}`)}) p`)
+    if (!row) return null
+    const problem = toRunProblem(row)
+    const since = sql`now() - make_interval(days => ${ERROR_RANGE_DAYS[range]})`
+    const [[same], [errors]] = await Promise.all([
+      sql<{ count: number }[]>`select count(*)::integer as count from (${this.problemRuns(since, sql``)}) p where p.code = ${problem.code}`,
+      sql<{ count: number }[]>`
+        select count(*)::integer as count from error_occurrences
+         where tenant_id = ${tenantId} and run_id = ${runId}
+           and occurred_at > now() - interval '90 days'`,
+    ])
+    return { ...problem, explanation: explainError(problem.code), sameCodeCount: same?.count ?? 0, errorCount: errors?.count ?? 0 }
+  }
+
+  /** 搜索内容对应的运行：运行编号、`trace-<runId>` 精确匹配；接口链路编号取其样本上的运行编号。 */
+  private async runIdsFor(q: string): Promise<string[]> {
+    const value = q.trim()
+    if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(value)) return []
+    if (value.startsWith('trace-http-')) {
+      const rows = await this.database<{ runId: string }[]>`
+        select distinct run_id as "runId" from error_occurrences
+         where tenant_id = ${tenantId} and trace_id = ${value} and run_id is not null limit 20`
+      return rows.map(row => row.runId)
+    }
+    return [value.startsWith('trace-') ? value.slice('trace-'.length) : value]
+  }
+
+  /**
+   * 有问题的员工运行（EL5）：失败、取消，以及成功但没有非空助手回答的运行；四类互斥。
+   * `since` 为空时不限时间（详情）；`narrow` 为加在运行上的额外条件。
+   */
+  private problemRuns(since: PendingQuery<Row[]> | null, narrow: PendingQuery<Row[]>) {
+    const sql = this.database
+    return sql`
+      select r.id as "runId", r.session_id as "sessionId", r.created_at as "occurredAt", r.updated_at as "updatedAt",
+             (extract(epoch from r.created_at) * 1000000)::bigint as micros,
+             r.requested_by as "userId", u.display_name as "userName", ag.name as "agentName",
+             ${employeeRunEntry(sql)} as entry,
+             case when r.status = 'cancelled' then 'cancelled'
+                  when r.status = 'succeeded' then 'empty'
+                  when ra.error_code = 'RUN_TIMEOUT' then 'timeout'
+                  else 'failed' end as reason,
+             case when r.status = 'cancelled' then 'CANCELLED'
+                  when r.status = 'succeeded' then 'EMPTY_ANSWER'
+                  else coalesce(ra.error_code, 'UNKNOWN') end as code
+        from runs r
+        ${employeeRunJoins(sql)}
+        left join users u on u.tenant_id = r.tenant_id and u.id = r.requested_by
+       where r.tenant_id = ${tenantId}
+         ${since ? sql`and r.created_at > ${since}` : sql``}
+         ${employeeRunCondition(sql)}
+         and (r.status in ('failed', 'cancelled') or (r.status = 'succeeded' and ${noAnswer(sql)}))
+         ${narrow}`
+  }
+
+  /** 给运行问题补上失败事件（耗时、超时阶段）、取消方与最后一次工具调用；只对已取出的行逐个按运行查事件。 */
+  private runProblemRows(base: PendingQuery<Row[]>) {
+    const sql = this.database
+    return sql<RunProblemRow[]>`
+      select p.*,
+             case when fe.safe_metadata->>'elapsed_ms' ~ '^[0-9]{1,12}$' then (fe.safe_metadata->>'elapsed_ms')::bigint
+                  else (extract(epoch from (p."updatedAt" - p."occurredAt")) * 1000)::bigint end as "elapsedMs",
+             case when fe.safe_metadata->>'timeout_phase' in ('setup', 'execution') then fe.safe_metadata->>'timeout_phase' end as "timeoutPhase",
+             case when ce.safe_metadata->>'cause' in ('user', 'system_revoke') then ce.safe_metadata->>'cause' end as "cancelCause",
+             lt.safe_metadata->>'tool_name' as "toolName",
+             case when lt.event_type = 'tool.started' then 'running'
+                  when lt.safe_metadata->>'error_code' = 'TOOL_PERMISSION_DENIED' then 'denied'
+                  when lt.safe_metadata->>'status' = 'failed' then 'failed'
+                  when lt.event_type is not null then 'succeeded' end as "toolStatus"
+        from (${base}) p
+        left join lateral (
+          select e.safe_metadata from run_events e
+           where e.tenant_id = ${tenantId} and e.run_id = p."runId" and e.event_type = 'run.failed'
+           order by e.stream_position desc limit 1
+        ) fe on true
+        left join lateral (
+          select e.safe_metadata from run_events e
+           where e.tenant_id = ${tenantId} and e.run_id = p."runId" and e.event_type in ('run.cancelled', 'run.cancel_requested')
+             and e.safe_metadata->>'cause' in ('user', 'system_revoke')
+           order by e.stream_position desc limit 1
+        ) ce on p.reason = 'cancelled'
+        left join lateral (
+          select e.event_type, e.safe_metadata from run_events e
+           where e.tenant_id = ${tenantId} and e.run_id = p."runId" and e.event_type in ('tool.started', 'tool.completed')
+           order by e.stream_position desc limit 1
+        ) lt on true
+       order by p."occurredAt" desc, p."runId" desc`
   }
 
   async lookup(query: string): Promise<ErrorLookupResult> {

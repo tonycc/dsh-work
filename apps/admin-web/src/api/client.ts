@@ -85,7 +85,9 @@ import type {
   PlatformConfig,
   RuntimeLimit,
   PlatformSetting,
-  RunProblemSummary,
+  RunProblemDetail,
+  RunProblemPage,
+  RunProblemReason,
   UsageIdlePerson,
   UsageOverview,
   UsagePerson,
@@ -419,7 +421,10 @@ export const adminApi = {
     })}`),
   getErrorOccurrence: (id: string, range: ErrorRange) =>
     request<ErrorOccurrenceDetail>(`/error-records/occurrences/${encodeURIComponent(id)}${listQuery({ range })}`),
-  getRunProblems: (range: ErrorRange) => request<RunProblemSummary>(`/error-records/run-problems${listQuery({ range })}`),
+  getRunProblems: (query: { range: ErrorRange; reason?: RunProblemReason; code?: string; q?: string; cursor?: string }) =>
+    request<RunProblemPage>(`/error-records/run-problems${listQuery(query)}`),
+  getRunProblem: (runId: string, range: ErrorRange) =>
+    request<RunProblemDetail>(`/error-records/run-problems/${encodeURIComponent(runId)}${listQuery({ range })}`),
   lookupErrorRecords: (query: string) => request<ErrorLookupResult>(`/error-records/lookup${listQuery({ q: query })}`),
   getModelProviders: () => request<ModelProvider[]>('/model-providers'),
   createModelProvider: (input: {

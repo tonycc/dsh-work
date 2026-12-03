@@ -1,4 +1,4 @@
-import { errorReporter } from './error-reporting.ts'
+import { errorReporter, rememberFailedRequest } from './error-reporting.ts'
 
 /**
  * 员工端与管理端共用的请求封装：统一信封解包、错误对象、网络失败上报与 401 跳登录。
@@ -30,6 +30,8 @@ export class ApiError extends Error {
   readonly suggestion: string
   readonly traceId: string
   readonly status: number
+  /** 失败请求的方法与路径（不含基础地址与查询参数）；失败提示据此带上接口（EL6）。 */
+  endpoint?: { method: string; path: string }
 
   constructor(payload: ApiErrorPayload, status: number, fallback: string, defaultSuggestion: string) {
     super(payload.message ?? fallback)
@@ -102,14 +104,18 @@ export function createApiClient<E extends ApiError>(options: ApiClientOptions<E>
       })
     } catch (cause) {
       if (!isAbort(cause)) {
-        errorReporter()?.reportApiFailure({ networkError: true, timeout: isTimeout(cause), request: failedRequest(path, init, startedAt) })
+        const failed = failedRequest(path, init, startedAt)
+        rememberFailedRequest(cause, { method: failed.method, path: failed.path, timeout: isTimeout(cause) })
+        errorReporter()?.reportApiFailure({ networkError: true, timeout: isTimeout(cause), request: failed })
       }
       throw cause
     }
 
     if (!response.ok) {
       const error = await readError(response, options.failureMessage(response.status))
-      reportFailure(path, error, failedRequest(path, init, startedAt))
+      const failed = failedRequest(path, init, startedAt)
+      error.endpoint = { method: failed.method, path: failed.path }
+      reportFailure(path, error, failed)
       if (response.status === 401 && path !== '/session') options.onUnauthorized()
       throw error
     }

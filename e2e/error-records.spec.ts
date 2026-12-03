@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 
-// EL-E2E-01、EL-E2E-02、EL-E2E-03（e2e/catalog/admin-platform.md）：错误记录逐条列表、两端合并、筛选、详情、只看同类、
-// 搜索与 Session 定位、浏览器上报带接口；运行问题仍为 OBS-E2E-01 第 4 步（EL-S2 前不变）。
+// EL-E2E-01～EL-E2E-04（e2e/catalog/admin-platform.md）：错误记录逐条列表、两端合并、筛选、详情、可能原因与处理、
+// 只看同类、搜索与 Session 定位、浏览器上报带接口，以及运行问题逐条列表。
 // P0 冒烟数据为确定性内存数据（server/src/testing/p0-smoke/error-records-service.ts），合并与分页口径由 PostgreSQL 集成测试覆盖。
 const adminUrl = `http://localhost:${process.env.DSH_WORK_ADMIN_PORT ?? 4180}`
 const workbenchUrl = `http://localhost:${process.env.DSH_WORK_WORKBENCH_PORT ?? 4174}`
@@ -53,6 +53,10 @@ test('administrator reviews each failure once, with filters, details and same-ty
   const ends = drawer.getByRole('region', { name: '同一次失败的两端' })
   await expect(ends.getByText('服务端记录')).toBeVisible()
   await expect(ends.getByText('员工端看到的接口失败')).toBeVisible()
+  // 可能原因与处理（EL7）：执行与运行时类错误附当前系统健康。
+  const explain = drawer.getByRole('region', { name: '可能原因与处理' })
+  await expect(explain.getByText('可能原因与处理 · 执行容器不可用')).toBeVisible()
+  await expect(explain.getByRole('group', { name: '系统健康' })).toContainText('执行镜像 不可用')
   await expect(drawer.getByText('同类记录 2 条（近 7 天）')).toBeVisible()
   await drawer.getByRole('button', { name: '在列表中只看同类' }).click()
   await expect(drawer).toBeHidden()
@@ -66,10 +70,55 @@ test('administrator reviews each failure once, with filters, details and same-ty
   await expect(drawer.getByRole('region', { name: '堆栈' }).getByText(/src\/modules\/workbench\/files\.ts:212:18/)).toBeVisible()
   await drawer.getByRole('button', { name: /Close|关闭/ }).click()
 
-  // 运行问题标签（OBS-E2E-01 第 4 步，EL-S2 前不变）。
-  await panel.getByRole('tab', { name: '运行问题' }).click()
-  await expect(page.getByRole('region', { name: '运行问题概况' }).getByText('成功但没有回答')).toBeVisible()
-  await expect(page.getByRole('region', { name: '按原因' }).getByText('RUN_TIMEOUT')).toBeVisible()
+})
+
+test('administrator reviews each run problem with where it stopped, its likely cause and same-type runs', async ({ page }) => {
+  await page.goto(`${adminUrl}/error-records?view=runs&range=30d`)
+  const panel = page.getByRole('region', { name: '错误记录' })
+  await expect(panel.getByRole('tab', { name: '运行问题' })).toHaveAttribute('aria-selected', 'true')
+  await expect(panel.getByRole('region', { name: '运行问题概况' }))
+    .toHaveText('近 30 天共 240 次员工运行（按开始时间），其中失败 2 · 超时 2 · 取消 1 · 没有回答 1')
+  // 不再有汇总卡片、原因表与工具表。
+  await expect(panel.getByRole('region', { name: '按原因' })).toHaveCount(0)
+
+  const timeout = panel.getByRole('row').filter({ has: page.getByText('执行中超时 · 最后工具 bash（进行中）') })
+  await expect(timeout).toHaveCount(1)
+  await expect(timeout.getByText('合同审阅助手 · 个人对话')).toBeVisible()
+  await expect(timeout.getByText('5 分 02 秒')).toBeVisible()
+  const empty = panel.getByRole('row').filter({ has: page.getByRole('button', { name: '查看运行详情：成功但没有回答' }) })
+  await expect(empty.getByText('最后工具 bash（被拒绝）')).toBeVisible()
+  await expect(empty.getByText('文件分析 · 定时任务')).toBeVisible()
+  await expect(panel.getByRole('row').filter({ has: page.getByRole('button', { name: '查看运行详情：已取消' }) }).getByText('员工取消 · 最后工具 bash（进行中）')).toBeVisible()
+
+  // 按原因筛选。
+  await panel.getByRole('radio', { name: '超时' }).check({ force: true })
+  await expect(panel.getByRole('button', { name: /^查看运行详情：/ })).toHaveCount(2)
+  await expect(panel.getByRole('button', { name: '查看运行详情：运行超时' })).toHaveCount(2)
+  await panel.getByRole('radio', { name: '全部' }).check({ force: true })
+  await expect(panel.getByRole('button', { name: /^查看运行详情：/ })).toHaveCount(6)
+
+  // 详情：事实、可能原因与处理、当前系统健康、同类。
+  await panel.getByRole('button', { name: '查看运行详情：运行时执行失败' }).click()
+  const drawer = page.getByRole('dialog', { name: '运行详情' })
+  await expect(drawer.getByText('文件分析')).toBeVisible()
+  await expect(drawer.getByText('项目空间')).toBeVisible()
+  const explain = drawer.getByRole('region', { name: '可能原因与处理' })
+  await expect(explain.getByText('可能原因与处理 · 运行时执行失败')).toBeVisible()
+  await expect(explain.getByRole('group', { name: '系统健康' })).toContainText('当前状态，不代表发生时')
+  await expect(explain.getByRole('link', { name: '打开系统健康' })).toHaveAttribute('href', '/health')
+  await expect(drawer.getByText('同类记录 1 条（近 30 天）')).toBeVisible()
+  await drawer.getByRole('button', { name: '在列表中只看同类' }).click()
+  await expect(drawer).toBeHidden()
+  await expect(panel.getByText('只看同类：运行时执行失败')).toBeVisible()
+  await expect(panel.getByRole('button', { name: /^查看运行详情：/ })).toHaveCount(1)
+  await panel.getByRole('button', { name: '清除同类筛选' }).click()
+  await expect(panel.getByRole('button', { name: /^查看运行详情：/ })).toHaveCount(6)
+
+  // 从运行详情查看该运行的错误记录，条数一致。
+  await panel.getByRole('button', { name: '查看运行详情：运行超时' }).first().click()
+  await drawer.getByRole('button', { name: '查看该运行的错误记录（1 条）' }).click()
+  await expect(panel.getByRole('tab', { name: '错误' })).toHaveAttribute('aria-selected', 'true')
+  await expect(panel.getByRole('button', { name: /^查看错误详情：/ })).toHaveCount(1)
 })
 
 test('administrator searches a trace id and a run id, then locates the run in the session list', async ({ page }) => {
@@ -104,14 +153,19 @@ test('administrator searches a trace id and a run id, then locates the run in th
   await located.getByRole('button', { name: '返回错误记录' }).click()
   await expect(page).toHaveURL(new RegExp('/error-records'))
 
-  // 从“运行问题”入口（地址带 view=runs）搜索，留在“错误”标签看结果。
+  // 在“运行问题”搜索链路编号：留在“运行问题”，只列出该运行；其他内容不按姓名或接口匹配。
   await page.goto(`${adminUrl}/error-records?view=runs&range=30d`)
   await expect(panel.getByRole('tab', { name: '运行问题' })).toHaveAttribute('aria-selected', 'true')
   await search.fill(traceId)
   await search.press('Enter')
-  await expect(panel.getByRole('tab', { name: '错误' })).toHaveAttribute('aria-selected', 'true')
-  await expect(panel.getByRole('button', { name: `查看错误详情：${mergedTitle}` })).toBeVisible()
-  await expect(page).not.toHaveURL(/view=runs/)
+  await expect(panel.getByRole('tab', { name: '运行问题' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page).toHaveURL(/view=runs/)
+  await expect(panel.getByRole('button', { name: /^查看运行详情：/ })).toHaveCount(1)
+  await expect(panel.getByRole('button', { name: '查看运行详情：运行超时' })).toBeVisible()
+  await expect(panel.getByText('“运行问题”只按运行编号或链路编号查找。')).toBeVisible()
+  await search.fill('林岚')
+  await search.press('Enter')
+  await expect(panel.getByText('当前筛选范围内没有运行问题')).toBeVisible()
 
   // 定位时忽略 Session 列表的其余筛选。
   await page.goto(`${adminUrl}/sessions?user=user-not-here&runId=${runId}`)
