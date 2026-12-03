@@ -13,6 +13,13 @@ const route = useRoute()
 const query = ref('')
 /** 按员工筛选（从“员工使用”详情跳转，`?user=<员工 ID>`，运营概览改版方案 6.5）。 */
 const userFilter = ref(typeof route.query.user === 'string' ? route.query.user : '')
+/** 按运行编号或会话编号定位（从错误记录跳转，`?runId=` / `?sessionId=`，错误记录定位优化 EL3）。 */
+const queryText = (value: unknown) => typeof value === 'string' ? value.trim() : ''
+const runTarget = ref(queryText(route.query.runId))
+const sessionTarget = ref(runTarget.value ? '' : queryText(route.query.sessionId))
+const fromErrorRecords = computed(() => route.query.from === 'error-records')
+/** 定位到的运行有错误记录时，详情中链接回错误记录。 */
+const runErrorCount = ref(0)
 const statusFilter = ref('all')
 const workspaceFilter = ref('all')
 const selectedSession = ref<SessionDefinition>()
@@ -34,6 +41,8 @@ const {
     status: statusFilter.value,
     workspace: workspaceFilter.value,
     user: userFilter.value || undefined,
+    runId: runTarget.value || undefined,
+    sessionId: sessionTarget.value || undefined,
     page,
     pageSize,
   }),
@@ -45,12 +54,61 @@ function clearUserFilter() {
   void router.replace({ query: { ...route.query, user: undefined } })
   void reloadSessions(true)
 }
+const locating = computed(() => Boolean(runTarget.value || sessionTarget.value))
+const located = computed(() => sessionResult.value?.located)
+const locatedRunId = computed(() => located.value?.runId ?? null)
+
+function clearLocate() {
+  runTarget.value = ''
+  sessionTarget.value = ''
+  runErrorCount.value = 0
+  void router.replace({ query: { ...route.query, runId: undefined, sessionId: undefined, from: undefined } })
+  void reloadSessions(true)
+}
+
+function backToErrorRecords() {
+  if (fromErrorRecords.value && window.history.length > 1) router.back()
+  else void router.push('/error-records')
+}
+
+/** 定位后直接打开该会话详情。 */
+async function openLocated() {
+  const target = located.value
+  if (!target) return
+  const session = sessions.value.find(item => item.id === target.sessionId)
+  if (session) inspect(session)
+}
+
+async function loadRunErrors(runId: string | null) {
+  runErrorCount.value = 0
+  if (!runId || runId === '—') return
+  try {
+    const page = await adminApi.getErrorOccurrences({ range: '90d', q: runId, includeOffline: true, includeNotice: true })
+    runErrorCount.value = page.items.length
+  } catch {
+    // 没有“运营”查看权限时不显示链接。
+  }
+}
+
 const workspaces = computed(() => sessionResult.value?.facets.workspaces ?? [])
 const summary = computed(() => sessionResult.value?.summary)
 
 function inspect(session: SessionDefinition) {
   selectedSession.value = session
   drawerOpen.value = true
+  void loadRunErrors(located.value?.sessionId === session.id && locatedRunId.value ? locatedRunId.value : session.runId)
+}
+
+/** 详情中展示的运行：定位到的运行，否则为最近一次运行。 */
+const detailRunId = computed(() => {
+  const session = selectedSession.value
+  if (!session) return '—'
+  return located.value?.sessionId === session.id && locatedRunId.value ? locatedRunId.value : session.runId
+})
+
+function openRunErrors() {
+  drawerOpen.value = false
+  void router.push({ path: '/error-records', query: { q: detailRunId.value } })
 }
 
 function openAudit(session: SessionDefinition) {
@@ -62,7 +120,10 @@ function formatTokens(value: number) {
   return value ? value.toLocaleString() : '—'
 }
 
-onMounted(() => reloadSessions())
+onMounted(async () => {
+  await reloadSessions()
+  if (locating.value) await openLocated()
+})
 // 同一页面内地址的员工参数变化（导航进入、浏览器后退）时跟着更新筛选。
 watch(() => route.query.user, value => {
   const next = typeof value === 'string' ? value : ''
@@ -70,11 +131,32 @@ watch(() => route.query.user, value => {
   userFilter.value = next
   void reloadSessions(true)
 })
+watch(() => [route.query.runId, route.query.sessionId], async ([runId, sessionId]) => {
+  const nextRun = queryText(runId)
+  const nextSession = nextRun ? '' : queryText(sessionId)
+  if (nextRun === runTarget.value && nextSession === sessionTarget.value) return
+  runTarget.value = nextRun
+  sessionTarget.value = nextSession
+  await reloadSessions(true)
+  if (locating.value) await openLocated()
+})
 </script>
 
 <template>
   <div class="ops-page session-page">
     <el-alert v-if="sessionsError" :title="sessionsError" type="error" show-icon @close="sessionsError = ''" />
+
+    <section v-if="locating && !sessionsLoading && sessionResult" class="content-panel session-locate" role="status" aria-label="定位结果">
+      <template v-if="located">
+        <strong>{{ runTarget ? '已按运行编号定位' : '已按会话编号定位' }}</strong>
+        <span class="mono">{{ runTarget || sessionTarget }}</span>
+      </template>
+      <strong v-else class="session-locate__missing">{{ runTarget ? '未找到该运行' : '未找到该会话' }}</strong>
+      <span class="session-locate__actions">
+        <el-button link type="primary" @click="backToErrorRecords">返回错误记录</el-button>
+        <el-button link type="primary" @click="clearLocate">清除定位</el-button>
+      </span>
+    </section>
 
     <section class="content-panel filter-panel">
       <div class="filter-bar">
@@ -118,7 +200,7 @@ watch(() => route.query.user, value => {
           <div><dt>发起用户</dt><dd>{{ selectedSession.user }}</dd></div>
           <div><dt>工作空间</dt><dd>{{ selectedSession.workspaceName }}</dd></div>
           <div><dt>使用 Agent</dt><dd>{{ selectedSession.agentName }} · v{{ selectedSession.agentVersion }}</dd></div>
-          <div><dt>运行编号</dt><dd class="mono">{{ selectedSession.runId }}</dd></div>
+          <div><dt>{{ detailRunId === selectedSession.runId ? '运行编号' : '定位的运行' }}</dt><dd class="mono">{{ detailRunId }}</dd></div>
           <div><dt>链路编号</dt><dd class="mono">{{ selectedSession.traceId }}</dd></div>
           <div><dt>运行次数</dt><dd>{{ selectedSession.runCount }}</dd></div>
           <div><dt>消息数量</dt><dd>{{ selectedSession.messageCount }}</dd></div>
@@ -127,7 +209,10 @@ watch(() => route.query.user, value => {
           <div><dt>最近活动</dt><dd>{{ selectedSession.updatedAt }}</dd></div>
         </dl>
         <el-alert type="info" :closable="false" show-icon title="平台管理员默认不能查看消息正文；需要排障时应通过审计流程获取最小必要信息。" />
-        <div class="session-detail__actions"><el-button type="primary" data-action="view-session-audit" @click="openAudit(selectedSession)">查看审计链路</el-button></div>
+        <div class="session-detail__actions">
+          <el-button type="primary" data-action="view-session-audit" @click="openAudit(selectedSession)">查看审计链路</el-button>
+          <el-button v-if="runErrorCount" @click="openRunErrors">查看该运行的错误记录（{{ runErrorCount }} 条）</el-button>
+        </div>
       </template>
     </el-drawer>
   </div>
@@ -136,6 +221,9 @@ watch(() => route.query.user, value => {
 <style scoped>
 .filter-bar .el-input { width: 330px; }
 .filter-bar .el-select { width: 155px; }
+.session-locate { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 16px; background: var(--color-primary-light); color: var(--color-primary); }
+.session-locate__missing { color: var(--color-danger); }
+.session-locate__actions { margin-left: auto; }
 .session-user-filter { display: inline-flex; gap: 6px; align-items: center; padding: 4px 10px; border-radius: 6px; background: var(--color-primary-light); color: var(--color-primary); font-size: var(--font-size-caption); }
 .session-cell { display: flex; min-width: 0; flex-direction: column; cursor: pointer; }
 .session-table :deep(.el-table__header .cell) { white-space: nowrap; }

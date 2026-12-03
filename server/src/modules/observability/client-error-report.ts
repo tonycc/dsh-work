@@ -1,7 +1,15 @@
 import { createHash } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 
-import { CLIENT_ERROR_KINDS, type ClientErrorKind, type ErrorKind, type ErrorSource } from '../../domain/error-records.ts'
+import {
+  API_FAILURE_TYPES,
+  CLIENT_ERROR_KINDS,
+  UNREGISTERED_ENDPOINT,
+  type ApiFailureType,
+  type ClientErrorKind,
+  type ErrorKind,
+  type ErrorSource,
+} from '../../domain/error-records.ts'
 import {
   maskPersonalData,
   normalizeForFingerprint,
@@ -38,6 +46,14 @@ export interface ErrorRecordInput {
   userId: string | null
   /** 同一页面加载内同一问题的次数（客户端去重后计数）。 */
   count: number
+  /** 接口模板（服务端路由表匹配出的模板，带前缀；匹配不到为“未登记接口”），原始路径不保存。 */
+  endpoint: string | null
+  failure: ApiFailureType | null
+  /** 失败时页面在后台。 */
+  background: boolean
+  elapsedMs: number | null
+  /** 浏览器记录的发生时间；入库时裁剪到收到前 10 分钟以内，超出用收到时刻。服务端记录为 null（取入库时刻）。 */
+  occurredAt: Date | null
   fingerprint: string
 }
 
@@ -46,7 +62,18 @@ export interface ClientErrorBatch {
   reports: Array<Omit<ErrorRecordInput, 'userId' | 'client' | 'source'>>
 }
 
-const ITEM_FIELDS = new Set(['kind', 'message', 'stack', 'route', 'traceId', 'runId', 'code', 'template', 'release', 'count'])
+const ITEM_FIELDS = new Set([
+  'kind', 'message', 'stack', 'route', 'traceId', 'runId', 'code', 'template', 'release', 'count',
+  'endpoint', 'failure', 'background', 'elapsedMs', 'occurredAt',
+])
+const ENDPOINT_FIELDS = new Set(['method', 'path'])
+const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
+// 不含查询参数与片段；只用于匹配路由模板，不入库、不写日志，校验失败的提示也不回显。
+const REQUEST_PATH = /^\/[A-Za-z0-9_.~%:@!$&'()*+,;=/-]{0,511}$/
+/** 各端接口前缀：浏览器上报的路径不含它（请求函数收到的路径）。 */
+export const API_PREFIX = { workbench: '/api/workbench/v1', admin: '/api/admin/v1' } as const
+/** 按方法与完整路径找注册的路由模板（`Router.matchTemplate`）。 */
+export type EndpointResolver = (method: string, pathname: string) => string | null
 const TRACE_ID = /^trace-http-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const SAFE_ID = /^[A-Za-z0-9_.:-]{1,128}$/
 const ROUTE_NAME = /^[A-Za-z0-9_.:/-]{1,120}$/
@@ -72,7 +99,7 @@ export function fingerprintOf(parts: readonly string[]): string {
 }
 
 /** 校验并脱敏一批浏览器上报；任何一条不合规则整批拒绝。 */
-export function parseClientErrorBatch(body: unknown): ClientErrorBatch {
+export function parseClientErrorBatch(body: unknown, options: { resolveEndpoint?: EndpointResolver } = {}): ClientErrorBatch {
   if (!body || typeof body !== 'object' || Array.isArray(body)) invalid('请求内容必须是对象')
   const record = body as Record<string, unknown>
   if (Object.keys(record).some(key => key !== 'app' && key !== 'reports')) invalid('请求包含未知字段')
@@ -97,6 +124,16 @@ export function parseClientErrorBatch(body: unknown): ClientErrorBatch {
     const template = optionalString(item, 'template', 40, TEMPLATE)
     const rawMessage = optionalString(item, 'message', 2_000)
     const rawStack = optionalString(item, 'stack', 16_000)
+    const endpoint = parseEndpoint(item.endpoint, app, kind, options.resolveEndpoint)
+    const failure = item.failure === undefined || item.failure === null ? null : item.failure
+    if (failure !== null && (kind !== 'api' || !(API_FAILURE_TYPES as readonly unknown[]).includes(failure))) invalid('failure 不符合要求')
+    if (item.background !== undefined && typeof item.background !== 'boolean') invalid('background 不符合要求')
+    const background = item.background === true
+    const elapsedMs = item.elapsedMs === undefined || item.elapsedMs === null ? null : item.elapsedMs
+    if (elapsedMs !== null && (typeof elapsedMs !== 'number' || !Number.isInteger(elapsedMs) || elapsedMs < 0 || elapsedMs > 86_400_000)) invalid('elapsedMs 不符合要求')
+    const occurredAtValue = item.occurredAt === undefined || item.occurredAt === null ? null : item.occurredAt
+    if (occurredAtValue !== null && (typeof occurredAtValue !== 'number' || !Number.isSafeInteger(occurredAtValue) || occurredAtValue < 0)) invalid('occurredAt 不符合要求')
+    const extra = { endpoint, failure: failure as ApiFailureType | null, background, elapsedMs: elapsedMs as number | null, occurredAt: occurredAtValue === null ? null : new Date(occurredAtValue as number) }
 
     if (kind === 'notice') {
       // 失败提示只存错误码与提示模板编号，不收提示原文与堆栈（评审第 3 条）。
@@ -104,7 +141,7 @@ export function parseClientErrorBatch(body: unknown): ClientErrorBatch {
       if (!code) invalid('失败提示必须带错误码')
       const message = maskPersonalData(`失败提示 ${template ?? '未命名'}（${code}）`)
       return {
-        kind, message, stack: null, route, traceId, runId, release, count,
+        kind, message, stack: null, route, traceId, runId, release, count, ...extra,
         fingerprint: fingerprintOf([app, 'notice', route ?? '', template ?? '', code]),
       }
     }
@@ -112,18 +149,38 @@ export function parseClientErrorBatch(body: unknown): ClientErrorBatch {
     const message = sanitizeErrorMessage(code ? `${rawMessage ?? ''}${rawMessage ? ' ' : ''}(${code})` : rawMessage)
     const frames = parseStackFrames(rawStack)
     const top = frames[0]
+    // 接口失败按“端 + 接口模板 + 错误码（没有时为失败类型）”归为同类（EL1）；没带接口的旧版上报沿用原规则。
+    const fingerprint = kind === 'api' && endpoint
+      ? fingerprintOf([app, 'api', endpoint, code ?? failure as string ?? ''])
+      : kind === 'stream' && endpoint
+        ? fingerprintOf([app, 'stream', endpoint, normalizeForFingerprint(message)])
+        : fingerprintOf([
+          app, kind, normalizeForFingerprint(message),
+          top ? `${stableFileName(top.file)}:${top.fn}` : (kind === 'api' || kind === 'load' || kind === 'stream' ? route ?? '' : ''),
+        ])
     return {
       kind: kind as ClientErrorKind,
       message,
       stack: sanitizeStack(rawStack),
-      route, traceId, runId, release, count,
-      fingerprint: fingerprintOf([
-        app, kind, normalizeForFingerprint(message),
-        top ? `${stableFileName(top.file)}:${top.fn}` : (kind === 'api' || kind === 'load' || kind === 'stream' ? route ?? '' : ''),
-      ]),
+      route, traceId, runId, release, count, ...extra,
+      fingerprint,
     }
   })
   return { app, reports }
+}
+
+function parseEndpoint(value: unknown, app: 'workbench' | 'admin', kind: string, resolve: EndpointResolver | undefined): string | null {
+  if (value === undefined || value === null) return null
+  if (kind !== 'api' && kind !== 'stream') invalid('endpoint 只用于接口失败与实时流')
+  if (typeof value !== 'object' || Array.isArray(value)) invalid('endpoint 不符合要求')
+  const record = value as Record<string, unknown>
+  if (Object.keys(record).some(key => !ENDPOINT_FIELDS.has(key))) invalid('endpoint 包含未知字段')
+  const method = record.method
+  const path = record.path
+  if (typeof method !== 'string' || !METHODS.has(method)) invalid('endpoint.method 不符合要求')
+  if (typeof path !== 'string' || !REQUEST_PATH.test(path)) invalid('endpoint.path 格式不符合要求')
+  const template = resolve?.(method, `${API_PREFIX[app]}${path}`) ?? null
+  return template ? `${method} ${template}`.slice(0, 256) : UNREGISTERED_ENDPOINT
 }
 
 /** 浏览器与系统的简称（不存完整 User-Agent）。 */

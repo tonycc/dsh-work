@@ -889,6 +889,8 @@ export interface SessionListPage extends ListPage<SessionDefinition> {
   }
   /** 按员工筛选时的员工；员工不存在时为 null。 */
   filterUser?: { id: string; name: string } | null
+  /** 按运行编号或会话编号定位（错误记录定位优化 EL3）；找不到时为 null。 */
+  located?: { runId: string | null; sessionId: string } | null
 }
 
 /** 数据防护页（管理端）：与服务端 domain/data-protection.ts 同构。 */
@@ -1223,26 +1225,70 @@ export type ErrorSource = 'workbench' | 'admin' | 'server' | 'process'
 export type ErrorKind = 'render' | 'script' | 'promise' | 'api' | 'notice' | 'load' | 'stream' | 'http' | 'uncaught' | 'overflow'
 export type ErrorRange = '7d' | '30d' | '90d'
 
-export interface ErrorGroupFilter {
+export type OccurrenceSource = 'workbench' | 'admin' | 'server'
+export type ApiFailureType = 'http' | 'network' | 'timeout' | 'offline'
+
+/** 错误记录逐条列表（错误记录定位优化方案 6.4，EL-S1），与服务端 domain/error-records.ts 同构。 */
+export interface ErrorOccurrenceFilter {
   range: ErrorRange
-  source?: ErrorSource
+  source?: OccurrenceSource
+  includeOffline: boolean
   includeNotice: boolean
-  release?: string
-  sort: 'recent' | 'count'
+  q?: string
+  groupId?: string
+  cursor?: string
 }
 
-export interface ErrorGroupSummary {
+export interface ErrorOccurrence {
   id: string
-  source: ErrorSource
+  occurredAt: string
+  sources: OccurrenceSource[]
+  notice: boolean
+  noticeOnly: boolean
   kind: ErrorKind
   message: string
+  endpoint: string | null
+  endpointName: string | null
+  failure: ApiFailureType | null
+  background: boolean
+  elapsedMs: number | null
+  userId: string | null
+  userName: string | null
+  client: string | null
   route: string | null
-  count: number
-  people: number
-  anonymous: boolean
-  firstSeenAt: string
-  lastSeenAt: string
-  lastRelease: string | null
+  release: string | null
+  traceId: string | null
+  runId: string | null
+  repeatCount: number
+  groupId: string
+  cursor: string
+}
+
+export interface ErrorOccurrencePage {
+  items: ErrorOccurrence[]
+  nextCursor: string | null
+  hidden: { offline: number; notice: number }
+}
+
+export interface ErrorOccurrencePart {
+  id: string
+  side: 'browser' | 'server'
+  source: ErrorSource
+  kind: ErrorKind
+  occurredAt: string
+  message: string
+  endpoint: string | null
+  failure: ApiFailureType | null
+  elapsedMs: number | null
+  background: boolean
+  route: string | null
+}
+
+export interface ErrorOccurrenceDetail extends ErrorOccurrence {
+  parts: ErrorOccurrencePart[]
+  stack: string | null
+  stackResolved: boolean
+  sameGroupCount: number
 }
 
 export interface ErrorSample {
@@ -1255,13 +1301,6 @@ export interface ErrorSample {
   traceId: string | null
   runId: string | null
   repeatCount: number
-}
-
-export interface ErrorGroupDetail extends ErrorGroupSummary {
-  totalCount: number
-  stack: string | null
-  stackResolved: boolean
-  samples: ErrorSample[]
 }
 
 export interface RunProblemSummary {

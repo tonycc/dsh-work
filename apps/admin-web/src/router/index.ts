@@ -243,7 +243,7 @@ const router = createRouter({
       path: '/error-records',
       name: 'error-records',
       component: () => import('@/views/ErrorRecordsView.vue'),
-      meta: { title: '错误记录', subtitle: '员工端、管理端与服务端的错误按问题归并，可按链路编号查到关联运行', requiresAdmin: true, module: 'ops' },
+      meta: { title: '错误记录', subtitle: '员工端、管理端与服务端的每次失败逐条列出，可按链路编号或运行编号查找', requiresAdmin: true, module: 'ops' },
     },
     { path: '/runtime-parameters', redirect: '/platform-config' },
     {
