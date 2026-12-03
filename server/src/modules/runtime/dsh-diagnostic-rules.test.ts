@@ -15,7 +15,10 @@ const CASES: Array<[string, DiagnosticRuleMatch]> = [
   ["Error: EACCES: permission denied, open '/home/zhangsan/my report.xlsx'", { rule: 'fs_permission_denied', value: null }],
   ["Error: EACCES: permission denied, open '/srv/dsh/work/U00001/report.xlsx'", { rule: 'fs_permission_denied', value: 'report.xlsx' }],
   ["EPERM: operation not permitted, unlink 'C:\\Users\\li\\data.csv'", { rule: 'fs_permission_denied', value: 'data.csv' }],
-  ["ENOENT: no such file or directory, scandir '/workspace/inputs/'", { rule: 'fs_not_found', value: 'inputs' }],
+  // 目录与没有扩展名的名称不提取，避免带出用户目录名。
+  ["ENOENT: no such file or directory, scandir '/home/zhangsan/'", { rule: 'fs_not_found', value: null }],
+  ["ENOENT: no such file or directory, scandir '/home/zhangsan'", { rule: 'fs_not_found', value: null }],
+  ["ENOENT: no such file or directory, open '/workspace/inputs/data.csv'", { rule: 'fs_not_found', value: 'data.csv' }],
   ['ENOENT: no such file or directory', { rule: 'fs_not_found', value: null }],
   ["ENOSPC: no space left on device, write '/tmp/dsh/snap.json'", { rule: 'disk_full', value: 'snap.json' }],
   ['connect ECONNREFUSED 10.20.30.40:5432', { rule: 'connection_refused', value: '5432' }],
@@ -60,10 +63,11 @@ test('matches are collected per line, de-duplicated and capped at the most recen
   const matches: DiagnosticRuleMatch[] = []
   collectDiagnosticMatches(matches, "free text\nEACCES: permission denied, open '/a/b.txt'\r\nconnect ECONNREFUSED 1.2.3.4:80")
   assert.deepEqual(matches, [{ rule: 'fs_permission_denied', value: 'b.txt' }, { rule: 'connection_refused', value: '80' }])
-  // 同一规则与值再次出现时移到最后。
-  collectDiagnosticMatches(matches, "EACCES: permission denied, open '/a/b.txt'")
-  assert.deepEqual(matches.map(match => match.rule), ['connection_refused', 'fs_permission_denied'])
+  // 第一条命中始终在首位；其余同一规则与值再次出现时移到最后。
+  collectDiagnosticMatches(matches, "connect ECONNREFUSED 1.2.3.4:80\nEACCES: permission denied, open '/a/b.txt'")
+  assert.deepEqual(matches, [{ rule: 'fs_permission_denied', value: 'b.txt' }, { rule: 'connection_refused', value: '80' }])
   for (let port = 1; port <= 10; port += 1) collectDiagnosticMatches(matches, `connect ECONNREFUSED h:${port}`)
   assert.equal(matches.length, MAX_DIAGNOSTIC_MATCHES)
-  assert.equal(matches.at(-1)!.value, '10')
+  assert.deepEqual(matches[0], { rule: 'fs_permission_denied', value: 'b.txt' })
+  assert.deepEqual(matches.slice(1).map(match => match.value), ['7', '8', '9', '10'])
 })

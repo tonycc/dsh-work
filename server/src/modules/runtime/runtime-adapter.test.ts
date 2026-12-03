@@ -622,6 +622,33 @@ describe('DSH ACP Runtime Adapter', () => {
     })
   })
 
+  it('hands diagnostic output over in whole lines and every close waits for it (EL8)', async () => {
+    // 一行跨两个数据块（含一个被拆开的多字节字符），退出前再写出不带换行的最后一行。
+    const worker = `
+      const write = text => new Promise(resolve => process.stderr.write(text, resolve))
+      process.stdin.resume()
+      process.on('SIGTERM', async () => {
+        await write('connect ECONNREFUSED 10.0.0.1:54')
+        await new Promise(resolve => setTimeout(resolve, 30))
+        await write(Buffer.concat([Buffer.from('32\\nEACCES: permission denied, open \\'/a/'), Buffer.from('报').subarray(0, 2)]))
+        await new Promise(resolve => setTimeout(resolve, 30))
+        await write(Buffer.concat([Buffer.from('报').subarray(2), Buffer.from('告.xlsx\\'')]))
+        process.exit(0)
+      })`
+    const lines: string[] = []
+    const client = AcpJsonRpcClient.launch({ command: process.execPath, args: ['-e', worker], cwd: moduleDirectory, shutdownGraceMs: 2_000 }, {
+      onSessionUpdate: () => undefined,
+      onPermissionRequest: async () => ({ outcome: { outcome: 'cancelled' } }),
+      onDiagnosticLine: line => { lines.push(line) },
+    })
+    await new Promise(resolve => setTimeout(resolve, 200))
+    const first = client.close()
+    // 第二次关闭共用同一次关闭，同样等到诊断输出读完才返回。
+    assert.equal(client.close(), first)
+    await client.close()
+    assert.deepEqual(lines, ['connect ECONNREFUSED 10.0.0.1:5432', "EACCES: permission denied, open '/a/报告.xlsx'"])
+  })
+
   it('a failing error-record writer leaves the run status and events unchanged (EL8)', async () => {
     const runOnce = async (adapter: DshAcpRuntimeAdapter, runId: string) => {
       const execution = await adapter.execute(manifest(runId, `attempt-${runId}`, '[internal-error]'))
@@ -2123,13 +2150,17 @@ describe('DSH ACP Runtime Adapter', () => {
   })
 
   it('marks an active execution as a retryable service shutdown failure', async () => {
-    const adapter = await createAdapter(100)
+    const failures: unknown[] = []
+    const adapter = await createAdapter(100, undefined, undefined, { onAttemptFailed: failure => { failures.push(failure) } })
     const handle = await adapter.execute(manifest('run-shutdown', 'attempt-1', '[hang] service shutdown'))
     await waitForStatus(adapter, 'run-shutdown', 'running')
     await adapter.close()
     const result = await handle.done
     assert.equal(result.status, 'failed')
     assert.equal(result.errorCode, 'SERVICE_SHUTDOWN')
+    // EL8：服务停机不是 DSH 的失败，不写运行失败记录。
+    await new Promise(resolve => setTimeout(resolve, 50))
+    assert.deepEqual(failures, [])
   })
 })
 

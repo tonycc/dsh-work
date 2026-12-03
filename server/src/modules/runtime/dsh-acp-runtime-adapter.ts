@@ -836,8 +836,9 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
         {
           onSessionUpdate: update => { this.onSessionUpdate(record, update) },
           onPermissionRequest: request => this.onPermissionRequest(record, request),
-          onDiagnostic: message => {
-            this.emitDiagnostic(record, message)
+          // EL8：按完整行比对白名单规则（跨数据块的行已拼接）。
+          onDiagnosticLine: line => {
+            this.emitDiagnostic(record, line)
           },
         },
       )
@@ -1556,7 +1557,8 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
   private reportAttemptFailure(record: ExecutionRecord): void {
     const report = this.configuration.onAttemptFailed
     const errorCode = record.snapshot.errorCode
-    if (!report || record.snapshot.status !== 'failed' || !errorCode || errorCode === 'AUTHORIZATION_REVOKED') return
+    // 授权撤销与服务停机不是 DSH 的失败；停机时数据库也可能正在关闭。
+    if (!report || record.snapshot.status !== 'failed' || !errorCode || errorCode === 'AUTHORIZATION_REVOKED' || errorCode === 'SERVICE_SHUTDOWN') return
     const failure: RuntimeAttemptFailure = {
       manifest: record.manifest,
       errorCode,

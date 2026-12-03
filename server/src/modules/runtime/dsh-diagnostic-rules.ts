@@ -27,15 +27,18 @@ interface DiagnosticRule {
 }
 
 const MAX_VALUE_LENGTH = 80
-/** 每个 Attempt 最多记下的命中数（只留最近的）。 */
+/** 每个 Attempt 最多记下的命中数：第一条命中始终保留，其余只留最近的。 */
 export const MAX_DIAGNOSTIC_MATCHES = 5
 
-/** 只取路径最后一段作为文件名；含空白、引号等不像文件名的字符时不提取。 */
+/**
+ * 只取路径最后一段作为文件名，且必须带扩展名（如 `报价单.xlsx`）：以斜杠结尾的目录、没有扩展名的名称不提取，
+ * 避免带出用户目录名（`/home/zhangsan/` → `zhangsan`）。含空白、引号等不像文件名的字符时也不提取。
+ */
 function fileNameOf(candidate: string | undefined): string | null {
-  if (!candidate) return null
-  const last = candidate.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) ?? ''
-  // 允许中文等文字，但不允许空白与引号（避免带出自由文本）；个人信息由错误记录入库前遮盖。
-  return /^[\p{L}\p{N}_.@+-]{1,80}$/u.test(last) && last !== '.' && last !== '..' ? last : null
+  if (!candidate || /[\\/]$/.test(candidate)) return null
+  const last = candidate.split(/[\\/]/).at(-1) ?? ''
+  // 允许中文等文字；个人信息由错误记录入库前遮盖。
+  return /^[\p{L}\p{N}_@+-][\p{L}\p{N}_.@+-]{0,70}\.[A-Za-z0-9]{1,10}$/u.test(last) ? last : null
 }
 
 /** Node 文件系统错误：`EACCES: permission denied, open '/path/to/file'`。 */
@@ -81,14 +84,18 @@ export function matchDiagnosticLine(line: string): DiagnosticRuleMatch | null {
   return null
 }
 
-/** 把一段诊断输出按行比对，命中追加到 `matches`（同一规则与值只留一条，最多保留最近的若干条）。 */
-export function collectDiagnosticMatches(matches: DiagnosticRuleMatch[], chunk: string): void {
-  for (const line of chunk.split(/\r?\n/)) {
+/**
+ * 把诊断输出按行比对，命中追加到 `matches`。第一条命中（最先出现的根因，用于同类判定）始终在首位且不被挤掉；
+ * 其余同一规则与值只留一条并移到末尾，最多保留最近的若干条。
+ */
+export function collectDiagnosticMatches(matches: DiagnosticRuleMatch[], text: string): void {
+  for (const line of text.split(/\r?\n/)) {
     const found = line.trim() ? matchDiagnosticLine(line) : null
     if (!found) continue
     const existing = matches.findIndex(item => item.rule === found.rule && item.value === found.value)
-    if (existing >= 0) matches.splice(existing, 1)
+    if (existing === 0) continue
+    if (existing > 0) matches.splice(existing, 1)
     matches.push(found)
-    if (matches.length > MAX_DIAGNOSTIC_MATCHES) matches.shift()
+    if (matches.length > MAX_DIAGNOSTIC_MATCHES) matches.splice(1, 1)
   }
 }
