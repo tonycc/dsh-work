@@ -4,8 +4,9 @@ import type { DatabaseClient } from '../../infrastructure/postgres/database.ts'
 import { RELEASE_TRIAL_PURPOSE } from '../../domain/model-usage.ts'
 
 /**
- * “员工运行”的共用口径：运营概览（使用情况）与错误记录“运行问题”（错误记录定位优化 EL5）一致。
+ * “员工运行”的共用口径：运营概览（使用情况）与错误记录“运行问题”（错误记录定位优化 EL5）共用。
  * 员工运行 = 员工端会话中的运行，加上定时任务与主动任务；不含发布试运行与管理端助手。
+ * 唯一差别：运营概览另只统计在职员工（按人统计），运行问题不限（停用员工的失败同样要能排查），两边总数可能不同。
  * 片段约定别名：`r` 为 runs；关联出 `t`（任务）、`ra`（当前 Attempt）、`s`（会话）、`w`（空间）、`av`/`ag`（AI 同事）。
  */
 

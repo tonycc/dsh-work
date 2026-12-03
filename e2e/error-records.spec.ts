@@ -114,11 +114,21 @@ test('administrator reviews each run problem with where it stopped, its likely c
   await panel.getByRole('button', { name: '清除同类筛选' }).click()
   await expect(panel.getByRole('button', { name: /^查看运行详情：/ })).toHaveCount(6)
 
-  // 从运行详情查看该运行的错误记录，条数一致。
+  // 从运行详情查看该运行的错误记录，条数一致：此前在“错误”标签留下的“只看同类”与运行原因筛选不沿用。
+  await panel.getByRole('tab', { name: '错误' }).click()
+  await panel.getByRole('button', { name: '查看错误详情：发起运行 · 网络失败' }).click()
+  const errorDrawer = page.getByRole('dialog', { name: '错误详情' })
+  await errorDrawer.getByRole('button', { name: '在列表中只看同类' }).click()
+  await expect(panel.getByText('只看同类：发起运行 · 网络失败')).toBeVisible()
+  await panel.getByRole('tab', { name: '运行问题' }).click()
+  await panel.getByRole('radio', { name: '超时' }).check({ force: true })
   await panel.getByRole('button', { name: '查看运行详情：运行超时' }).first().click()
   await drawer.getByRole('button', { name: '查看该运行的错误记录（1 条）' }).click()
   await expect(panel.getByRole('tab', { name: '错误' })).toHaveAttribute('aria-selected', 'true')
+  await expect(panel.getByText(/^只看同类：/)).toHaveCount(0)
   await expect(panel.getByRole('button', { name: /^查看错误详情：/ })).toHaveCount(1)
+  await panel.getByRole('tab', { name: '运行问题' }).click()
+  await expect(panel.getByRole('radio', { name: '全部' })).toBeChecked()
 })
 
 test('administrator searches a trace id and a run id, then locates the run in the session list', async ({ page }) => {

@@ -28,6 +28,8 @@ const RUNTIMES = { label: 'Runtimes', path: '/runtimes' }
 const MODELS = { label: '模型治理', path: '/model-governance' }
 const CONFIG = { label: '平台配置', path: '/platform-config' }
 const CONNECTORS = { label: 'MCP 连接器', path: '/connectors' }
+const DATA_PROTECTION = { label: '数据防护', path: '/data-protection' }
+const SKILLS = { label: 'Skill 管理', path: '/skills' }
 
 type Entry = Omit<ErrorExplanation, 'key' | 'links' | 'health'> & { links?: ErrorExplanationLink[]; health?: boolean }
 
@@ -271,6 +273,54 @@ const ENTRIES: Record<string, Entry> = {
     cause: '管理端助手所需的数据库或执行服务没有配置。',
     advice: '检查 DSH 配置与数据库连接。',
     links: [HEALTH], health: true,
+  },
+  DATA_POLICY_UNAVAILABLE: {
+    name: '数据防护不可用',
+    cause: '发往模型前的数据防护检查无法完成（规则未能加载或检查服务异常），为避免泄露，本轮没有发送给模型。',
+    advice: '在数据防护页确认规则状态；持续出现时检查服务端日志与数据库连接。',
+    links: [DATA_PROTECTION, HEALTH],
+  },
+  MODEL_ROUTE_NOT_READY: {
+    name: '模型路由未就绪',
+    cause: '默认模型路由尚未配置完成，或所需的模型密钥未录入、未通过校验。',
+    advice: '在模型治理中完成默认路由与密钥配置后重试。',
+    links: [MODELS],
+  },
+  MCP_DISCOVERY_UNAVAILABLE: {
+    name: 'MCP 检查能力不可用',
+    cause: '当前 DSH Runtime 没有接入 MCP 工具发现能力，无法检查连接器提供的工具。',
+    advice: '在 Runtimes 中确认 DSH 版本与配置；升级或重启 Runtime 后重试。',
+    links: [RUNTIMES, CONNECTORS], health: true,
+  },
+  MCP_CONNECTION_TEST_FAILED: {
+    name: 'MCP 连通测试失败',
+    cause: '平台无法连上该 MCP 连接器，常见为地址、凭据或网络不通。',
+    advice: '在 MCP 连接器页核对地址与凭据，确认服务器能访问该地址后重新测试。',
+    links: [CONNECTORS],
+  },
+  SKILL_DEPENDENCIES_UNAVAILABLE: {
+    name: 'Skill 依赖未就绪',
+    cause: 'Skill 声明的 Python 依赖尚未配置并通过验证，因此不能发布。',
+    advice: '在 Skill 管理中完成依赖登记与验证后再发布。',
+    links: [SKILLS],
+  },
+  agent_runs_unavailable: {
+    name: 'Agent 运行记录不可用',
+    cause: '服务端没有配置 PostgreSQL，无法读取 Agent 运行记录。',
+    advice: '检查数据库连接配置后重启服务。',
+    links: [HEALTH],
+  },
+  agent_validation_unavailable: {
+    name: 'Agent 验证服务不可用',
+    cause: '服务端没有配置 PostgreSQL，Agent 发布前的验证无法进行。',
+    advice: '检查数据库连接配置后重启服务。',
+    links: [HEALTH],
+  },
+  skill_installation_unavailable: {
+    name: 'Skill 安装服务不可用',
+    cause: '服务端没有配置 PostgreSQL，无法安装 Skill。',
+    advice: '检查数据库连接配置后重启服务。',
+    links: [HEALTH],
   },
   forbidden: {
     name: '没有权限',

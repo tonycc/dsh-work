@@ -131,7 +131,7 @@ export function parseClientErrorBatch(body: unknown, options: { resolveEndpoint?
     const failure = item.failure === undefined || item.failure === null ? null : item.failure
     // 失败提示只接受网络类失败（引发提示的是网络失败，EL6）；`http` 失败带错误码。
     if (failure !== null && !(kind === 'api' && (API_FAILURE_TYPES as readonly unknown[]).includes(failure))
-      && !(kind === 'notice' && typeof failure === 'string' && failure in NOTICE_FAILURE_LABELS)) invalid('failure 不符合要求')
+      && !(kind === 'notice' && typeof failure === 'string' && Object.hasOwn(NOTICE_FAILURE_LABELS, failure))) invalid('failure 不符合要求')
     const errorName = optionalString(item, 'errorName', 41, ERROR_NAME)
     if (errorName !== null && kind !== 'notice') invalid('errorName 只用于失败提示')
     if (item.background !== undefined && typeof item.background !== 'boolean') invalid('background 不符合要求')

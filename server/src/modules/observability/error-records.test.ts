@@ -322,6 +322,8 @@ test('failure notices carry the original error: code with endpoint, network fail
     { kind: 'notice', template: '发送消息', failure: 'http' },
     { kind: 'notice', template: '发送消息', errorName: 'TypeError: 张三' },
     { kind: 'render', errorName: 'TypeError' },
+    { kind: 'notice', template: '发送消息', failure: 'constructor' },
+    { kind: 'notice', template: '发送消息', failure: 'toString' },
   ]
   for (const report of invalid) assert.throws(() => parseClientErrorBatch({ app: 'workbench', reports: [report] }), ClientErrorReportInvalid)
 })
@@ -354,6 +356,20 @@ test('every run failure code the platform emits has an explanation', async () =>
   assert.equal(explainError('constructor'), null)
   assert.equal(explainError('EXECUTION_CONTAINER_UNAVAILABLE')!.health, true)
   assert.ok(explainError('MODEL_CREDENTIAL_INVALID')!.links.every(link => link.path.startsWith('/')))
+})
+
+test('every 5xx API error code the server throws has an explanation', async () => {
+  // 5xx 接口错误会进错误记录：扫描服务端源码中所有 `RequestError(5xx, 'CODE'`，避免新增错误码只显示“暂无说明”。
+  const root = new URL('../../', import.meta.url)
+  const files = (await readdir(root, { recursive: true }))
+    .filter(name => name.endsWith('.ts') && !name.includes('.test.') && !name.startsWith('testing'))
+  const codes = new Set<string>()
+  for (const name of files) {
+    const text = await readFile(new URL(name, root), 'utf8')
+    for (const match of text.matchAll(/RequestError\(\s*5\d\d\s*,\s*'([A-Za-z0-9_]+)'/g)) codes.add(match[1]!)
+  }
+  assert.ok(codes.size >= 5, `只收集到 ${codes.size} 个错误码`)
+  assert.deepEqual([...codes].filter(code => !explainError(code)).sort(), [])
 })
 
 test('an error record is explained by the server code first, then the browser code, failure type or kind', () => {

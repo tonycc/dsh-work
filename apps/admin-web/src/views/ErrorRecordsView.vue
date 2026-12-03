@@ -283,17 +283,23 @@ async function loadMoreRuns() {
   }
 }
 
+/** 详情请求序号：两个抽屉共用，连续点开时只采用最后一次的结果。 */
+let detailRequest = 0
+
 async function openRunProblem(item: RunProblem) {
+  const current = ++detailRequest
   runDrawerOpen.value = true
   runDetail.value = undefined
   detailLoading.value = true
   try {
-    runDetail.value = await adminApi.getRunProblem(item.runId, range.value)
+    const result = await adminApi.getRunProblem(item.runId, range.value)
+    if (current === detailRequest) runDetail.value = result
   } catch (cause) {
+    if (current !== detailRequest) return
     runDrawerOpen.value = false
     error.value = cause instanceof Error ? cause.message : '运行详情加载失败'
   } finally {
-    detailLoading.value = false
+    if (current === detailRequest) detailLoading.value = false
   }
 }
 
@@ -350,16 +356,19 @@ function clearSearch() {
 }
 
 async function openOccurrence(item: ErrorOccurrence) {
+  const current = ++detailRequest
   drawerOpen.value = true
   detail.value = undefined
   detailLoading.value = true
   try {
-    detail.value = await adminApi.getErrorOccurrence(item.id, range.value)
+    const result = await adminApi.getErrorOccurrence(item.id, range.value)
+    if (current === detailRequest) detail.value = result
   } catch (cause) {
+    if (current !== detailRequest) return
     drawerOpen.value = false
     error.value = cause instanceof Error ? cause.message : '错误详情加载失败'
   } finally {
-    detailLoading.value = false
+    if (current === detailRequest) detailLoading.value = false
   }
 }
 
@@ -392,6 +401,10 @@ watch(() => [route.query.view, route.query.range, route.query.q, route.query.off
   searchInput.value = targetQuery
   includeOffline.value = targetOffline
   includeNotice.value = targetNotice
+  // 按地址带来的新参数查看时，不沿用页面上已有的原因与“只看同类”筛选，免得目标记录被筛掉。
+  reason.value = 'all'
+  sameGroup.value = undefined
+  sameCode.value = undefined
   reload()
 })
 </script>
