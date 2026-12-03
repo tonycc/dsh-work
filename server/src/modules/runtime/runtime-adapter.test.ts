@@ -634,19 +634,21 @@ describe('DSH ACP Runtime Adapter', () => {
         await new Promise(resolve => setTimeout(resolve, 30))
         await write(Buffer.concat([Buffer.from('报').subarray(2), Buffer.from('告.xlsx\\'')]))
         process.exit(0)
-      })`
+      })
+      // 处理函数装好后才告诉测试可以关闭（不用固定等待，CI 上进程启动较慢）。
+      process.stderr.write('ready\\n')`
     const lines: string[] = []
     const client = AcpJsonRpcClient.launch({ command: process.execPath, args: ['-e', worker], cwd: moduleDirectory, shutdownGraceMs: 2_000 }, {
       onSessionUpdate: () => undefined,
       onPermissionRequest: async () => ({ outcome: { outcome: 'cancelled' } }),
       onDiagnosticLine: line => { lines.push(line) },
     })
-    await new Promise(resolve => setTimeout(resolve, 200))
+    await waitForCondition(() => lines.includes('ready'), 10_000)
     const first = client.close()
     // 第二次关闭共用同一次关闭，同样等到诊断输出读完才返回。
     assert.equal(client.close(), first)
     await client.close()
-    assert.deepEqual(lines, ['connect ECONNREFUSED 10.0.0.1:5432', "EACCES: permission denied, open '/a/报告.xlsx'"])
+    assert.deepEqual(lines, ['ready', 'connect ECONNREFUSED 10.0.0.1:5432', "EACCES: permission denied, open '/a/报告.xlsx'"])
   })
 
   it('a failing error-record writer leaves the run status and events unchanged (EL8)', async () => {
