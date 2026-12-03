@@ -45,7 +45,8 @@ const items = ref<ErrorOccurrence[]>([])
 const nextCursor = ref<string | null>(null)
 const hidden = ref({ offline: 0, notice: 0 })
 const reason = ref<RunProblemReason | 'all'>('all')
-const sameCode = ref<{ code: string; label: string }>()
+/** 运行问题的“只看同类”：命中诊断规则时按同一规则（EL8），否则按同一错误码。 */
+const sameCode = ref<{ code: string; rule?: string; label: string }>()
 const runPage = ref<RunProblemPage>()
 const runItems = ref<RunProblem[]>([])
 const runNextCursor = ref<string | null>(null)
@@ -240,7 +241,7 @@ function runFilter(cursor?: string) {
   return {
     range: range.value,
     ...(reason.value === 'all' ? {} : { reason: reason.value }),
-    ...(sameCode.value ? { code: sameCode.value.code } : {}),
+    ...(sameCode.value ? (sameCode.value.rule ? { rule: sameCode.value.rule } : { code: sameCode.value.code }) : {}),
     ...(search.value ? { q: search.value } : {}),
     ...(cursor ? { cursor } : {}),
   }
@@ -305,7 +306,8 @@ async function openRunProblem(item: RunProblem) {
 
 function showSameCode() {
   if (!runDetail.value) return
-  sameCode.value = { code: runDetail.value.code, label: runDetail.value.label }
+  const rule = runDetail.value.rule
+  sameCode.value = rule ? { code: runDetail.value.code, rule: rule.name, label: rule.label } : { code: runDetail.value.code, label: runDetail.value.label }
   runDrawerOpen.value = false
   void loadRunProblems()
 }
@@ -511,6 +513,7 @@ watch(() => [route.query.view, route.query.range, route.query.q, route.query.off
               <div class="stack-cell">
                 <el-button link class="error-title" :aria-label="`查看运行详情：${scope.row.label}`" @click.stop="openRunProblem(scope.row)">{{ scope.row.label }}</el-button>
                 <small class="mono">{{ scope.row.code }}</small>
+                <small v-if="scope.row.rule">诊断：{{ scope.row.rule.label }}</small>
               </div>
             </template>
           </el-table-column>
@@ -584,9 +587,24 @@ watch(() => [route.query.view, route.query.range, route.query.q, route.query.off
               <router-link class="error-link" :to="sessionLink(runDetail.runId)">在 Session 列表中打开该运行</router-link></dd></div>
           </dl>
           <ErrorExplanationPanel :explanation="runDetail.explanation" :code="runDetail.code" :health="runDetail.health" />
+          <section v-if="runDetail.diagnostic" class="run-diagnostic" aria-label="DSH 失败信息">
+            <h3>DSH 失败信息</h3>
+            <dl class="error-facts">
+              <div><dt>JSON-RPC 错误码</dt><dd class="mono">{{ runDetail.diagnostic.rpcCode ?? '—' }}</dd></div>
+              <div><dt>DSH 错误分类</dt><dd class="mono">{{ runDetail.diagnostic.category ?? '—' }}</dd></div>
+              <div><dt>退出码 · 信号</dt><dd class="mono">{{ runDetail.diagnostic.exitCode ?? '—' }} · {{ runDetail.diagnostic.exitSignal ?? '—' }}</dd></div>
+              <div><dt>命中的诊断规则</dt><dd>
+                <ul v-if="runDetail.diagnostic.rules.length" class="run-diagnostic__rules">
+                  <li v-for="item in runDetail.diagnostic.rules" :key="`${item.rule}:${item.value}`">{{ item.label }}<span v-if="item.value" class="mono">（{{ item.value }}）</span></li>
+                </ul>
+                <span v-else>未命中（诊断原文不保存，需要时在服务器上排查）</span>
+              </dd></div>
+            </dl>
+            <p v-if="runDetail.ruleExplanation" class="run-diagnostic__advice"><strong>{{ runDetail.ruleExplanation.name }}：</strong>{{ runDetail.ruleExplanation.cause }}{{ runDetail.ruleExplanation.advice }}</p>
+          </section>
           <el-button v-if="runDetail.errorCount" class="error-run-errors" @click="openRunErrors">查看该运行的错误记录（{{ runDetail.errorCount }} 条）</el-button>
           <section class="error-same" aria-label="同类记录">
-            <span>同类记录 {{ runDetail.sameCodeCount }} 条（{{ rangeLabel }}）</span>
+            <span>同类记录 {{ runDetail.sameCodeCount }} 条（{{ rangeLabel }}{{ runDetail.rule ? `，诊断“${runDetail.rule.label}”` : '' }}）</span>
             <el-button @click="showSameCode">在列表中只看同类</el-button>
           </section>
         </template>
@@ -627,6 +645,10 @@ watch(() => [route.query.view, route.query.range, route.query.q, route.query.off
 .error-records-page :deep(.el-table th .cell) { white-space: nowrap; }
 .is-success { color: var(--color-success); font-weight: 400; }
 .is-muted { color: var(--color-text-secondary); font-weight: 400; }
+.run-diagnostic { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--color-border); border-radius: 8px; font-size: var(--font-size-caption); }
+.run-diagnostic h3 { margin: 0; font-size: var(--font-size-title); color: var(--color-text-heading); }
+.run-diagnostic__rules { margin: 0; padding-left: 16px; }
+.run-diagnostic__advice { margin: 0; color: var(--color-text-secondary); }
 .run-summary { margin: 0; padding: 10px 16px; border-bottom: 1px solid var(--color-border); background: var(--color-bg-subtle); font-size: var(--font-size-caption); color: var(--color-text-primary); }
 .error-run-errors { align-self: flex-start; }
 .error-detail { display: flex; flex-direction: column; gap: 16px; min-height: 120px; }

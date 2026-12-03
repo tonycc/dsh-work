@@ -5,6 +5,7 @@ import { after, before, beforeEach, test } from 'node:test'
 import { fingerprintOf, parseClientErrorBatch, type ErrorRecordInput } from '../../modules/observability/client-error-report.ts'
 import { PostgresErrorRecordsService } from '../../modules/observability/postgres-error-records-service.ts'
 import { serverFailureRecord } from '../../modules/observability/server-failure-records.ts'
+import { runtimeFailureRecord } from '../../modules/observability/runtime-failure-records.ts'
 import { NEW_GROUPS_PER_HOUR } from '../../domain/error-records.ts'
 import { PostgresTaskRepository } from '../../modules/task/postgres-task-repository.ts'
 import type { DatabaseClient } from './database.ts'
@@ -432,6 +433,64 @@ test('run problems page by cursor without repeats when many runs start in the sa
   }
   assert.equal(seen.length, 120)
   assert.deepEqual(new Set(seen), seeded)
+})
+
+test('run failures are written as runtime samples: one per failure, only in run problem details, never in the errors tab (EL8)', async () => {
+  // 迁移 0151：来源与类型约束改为具名约束，原匿名约束不再存在。
+  const constraints = await database<{ table: string; name: string }[]>`
+    select c.conrelid::regclass::text as table, c.conname as name from pg_constraint c
+     where c.conrelid in ('error_groups'::regclass, 'error_occurrences'::regclass) and c.contype = 'c'
+       and (pg_get_constraintdef(c.oid) like '%source%' or pg_get_constraintdef(c.oid) like '%kind%')
+     order by 1, 2`
+  assert.deepEqual(constraints.map(row => row.name), [
+    'error_groups_kind_allowed', 'error_groups_source_allowed', 'error_occurrences_kind_allowed', 'error_occurrences_source_allowed',
+  ])
+
+  const denied = await seedRun({ status: 'failed', errorCode: 'RUNTIME_EXECUTION_FAILED', events: [{ type: 'run.failed', metadata: { error_code: 'RUNTIME_EXECUTION_FAILED', elapsed_ms: 900 } }] })
+  const deniedAgain = await seedRun({ status: 'failed', errorCode: 'RUNTIME_WORKER_CRASH' })
+  const plain = await seedRun({ status: 'failed', errorCode: 'RUNTIME_EXECUTION_FAILED' })
+  const failure = (runId: string, errorCode: string, rules: Array<{ rule: string; value: string | null }>) => runtimeFailureRecord({
+    runId, userId: 'U00001', errorCode, rpcCode: -32603, category: 'internal', exitCode: null, exitSignal: null, rules,
+  }, '2026.12.03-01')!
+  // 同一运行 1 分钟内两次失败各一条（不去重），详情取最近一次。
+  await records.record(failure(denied.runId, 'RUNTIME_EXECUTION_FAILED', [{ rule: 'connection_refused', value: '5432' }]))
+  await new Promise(resolve => setTimeout(resolve, 5))
+  await records.record(failure(denied.runId, 'RUNTIME_EXECUTION_FAILED', [{ rule: 'fs_permission_denied', value: '报价单.xlsx' }]))
+  await records.record(failure(deniedAgain.runId, 'RUNTIME_WORKER_CRASH', [{ rule: 'fs_permission_denied', value: 'a.txt' }]))
+  await records.record(failure(plain.runId, 'RUNTIME_EXECUTION_FAILED', []))
+  const [{ count }] = await database<{ count: number }[]>`
+    select count(*)::integer as count from error_occurrences where tenant_id = ${tenantId} and run_id = ${denied.runId} and source = 'runtime'`
+  assert.equal(count, 2)
+  // 只写错误记录：运行状态不变。
+  const [run] = await database<{ status: string }[]>`select status from runs where tenant_id = ${tenantId} and id = ${denied.runId}`
+  assert.equal(run!.status, 'failed')
+
+  // “错误”标签与编号查询不含运行失败记录。
+  const errorsTab = await records.listOccurrences({ range: '7d', includeOffline: true, includeNotice: true })
+  assert.equal(errorsTab.items.some(item => [denied.runId, deniedAgain.runId, plain.runId].includes(item.runId ?? '')), false)
+  const looked = await records.lookup(denied.runId)
+  assert.equal(looked.serverFailures.length + looked.clientReports.length, 0)
+
+  // 运行问题：列表带第一条规则，按规则筛选（跨错误码），详情给出 DSH 失败信息与规则说明。
+  const row = (await records.listRunProblems({ range: '7d', q: denied.runId })).items[0]!
+  assert.deepEqual(row.rule, { name: 'fs_permission_denied', label: '文件无权限' })
+  assert.equal((await records.listRunProblems({ range: '7d', q: plain.runId })).items[0]!.rule, null)
+  const sameRule = await records.listRunProblems({ range: '7d', rule: 'fs_permission_denied' })
+  assert.deepEqual(sameRule.items.map(item => item.runId).sort(), [denied.runId, deniedAgain.runId].sort())
+  const detail = (await records.getRunProblem(denied.runId, '7d'))!
+  assert.deepEqual(detail.diagnostic, {
+    rpcCode: -32603, category: 'internal', exitCode: null, exitSignal: null,
+    rules: [{ rule: 'fs_permission_denied', label: '文件无权限', value: '报价单.xlsx' }],
+  })
+  assert.equal(detail.ruleExplanation?.name, '文件无权限')
+  assert.equal(detail.sameCodeCount, 2)
+  assert.equal(detail.errorCount, 0)
+  const plainDetail = (await records.getRunProblem(plain.runId, '7d'))!
+  assert.deepEqual(plainDetail.diagnostic?.rules, [])
+  assert.equal(plainDetail.ruleExplanation, null)
+  // 没有运行失败记录的运行（如服务重启）不显示 DSH 失败信息。
+  const restarted = await seedRun({ status: 'failed', errorCode: 'SERVICE_RESTARTED' })
+  assert.equal((await records.getRunProblem(restarted.runId, '7d'))!.diagnostic, null)
 })
 
 test('server failures are never folded by the browser new-group cap, and each browser source has its own cap', async () => {

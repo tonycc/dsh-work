@@ -55,6 +55,17 @@ export interface ErrorRecordInput {
   /** 浏览器记录的发生时间；入库时裁剪到收到前 10 分钟以内，超出用收到时刻。服务端记录为 null（取入库时刻）。 */
   occurredAt: Date | null
   fingerprint: string
+  /** 运行失败的 DSH 失败信息（只由 `runtime` 来源写入，EL8）。 */
+  diagnostic?: StoredRunDiagnostic | null
+}
+
+/** 存入 `error_occurrences.diagnostic` 的 DSH 失败信息（EL8）：结构化字段与命中规则，没有原文。 */
+export interface StoredRunDiagnostic {
+  rpcCode: number | null
+  category: string | null
+  exitCode: number | null
+  exitSignal: string | null
+  rules: Array<{ rule: string; value: string | null }>
 }
 
 export interface ClientErrorBatch {

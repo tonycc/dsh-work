@@ -3,7 +3,8 @@
  * 服务端随错误记录接口返回，前端不维护第二份。键分三类，互不冲突：
  * - 错误码原样（运行失败码 `RUN_TIMEOUT`、接口错误码 `internal_error` 等）；
  * - `failure:<类型>`：浏览器接口失败的失败类型（网络失败、超时、设备离线）；
- * - `kind:<类型>`：没有错误码的浏览器与进程异常（渲染、脚本、Promise、白屏、实时流、进程异常）。
+ * - `kind:<类型>`：没有错误码的浏览器与进程异常（渲染、脚本、Promise、白屏、实时流、进程异常）；
+ * - `rule:<规则名>`：DSH 诊断输出命中的白名单规则（EL8）。
  */
 
 export interface ErrorExplanationLink {
@@ -383,6 +384,55 @@ const ENTRIES: Record<string, Entry> = {
     name: '服务进程异常',
     cause: '服务端进程出现未处理的异常或 Promise 拒绝，属于平台缺陷。',
     advice: '按堆栈定位代码并修复。',
+  },
+  // —— DSH 诊断规则（EL8，`rule:<规则名>`，规则见 modules/runtime/dsh-diagnostic-rules.ts）——
+  'rule:fs_permission_denied': {
+    name: '文件无权限',
+    cause: 'DSH 读写工作区或执行环境中的文件时被拒绝（EACCES / EPERM），常见于目录属主或权限不对。',
+    advice: '在服务器上检查 Runtime 工作目录与执行镜像挂载目录的属主和权限。',
+    links: [HEALTH, RUNTIMES], health: true,
+  },
+  'rule:fs_not_found': {
+    name: '文件不存在',
+    cause: 'DSH 要用的文件或目录不存在（ENOENT），常见于工作区被提前清理或安装不完整。',
+    advice: '确认 Runtime 安装完整、工作区没有被其他清理任务删除。',
+    links: [RUNTIMES], health: true,
+  },
+  'rule:disk_full': {
+    name: '磁盘空间不足',
+    cause: '服务器磁盘已满（ENOSPC），DSH 无法写入会话或输出文件。',
+    advice: '清理磁盘或扩容；系统健康中的磁盘余量低于阈值时会拒绝新运行。',
+    links: [HEALTH], health: true,
+  },
+  'rule:connection_refused': {
+    name: '连接被拒绝',
+    cause: 'DSH 连接的服务没有在该端口监听（ECONNREFUSED），常见于模型网关、数据库或 MCP 服务未启动。',
+    advice: '按提取的端口确认对应服务已启动；模型网关端口时检查服务端是否正常。',
+    links: [HEALTH, CONNECTORS], health: true,
+  },
+  'rule:connection_reset': {
+    name: '连接被重置',
+    cause: '与外部服务的连接被对方中断（ECONNRESET），常见于代理超时或服务重启。',
+    advice: '稍后重试；反复出现时检查代理与对方服务的日志。',
+    links: [HEALTH], health: true,
+  },
+  'rule:dns_failed': {
+    name: '域名解析失败',
+    cause: 'DSH 无法解析外部服务的域名（ENOTFOUND / EAI_AGAIN），常见于服务器 DNS 或网络配置问题。',
+    advice: '在服务器上检查 DNS 配置与外网访问；内网部署时确认连接器地址可解析。',
+    links: [HEALTH, CONNECTORS], health: true,
+  },
+  'rule:out_of_memory': {
+    name: '内存不足',
+    cause: 'DSH 执行进程内存耗尽（heap out of memory / ENOMEM），常见于处理过大的文件或并发运行过多。',
+    advice: '检查服务器内存与并发运行数；必要时请员工拆小任务。',
+    links: [HEALTH, RUNTIMES], health: true,
+  },
+  'rule:module_not_found': {
+    name: '缺少依赖模块',
+    cause: 'DSH 或其工具缺少需要的模块，常见于 Runtime 安装不完整或升级后依赖未装好。',
+    advice: '按提取的模块名在服务器上重新安装 Runtime 依赖，并在 Runtimes 中复查。',
+    links: [RUNTIMES], health: true,
   },
 }
 

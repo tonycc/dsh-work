@@ -100,6 +100,16 @@ lines.on('line', (line) => {
     pendingPrompts.set(sessionId, pending)
 
     if (text.includes('[crash]')) process.exit(17)
+    // 错误记录定位优化 EL8：诊断输出一行命中规则、一行自由文本，然后像 DSH 一样以 “Internal error” 失败；
+    // `[internal-error-crash]` 在写出诊断后直接退出（诊断可能晚于退出事件到达）。
+    if (text.includes('[internal-error')) {
+      process.stderr.write("Error: EACCES: permission denied, open '/srv/dsh/attempts/U00001/报价单.xlsx'\n")
+      process.stderr.write('员工 林岚 的合同在 10.0.0.8 上处理到一半\n')
+      if (text.includes('[internal-error-crash]')) process.exit(3)
+      send({ jsonrpc: '2.0', id: pending.id, error: { code: -32603, message: 'Internal error', data: { category: 'internal' } } })
+      pendingPrompts.delete(sessionId)
+      return
+    }
     // 模型路由方案 4.4：像 DSH 一样按 Attempt patch 中的 pi-ai 路由，以令牌变量向网关发出一次模型请求。
     if (text.includes('[gateway-call]')) {
       void callGatewayFromPatch(text.includes('[gateway-wrong-model]')).then(result => {

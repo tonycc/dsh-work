@@ -1342,7 +1342,18 @@ export interface RunProblem {
   timeoutPhase: 'setup' | 'execution' | null
   cancelCause: 'user' | 'system_revoke' | null
   lastTool: { name: string; status: 'running' | 'succeeded' | 'failed' | 'denied' } | null
+  /** DSH 诊断输出命中的第一条规则（EL8）。 */
+  rule: { name: string; label: string } | null
   cursor: string
+}
+
+/** DSH 失败信息（EL8）：只有结构化字段与白名单规则命中。 */
+export interface RunDiagnostic {
+  rpcCode: number | null
+  category: string | null
+  exitCode: number | null
+  exitSignal: string | null
+  rules: Array<{ rule: string; label: string; value: string | null }>
 }
 
 export interface RunProblemPage {
@@ -1353,8 +1364,11 @@ export interface RunProblemPage {
 
 export interface RunProblemDetail extends RunProblem {
   explanation: ErrorExplanation | null
+  /** 同类（命中诊断规则时为同一规则，否则为同一错误码）条数。 */
   sameCodeCount: number
   errorCount: number
+  diagnostic: RunDiagnostic | null
+  ruleExplanation: ErrorExplanation | null
   health?: RuntimeHealthSummary
 }
 

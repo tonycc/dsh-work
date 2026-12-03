@@ -23,6 +23,7 @@ import {
   readSessionEvidence,
   isUnconfirmedMcpFailure,
   countedKnowledgeSearch,
+  type RuntimeAttemptFailure,
 } from './dsh-acp-runtime-adapter.ts'
 import { createManagedDshAcpProcessConfiguration } from './dsh-acp-process-configuration.ts'
 import { prepareMcpProcess } from './dsh-attempt-patch.ts'
@@ -589,6 +590,59 @@ describe('DSH ACP Runtime Adapter', () => {
     assert.equal(isUnconfirmedMcpFailure('mcp__crm__put', denied, false), false)
     assert.equal(isUnconfirmedMcpFailure('mcp__crm__put', skipped, true), false, 'never dispatched')
     assert.equal(isUnconfirmedMcpFailure('bash', noResponse, true), false, 'only MCP calls')
+  })
+
+  it('hands structured DSH failure info and matched diagnostic rules to the error records, never the raw text (EL8)', async () => {
+    const failures: RuntimeAttemptFailure[] = []
+    const adapter = await createAdapter(500, undefined, undefined, { onAttemptFailed: failure => { failures.push(failure) } })
+    const execution = await adapter.execute(manifest('run-el8-internal', 'attempt-el8-internal', 'please [internal-error]'))
+    const events: RuntimeEvent[] = []
+    adapter.subscribe('run-el8-internal', event => { events.push(event) })
+    const result = await execution.done
+    await waitForCondition(() => failures.length === 1)
+    assert.equal(result.status, 'failed')
+    assert.equal(result.errorCode, 'RUNTIME_EXECUTION_FAILED')
+    const [failure] = failures
+    assert.equal(failure!.manifest.run_id, 'run-el8-internal')
+    assert.deepEqual({ ...failure, manifest: undefined }, {
+      manifest: undefined, errorCode: 'RUNTIME_EXECUTION_FAILED', rpcCode: -32603, category: 'internal', exitCode: null, exitSignal: null,
+      rules: [{ rule: 'fs_permission_denied', value: '报价单.xlsx' }],
+    })
+    // 诊断原文不进运行事件，也不进交出的失败信息。
+    const serialized = JSON.stringify([result, events, failures.map(item => ({ ...item, manifest: undefined }))])
+    assert.doesNotMatch(serialized, /林岚|10\.0\.0\.8|\/srv\/dsh|permission denied/)
+
+    // 进程在写出诊断后直接退出：退出码与仍按规则比对的诊断（可能晚于退出事件到达）。
+    const crash = await (await adapter.execute(manifest('run-el8-crash', 'attempt-el8-crash', '[internal-error-crash]'))).done
+    await waitForCondition(() => failures.length === 2)
+    assert.equal(crash.errorCode, 'RUNTIME_WORKER_CRASH')
+    assert.deepEqual({ ...failures[1], manifest: undefined }, {
+      manifest: undefined, errorCode: 'RUNTIME_WORKER_CRASH', rpcCode: null, category: null, exitCode: 3, exitSignal: null,
+      rules: [{ rule: 'fs_permission_denied', value: '报价单.xlsx' }],
+    })
+  })
+
+  it('a failing error-record writer leaves the run status and events unchanged (EL8)', async () => {
+    const runOnce = async (adapter: DshAcpRuntimeAdapter, runId: string) => {
+      const execution = await adapter.execute(manifest(runId, `attempt-${runId}`, '[internal-error]'))
+      const events: RuntimeEvent[] = []
+      adapter.subscribe(runId, event => { events.push(event) })
+      const result = await execution.done
+      return { result, types: events.map(event => event.event_type), last: events.at(-1)?.safe_metadata }
+    }
+    const baseline = await runOnce(await createAdapter(500), 'run-el8-baseline')
+    for (const onAttemptFailed of [() => { throw new Error('db down') }, async () => { throw new Error('db down') }]) {
+      const observed = await runOnce(await createAdapter(500, undefined, undefined, { onAttemptFailed }), 'run-el8-throws')
+      assert.equal(observed.result.status, 'failed')
+      assert.equal(observed.result.errorCode, baseline.result.errorCode)
+      assert.deepEqual(observed.types, baseline.types)
+      assert.equal(observed.last?.['error_code'], baseline.last?.['error_code'])
+    }
+    // 成功与取消的运行不交出。
+    const failures: RuntimeAttemptFailure[] = []
+    const adapter = await createAdapter(500, undefined, undefined, { onAttemptFailed: failure => { failures.push(failure) } })
+    assert.equal((await (await adapter.execute(manifest('run-el8-ok', 'attempt-el8-ok', 'hello'))).done).status, 'completed')
+    assert.deepEqual(failures, [])
   })
 
   it('audits MCP calls that may have taken effect as unknown, by each tool result', async () => {

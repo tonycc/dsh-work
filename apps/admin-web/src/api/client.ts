@@ -421,7 +421,7 @@ export const adminApi = {
     })}`),
   getErrorOccurrence: (id: string, range: ErrorRange) =>
     request<ErrorOccurrenceDetail>(`/error-records/occurrences/${encodeURIComponent(id)}${listQuery({ range })}`),
-  getRunProblems: (query: { range: ErrorRange; reason?: RunProblemReason; code?: string; q?: string; cursor?: string }) =>
+  getRunProblems: (query: { range: ErrorRange; reason?: RunProblemReason; code?: string; rule?: string; q?: string; cursor?: string }) =>
     request<RunProblemPage>(`/error-records/run-problems${listQuery(query)}`),
   getRunProblem: (runId: string, range: ErrorRange) =>
     request<RunProblemDetail>(`/error-records/run-problems/${encodeURIComponent(runId)}${listQuery({ range })}`),

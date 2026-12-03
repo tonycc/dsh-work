@@ -108,11 +108,19 @@ function isSensitiveEnvironmentKey(key: string) {
 
 export class AcpProtocolError extends Error {
   readonly data: unknown
+  /** JSON-RPC 错误码（DSH 返回错误时）；错误记录只存这些结构化字段（错误记录定位优化 EL8）。 */
+  readonly rpcCode?: number
+  /** ACP 进程意外退出时的退出码与信号。 */
+  readonly exitCode?: number | null
+  readonly exitSignal?: string | null
 
-  constructor(message: string, data?: unknown) {
+  constructor(message: string, data?: unknown, details: { rpcCode?: number; exitCode?: number | null; exitSignal?: string | null } = {}) {
     super(message)
     this.name = 'AcpProtocolError'
     this.data = data
+    if (details.rpcCode !== undefined) this.rpcCode = details.rpcCode
+    if (details.exitCode !== undefined) this.exitCode = details.exitCode
+    if (details.exitSignal !== undefined) this.exitSignal = details.exitSignal
   }
 }
 
@@ -127,6 +135,8 @@ export class AcpJsonRpcClient {
   private closing = false
   private exited = false
   private readonly exitPromise: Promise<{ code: number | null; signal: NodeJS.Signals | null }>
+  /** 进程的标准输出与错误流都已关闭（`exit` 之后诊断输出可能还没读完）。 */
+  private readonly streamsClosed: Promise<void>
 
   private constructor(
     configuration: AcpProcessConfiguration,
@@ -146,13 +156,14 @@ export class AcpJsonRpcClient {
       if (diagnostic.length > 0) this.handlers.onDiagnostic?.(redactSensitiveText(diagnostic.slice(0, 4000)))
     })
     this.process.on('error', (error) => { this.failPending(error) })
+    this.streamsClosed = new Promise(resolve => { this.process.once('close', () => { resolve() }) })
     this.exitPromise = new Promise(resolve => {
       this.process.once('exit', (code, signal) => {
         this.exited = true
         const suffix = this.decoder.end()
         if (suffix.length > 0) this.consumeText(suffix)
         if (!this.closing) {
-          this.failPending(new AcpProtocolError(`ACP process exited unexpectedly (code=${String(code)}, signal=${String(signal)})`))
+          this.failPending(new AcpProtocolError(`ACP process exited unexpectedly (code=${String(code)}, signal=${String(signal)})`, undefined, { exitCode: code, exitSignal: signal }))
         }
         resolve({ code, signal })
       })
@@ -215,6 +226,8 @@ export class AcpJsonRpcClient {
     ])
     if (!graceful && !this.exited) this.process.kill('SIGKILL')
     await this.exitPromise
+    // 读完退出前写出的诊断输出（错误记录定位优化 EL8 按此比对规则）；子进程把管道留给后代进程时最多等 500 毫秒。
+    await Promise.race([this.streamsClosed, new Promise<void>(resolve => { setTimeout(resolve, 500).unref() })])
     this.failPending(new AcpProtocolError('ACP connection closed'))
   }
 
@@ -285,7 +298,8 @@ export class AcpJsonRpcClient {
     if (pending === undefined) return
     this.pending.delete(message.id)
     if (message.error !== undefined) {
-      pending.reject(new AcpProtocolError(message.error.message ?? 'ACP request failed', message.error.data))
+      pending.reject(new AcpProtocolError(message.error.message ?? 'ACP request failed', message.error.data,
+        Number.isInteger(message.error.code) ? { rpcCode: message.error.code } : {}))
     } else {
       pending.resolve(message.result)
     }

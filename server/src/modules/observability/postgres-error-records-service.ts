@@ -24,6 +24,7 @@ import {
   type ErrorSource,
   type LookupRun,
   type OccurrenceSourceFilter,
+  type RunDiagnostic,
   type RunProblem,
   type RunProblemDetail,
   type RunProblemFilter,
@@ -33,7 +34,7 @@ import {
 import { errorLabel, explainError } from '../../domain/error-explanations.ts'
 import type { UsageEntry } from '../../domain/usage-analytics.ts'
 import { employeeRunCondition, employeeRunEntry, employeeRunJoins } from './employee-run-scope.ts'
-import type { ErrorRecordInput } from './client-error-report.ts'
+import type { ErrorRecordInput, StoredRunDiagnostic } from './client-error-report.ts'
 import { fingerprintOf } from './client-error-report.ts'
 import { endpointName, endpointsNamed } from './endpoint-names.ts'
 import { occurrenceExplanation } from './occurrence-explanation.ts'
@@ -67,6 +68,13 @@ interface RunProblemRow {
   reason: RunProblemReason; code: string; elapsedMs: string | number | null
   timeoutPhase: 'setup' | 'execution' | null; cancelCause: 'user' | 'system_revoke' | null
   toolName: string | null; toolStatus: 'running' | 'succeeded' | 'failed' | 'denied' | null
+  rule: string | null
+}
+
+/** 运行失败记录上第一条命中的诊断规则（EL8）：只认有说明的规则名。 */
+function ruleOf(name: string | null): RunProblem['rule'] {
+  const explanation = name ? explainError(`rule:${name}`) : null
+  return explanation ? { name: name!, label: explanation.name } : null
 }
 
 function toRunProblem(row: RunProblemRow): RunProblem {
@@ -78,7 +86,24 @@ function toRunProblem(row: RunProblemRow): RunProblem {
     timeoutPhase: row.reason === 'timeout' ? row.timeoutPhase : null,
     cancelCause: row.reason === 'cancelled' ? row.cancelCause : null,
     lastTool: row.toolName && row.toolStatus ? { name: row.toolName.slice(0, 80), status: row.toolStatus } : null,
+    rule: row.reason === 'failed' || row.reason === 'timeout' ? ruleOf(row.rule) : null,
     cursor: `${row.micros}:${row.runId}`,
+  }
+}
+
+/** 存储的 DSH 失败信息转为接口形状：规则补上中文说明，未登记的规则不显示（EL8）。 */
+function toRunDiagnostic(stored: StoredRunDiagnostic | null): RunDiagnostic | null {
+  if (!stored || typeof stored !== 'object') return null
+  const rules = Array.isArray(stored.rules) ? stored.rules : []
+  return {
+    rpcCode: typeof stored.rpcCode === 'number' ? stored.rpcCode : null,
+    category: typeof stored.category === 'string' ? stored.category : null,
+    exitCode: typeof stored.exitCode === 'number' ? stored.exitCode : null,
+    exitSignal: typeof stored.exitSignal === 'string' ? stored.exitSignal : null,
+    rules: rules.flatMap(item => {
+      const label = explainError(`rule:${item.rule}`)?.name
+      return label ? [{ rule: item.rule, label, value: typeof item.value === 'string' ? item.value : null }] : []
+    }),
   }
 }
 
@@ -172,7 +197,8 @@ export class PostgresErrorRecordsService implements ErrorRecordsQueryPort {
       groupId = group!.id
       // 同一员工同一问题 1 分钟内的重复只累加次数，不新增样本。窗口以本条的样本时间为中心（浏览器批量上报时
       // 发生时间可能早于收到时刻）；被折叠的重复只计次数，链路编号、耗时等只保留首条。
-      const updated = await sql`
+      // 运行失败（`runtime`，EL8）不去重：每次失败的运行一条样本，保证每个运行编号都能读到自己的失败信息。
+      const updated = input.source === 'runtime' ? { count: 0 } : await sql`
         update error_occurrences set repeat_count = repeat_count + ${input.count}
          where id = (
            select id from error_occurrences
@@ -186,10 +212,11 @@ export class PostgresErrorRecordsService implements ErrorRecordsQueryPort {
       if (updated.count > 0) return
       await sql`
         insert into error_occurrences (id, tenant_id, group_id, occurred_at, user_id, release, route, trace_id, run_id, client, stack,
-                                       repeat_count, source, kind, failure, background, elapsed_ms)
+                                       repeat_count, source, kind, failure, background, elapsed_ms, diagnostic)
         values (${`erro-${randomUUID()}`}, ${tenantId}, ${groupId}, ${occurredAt}, ${input.userId}, ${input.release}, ${input.route},
                 ${input.traceId}, ${input.runId}, ${input.client}, ${input.stack}, ${input.count},
-                ${input.source}, ${kind}, ${input.failure}, ${input.background}, ${input.elapsedMs})
+                ${input.source}, ${kind}, ${input.failure}, ${input.background}, ${input.elapsedMs},
+                ${input.diagnostic ? sql.json(input.diagnostic as unknown as Parameters<typeof sql.json>[0]) : null})
       `
     })
   }
@@ -365,6 +392,7 @@ export class PostgresErrorRecordsService implements ErrorRecordsQueryPort {
                                                          ${filter.cursor.slice(separator + 1)})`
     }
     if (runIds) narrow = sql`${narrow} and r.id = any(${runIds})`
+    if (filter.rule) narrow = sql`${narrow} ${this.ruleRuns(filter.rule, since)}`
     const [summaryRows, page] = await Promise.all([
       sql<{ total: number; failed: number; timedOut: number; cancelled: number; emptyAnswer: number }[]>`
         select count(*)::integer as total,
@@ -382,6 +410,7 @@ export class PostgresErrorRecordsService implements ErrorRecordsQueryPort {
          where true
            ${filter.reason ? sql`and p.reason = ${filter.reason}` : sql``}
            ${filter.code ? sql`and p.code = ${filter.code}` : sql``}
+           ${filter.rule ? sql`and p.rule = ${filter.rule}` : sql``}
          order by p."occurredAt" desc, p."runId" desc
          limit ${RUN_PROBLEM_PAGE_SIZE + 1}`),
     ])
@@ -403,14 +432,28 @@ export class PostgresErrorRecordsService implements ErrorRecordsQueryPort {
     if (!row) return null
     const problem = toRunProblem(row)
     const since = sql`now() - make_interval(days => ${ERROR_RANGE_DAYS[range]})`
-    const [[same], [errors]] = await Promise.all([
-      sql<{ count: number }[]>`select count(*)::integer as count from (${this.problemRuns(since, sql``)}) p where p.code = ${problem.code}`,
+    // 同类：命中诊断规则时为同一规则，否则为同一错误码（方案 6.4）。
+    const sameCondition = problem.rule ? sql`p.rule = ${problem.rule.name}` : sql`p.code = ${problem.code}`
+    const sameNarrow = problem.rule ? this.ruleRuns(problem.rule.name, since) : sql``
+    const [[same], [errors], [runtime]] = await Promise.all([
+      sql<{ count: number }[]>`select count(*)::integer as count from (${this.problemRuns(since, sameNarrow)}) p where ${sameCondition}`,
+      // 与“错误”标签同一口径：不含运行失败记录（它只在本详情中显示）。
       sql<{ count: number }[]>`
         select count(*)::integer as count from error_occurrences
-         where tenant_id = ${tenantId} and run_id = ${runId}
+         where tenant_id = ${tenantId} and run_id = ${runId} and source <> 'runtime'
            and occurred_at > now() - interval '90 days'`,
+      problem.reason === 'failed' || problem.reason === 'timeout'
+        ? sql<{ diagnostic: StoredRunDiagnostic | null }[]>`
+            select diagnostic from error_occurrences
+             where tenant_id = ${tenantId} and run_id = ${runId} and source = 'runtime'
+             order by occurred_at desc limit 1`
+        : Promise.resolve([] as { diagnostic: StoredRunDiagnostic | null }[]),
     ])
-    return { ...problem, explanation: explainError(problem.code), sameCodeCount: same?.count ?? 0, errorCount: errors?.count ?? 0 }
+    const diagnostic = toRunDiagnostic(runtime?.diagnostic ?? null)
+    return {
+      ...problem, explanation: explainError(problem.code), sameCodeCount: same?.count ?? 0, errorCount: errors?.count ?? 0,
+      diagnostic, ruleExplanation: problem.rule ? explainError(`rule:${problem.rule.name}`) : null,
+    }
   }
 
   /** 搜索内容对应的运行：运行编号、`trace-<runId>` 精确匹配；接口链路编号取其样本上的运行编号。 */
@@ -443,7 +486,12 @@ export class PostgresErrorRecordsService implements ErrorRecordsQueryPort {
                   else 'failed' end as reason,
              case when r.status = 'cancelled' then 'CANCELLED'
                   when r.status = 'succeeded' then 'EMPTY_ANSWER'
-                  else coalesce(ra.error_code, 'UNKNOWN') end as code
+                  else coalesce(ra.error_code, 'UNKNOWN') end as code,
+             -- DSH 诊断命中的第一条规则（EL8）：该运行最近一次失败的运行失败记录，按运行编号索引取一条。
+             case when r.status = 'failed' then (
+               select o.diagnostic->'rules'->0->>'rule' from error_occurrences o
+                where o.tenant_id = r.tenant_id and o.run_id = r.id and o.source = 'runtime'
+                order by o.occurred_at desc limit 1) end as rule
         from runs r
         ${employeeRunJoins(sql)}
         left join users u on u.tenant_id = r.tenant_id and u.id = r.requested_by
@@ -452,6 +500,19 @@ export class PostgresErrorRecordsService implements ErrorRecordsQueryPort {
          ${employeeRunCondition(sql)}
          and (r.status in ('failed', 'cancelled') or (r.status = 'succeeded' and ${noAnswer(sql)}))
          ${narrow}`
+  }
+
+  /**
+   * 按诊断规则筛选时先缩小到有该规则运行失败记录的运行（沿 `(tenant, source, kind, occurred_at)` 索引）；是否为该运行最近一次
+   * 失败的第一条规则仍由 `p.rule` 判定。运行失败记录写在运行开始之后，按同一起点取不会漏。
+   */
+  private ruleRuns(rule: string, since: PendingQuery<Row[]>) {
+    const sql = this.database
+    // 先取出运行编号数组（只算一次），再按数组过滤运行；写成 `in (子查询)` 时规划器会把半连接排在所有关联之后。
+    return sql`and r.id = any(array(
+      select o.run_id from error_occurrences o
+       where o.tenant_id = ${tenantId} and o.source = 'runtime' and o.kind = 'run' and o.occurred_at > ${since}
+         and o.run_id is not null and o.diagnostic->'rules'->0->>'rule' = ${rule}))`
   }
 
   /** 给运行问题补上失败事件（耗时、超时阶段）、取消方与最后一次工具调用；只对已取出的行逐个按运行查事件。 */
@@ -506,7 +567,7 @@ export class PostgresErrorRecordsService implements ErrorRecordsQueryPort {
         select ${sampleColumns}
           from error_occurrences o join error_groups g on g.tenant_id = o.tenant_id and g.id = o.group_id
           left join users u on u.tenant_id = o.tenant_id and u.id = o.user_id
-         where o.tenant_id = ${tenantId} and o.trace_id = ${value}
+         where o.tenant_id = ${tenantId} and o.trace_id = ${value} and o.source <> 'runtime'
          order by o.occurred_at asc limit 50
       `
       runIds = [...new Set(samples.map(sample => sample.runId).filter((id): id is string => Boolean(id)))]
@@ -521,7 +582,7 @@ export class PostgresErrorRecordsService implements ErrorRecordsQueryPort {
         select ${sampleColumns}
           from error_occurrences o join error_groups g on g.tenant_id = o.tenant_id and g.id = o.group_id
           left join users u on u.tenant_id = o.tenant_id and u.id = o.user_id
-         where o.tenant_id = ${tenantId} and o.run_id = ${run.id}
+         where o.tenant_id = ${tenantId} and o.run_id = ${run.id} and o.source <> 'runtime'
          order by o.occurred_at asc limit 50
       `
     }
