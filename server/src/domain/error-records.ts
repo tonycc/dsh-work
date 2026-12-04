@@ -4,6 +4,7 @@
  */
 
 import type { ErrorExplanation, RuntimeHealthSummary } from './error-explanations.ts'
+import type { ContextReceipt } from './context-receipt.ts'
 import type { UsageEntry } from './usage-analytics.ts'
 
 /** `runtime`：运行失败时 Runtime Adapter 写入的 DSH 失败信息（EL8），只在“运行问题”详情中按运行编号读取，不在“错误”标签出现。 */
@@ -213,6 +214,8 @@ export interface RunProblemDetail extends RunProblem {
   errorCount: number
   /** 执行与运行时类错误时的当前系统健康（由接口层补上）。 */
   health?: RuntimeHealthSummary
+  /** 上下文回执：当前 Attempt 交给 Agent 的上下文来源（只有元数据）；还没有 Attempt 时为 null。 */
+  contextReceipt: ContextReceipt | null
 }
 
 export interface LookupRun {

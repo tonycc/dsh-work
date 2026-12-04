@@ -33,6 +33,7 @@ import {
   type RunProblemReason,
 } from '../../domain/error-records.ts'
 import { errorLabel, explainError } from '../../domain/error-explanations.ts'
+import { buildContextReceipt, type ContextReceipt } from '../../domain/context-receipt.ts'
 import type { UsageEntry } from '../../domain/usage-analytics.ts'
 import { employeeRunCondition, employeeRunEntry, employeeRunJoins } from './employee-run-scope.ts'
 import type { ErrorRecordInput, StoredRunDiagnostic } from './client-error-report.ts'
@@ -453,7 +454,24 @@ export class PostgresErrorRecordsService implements ErrorRecordsQueryPort {
     return {
       ...problem, explanation: explainError(problem.code), sameCodeCount: same?.count ?? 0, errorCount: errors?.count ?? 0,
       diagnostic, ruleExplanation: problem.rule ? explainError(`rule:${problem.rule.name}`) : null,
+      contextReceipt: await this.contextReceipt(runId),
     }
+  }
+
+  /** 上下文回执：当前 Attempt 的 Manifest 投影，加上本 Attempt 已激活的 Skill。 */
+  private async contextReceipt(runId: string): Promise<ContextReceipt | null> {
+    const [attempt] = await this.database<{ id: string; manifest: unknown; manifestSha256: string | null; activated: string[] }[]>`
+      select a.id, a.manifest, a.manifest_sha256 as "manifestSha256",
+             coalesce(array(select s.skill_id || '@' || s.skill_version from skill_runtime_activations s
+                             where s.tenant_id = a.tenant_id and s.attempt_id = a.id), '{}') as activated
+        from runs r
+        join run_attempts a on a.tenant_id = r.tenant_id and a.id = r.current_attempt_id
+       where r.tenant_id = ${tenantId} and r.id = ${runId}`
+    if (!attempt) return null
+    return buildContextReceipt({
+      attemptId: attempt.id, manifest: attempt.manifest, manifestSha256: attempt.manifestSha256,
+      activatedSkills: new Set(attempt.activated),
+    })
   }
 
   /** 搜索内容对应的运行：运行编号、`trace-<runId>` 精确匹配；接口链路编号取其样本上的运行编号。 */

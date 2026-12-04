@@ -1,3 +1,4 @@
+import { buildContextReceipt } from '../../domain/context-receipt.ts'
 import { errorLabel, explainError } from '../../domain/error-explanations.ts'
 import {
   ERROR_RANGE_DAYS,
@@ -212,6 +213,7 @@ export class SmokeErrorRecordsService implements ErrorRecordsQueryPort {
     return {
       ...problem, explanation: explainError(problem.code), sameCodeCount, errorCount: runId === SMOKE_RUN_ID ? 1 : 0,
       diagnostic: runDiagnostics[runId] ?? null, ruleExplanation: problem.rule ? explainError(`rule:${problem.rule.name}`) : null,
+      contextReceipt: runId === SMOKE_RUN_ID ? smokeContextReceipt : null,
     }
   }
 
@@ -232,3 +234,26 @@ export class SmokeErrorRecordsService implements ErrorRecordsQueryPort {
     return { query: value, kind: 'unknown', serverFailures: [], clientReports: [], runs: [] }
   }
 }
+
+/** 冒烟数据的上下文回执：经 `buildContextReceipt` 生成，与真实投影同一口径。 */
+const smokeContextReceipt = buildContextReceipt({
+  attemptId: `attempt-${SMOKE_RUN_ID}`,
+  manifestSha256: 'a'.repeat(64),
+  activatedSkills: new Set(['skill-contract-review@1.2.0']),
+  manifest: {
+    agent_configuration: {
+      system_prompt: '你是合同审阅助手。',
+      skill_instructions: [
+        { id: 'skill-contract-review', name: '合同审阅', version: '1.2.0', instructions: '审阅要点', instructions_sha256: 'b'.repeat(64) },
+        { id: 'skill-pdf', name: 'PDF 处理', version: '0.3.0', instructions: '处理 PDF', instructions_sha256: 'c'.repeat(64) },
+      ],
+    },
+    input: {
+      message: '帮我看看这份合同的付款条款',
+      conversation_history: [{ role: 'user', content: '你好' }, { role: 'assistant', content: '你好，有什么可以帮你？' }],
+      file_mounts: [{ media_type: 'application/pdf', content: '合同正文', content_sha256: 'd'.repeat(64) }],
+    },
+    knowledge_context: [{ title: '采购付款制度', version: '2026 版', excerpt: '付款节点', contentChecksum: 'e'.repeat(64) }],
+    memory_context: [{ title: '合同审阅经验', kind: 'experience', visibility: 'organization', version: 3, excerpt: '先看违约条款', contentDigest: 'f'.repeat(64) }],
+  },
+})

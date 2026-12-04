@@ -603,6 +603,8 @@ export interface ProjectTaskEvent {
     reason?: string
     runId?: string | null
     slot?: string
+    /** 服务重启中断后的自动重试：被重试的那次执行的 Run。 */
+    retryOf?: string
     title?: string
     description?: string
     dueDate?: string | null
@@ -1057,7 +1059,7 @@ export interface Automation {
   lastExecution?: AutomationLastExecution | null
 }
 
-export type AutomationExecutionKind = 'scheduled' | 'manual' | 'missed'
+export type AutomationExecutionKind = 'scheduled' | 'manual' | 'missed' | 'retry'
 export type AutomationAdmissionStatus = 'accepted' | 'skipped' | 'interrupted'
 
 export interface AutomationExecution {

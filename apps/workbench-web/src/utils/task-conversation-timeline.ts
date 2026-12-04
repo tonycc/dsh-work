@@ -93,7 +93,8 @@ export function describeTaskEvent(event: ProjectTaskEvent) {
   if (event.kind === 'schedule_paused') return `定时执行已暂停：${scheduleReasonLabel(event.metadata.reason ?? null)}`
   if (event.kind === 'schedule_stopped') return `定时执行已停止：${scheduleReasonLabel(event.metadata.reason ?? null)}`
   if (event.kind === 'execution_skipped') {
-    return event.metadata.reason === 'busy' ? '定时执行跳过：上一次执行尚未结束' : '定时执行跳过：未能受理，下次到点再试'
+    const prefix = event.metadata.retryOf ? '服务重启中断的定时执行未能重试' : '定时执行跳过'
+    return event.metadata.reason === 'busy' ? `${prefix}：上一次执行尚未结束` : `${prefix}：未能受理，下次到点再试`
   }
   if (event.kind === 'execution_missed') return `错过 ${event.metadata.count ?? 1} 次定时执行（服务未运行），不补跑`
   if (event.kind === 'edited') return `${event.actor.displayName} 修改了任务${viaSuffix(event)}`
