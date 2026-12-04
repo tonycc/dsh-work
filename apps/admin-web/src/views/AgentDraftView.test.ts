@@ -77,7 +77,10 @@ async function mountDraft(options: {
   setActivePinia(pinia)
   useAuthStore().$patch({ permissions: options.permissions ?? ['admin:write'] })
   const content = useContentStore()
-  content.$patch({ agents: [agent], agentVersions: options.versions ?? [versionRecord(agent, agent.version, 'draft')] })
+  const versions = options.versions ?? [versionRecord(agent, agent.version, 'draft')]
+  // 服务端随 Agent 返回工作版本指针上的待发布状态；这里按同一规则从版本记录推导。
+  const pending = versions.find(item => item.version === agent.version && (item.status === 'draft' || item.status === 'candidate'))
+  content.$patch({ agents: [{ ...agent, pendingVersionStatus: pending ? pending.status as 'draft' | 'candidate' : null }] })
   vi.spyOn(content, 'load').mockResolvedValue(undefined)
   vi.spyOn(adminApi, 'getAgentAccess').mockResolvedValue(accessFixture())
   const router = createRouter({ history: createMemoryHistory(), routes: [

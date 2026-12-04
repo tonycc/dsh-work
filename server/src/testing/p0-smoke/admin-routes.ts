@@ -40,6 +40,13 @@ export function registerAdminRoutes(router: Router, service: AdminQueryService) 
   router.get(`${basePath}/workspaces`, async () => envelope('admin', await service.getManagedWorkspaces()))
   router.get(`${basePath}/agents`, async () => envelope('admin', await service.getAgents()))
   router.get(`${basePath}/agent-versions`, async () => envelope('admin', await service.getAgentVersions()))
+  router.get(`${basePath}/agents/:agentId/versions`, async (_request, context) => envelope('admin', await service.listAgentVersionHistory(
+    context.params.agentId ?? '',
+    { limit: context.url.searchParams.has('limit') ? Number(context.url.searchParams.get('limit')) : undefined,
+      before: context.url.searchParams.get('before') },
+  )))
+  router.get(`${basePath}/agents/:agentId/versions/:version`, async (_request, context) => envelope('admin',
+    await service.getAgentVersionByNumber(context.params.agentId ?? '', context.params.version ?? '')))
   router.post(`${basePath}/agents`, async (request, context) => {
     const input = await readJsonBody<Omit<Parameters<AdminQueryService['createAgentDraft']>[0], 'actor'>>(request)
     return envelope('admin', await service.createAgentDraft({ ...input, actor: requireRequestIdentity(context, 'admin').userId }))

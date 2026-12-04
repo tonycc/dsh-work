@@ -5,7 +5,7 @@ import type { AgentDefinition, GrantSourceReconciliationView, SkillDefinition, S
 
 const api = vi.hoisted(() => ({
   getAgents: vi.fn(),
-  getAgentVersions: vi.fn(),
+  getAgentVersionHistory: vi.fn(),
   getAgentJoinedWorkspaces: vi.fn(),
   getAuditEvents: vi.fn(),
   getMcpConnectors: vi.fn(),

@@ -11,20 +11,44 @@ import type { AgentVersionHistoryItem } from '@/types/domain'
 const props = defineProps<{ agentId: string; canManage: boolean }>()
 
 const contentStore = useContentStore()
+const PAGE_SIZE = 20
 const versions = ref<AgentVersionHistoryItem[]>([])
+const nextCursor = ref<string | null>(null)
 const error = ref('')
 const loading = ref(false)
+const loadingMore = ref(false)
 const busy = ref('')
 
 async function load() {
+  const agentId = props.agentId
   loading.value = true
   try {
-    versions.value = (await adminApi.getAgentVersionHistory(props.agentId)).items
+    const page = await adminApi.getAgentVersionHistory(agentId, { limit: PAGE_SIZE })
+    if (props.agentId !== agentId) return
+    versions.value = page.items
+    nextCursor.value = page.nextCursor ?? null
     error.value = ''
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '无法读取版本历史'
   } finally {
     loading.value = false
+  }
+}
+
+/** 按版本号从高到低继续读取更早的版本。 */
+async function loadMore() {
+  const agentId = props.agentId
+  if (!nextCursor.value) return
+  loadingMore.value = true
+  try {
+    const page = await adminApi.getAgentVersionHistory(agentId, { limit: PAGE_SIZE, before: nextCursor.value })
+    if (props.agentId !== agentId) return
+    versions.value = [...versions.value, ...page.items]
+    nextCursor.value = page.nextCursor ?? null
+  } catch (cause) {
+    ElMessage.error(cause instanceof Error ? cause.message : '无法读取更早的版本')
+  } finally {
+    loadingMore.value = false
   }
 }
 
@@ -82,11 +106,15 @@ defineExpose({ reload: load })
         </template>
       </el-table-column>
     </el-table>
+    <div v-if="!error && nextCursor" class="load-more">
+      <el-button :loading="loadingMore" data-action="load-more-versions" @click="loadMore">加载更早的版本</el-button>
+    </div>
   </section>
 </template>
 
 <style scoped>
 .mono { font-family: monospace; }
+.load-more { display: flex; justify-content: center; margin-top: 12px; }
 .hint { color: var(--color-text-muted); font-size: var(--font-size-badge); }
 .current-version { display: inline-flex; margin-left: 5px; padding: 2px 5px; border-radius: var(--radius-tag); color: var(--color-primary); background: var(--color-primary-light); font-size: var(--font-size-micro); }
 .version-summary { display: flex; flex-direction: column; }
