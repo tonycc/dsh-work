@@ -73,6 +73,9 @@ export function useValidationPolling(options: {
     if (await poll()) {
       if (options.shouldPoll()) schedule()
       else await options.onFinished()
+    } else if (failures < MAX_POLL_FAILURES) {
+      // 单次失败按正常间隔继续，连续失败到上限后才暂停。
+      schedule()
     }
   }
 

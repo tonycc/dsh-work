@@ -602,7 +602,7 @@ export class PostgresAgentValidationService {
       update agents a
          set active_version_id = av.id, name = av.agent_spec #>> '{metadata,name}',
              description = av.agent_spec #>> '{metadata,description}',
-             welcome_message = av.agent_spec #>> '{catalog,welcomeMessage}',
+             welcome_message = coalesce(av.agent_spec #>> '{catalog,welcomeMessage}', ''),
              draft_version_id = case when a.draft_version_id = av.id then null else a.draft_version_id end,
              status = case when a.status = 'disabled' then 'disabled' else 'published' end,
              revision = a.revision + 1, updated_at = now()

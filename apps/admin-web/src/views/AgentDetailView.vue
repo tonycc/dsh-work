@@ -159,7 +159,7 @@ watch(agentId, (next, previous) => { if (ready.value && next !== previous) void 
     </section>
 
     <section v-else-if="!agent" class="content-panel detail-placeholder">
-      <el-result icon="warning" title="未找到 Agent" sub-title="该 Agent 可能已被移除。">
+      <el-result icon="warning" title="未找到 Agent" :sub-title="notFound ? '该 Agent 不存在或已被移除。' : '该 Agent 可能已被移除。'" data-testid="agent-not-found">
         <template #extra><el-button type="primary" @click="router.push('/agents')">返回 Agent 管理</el-button></template>
       </el-result>
     </section>

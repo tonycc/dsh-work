@@ -275,6 +275,13 @@ export class PostgresAgentService {
       const locked = await this.lockAgentForMutation(transaction, input.agentId)
       if (!locked) throw notFound(`Agent 不存在：${input.agentId}`)
       assertAgentMutationRevision(locked, expectedRevision)
+      // 引用只在相对读取时的内容变化时才复核：读取后若被其他保存改过引用（未带修订号时修订检查拦不住），
+      // 本次的“未变化”判断已不成立，拒绝而不是跳过复核写入。
+      const lockedDefinition = toAgentDefinition(locked)
+      if (referencesChanged(current, { skills: lockedDefinition.skills, ...lockedDefinition.capabilities })
+        || mcpScopeChanged(current.mcpScope, locked.mcpScope)) {
+        throw stateConflict('Agent 配置已变化（可能已被其他管理员或流程修改），请刷新后重新编辑')
+      }
       if (options.draftCopyOnly) {
         // 一次确认只能修改现有的可编辑草稿：不生成新版本，也不改已发布的目录信息、当前版本或运行策略。
         if (!locked.draftVersionId || locked.versionStatus !== 'draft') throw authorizationDenied('一次确认仅允许修改现有草稿')
@@ -418,7 +425,7 @@ export class PostgresAgentService {
       const moved = await transaction<{ id: string }[]>`
         update agents set active_version_id = ${target.id}, name = ${target.name},
                           description = ${target.description},
-                          welcome_message = ${target.welcomeMessage}, revision = revision + 1, updated_at = now()
+                          welcome_message = ${target.welcomeMessage ?? ''}, revision = revision + 1, updated_at = now()
          where tenant_id = ${tenantId} and id = ${input.agentId}
            and active_version_id = ${current.activeVersionId}
         returning id
@@ -445,7 +452,7 @@ export class PostgresAgentService {
     }
     await this.database.begin(async transaction => {
       const updated = await transaction<{ id: string }[]>`
-        update agents set allow_workspace_join = ${input.allowWorkspaceJoin}
+        update agents set allow_workspace_join = ${input.allowWorkspaceJoin}, revision = revision + 1, updated_at = now()
          where tenant_id = ${tenantId} and id = ${input.agentId}
         returning id
       `
@@ -504,8 +511,8 @@ export class PostgresAgentService {
     for (const candidate of candidates) {
       try {
         await this.assertCapabilityReferences(
-          mergeSkillReferences(candidate.agentSpec.capabilities.skills, additionalSkillReferences),
-          capabilityFlagsFromSpec(candidate.agentSpec.capabilities),
+          mergeSkillReferences(candidate.capabilities.skills, additionalSkillReferences),
+          capabilityFlagsFromSpec(candidate.capabilities),
         )
         return candidate.activeVersionId
       } catch (error) {

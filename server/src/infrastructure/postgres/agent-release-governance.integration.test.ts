@@ -934,6 +934,19 @@ test('启停与回滚校验 Agent 修订号；岗位权限以外的修改都会�
   assert.equal(rolled.agent.revision, String(Number(third.revision) + 1))
 })
 
+test('格式错误的 Skill 引用只让“能力依赖”检查不通过，不让整个概览失败', async () => {
+  const agentId = `agent-bad-ref-${randomUUID().slice(0, 8)}`
+  const created = await createDraftAgent(agentId, { skills: [] })
+  await database`
+    update agent_versions set agent_spec = jsonb_set(agent_spec, '{capabilities,skills}', '["skill-without-version"]')
+     where tenant_id = ${tenantId} and id = ${created.version.id}
+  `
+  const overview = await validation.getOverview(agentId)
+  const dependencies = overview.checks.find(check => check.id === 'dependencies')
+  assert.equal(dependencies?.passed, false)
+  assert.match(dependencies?.detail ?? '', /skill-without-version/)
+})
+
 test('被丢下的候选版本在重新验证或发布时停用，不再停在候选状态', async () => {
   const agentId = `agent-abandoned-${randomUUID().slice(0, 8)}`
   const created = await createDraftAgent(agentId, { skills: [] })

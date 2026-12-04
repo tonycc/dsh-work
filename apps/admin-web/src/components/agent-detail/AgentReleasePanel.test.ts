@@ -401,3 +401,34 @@ it('页面切到后台时暂停轮询，回到页面立即读取一次', async (
     vi.useRealTimers()
   }
 })
+
+it('回到页面时读取失败不会停止自动刷新，按正常间隔继续', async () => {
+  vi.useFakeTimers()
+  let wrapper: Awaited<ReturnType<typeof mountView>> | undefined
+  let visibility: DocumentVisibilityState = 'visible'
+  vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility)
+  try {
+    const running = validation([validationCase({ status: 'running', checks: null, verdict: null })])
+    running.status = 'running'
+    running.publishable = false
+    vi.spyOn(adminApi, 'getAgentRelease').mockResolvedValue({ agent, release: overview(running) })
+    const getValidation = vi.spyOn(adminApi, 'getAgentValidation').mockRejectedValueOnce(new Error('网关超时')).mockResolvedValue(running)
+
+    const mounting = mountView()
+    await vi.advanceTimersByTimeAsync(0)
+    wrapper = await mounting
+    visibility = 'hidden'
+    document.dispatchEvent(new Event('visibilitychange'))
+    visibility = 'visible'
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(getValidation).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('网关超时')
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(getValidation).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).not.toContain('网关超时')
+  } finally {
+    wrapper?.unmount()
+    vi.useRealTimers()
+  }
+})

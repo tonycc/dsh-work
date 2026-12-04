@@ -26,7 +26,8 @@ export interface WorkbenchAgentDefinition {
 /** 工作台 Agent 加上解析运行版本需要的当前版本信息（不对外返回）。 */
 export interface WorkbenchAgentEntry extends WorkbenchAgentDefinition {
   activeVersionId: string
-  agentSpec: AgentSpec
+  /** 当前版本的能力部分（Skill 引用与开关）；不取指令正文，列表不需要。 */
+  capabilities: AgentSpec['capabilities']
 }
 
 export interface WorkspaceAgentCandidate {
@@ -79,7 +80,7 @@ export async function listWorkbenchAgentEntries(
            av.agent_spec #>> '{catalog,welcomeMessage}' as "welcomeMessage",
            av.version, av.agent_spec #> '{catalog,examplePrompts}' as "examplePrompts",
            coalesce((av.agent_spec #>> '{capabilities,skillCreation}')::boolean, false) as "canCreateSkills",
-           av.id as "activeVersionId", av.agent_spec as "agentSpec"
+           av.id as "activeVersionId", av.agent_spec -> 'capabilities' as "capabilities"
       from agents a
       join agent_versions av on av.tenant_id = a.tenant_id and av.id = a.active_version_id
       ${availableToRoles(database, userId, roleIds)}
@@ -89,7 +90,7 @@ export async function listWorkbenchAgentEntries(
 }
 
 export function toWorkbenchAgent(entry: WorkbenchAgentEntry): WorkbenchAgentDefinition {
-  const { activeVersionId: _activeVersionId, agentSpec: _agentSpec, ...agent } = entry
+  const { activeVersionId: _activeVersionId, capabilities: _capabilities, ...agent } = entry
   return agent
 }
 
