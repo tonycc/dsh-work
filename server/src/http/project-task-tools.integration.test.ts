@@ -26,6 +26,7 @@ import { ProjectTaskTools } from '../modules/workbench/application/project-task-
 import { PostgresWorkspaceAgentMemberService } from '../modules/workbench/application/postgres-workspace-agent-member-service.ts'
 import { RequestError } from '../domain/request-errors.ts'
 import { PlatformToolError } from '../modules/runtime/platform-tool-contract.ts'
+import { fixtureAgentSpec } from '../testing/agent-spec-fixture.ts'
 
 const tenantId = 'tenant-dsh-work'
 const signal = new AbortController().signal
@@ -378,11 +379,12 @@ async function seed() {
     insert into agent_versions (
       id, tenant_id, agent_id, version, name, description, welcome_message, example_prompts, system_prompt,
       max_output_bytes, max_tool_calls, timeout_seconds, skill_refs, web_search_enabled, project_tasks_enabled,
-      status, created_by, change_summary
+      status, created_by, change_summary, agent_spec
     ) values (
       ${agentVersionId}, ${tenantId}, ${agentId}, '1.0.0', ${agentName}, 'S6 集成测试助手。', '',
       ${database.json(['测试'] as string[])}, '你是项目任务测试助手，按发起成员的要求查看与维护本项目空间的任务。', 65536, 20, 300,
-      ${database.json([] as string[])}, false, true, 'published', ${owner}, 'S6'
+      ${database.json([] as string[])}, false, true, 'published', ${owner}, 'S6',
+      ${database.json(fixtureAgentSpec({ agentId: agentId, version: '1.0.0', name: agentName, description: 'S6 集成测试助手。', welcomeMessage: '', examplePrompts: ['测试'] as string[], systemPrompt: '你是项目任务测试助手，按发起成员的要求查看与维护本项目空间的任务。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [] as string[], webSearchEnabled: false, projectTasksEnabled: true }))}
     )
   `
   await database`update agents set active_version_id = ${agentVersionId} where tenant_id = ${tenantId} and id = ${agentId}`

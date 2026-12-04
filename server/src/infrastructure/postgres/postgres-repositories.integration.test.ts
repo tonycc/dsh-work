@@ -15,6 +15,7 @@ import {
   taskOperationParameterDigest,
 } from '../../modules/task/postgres-task-repository.ts'
 import { TaskBudgetExceededError, TaskBudgetUnsupportedError } from '../../modules/task/task-budget-types.ts'
+import { fixtureAgentSpec } from '../../testing/agent-spec-fixture.ts'
 
 let database: DatabaseClient
 let throwaway: ThrowawayDatabase
@@ -593,10 +594,11 @@ async function seedRunDependencies(sql: DatabaseClient) {
   `
   await sql`
     insert into agent_versions (
-      id, tenant_id, agent_id, version, system_prompt, status
+      id, tenant_id, agent_id, version, system_prompt, status, agent_spec
     ) values (
       ${agentVersionId}, 'tenant-dsh-work', ${agentId}, '0.1.0',
-      '仅用于 M2 PostgreSQL 集成测试的 System Prompt。', 'draft'
+      '仅用于 M2 PostgreSQL 集成测试的 System Prompt。', 'draft',
+      ${sql.json(fixtureAgentSpec({ agentId: agentId, version: '0.1.0', systemPrompt: '仅用于 M2 PostgreSQL 集成测试的 System Prompt。' }))}
     ) on conflict (id) do nothing
   `
   await sql`

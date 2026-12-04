@@ -36,6 +36,7 @@ import { registerUserNotificationRoutes } from './workbench/user-notification-ro
 import { registerWorkspaceActivityRoutes } from './workbench/workspace-activity-routes.ts'
 import { registerWorkspaceMemberRoutes } from './workbench/workspace-member-routes.ts'
 import { registerWorkspaceAgentMemberRoutes } from './workbench/workspace-agent-member-routes.ts'
+import { fixtureAgentSpec } from '../testing/agent-spec-fixture.ts'
 
 // NC-01、NC-02（e2e/catalog/notifications.md，功能规则 3.7）：与本人相关的四类事件各产生一条通知，
 // 读取时按当前权限解析名称；未读、已读、静音与打开群组时 @ 通知一并已读。
@@ -419,11 +420,12 @@ async function insertAgent(agentId: string) {
   await database`
     insert into agent_versions (
       id, tenant_id, agent_id, version, name, description, welcome_message, example_prompts, system_prompt,
-      max_output_bytes, max_tool_calls, timeout_seconds, skill_refs, status, created_by, change_summary
+      max_output_bytes, max_tool_calls, timeout_seconds, skill_refs, status, created_by, change_summary, agent_spec
     ) values (
       ${versionId}, ${tenantId}, ${agentId}, '1.0.0', '通知测试助手', '测试。', '', ${database.json(['测试'] as string[])},
       '你是站内通知集成测试 Agent，不会被实际执行。', 65536, 20, 300, ${database.json([] as string[])},
-      'published', 'U00008', '测试版本'
+      'published', 'U00008', '测试版本',
+      ${database.json(fixtureAgentSpec({ agentId: agentId, version: '1.0.0', name: '通知测试助手', description: '测试。', welcomeMessage: '', examplePrompts: ['测试'] as string[], systemPrompt: '你是站内通知集成测试 Agent，不会被实际执行。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [] as string[] }))}
     )
   `
   await database`

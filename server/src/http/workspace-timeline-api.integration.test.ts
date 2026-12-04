@@ -10,6 +10,7 @@ import { PostgresWorkspaceService } from '../modules/workbench/application/postg
 import { PostgresWorkspaceTimelineService } from '../modules/workbench/application/postgres-workspace-timeline-service.ts'
 import { Router } from './router.ts'
 import { registerWorkspaceTimelineRoutes } from './workbench/workspace-timeline-routes.ts'
+import { fixtureAgentSpec } from '../testing/agent-spec-fixture.ts'
 
 // MODE-E2E-09（服务端）：群聊时间线合并讨论消息、执行记录、任务卡片与系统记录；
 // 任务对话不进群聊，读取轨（归档可读），被移出的成员不可读。
@@ -190,8 +191,9 @@ async function seed() {
     values ('s5d-agent', ${tenantId}, '库存助手', '', '', ${owner}, ${owner}, 'published', null)
   `
   await database`
-    insert into agent_versions (id, tenant_id, agent_id, version, name, description, system_prompt, skill_refs, status, created_by)
-    values ('s5d-agent-v1', ${tenantId}, 's5d-agent', '1.0.0', '库存助手', '', '测试', '[]', 'published', ${owner})
+    insert into agent_versions (id, tenant_id, agent_id, version, name, description, system_prompt, skill_refs, status, created_by, agent_spec)
+    values ('s5d-agent-v1', ${tenantId}, 's5d-agent', '1.0.0', '库存助手', '', '测试', '[]', 'published', ${owner},
+      ${database.json(fixtureAgentSpec({ agentId: 's5d-agent', version: '1.0.0', name: '库存助手', description: '', systemPrompt: '测试', skills: [] }))})
   `
   await database`update agents set active_version_id = 's5d-agent-v1' where tenant_id = ${tenantId} and id = 's5d-agent'`
   await database`
