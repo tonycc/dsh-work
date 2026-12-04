@@ -117,10 +117,11 @@ test('0153 按扁平列对齐 agent_spec 的目录、能力与限额，保留指
   // 已对齐的行原样保留。
   assert.deepEqual(await readSpec('agent-version-align-aligned'), specsBefore['agent-version-align-aligned'])
 
-  const expectedDrifted = specOf({ ...drifted, systemPrompt: driftedSpec.instructions.body }, driftedSpec)
-  assert.deepEqual(await readSpec('agent-version-align-drifted'), expectedDrifted)
-  assert.equal(expectedDrifted.workProcedures?.body, '定义中的工作规程，迁移后必须保留。')
-  assert.deepEqual(expectedDrifted.model.requirements, ['long-context'])
+  const migratedDrifted = await readSpec('agent-version-align-drifted')
+  assert.deepEqual(migratedDrifted, specOf({ ...drifted, systemPrompt: driftedSpec.instructions.body }, driftedSpec))
+  assert.equal(migratedDrifted.instructions.body, '定义中的指令正文，运行时一直读取它。')
+  assert.equal(migratedDrifted.workProcedures?.body, '定义中的工作规程，迁移后必须保留。')
+  assert.deepEqual(migratedDrifted.model.requirements, ['long-context'])
 
   const flagsOff = await readSpec('agent-version-align-flags-off')
   assert.deepEqual(flagsOff, specOf({ ...aligned, version: '0.3.0' }))
@@ -130,7 +131,8 @@ test('0153 按扁平列对齐 agent_spec 的目录、能力与限额，保留指
   // 迁移后所有版本的定义都与扁平列一致（服务改为只读 agent_spec 后行为不变）。
   const [{ mismatched }] = await database<{ mismatched: number }[]>`
     select count(*)::int as mismatched from agent_versions av
-     where av.agent_spec #>> '{metadata,name}' is distinct from av.name
+     where av.agent_spec #>> '{instructions,body}' is distinct from av.system_prompt
+        or av.agent_spec #>> '{metadata,name}' is distinct from av.name
         or av.agent_spec #>> '{metadata,description}' is distinct from av.description
         or av.agent_spec #>> '{catalog,welcomeMessage}' is distinct from av.welcome_message
         or av.agent_spec #> '{catalog,examplePrompts}' is distinct from av.example_prompts

@@ -921,9 +921,9 @@ function versionDefinitionColumns(sql: DatabaseClient | DatabaseTransaction) {
     (av.agent_spec #>> '{limits,maxToolCalls}')::integer as "maxToolCalls",
     (av.agent_spec #>> '{limits,timeoutSeconds}')::integer as "timeoutSeconds",
     av.agent_spec #> '{capabilities,skills}' as skills,
-    (av.agent_spec #>> '{capabilities,webSearch}')::boolean as "webSearchEnabled",
-    (av.agent_spec #>> '{capabilities,projectTasks}')::boolean as "projectTasksEnabled",
-    -- 可选开关只在开启时写入定义，缺省即关闭。
+    -- 开关缺省即关闭（可选开关只在开启时写入定义）。
+    coalesce((av.agent_spec #>> '{capabilities,webSearch}')::boolean, false) as "webSearchEnabled",
+    coalesce((av.agent_spec #>> '{capabilities,projectTasks}')::boolean, false) as "projectTasksEnabled",
     coalesce((av.agent_spec #>> '{capabilities,agentRecommendation}')::boolean, false) as "agentRecommendationEnabled",
     coalesce((av.agent_spec #>> '{capabilities,skillCreation}')::boolean, false) as "skillCreationEnabled",
     coalesce((av.agent_spec #>> '{capabilities,webFetch}')::boolean, false) as "webFetchEnabled",
