@@ -49,8 +49,7 @@ test('AE-02 administrator governs an independent Agent executor without changing
       roleIds: current.roleIds, dataScopes: [] },
   })
   expect(revoked.ok(), await revoked.text()).toBeTruthy()
-  // The default read tool is confined to the Run workspace. Revoking business
-  // scopes does not disable it, and the authorization decision cannot restore them.
+  // 数据范围已停用（RO-S1）：提交的 dataScopes 被忽略，授权决策不再携带。
   await expect.poll(evidence).toMatchObject({
     allowed: true, executorPrincipalId: `principal-agent-${agentId}`, dataScopes: [],
   })
@@ -157,18 +156,15 @@ test('AE-02 the draft flow requires visible and job roles chosen by hand and sav
   await page.getByRole('option', { name: /普通员工/ }).click()
   await closeDropdown()
   await expect(section.getByTestId('role-privileged-warning')).toHaveCount(0)
-  await section.getByText('不需要企业数据时可留空').click()
-  await page.keyboard.type('workspace:authorized')
-  await page.keyboard.press('Enter')
-  await closeDropdown()
+  await expect(section.getByText('数据范围')).toHaveCount(0)
 
   await page.getByRole('button', { name: '下一步：验证与发布' }).click()
   await expect(page).toHaveURL(/\/draft\?step=release$/)
-  await expect(page.getByRole('region', { name: '岗位权限摘要' })).toContainText('1 个可见角色 · 1 个岗位角色 · 1 个数据范围')
+  await expect(page.getByRole('region', { name: '岗位权限摘要' })).toContainText('1 个可见角色 · 1 个岗位角色')
   // 服务端验证前检查同样要求岗位角色。
   await expect(page.getByRole('region', { name: '验证前检查' })).toContainText('岗位角色')
   await expect(page.getByRole('region', { name: '验证前检查' })).toContainText('持有 1 个当前有效岗位角色')
   await expect(steps.getByRole('button', { name: /角色与权限/ })).toHaveAccessibleName('3. 角色与权限，已完成')
   const saved = (await (await page.request.get(accessPath(created!.id))).json()).data as Access
-  expect(saved).toMatchObject({ visibleRoleIds: ['role-employee'], roleIds: ['role-employee'], dataScopes: ['workspace:authorized'] })
+  expect(saved).toMatchObject({ visibleRoleIds: ['role-employee'], roleIds: ['role-employee'], dataScopes: [] })
 })

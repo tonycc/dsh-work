@@ -64,7 +64,6 @@ interface WorkspaceUsageSummaryInfo {
 const props = withDefaults(
   defineProps<{
     workspace: WorkspaceInfo
-    dataScopes: string[]
     collapsible?: boolean
     /** 当前操作人在该团队的员工角色；无法判定时传 null，团队写入口不渲染。 */
     currentUserRole?: TeamMemberRole | null
@@ -271,16 +270,12 @@ const usageEstimatedCount = computed(() => normalizeUsageCount(props.usageSummar
         <dt>我的访问</dt>
         <dd>{{ workspace.type === 'personal' ? '本人 · 可发起对话' : '空间成员 · 可发起对话' }}</dd>
       </div>
-      <div>
-        <dt>企业数据范围</dt>
-        <dd>{{ dataScopes.length ? dataScopes.join('、') : '按企业身份注入' }}</dd>
-      </div>
     </dl>
 
     <div class="workspace-info-panel__permission-note">
       <el-icon><Lock /></el-icon>
       <span v-if="workspace.type === 'personal'">此处发起的对话自动归入你的个人空间，仅你可以访问；企业数据仍按当前身份权限提供。</span>
-      <span v-else>此处发起的对话自动归入当前空间；工作空间只能收窄权限，不能扩大你的企业数据范围。</span>
+      <span v-else>此处发起的对话自动归入当前空间；工作空间只能收窄权限，不能扩大你的权限。</span>
     </div>
     </section>
 

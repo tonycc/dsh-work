@@ -6,7 +6,7 @@ import { adminApi, AdminApiError } from '@/api/client'
 import IdentityAccessView from './IdentityAccessView.vue'
 
 vi.mock('@/stores/auth', () => ({
-  useAuthStore: () => ({ canManageIdentity: true, identityProvider: 'local-password', user: { id: 'test-admin' } }),
+  useAuthStore: () => ({ canManageIdentity: true, platformAdmin: true, permissions: ['admin:*'], canWrite: () => true, identityProvider: 'local-password', user: { id: 'test-admin' } }),
 }))
 
 const wrappers: VueWrapper[] = []
@@ -132,5 +132,30 @@ describe('new account validation', () => {
     await flushPromises()
     expect(dialog.find('#account-department').exists()).toBe(false)
     expect(dialog.text()).toContain('部门列表加载失败')
+  })
+})
+
+describe('数据范围已停用（AMP-RO-01）', () => {
+  it('员工列表、角色列表与角色配置中都不再出现数据范围', async () => {
+    vi.spyOn(adminApi, 'getIdentityRoles').mockResolvedValue([
+      { id: 'role-sales', code: 'sales', name: '销售部', description: '', status: 'active', permissions: [], dataScopes: ['region:east'], userCount: 1, system: false, updatedAt: '2026-12-04 10:00' },
+    ] as never)
+    const wrapper = mount(IdentityAccessView, {
+      global: {
+        plugins: [ElementPlus],
+        stubs: { teleport: true, ElSelect: { template: '<div><slot /></div>' }, ElOption: true, ElTreeSelect: { template: '<div />' } },
+      },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+    await wrapper.get('#tab-roles').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('销售部')
+    expect(wrapper.text()).not.toContain('数据范围')
+    expect(wrapper.text()).not.toContain('region:east')
+    await wrapper.findAll('button').find(item => item.text() === '配置')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('功能权限')
+    expect(wrapper.text()).not.toContain('数据范围')
   })
 })

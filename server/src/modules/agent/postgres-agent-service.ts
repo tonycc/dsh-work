@@ -131,8 +131,7 @@ export class PostgresAgentService {
              ep.authorization_version as "authorizationVersion",
              coalesce((select jsonb_agg(g.role_id order by g.role_id) from agent_principal_role_grants g
                        where g.tenant_id = ep.tenant_id and g.principal_id = ep.id), '[]'::jsonb) as "roleIds",
-             coalesce((select jsonb_agg(g.scope_value order by g.scope_value) from agent_principal_scope_grants g
-                       where g.tenant_id = ep.tenant_id and g.principal_id = ep.id), '[]'::jsonb) as "dataScopes"
+             '[]'::jsonb as "dataScopes" /* 数据范围已停用（RO-S1） */
         from execution_principals ep
        where ep.tenant_id = ${tenantId} and ep.kind = 'agent' and ep.agent_id = ${agentId}
     `
@@ -179,7 +178,8 @@ export class PostgresAgentService {
     }
     const visibleRoleIds = unique(input.visibleRoleIds ?? [])
     const executionRoleIds = unique(input.executionRoleIds ?? [])
-    const executionDataScopes = unique(input.executionDataScopes ?? [])
+    // 数据范围已停用（RO-S1）：忽略旧客户端传入的执行数据范围。
+    const executionDataScopes: string[] = []
     await this.assertInitialAgentGrants(unique([...visibleRoleIds, ...executionRoleIds]))
     // 授出不超过自身（功能规则第 13 节）：创建时的执行授权同样受约束。
     await assertAgentAccessWithinActor(this.database, actor.id, {
@@ -212,11 +212,6 @@ export class PostgresAgentService {
       if (executionRoleIds.length) await transaction`
         insert into agent_principal_role_grants ${transaction(executionRoleIds.map(roleId => ({
           tenant_id: tenantId, principal_id: principalId, role_id: roleId,
-        })))}
-      `
-      if (executionDataScopes.length) await transaction`
-        insert into agent_principal_scope_grants ${transaction(executionDataScopes.map(scope => ({
-          tenant_id: tenantId, principal_id: principalId, scope_value: scope,
         })))}
       `
       await transaction`

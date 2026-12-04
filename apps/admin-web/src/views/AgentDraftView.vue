@@ -293,7 +293,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeUnloa
           <div v-show="currentStep === 'capabilities'" class="content-panel draft-card"><AgentCapabilitySection /></div>
           <div v-if="currentStep === 'audience'" class="content-panel draft-card">
             <section class="detail-section" aria-label="角色与权限">
-              <header class="detail-section__head"><div><h3>角色与权限</h3><p>选择谁能使用它、它持有的岗位角色和可接触的数据范围，进入下一步时保存。发布后在详情页「岗位权限」调整。</p></div></header>
+              <header class="detail-section__head"><div><h3>角色与权限</h3><p>选择谁能使用它和它持有的岗位角色，进入下一步时保存。发布后在详情页「岗位权限」调整。</p></div></header>
               <AgentAccessPanel ref="audiencePanel" :agent-id="agent.id" :can-manage="canManage" embedded @updated="onAccessUpdated" />
             </section>
           </div>

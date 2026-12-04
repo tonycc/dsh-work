@@ -41,10 +41,11 @@ export function registerAgentRoutineRoutes(router: Router, service: AgentRoutine
   })
   router.post(`${root}/:routineId/enable`, async (request, context) => {
     const body = await readJsonBody<{ expectedRevision?: number; roleIds?: string[]; dataScopes?: string[] }>(request)
-    if (!body || !Number.isInteger(body.expectedRevision) || !Array.isArray(body.roleIds)
-      || !Array.isArray(body.dataScopes)) throw routeValidationFailed('启用必须提供修订及明确的角色/范围上限')
+    if (!body || !Number.isInteger(body.expectedRevision) || !Array.isArray(body.roleIds)) {
+      throw routeValidationFailed('启用必须提供修订及明确的角色上限')
+    }
     return envelope('admin', await service.enable(actor(context), pathAgent(context), pathRoutine(context), {
-      expectedRevision: body.expectedRevision!, roleIds: body.roleIds, dataScopes: body.dataScopes,
+      expectedRevision: body.expectedRevision!, roleIds: body.roleIds,
     }), 'postgres')
   })
   router.post(`${root}/:routineId/pause`, async (_request, context) => envelope('admin',

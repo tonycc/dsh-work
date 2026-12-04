@@ -249,7 +249,7 @@ export class AgentRoutineService {
   }
 
   async enable(actorUserId: string, agentId: string, id: string,
-    approved: { roleIds: string[]; dataScopes: string[]; expectedRevision: number }): Promise<AgentRoutine> {
+    approved: { roleIds: string[]; dataScopes?: string[]; expectedRevision: number }): Promise<AgentRoutine> {
     await this.authorization.requireAdminModule(actorUserId, 'agent', 'write')
     const routine = await this.get(id)
     if (routine.agentId !== agentId) throw missing()
@@ -258,17 +258,18 @@ export class AgentRoutineService {
     if (!['draft', 'paused'].includes(routine.status) || routine.revision !== approved.expectedRevision) {
       throw conflict('任务修订或状态已变化')
     }
-    if (!Array.isArray(approved.roleIds) || !approved.roleIds.length || !Array.isArray(approved.dataScopes)) {
-      throw requestInvalid('启用时必须明确批准角色与数据范围上限')
+    if (!Array.isArray(approved.roleIds) || !approved.roleIds.length) {
+      throw requestInvalid('启用时必须明确批准角色上限')
     }
     const roleIds = [...new Set(approved.roleIds)].sort()
-    const dataScopes = [...new Set(approved.dataScopes)].sort()
+    // 数据范围已停用（RO-S1）：忽略旧客户端传入的数据范围上限。
+    const dataScopes: string[] = []
     const decision = await this.authorization.authorizeAgentRoutine({
       agentVersionId: routine.agentVersionId, workspaceId: routine.workspaceId,
       recipientUserId: routine.recipientUserId, scopeCeiling: { roleIds, dataScopes },
     })
-    if (decision.roleIds.length !== roleIds.length || decision.dataScopes.length !== dataScopes.length) {
-      throw authorizationDenied('批准上限包含 Agent 当前未获授权的角色或数据范围')
+    if (decision.roleIds.length !== roleIds.length) {
+      throw authorizationDenied('批准上限包含 Agent 当前未获授权的角色')
     }
     const configRevision = digest(JSON.stringify({ agentVersionId: routine.agentVersionId,
       workspaceId: routine.workspaceId, recipientUserId: routine.recipientUserId,
@@ -347,8 +348,8 @@ export class AgentRoutineService {
     const visible: RecipientRow[] = []
     for (const row of rows) {
       try {
-        const recipient = await this.authorization.authorizeWorkbench({ userId, workspaceId: row.workspaceId })
-        if (!Array.isArray(row.dataScopes) || !row.dataScopes.every(scope => recipient.dataScopes.includes(scope))) continue
+        // 数据范围已停用（RO-S1）：接收人仍能进入该空间即可查看结果。
+        await this.authorization.authorizeWorkbench({ userId, workspaceId: row.workspaceId })
         visible.push(row)
       }
       catch (error) { if (!isAuthorizationDenial(error)) throw error }

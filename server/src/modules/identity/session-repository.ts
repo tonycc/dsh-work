@@ -50,7 +50,7 @@ export class IdentitySessionRepository {
              coalesce(array_agg(distinct r.id) filter (where r.id is not null), '{}') as "roleIds",
              coalesce(array_agg(distinct r.code) filter (where r.code is not null), '{}') as "roleCodes",
              coalesce(array_agg(distinct permission.value) filter (where permission.value is not null), '{}') as permissions,
-             coalesce(array_agg(distinct dsg.scope_value) filter (where dsg.scope_value is not null), '{}') as "dataScopes"
+             '{}'::text[] as "dataScopes" /* 数据范围已停用（RO-S1） */
         from users u
         join tenants t on t.id = u.tenant_id and t.status = 'active'
         left join user_roles ur on ur.tenant_id = u.tenant_id and ur.user_id = u.id

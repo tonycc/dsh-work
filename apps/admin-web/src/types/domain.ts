@@ -515,7 +515,6 @@ export interface UpdateAgentAccessInput {
   expectedRevision: number
   visibleRoleIds: string[]
   roleIds: string[]
-  dataScopes: string[]
   principalStatus?: 'active' | 'disabled'
 }
 

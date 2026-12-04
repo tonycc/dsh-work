@@ -213,9 +213,7 @@ export class PostgresAuthorizationService {
     const recipient = await this.authorizeWorkbench({
       userId: input.recipientUserId, workspaceId: input.workspaceId,
     })
-    if (dataScopes.some(scope => !recipient.dataScopes.includes(scope))) {
-      throw authorizationDenied('结果接收人的当前数据范围不足')
-    }
+    void recipient
     const permissions = await this.permissionsForRoles(roleIds)
     if (workspaceType === 'team') {
       const [member] = await this.database<{ status: string }[]>`
@@ -284,8 +282,8 @@ export class PostgresAuthorizationService {
       || manifest.principal_context.initiated_by !== decision.executorPrincipalId
       || manifest.principal_context.executed_as !== decision.executorPrincipalId
       || manifest.principal_context.disclosure_user_id !== source.recipientUserId
-      || manifest.user_context.role_ids.some(role => !decision.roleIds.includes(role))
-      || manifest.data_scopes.some(scope => !decision.dataScopes.includes(scope))) {
+      || manifest.user_context.role_ids.some(role => !decision.roleIds.includes(role))) {
+      // 数据范围已停用（RO-S1）：旧快照中的 data_scopes 不再参与复核。
       throw authorizationDenied('Agent 主动任务执行身份或授权快照已失效')
     }
     return decision
@@ -647,9 +645,10 @@ export class PostgresAuthorizationService {
   /** Admin release trials have no employee Workspace but still run as the Agent. */
   async assertAgentPrincipalSnapshot(agentVersionId: string, roleIds: string[], dataScopes: string[]): Promise<void> {
     const principal = await this.requireAgentPrincipalGrants(agentVersionId)
-    if (roleIds.some(role => !principal.roleIds.includes(role))
-      || dataScopes.some(scope => !principal.dataScopes.includes(scope))) {
-      throw authorizationDenied('Agent 身份的角色或数据授权已撤销')
+    // 数据范围已停用（RO-S1）：只复核角色，旧快照中的 dataScopes 忽略。
+    void dataScopes
+    if (roleIds.some(role => !principal.roleIds.includes(role))) {
+      throw authorizationDenied('Agent 身份的角色已撤销')
     }
     const [version] = await this.database<{ agentSpec: SpecCapabilities }[]>`
       select agent_spec as "agentSpec"
@@ -711,8 +710,8 @@ export class PostgresAuthorizationService {
              coalesce((select jsonb_agg(g.role_id) from agent_principal_role_grants g
                         join roles r on r.tenant_id = g.tenant_id and r.id = g.role_id and r.status = 'active'
                        where g.tenant_id = ep.tenant_id and g.principal_id = ep.id), '[]'::jsonb) as "roleIds",
-             coalesce((select jsonb_agg(g.scope_value) from agent_principal_scope_grants g
-                       where g.tenant_id = ep.tenant_id and g.principal_id = ep.id), '[]'::jsonb) as "dataScopes"
+             -- 数据范围已停用（角色与组织架构权限方案 RO1，RO-S1）：不再读取 agent_principal_scope_grants。
+             '[]'::jsonb as "dataScopes"
         from agent_versions av
         join execution_principals ep on ep.tenant_id = av.tenant_id and ep.agent_id = av.agent_id
        where av.tenant_id = ${tenantId} and av.id = ${agentVersionId}
@@ -962,91 +961,29 @@ export class PostgresAuthorizationService {
    * `resolveTeamCommonDataScopes` 同一口径，只是成员为给定员工且还没有空间级授权。
    */
   async resolveCommonDataScopesForUsers(userIds: string[]): Promise<string[]> {
-    const unique = [...new Set(userIds)]
-    if (!unique.length) return []
-    const rows = await this.database<{ scopeValue: string }[]>`
-      with members as (
-        select u.id as user_id from users u
-         where u.tenant_id = ${tenantId} and u.status = 'active' and u.id in ${this.database(unique)}
-      ),
-      member_scopes as (
-        select m.user_id, g.scope_value from members m
-          join data_scope_grants g on g.tenant_id = ${tenantId}
-           and g.subject_type = 'user' and g.subject_id = m.user_id
-        union
-        select m.user_id, g.scope_value from members m
-          join user_roles ur on ur.tenant_id = ${tenantId} and ur.user_id = m.user_id
-           and (ur.source_key = 'local' or ur.source_key like 'department:%') and (ur.valid_until is null or ur.valid_until > now())
-          join roles r on r.tenant_id = ur.tenant_id and r.id = ur.role_id and r.status = 'active'
-          join data_scope_grants g on g.tenant_id = ${tenantId}
-           and g.subject_type = 'role' and g.subject_id = ur.role_id
-      )
-      select scope_value as "scopeValue" from member_scopes
-       group by scope_value
-      having count(distinct user_id) = (select count(*) from members)
-       order by scope_value
-    `
-    return rows.map(row => row.scopeValue)
+    // 数据范围已停用（角色与组织架构权限方案 RO1，RO-S1）：没有任何范围可交集。
+    void userIds
+    return []
   }
 
   async resolveTeamCommonDataScopes(workspaceId: string, options: { includeUserId?: string } = {}): Promise<string[]> {
-    const includeUserId = options.includeUserId ?? ''
-    const rows = await this.database<{ scopeValue: string }[]>`
-      with members as (
-        select u.id as user_id from users u
-         where u.tenant_id = ${tenantId} and u.status = 'active'
-           and (
-             exists (
-               select 1 from workspace_members wm
-                where wm.tenant_id = u.tenant_id and wm.workspace_id = ${workspaceId} and wm.user_id = u.id
-             )
-             or u.id = ${includeUserId}
-           )
-      ),
-      member_scopes as (
-        select m.user_id, g.scope_value from members m
-          join data_scope_grants g on g.tenant_id = ${tenantId}
-           and g.subject_type = 'user' and g.subject_id = m.user_id
-        union
-        select m.user_id, g.scope_value from members m
-          join user_roles ur on ur.tenant_id = ${tenantId} and ur.user_id = m.user_id
-           and (ur.source_key = 'local' or ur.source_key like 'department:%') and (ur.valid_until is null or ur.valid_until > now())
-          join roles r on r.tenant_id = ur.tenant_id and r.id = ur.role_id and r.status = 'active'
-          join data_scope_grants g on g.tenant_id = ${tenantId}
-           and g.subject_type = 'role' and g.subject_id = ur.role_id
-        union
-        select m.user_id, g.scope_value from members m
-          join data_scope_grants g on g.tenant_id = ${tenantId}
-           and g.subject_type = 'workspace' and g.subject_id = ${workspaceId}
-      )
-      select scope_value as "scopeValue" from member_scopes
-       group by scope_value
-      having count(distinct user_id) = (select count(*) from members)
-       order by scope_value
-    `
-    return rows.map(row => row.scopeValue)
+    // 数据范围已停用（RO-S1）。
+    void workspaceId
+    void options
+    return []
   }
 
   private async resolveDataScopes(
     identity: IdentityRow,
     workspaceId: string | null,
     sessionDataScopes?: string[],
-  ) {
-    const roleIds = identity.roleIds.length > 0 ? identity.roleIds : ['__no_role__']
-    const grants = await this.database<{ scopeValue: string }[]>`
-      select distinct scope_value as "scopeValue" from data_scope_grants
-       where tenant_id = ${tenantId}
-         and (
-           (${sessionDataScopes === undefined} and subject_type = 'user' and subject_id = ${identity.id})
-           or (subject_type = 'role' and subject_id in ${this.database(roleIds)})
-           or (${workspaceId ?? ''} <> '' and subject_type = 'workspace' and subject_id = ${workspaceId ?? ''})
-         )
-       order by scope_value
-    `
-    return unique([
-      ...(sessionDataScopes ?? []),
-      ...grants.map(grant => grant.scopeValue),
-    ]).sort()
+  ): Promise<string[]> {
+    // 数据范围已停用（角色与组织架构权限方案 RO1，RO-S1）：不再读取 data_scope_grants，
+    // 也不沿用会话缓存中的旧范围。字段保留到 RO-S6 清理。
+    void identity
+    void workspaceId
+    void sessionDataScopes
+    return []
   }
 
   private async requireAgentVersion(versionId: string): Promise<AgentAuthorizationRow> {

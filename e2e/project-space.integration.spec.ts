@@ -707,66 +707,30 @@ test.describe('TW-E2E-11 空间内对话视图', () => {
   })
 })
 
-test.describe('PS-E2E-00 Agent 可交付数据范围随成员收紧与恢复', () => {
+test.describe('AMP-RO-01 项目空间不再出现数据范围（RO-S1）', () => {
   test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00001' } })
 
-  /** 名册在加入/移除成员后于后台刷新：用会重试的断言等它收敛。 */
-  async function expectDeliverableScopes(page: Page, scopes: string) {
-    await page.getByRole('button', { name: '管理 Agent' }).first().click()
-    const dialog = page.getByRole('dialog', { name: '管理 Agent' })
-    await expect(dialog.getByTestId('agent-member-row').filter({ hasText: '区域数据助手' })
-      .getByTestId('agent-deliverable-scopes')).toHaveText(`本空间可交付数据范围：${scopes}`)
-    await dialog.getByRole('button', { name: '关闭', exact: true }).click()
-    await expect(dialog).toBeHidden()
-  }
-
-  async function openMemberSearch(page: Page) {
-    await page.getByRole('button', { name: '管理成员' }).first().click()
-    const dialog = page.getByRole('dialog', { name: '管理成员' })
-    await dialog.getByTestId('member-add-employee').click()
-    await dialog.getByRole('textbox', { name: '输入姓名搜索企业员工' }).fill('顾远')
-    return dialog
-  }
-
-  test('加入范围更小的员工前提示收紧，加入后名册收窄，移除后恢复', async ({ page }) => {
+  test('Agent 名册不显示可交付数据范围，加入范围更小的员工不再弹出收紧确认', async ({ page }) => {
     const seed = await loadSeed(page)
     // 防御：上一次中断的运行可能留下顾远。
     await page.request.delete(`/api/workbench/v1/workspaces/${seed.scopedWorkspaceId}/members/U00004`)
     try {
       await page.goto(`/workspaces/${seed.scopedWorkspaceId}`)
-      await expectDeliverableScopes(page, '华东区域、华南区域')
+      await page.getByRole('button', { name: '管理 Agent' }).first().click()
+      const agents = page.getByRole('dialog', { name: '管理 Agent' })
+      await expect(agents.getByTestId('agent-member-row').filter({ hasText: '区域数据助手' })).toHaveCount(1)
+      await expect(agents.getByTestId('agent-deliverable-scopes')).toHaveCount(0)
+      await expect(agents).not.toContainText('数据范围')
+      await agents.getByRole('button', { name: '关闭', exact: true }).click()
+      await expect(agents).toBeHidden()
 
-      // 取消：不加入，范围不变。
-      let dialog = await openMemberSearch(page)
-      await dialog.getByTestId('member-candidate-row').filter({ hasText: '顾远' }).getByRole('button', { name: '加入' }).click()
-      const warning = page.getByRole('dialog', { name: '加入后 Agent 的可用数据范围会缩小' })
-      await expect(warning).toContainText('“区域数据助手”将不能再使用：华南区域')
-      await warning.getByRole('button', { name: '取消' }).click()
-      await expect(warning).toBeHidden()
-      await expect(dialog.getByTestId('member-candidate-row').filter({ hasText: '顾远' })).toHaveCount(1)
-      const membersAfterCancel = await page.request.get(`/api/workbench/v1/workspaces/${seed.scopedWorkspaceId}/members`)
-      expect(JSON.stringify((await membersAfterCancel.json()).data)).not.toContain('U00004')
-      await dialog.getByTestId('member-dialog-close').click()
-      await expect(dialog).toBeHidden()
-      await expectDeliverableScopes(page, '华东区域、华南区域')
-      dialog = await openMemberSearch(page)
-
-      // 仍然添加：顾远成为成员，可交付范围只剩华东区域。
-      await dialog.getByTestId('member-candidate-row').filter({ hasText: '顾远' }).getByRole('button', { name: '加入' }).click()
-      await warning.getByRole('button', { name: '仍然添加' }).click()
-      await expect(dialog.getByTestId('member-row').filter({ hasText: '顾远' })).toHaveCount(1)
-      await dialog.getByTestId('member-dialog-close').click()
-      await expect(dialog).toBeHidden()
-      await expectDeliverableScopes(page, '华东区域')
-
-      // 移除后恢复。
       await page.getByRole('button', { name: '管理成员' }).first().click()
-      dialog = page.getByRole('dialog', { name: '管理成员' })
-      await dialog.getByTestId('member-row').filter({ hasText: '顾远' }).getByTestId('member-remove').click()
-      await page.getByRole('dialog', { name: '移除成员“顾远”？' }).getByRole('button', { name: '移除成员' }).click()
-      await expect(dialog.getByTestId('member-row').filter({ hasText: '顾远' })).toHaveCount(0)
-      await dialog.getByTestId('member-dialog-close').click()
-      await expectDeliverableScopes(page, '华东区域、华南区域')
+      const dialog = page.getByRole('dialog', { name: '管理成员' })
+      await dialog.getByTestId('member-add-employee').click()
+      await dialog.getByRole('textbox', { name: '输入姓名搜索企业员工' }).fill('顾远')
+      await dialog.getByTestId('member-candidate-row').filter({ hasText: '顾远' }).getByRole('button', { name: '加入' }).click()
+      await expect(dialog.getByTestId('member-row').filter({ hasText: '顾远' })).toHaveCount(1)
+      await expect(page.getByRole('dialog', { name: '加入后 Agent 的可用数据范围会缩小' })).toHaveCount(0)
     } finally {
       await page.request.delete(`/api/workbench/v1/workspaces/${seed.scopedWorkspaceId}/members/U00004`)
     }

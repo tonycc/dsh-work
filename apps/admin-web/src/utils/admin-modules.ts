@@ -32,7 +32,7 @@ export const ADMIN_MODULE_DESCRIPTIONS: Record<AdminModule, string> = {
   dlp: '命中记录、规则、检测试用',
   knowledge: '管理端：连接与全部知识库',
   org: '部门树、成员与部门授权',
-  identity: '员工、角色、数据范围、独立账号',
+  identity: '员工、角色、独立账号',
   dingtalk: '绑定、提醒、离职检查；应用配置仅平台管理员',
   ops: '运营概览、Session、员工使用、工作空间',
   config: '平台配置：运行参数、Runtime 容量与超时、钉钉参数；安全类参数仅平台管理员',

@@ -117,7 +117,7 @@ it('全部案例判定通过后才能发布，发布提交当前验证', async (
   const wrapper = await mountView()
   try {
     expect(wrapper.text()).toContain('验证前检查')
-    expect(wrapper.text()).toContain('1 个可见角色 · 0 个岗位角色 · 0 个数据范围')
+    expect(wrapper.text()).toContain('1 个可见角色 · 0 个岗位角色')
     expect(wrapper.text()).toContain('自定义：列出风险')
     expect(wrapper.text()).toContain('2/2 项运行结束 · 0 项判定通过')
     expect(wrapper.get('[data-action="publish-agent"]').attributes('disabled')).toBeDefined()

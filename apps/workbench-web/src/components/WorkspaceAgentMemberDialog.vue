@@ -264,9 +264,6 @@ onBeforeUnmount(() => {
             <div class="member-dialog__copy">
               <strong>{{ member.name }}</strong>
               <span>{{ member.description }}</span>
-              <span v-if="member.deliverableDataScopes" data-testid="agent-deliverable-scopes">
-                本空间可交付数据范围：{{ member.deliverableDataScopes.length ? member.deliverableDataScopes.join('、') : '无' }}
-              </span>
             </div>
             <el-tooltip
               :content="member.unavailableReason || agentStatusLabel(member)"
@@ -369,10 +366,6 @@ onBeforeUnmount(() => {
               <div>
                 <dt>所需工具</dt>
                 <dd>{{ candidate.selected.toolNames?.join('、') || '详情待平台补充' }}</dd>
-              </div>
-              <div>
-                <dt>数据范围</dt>
-                <dd>{{ candidate.selected.dataScope || '详情待平台补充' }}</dd>
               </div>
             </dl>
             <el-button

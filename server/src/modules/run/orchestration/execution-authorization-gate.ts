@@ -190,10 +190,7 @@ export class ExecutionAuthorizationGate {
               workspaceId: manifest.workspace_id,
               agentVersionId: manifest.agent_version_id ?? '',
             })
-        const missingScopes = manifest.data_scopes.filter(scope => !decision.dataScopes.includes(scope))
-        if (missingScopes.length > 0) {
-          return { denied: true, reason: `授权数据范围已收窄：${missingScopes.join('、')}` }
-        }
+        // 数据范围已停用（角色与组织架构权限方案 RO1，RO-S1）：旧快照中的 data_scopes 不参与复核。
         const missingRoles = manifest.user_context.role_ids.filter(role => !decision.roleIds.includes(role))
         if (missingRoles.length > 0) {
           return { denied: true, reason: `授权角色已收窄：${missingRoles.join('、')}` }
