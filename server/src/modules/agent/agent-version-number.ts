@@ -1,4 +1,5 @@
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
+import { stateConflict } from '../../domain/request-errors.ts'
 
 /**
  * Agent 版本号规则（重构方案第 6 项，2026-12-04 确认方案 A）。
@@ -13,7 +14,7 @@ export type AgentVersionNumber = readonly [major: number, minor: number, patch: 
 export function parseAgentVersion(version: string): AgentVersionNumber {
   const parts = version.split('.')
   if (parts.length !== 3 || !parts.every(part => /^\d+$/.test(part))) {
-    throw new Error(`Agent 版本号格式无效：${version}`)
+    throw stateConflict(`Agent 版本号格式无效：${version}`)
   }
   const [major, minor, patch] = parts.map(Number) as [number, number, number]
   return [major, minor, patch]

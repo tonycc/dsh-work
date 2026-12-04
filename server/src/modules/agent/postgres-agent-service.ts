@@ -24,7 +24,7 @@ import { requireAdminModuleActor } from '../authorization/admin-actor.ts'
 import { assertAgentAccessWithinActor, assertAgentCapabilityWithinActor } from './agent-access-service.ts'
 import { agentSpecFromConfiguration, assembleAgentInstructions, assertAgentSpecContent, type AgentSpec } from './agent-spec.ts'
 import { normalizeAgentMcpScope } from '../tool/agent-mcp-scope.ts'
-import { nextAgentVersion } from './agent-version-number.ts'
+import { agentVersionOrderDesc, nextAgentVersion } from './agent-version-number.ts'
 import { RequestError, accessDenied, dependencyUnavailable, invalidRequest, notFound, stateConflict } from '../../domain/request-errors.ts'
 
 
@@ -440,12 +440,14 @@ export class PostgresAgentService {
         `
       } else {
         if (!locked.activeVersionId && !locked.draftVersionId) throw stateConflict('Agent 没有可用于创建新版本的版本')
-        const existing = await transaction<{ version: string }[]>`
+        const latest = await transaction<{ version: string }[]>`
           select version from agent_versions
            where tenant_id = ${tenantId} and agent_id = ${input.agentId}
+           order by ${agentVersionOrderDesc(transaction)}
+           limit 1
         `
         draftVersionId = `agent-version-${randomUUID()}`
-        const newVersion = nextAgentVersion(existing.map(row => row.version), locked.version)
+        const newVersion = nextAgentVersion(latest.map(row => row.version), locked.version)
         await transaction`
           insert into agent_versions (
             id, tenant_id, agent_id, version, name, description, welcome_message,
@@ -572,12 +574,10 @@ export class PostgresAgentService {
          and av.version = ${input.version} and av.status = 'published'
     `
     if (!target) throw notFound(`已发布 Agent Version 不存在：${input.agentId}@${input.version}`)
-    // 回滚与保存草稿走同一套引用复核：Skill、联网搜索与 MCP Connector 选择。
-    await this.assertCapabilityReferences(target.skills, target.webSearchEnabled)
-    await this.assertMcpConnectorSelection(target.mcpScope)
-
     if (!current.activeVersionId) throw stateConflict('尚未发布的 Agent 不能回滚')
     if (current.activeVersionId === target.id) throw stateConflict(`v${target.version} 已是当前活动版本，无需回滚`)
+    // 回滚与保存草稿走同一套引用复核：Skill、联网搜索与 MCP Connector 选择（MCP 在下方事务内加锁复核）。
+    await this.assertCapabilityReferences(target.skills, target.webSearchEnabled)
     const [activeBefore] = await this.database<{ version: string }[]>`
       select version from agent_versions where tenant_id = ${tenantId} and id = ${current.activeVersionId}
     `
@@ -595,6 +595,7 @@ export class PostgresAgentService {
          for share
       `
       if (!stillPublished) throw notFound(`已发布 Agent Version 不存在：${input.agentId}@${input.version}`)
+      await this.assertMcpConnectorSelection(target.mcpScope, transaction)
       const moved = await transaction<{ id: string }[]>`
         update agents set active_version_id = ${target.id}, name = ${target.name},
                           description = ${target.description},
@@ -958,11 +959,11 @@ export class PostgresAgentService {
     return toAgentDefinition(row)
   }
 
-  private async assertMcpConnectorSelection(scope: AgentMcpScope | undefined): Promise<void> {
+  private async assertMcpConnectorSelection(scope: AgentMcpScope | undefined, transaction?: DatabaseTransaction): Promise<void> {
     const normalized = normalizeAgentMcpScope(scope)
     if (normalized.mode !== 'selected') return
     if (!this.mcp) throw dependencyUnavailable('MCP Connector 服务未接入')
-    await this.mcp.validateSelection(normalized.connectorIds)
+    await this.mcp.validateSelection(normalized.connectorIds, transaction)
   }
 
   private async resolveMcpConnections(scope: AgentMcpScope | undefined): Promise<McpConnectionSnapshot[]> {
