@@ -178,7 +178,8 @@ test('cancelled plans, stale state, digest tampering, new attempts and other use
   await finish(next)
   await db.client`update agents set updated_at = now() where id = ${agent.id}`
   // Configuration changes, not the wall clock, invalidate the optimistic snapshot.
-  await db.client`update agent_versions set name = '另一个管理员已修改' where id = (select draft_version_id from agents where id = ${agent.id})`
+  await db.client`update agent_versions set name = '另一个管理员已修改',
+    agent_spec = jsonb_set(agent_spec, '{metadata,name}', '"另一个管理员已修改"') where id = (select draft_version_id from agents where id = ${agent.id})`
   await assert.rejects(service.confirmAction(actor, stale.id, stale.planSha256), /变化|失效/)
   const rerun = await seedRun('admin-assistant'), old = await prepare(rerun, agent.id, { name: '旧 Attempt 不可确认' })
   await finish(rerun)

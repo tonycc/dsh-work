@@ -48,7 +48,7 @@ export const AGENT_APPROVAL_MODE = 'never' as const
 export const DEFAULT_WORKBENCH_AGENT_ID = 'agent-dsh-work-assistant'
 
 interface AgentRow {
-  agentSpec: AgentSpec | null
+  agentSpec: AgentSpec
   /** Status of the editable version row: a frozen candidate is no longer edited in place. */
   versionStatus: 'draft' | 'candidate' | 'published' | 'disabled'
   /** Version the current pointer targets; null before the first publication. */
@@ -99,12 +99,12 @@ export type AgentFingerprintSource = Omit<Pick<AgentRow,
   | 'maxOutputBytes'
   | 'maxToolCalls'
   | 'timeoutSeconds'
->, 'mcpScope'> & { mcpScope?: AgentMcpScope; agentSpec?: AgentSpec | null }
+>, 'mcpScope'> & { mcpScope?: AgentMcpScope; agentSpec?: AgentSpec }
 
 interface VersionRow {
   id: string
   agentId: string
-  agentSpec: AgentSpec | null
+  agentSpec: AgentSpec
   version: string
   name: string
   description: string
@@ -770,7 +770,7 @@ export class PostgresAgentService {
     additionalSkillReferences: string[] = [],
   ): Promise<RuntimeAgentSnapshot> {
     const [row] = await this.database<(Omit<RuntimeAgentSnapshot, 'skillInstructions' | 'runtimeTools' | 'approvalMode' | 'mcpConnections'> & AgentFingerprintSource & {
-      agentId: string; agentSpec: AgentSpec | null; versionStatus: AgentVersionStatus
+      agentId: string; agentSpec: AgentSpec; versionStatus: AgentVersionStatus
     })[]>`
       select av.id as "versionId", av.agent_id as "agentId", ep.id as "principalId",
              ep.authorization_version as "principalAuthorizationVersion",
@@ -822,9 +822,7 @@ export class PostgresAgentService {
       scenarios: rootIds.has(skill.id) ? covered.get(skill.id) ?? [] : [],
       modelInvocable: !skill.disableModelInvocation,
     }))
-    const systemPrompt = row.agentSpec
-      ? assembleAgentInstructions(row.agentSpec)
-      : row.systemPrompt
+    const systemPrompt = assembleAgentInstructions(row.agentSpec)
     const { agentId: _agentId, agentSpec: _agentSpec, versionStatus: _versionStatus, ...snapshot } = row
     return { ...snapshot, systemPrompt, skills: runtimeSkills, skillInstructions, coveringSkills, unavailableSkills, runtimeTools, mcpConnections, approvalMode }
   }
@@ -908,37 +906,51 @@ export class PostgresAgentService {
 
 type NormalizedConfiguration = ReturnType<typeof normalizeConfiguration>
 
-/** 版本定义列（扁平列 + agent_spec）：各处读取共用，新增定义字段只改这里与 versionDefinitionValues。 */
+/**
+ * 版本定义列：定义字段只从 agent_spec 读取（重构第 1 项，0153 已按扁平列对齐）；mcp_scope 是平台字段，仍为版本列。
+ * 各处读取共用，新增定义字段只改这里与 versionDefinitionValues。
+ */
 function versionDefinitionColumns(sql: DatabaseClient | DatabaseTransaction) {
   return sql`
-    av.name, av.description, av.welcome_message as "welcomeMessage",
-    av.example_prompts as "examplePrompts", av.system_prompt as "systemPrompt",
-    av.max_output_bytes as "maxOutputBytes", av.max_tool_calls as "maxToolCalls",
-    av.timeout_seconds as "timeoutSeconds", av.skill_refs as skills,
-    av.web_search_enabled as "webSearchEnabled", av.project_tasks_enabled as "projectTasksEnabled",
-    av.agent_recommendation_enabled as "agentRecommendationEnabled",
-    av.skill_creation_enabled as "skillCreationEnabled", av.web_fetch_enabled as "webFetchEnabled",
+    av.agent_spec #>> '{metadata,name}' as name,
+    av.agent_spec #>> '{metadata,description}' as description,
+    av.agent_spec #>> '{catalog,welcomeMessage}' as "welcomeMessage",
+    av.agent_spec #> '{catalog,examplePrompts}' as "examplePrompts",
+    av.agent_spec #>> '{instructions,body}' as "systemPrompt",
+    (av.agent_spec #>> '{limits,maxOutputBytes}')::integer as "maxOutputBytes",
+    (av.agent_spec #>> '{limits,maxToolCalls}')::integer as "maxToolCalls",
+    (av.agent_spec #>> '{limits,timeoutSeconds}')::integer as "timeoutSeconds",
+    av.agent_spec #> '{capabilities,skills}' as skills,
+    (av.agent_spec #>> '{capabilities,webSearch}')::boolean as "webSearchEnabled",
+    (av.agent_spec #>> '{capabilities,projectTasks}')::boolean as "projectTasksEnabled",
+    -- 可选开关只在开启时写入定义，缺省即关闭。
+    coalesce((av.agent_spec #>> '{capabilities,agentRecommendation}')::boolean, false) as "agentRecommendationEnabled",
+    coalesce((av.agent_spec #>> '{capabilities,skillCreation}')::boolean, false) as "skillCreationEnabled",
+    coalesce((av.agent_spec #>> '{capabilities,webFetch}')::boolean, false) as "webFetchEnabled",
     av.mcp_scope as "mcpScope", av.agent_spec as "agentSpec"
   `
 }
 
-/** 写入版本定义列的值：新建草稿与就地更新草稿共用。 */
+/**
+ * 写入版本定义列的值：新建草稿与就地更新草稿共用。agent_spec 是定义的唯一来源；
+ * 扁平列由 spec 派生，只供尚未迁移的外部读取方（授权、Skill 创建预设、工作台列表）使用，PR8 改为生成列后删除。
+ */
 function versionDefinitionValues(sql: DatabaseClient | DatabaseTransaction, configuration: NormalizedConfiguration, spec: AgentSpec) {
   return {
-    name: configuration.name,
-    description: configuration.description,
-    welcome_message: configuration.welcomeMessage,
-    example_prompts: sql.json(configuration.examplePrompts),
-    system_prompt: configuration.systemPrompt,
-    max_output_bytes: configuration.maxOutputBytes,
-    max_tool_calls: configuration.maxToolCalls,
-    timeout_seconds: configuration.timeoutSeconds,
-    skill_refs: sql.json(configuration.skills),
-    web_search_enabled: configuration.webSearchEnabled,
-    project_tasks_enabled: configuration.projectTasksEnabled,
-    agent_recommendation_enabled: configuration.agentRecommendationEnabled,
-    skill_creation_enabled: configuration.skillCreationEnabled,
-    web_fetch_enabled: configuration.webFetchEnabled,
+    name: spec.metadata.name,
+    description: spec.metadata.description,
+    welcome_message: spec.catalog.welcomeMessage,
+    example_prompts: sql.json(spec.catalog.examplePrompts),
+    system_prompt: spec.instructions.body,
+    max_output_bytes: spec.limits.maxOutputBytes,
+    max_tool_calls: spec.limits.maxToolCalls,
+    timeout_seconds: spec.limits.timeoutSeconds,
+    skill_refs: sql.json(spec.capabilities.skills),
+    web_search_enabled: spec.capabilities.webSearch,
+    project_tasks_enabled: spec.capabilities.projectTasks,
+    agent_recommendation_enabled: spec.capabilities.agentRecommendation === true,
+    skill_creation_enabled: spec.capabilities.skillCreation === true,
+    web_fetch_enabled: spec.capabilities.webFetch === true,
     mcp_scope: sql.json(asJson(configuration.mcpScope)),
     agent_spec: sql.json(asJson(spec)),
     change_summary: configuration.changeSummary,
@@ -1015,7 +1027,7 @@ function toAgentDefinition(row: AgentRow): AgentDefinition {
     welcomeMessage: row.welcomeMessage,
     examplePrompts: row.examplePrompts,
     systemPrompt: row.systemPrompt,
-    workInstructions: row.agentSpec?.workProcedures?.body ?? '',
+    workInstructions: row.agentSpec.workProcedures?.body ?? '',
     maxOutputBytes: row.maxOutputBytes,
     maxToolCalls: row.maxToolCalls,
     timeoutSeconds: row.timeoutSeconds,
@@ -1050,7 +1062,7 @@ function toVersionRecord(row: VersionRow): AgentVersionRecord {
     welcomeMessage: row.welcomeMessage,
     examplePrompts: row.examplePrompts,
     systemPrompt: row.systemPrompt,
-    workInstructions: row.agentSpec?.workProcedures?.body ?? '',
+    workInstructions: row.agentSpec.workProcedures?.body ?? '',
     maxOutputBytes: row.maxOutputBytes,
     maxToolCalls: row.maxToolCalls,
     timeoutSeconds: row.timeoutSeconds,
