@@ -7,6 +7,7 @@ import AgentAccessPanel from '@/components/AgentAccessPanel.vue'
 import AgentCapabilitySection from '@/components/agent-detail/AgentCapabilitySection.vue'
 import AgentProfileSection from '@/components/agent-detail/AgentProfileSection.vue'
 import AgentReleasePanel from '@/components/agent-detail/AgentReleasePanel.vue'
+import { ApiError } from '@dsh-work/ui-core'
 import { adminApi } from '@/api/client'
 import { provideAgentDraftEditor, validateAgentDraft, type AgentDraftField } from '@/composables/use-agent-draft'
 import { useAuthStore } from '@/stores/auth'
@@ -31,10 +32,12 @@ const stepSaving = ref(false)
 const accessSnapshot = ref<AgentAccess>()
 
 const agentId = computed(() => String(route.params.agentId ?? ''))
-const agent = computed(() => contentStore.agents.find(item => item.id === agentId.value))
+const agent = computed(() => contentStore.agentDetails[agentId.value])
+/** 读取 Agent 完整定义失败的原因；404 视为不存在。 */
+const detailError = ref('')
 const activeVersion = computed(() => activeVersionOf(agent.value))
 const pendingVersion = computed(() => pendingVersionOf(agent.value))
-const loadFailed = computed(() => Boolean(contentStore.error) && !agent.value)
+const loadFailed = computed(() => Boolean(detailError.value) && !agent.value)
 const canManage = computed(() => authStore.canWrite('agent'))
 const editor = provideAgentDraftEditor(agent, { canEdit: canManage })
 
@@ -105,7 +108,17 @@ async function loadAccessSnapshot(): Promise<boolean> {
 
 function onAccessUpdated(value: AgentAccess) {
   accessSnapshot.value = value
-  void contentStore.reloadAgents()
+  void refreshAgent()
+}
+
+/** 重新读取当前 Agent 的完整定义（列表只有摘要）；失败时只记录原因，已载入的内容保持可用。 */
+async function refreshAgent() {
+  detailError.value = ''
+  try {
+    await contentStore.loadAgent(agentId.value)
+  } catch (cause) {
+    if (!(cause instanceof ApiError && cause.status === 404)) detailError.value = cause instanceof Error ? cause.message : 'Agent 加载失败'
+  }
 }
 
 /**
@@ -155,17 +168,17 @@ function exitDraft() {
 }
 
 async function reloadDraft() {
-  await contentStore.load(true)
+  await refreshAgent()
   editor.reload()
 }
 
 async function reloadAgent() {
   contentStore.error = ''
-  await contentStore.load(true)
+  await Promise.all([contentStore.load(true), refreshAgent()])
 }
 
 function onAccessDrawerClosed() {
-  void contentStore.reloadAgents()
+  void refreshAgent()
   void loadAccessSnapshot()
   releasePanel.value?.reload()
 }
@@ -198,6 +211,7 @@ async function guardLeave() {
 
 onBeforeRouteLeave(guardLeave)
 onBeforeRouteUpdate(async (to, from) => (to.params.agentId === from.params.agentId ? true : guardLeave()))
+watch(agentId, (next, previous) => { if (ready.value && next !== previous) void refreshAgent() })
 
 watch(currentStep, async (_next, previous) => {
   // 切到其他步骤（尤其是验证与发布）前先保存草稿，让检查与案例基于最新内容。
@@ -206,7 +220,7 @@ watch(currentStep, async (_next, previous) => {
 
 onMounted(async () => {
   window.addEventListener('beforeunload', warnBeforeUnload)
-  await contentStore.load()
+  await Promise.all([contentStore.load(), refreshAgent()])
   await loadAccessSnapshot()
   ready.value = true
 })
@@ -217,12 +231,12 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeUnloa
   <div class="ops-page agent-detail-page agent-draft-page">
     <el-alert v-if="contentStore.error" :title="contentStore.error" type="error" show-icon @close="contentStore.error = ''" />
 
-    <section v-if="!ready || (contentStore.loading && !agent)" class="content-panel draft-placeholder">
+    <section v-if="!ready" class="content-panel draft-placeholder">
       <el-skeleton :rows="6" animated />
     </section>
 
     <section v-else-if="loadFailed" class="content-panel draft-placeholder">
-      <el-result icon="error" title="Agent 加载失败" :sub-title="contentStore.error || '管理数据暂时无法读取。'">
+      <el-result icon="error" title="Agent 加载失败" :sub-title="detailError || '管理数据暂时无法读取。'">
         <template #extra>
           <el-button type="primary" @click="reloadAgent">重试</el-button>
           <el-button @click="router.push('/agents')">返回 Agent 管理</el-button>
@@ -292,6 +306,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeUnloa
             @open-access="accessDrawerOpen = true"
             @edit="goToStep('profile')"
             @published="onPublished"
+            @changed="refreshAgent()"
           />
 
           <footer class="draft-footer">
@@ -304,7 +319,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeUnloa
 
       <el-drawer v-model="accessDrawerOpen" title="岗位权限" size="min(720px, 100vw)" append-to-body @closed="onAccessDrawerClosed">
         <p class="drawer-intro">属于 Agent 而非版本，保存后立即生效，不需要重新验证；关闭后验证前检查会重新读取。</p>
-        <AgentAccessPanel v-if="accessDrawerOpen" :agent-id="agent.id" :can-manage="canManage" @updated="contentStore.reloadAgents()" />
+        <AgentAccessPanel v-if="accessDrawerOpen" :agent-id="agent.id" :can-manage="canManage" @updated="refreshAgent()" />
       </el-drawer>
     </template>
   </div>

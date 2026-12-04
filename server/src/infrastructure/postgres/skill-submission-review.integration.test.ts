@@ -77,7 +77,7 @@ before(async () => {
   operations = new PostgresOperationsService(database)
   const artifactStore = new SkillArtifactStore(new LocalObjectStorage(join(scratch, 'skills')))
   skills = new PostgresSkillService(database, operations, artifactStore)
-  agents = new PostgresAgentService(database, operations, skills)
+  agents = new PostgresAgentService(database, skills)
   authorization = new PostgresAuthorizationService(database)
   submissions = new SkillSubmissionService({
     database, skills, authorization, artifactStore, pythonSandboxAvailable: true, pythonPackages: ['openpyxl'],

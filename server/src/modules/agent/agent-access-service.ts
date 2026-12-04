@@ -1,11 +1,11 @@
 import { tenantId } from '../../domain/tenant.ts'
-import { randomUUID } from 'node:crypto'
 
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
 import { assertWithinGrantCeiling, loadGrantCeiling, loadRoleGrants, requireAdminModuleActor } from '../authorization/admin-actor.ts'
 import { isManagementPermission } from '../../domain/admin-permissions.ts'
 import { authorizationDenied } from '../../domain/authorization-errors.ts'
 import { RequestError, invalidRequest, notFound } from '../../domain/request-errors.ts'
+import { appendAgentAudit } from './agent-audit.ts'
 
 const MAX_ENTRIES = 100
 
@@ -183,13 +183,10 @@ export class PostgresAgentAccessService {
         dataScopes: diff(current!.dataScopes, dataScopes),
         ...(status !== principal.status ? { principalStatus: { from: principal.status, to: status } } : {}),
       }
-      await transaction`
-        insert into audit_events (id, tenant_id, actor_type, actor_id, action,
-          object_type, object_id, result, trace_id, safe_context)
-        values (${`audit-agent-access-${randomUUID()}`}, ${tenantId}, 'user', ${actor.id},
-          'agent.access.update', 'agent', ${input.agentId}, 'success',
-          ${`trace-agent-access-${randomUUID()}`}, ${transaction.json(changes)})
-      `
+      await appendAgentAudit(transaction, {
+        actorId: actor.id, action: 'agent.access.update', agentId: input.agentId,
+        detail: '更新岗位权限', context: changes,
+      })
     })
     return this.getAccess(input.agentId)
   }
@@ -255,8 +252,10 @@ async function replaceGrants(
     delete from ${transaction(table)} where tenant_id = ${tenantId} and principal_id = ${principalId}
       and not (${transaction(column)} = any(${values}))
   `
-  for (const value of values) await transaction`
-    insert into ${transaction(table)} (tenant_id, principal_id, ${transaction(column)})
-    values (${tenantId}, ${principalId}, ${value}) on conflict do nothing
+  if (!values.length) return
+  // 已有的授予 on conflict 跳过，不触发授权版本递增；只有实际新增的行才递增。
+  await transaction`
+    insert into ${transaction(table)} ${transaction(values.map(value => ({ tenant_id: tenantId, principal_id: principalId, [column]: value })))}
+    on conflict do nothing
   `
 }

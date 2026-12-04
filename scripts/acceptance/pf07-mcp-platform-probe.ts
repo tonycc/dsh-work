@@ -111,7 +111,7 @@ try {
   })
   mcpService = new PostgresMcpConnectorService(database, runtime, operations, secrets)
   const mcp = mcpService
-  const agents = new PostgresAgentService(database, operations, undefined, mcp)
+  const agents = new PostgresAgentService(database, undefined, mcp)
   const agentMembers = new PostgresWorkspaceAgentMemberService(database, authorization, agents)
   orchestration = new RunOrchestrationService(
     runs, conversations, new ModelGovernanceService(new PostgresModelGovernanceRepository(database)),

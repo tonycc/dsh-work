@@ -268,6 +268,12 @@ test('Agent 创建与重新启用：执行授权与开放能力同样不超过�
   const allowedId = `agent-amp-c-${randomUUID().slice(0, 16)}`
   await draft(allowedId, ids.agentAdmin, [roles.basic])
   await database`insert into agent_principal_role_grants (tenant_id, principal_id, role_id) values (${tenantId}, ${`principal-agent-${allowedId}`}, ${roles.sales})`
+  // 重新启用只适用于已发布后停用的 Agent：直接把草稿置为已发布并停用，再验证重新启用时的授权上限。
+  await database`update agent_versions set status = 'published', published_at = now() where tenant_id = ${tenantId} and agent_id = ${allowedId}`
+  await database`
+    update agents set active_version_id = draft_version_id, draft_version_id = null, status = 'disabled'
+     where tenant_id = ${tenantId} and id = ${allowedId}
+  `
   await assert.rejects(agents.setStatus({ agentId: allowedId, status: 'published', actor: ids.agentAdmin }), /超出了你自己的授权/)
 })
 

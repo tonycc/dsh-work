@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { StatusTag } from '@dsh-work/ui-core'
 import { adminApi } from '@/api/client'
 import type { AgentExperience, ExperienceIterationApplication } from '@/types/domain'
+import { formatDateTime } from '@/utils/format'
 
 type Status = ExperienceIterationApplication['status']
 
@@ -142,11 +143,6 @@ async function review(decision: 'approved' | 'rejected') {
   }
 }
 
-function formatTime(value: string | null) {
-  if (!value) return '—'
-  const parsed = new Date(value)
-  return Number.isFinite(parsed.getTime()) ? parsed.toLocaleString('zh-CN', { hour12: false }) : value
-}
 
 function tagStatus(value: Status) {
   return value === 'approved' ? 'published' : value === 'pending' ? 'awaiting_approval' : value
@@ -211,7 +207,7 @@ onMounted(load)
       <el-table-column label="来源版本" width="100"><template #default="{ row }"><span class="mono">v{{ row.sourceAgentVersion }}</span></template></el-table-column>
       <el-table-column label="来源 Run" min-width="160" show-overflow-tooltip><template #default="{ row }"><span class="mono">{{ row.sourceRunId }}</span></template></el-table-column>
       <el-table-column label="状态" width="100"><template #default="{ row }"><StatusTag :status="tagStatus(row.status)" :label="statusLabels[row.status as Status]" /></template></el-table-column>
-      <el-table-column label="申请时间" width="165"><template #default="{ row }">{{ formatTime(row.createdAt) }}</template></el-table-column>
+      <el-table-column label="申请时间" width="165"><template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template></el-table-column>
       <el-table-column label="操作" width="110" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" data-action="open-experience" @click="open(row)">{{ row.status === 'pending' && canManage ? '审核' : '查看' }}</el-button>
@@ -224,7 +220,7 @@ onMounted(load)
         <div class="experience-version__head">
           <strong>v{{ version.version }}</strong>
           <StatusTag v-if="version.id === versionsOf?.currentVersionId" status="published" label="当前" />
-          <small>{{ formatTime(version.publishedAt) }} · {{ version.publishedBy }}</small>
+          <small>{{ formatDateTime(version.publishedAt) }} · {{ version.publishedBy }}</small>
           <el-button
             v-if="canManage && versionsOf && version.id !== versionsOf.currentVersionId && version.usable"
             link type="primary" data-action="use-experience-version" :loading="switching === versionsOf.entryId"

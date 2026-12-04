@@ -1,20 +1,38 @@
 import { computed, inject, onBeforeUnmount, provide, reactive, ref, watch, type InjectionKey, type Ref } from 'vue'
 
-import { AdminApiError } from '@/api/client'
+import { AdminApiError, adminApi } from '@/api/client'
 import { useContentStore } from '@/stores/content'
-import type { AgentCapabilityFlags, AgentDefinition, AgentMcpScope } from '@/types/domain'
+import type { AgentCapabilityFlags, AgentDefinition, AgentLimits, AgentMcpScope } from '@/types/domain'
 
-/** 与服务端 AGENT_SPEC_BOUNDS 一致；服务端仍是最终校验。 */
-export const AGENT_DRAFT_BOUNDS = {
+/**
+ * 定义字段边界：启动时为服务端当前取值的副本，`ensureAgentLimits()` 读取 GET /agent-limits 后覆盖，
+ * 服务端调整边界时前端不必同步修改。服务端仍是最终校验。
+ */
+export const AGENT_DRAFT_BOUNDS = reactive<AgentLimits['spec']>({
   name: { min: 2, max: 40 },
   description: { min: 10, max: 200 },
   instructions: { min: 20, max: 20000 },
   welcomeMessage: { max: 120 },
   examplePrompts: { max: 8, itemMax: 200 },
+  capabilities: { max: 64 },
   timeoutSeconds: { min: 30, max: 600 },
   maxToolCalls: { min: 1, max: 100 },
   maxOutputBytes: { min: 1024, max: 1048576 },
-} as const
+})
+
+/** 验证案例与判定备注的上限，同样以 GET /agent-limits 为准。 */
+export const AGENT_RELEASE_LIMITS = reactive<AgentLimits['release']>({ maxTestCases: 20, maxTestCaseChars: 2000, maxNoteChars: 2000 })
+
+let limitsRequest: Promise<void> | undefined
+
+/** 读取一次服务端边界；失败时保留内置取值，不影响编辑（保存时服务端仍会校验）。 */
+export function ensureAgentLimits(): Promise<void> {
+  limitsRequest ??= adminApi.getAgentLimits().then(limits => {
+    Object.assign(AGENT_DRAFT_BOUNDS, limits.spec)
+    Object.assign(AGENT_RELEASE_LIMITS, limits.release)
+  }).catch(() => { limitsRequest = undefined })
+  return limitsRequest
+}
 
 export interface AgentDraftForm {
   name: string
@@ -126,6 +144,7 @@ export function provideAgentDraftEditor(agent: Ref<AgentDefinition | undefined>,
   delayMs?: number
 }): AgentDraftEditor {
   const contentStore = useContentStore()
+  void ensureAgentLimits()
   const form = reactive<AgentDraftForm>(emptyAgentDraftForm())
   const errors = reactive<Partial<Record<AgentDraftField, string>>>({})
   const state = ref<AgentDraftSaveState>('saved')

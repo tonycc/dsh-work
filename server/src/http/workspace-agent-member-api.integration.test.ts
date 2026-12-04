@@ -1530,6 +1530,8 @@ async function createPublishedAgent(input: {
         skillRefs: input.skillRefs ?? [],
         roleIds,
         activate: false,
+        name: input.name,
+        description: input.description,
       })
     : await createAgentVersion({
         agentId: input.id,
@@ -1537,6 +1539,8 @@ async function createPublishedAgent(input: {
         skillRefs: input.skillRefs ?? [],
         roleIds,
         versionStatus: input.versionStatus,
+        name: input.name,
+        description: input.description,
       })
   for (const roleId of roleIds) {
     await database`
@@ -1564,13 +1568,15 @@ async function createAgentVersion(input: {
   roleIds: string[]
   activate?: boolean
   versionStatus?: 'published' | 'draft'
+  name?: string
+  description?: string
 }) {
   const versionId = `agent-version-${input.agentId}-${input.version.replaceAll('.', '-')}`
   await database`
     insert into agent_versions (
       id, tenant_id, agent_id, version, status, created_by, change_summary, agent_spec
     ) values (
-      ${versionId}, ${tenantId}, ${input.agentId}, ${input.version}, ${input.versionStatus ?? 'published'}, 'U00008', 'T4 测试版本', ${database.json(fixtureAgentSpec({ agentId: input.agentId, version: input.version, name: 'T4 测试 Agent', description: 'T4 Agent 成员集成测试。', welcomeMessage: '', examplePrompts: ['测试'] as string[], systemPrompt: '你是 T4 集成测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: input.skillRefs }))}
+      ${versionId}, ${tenantId}, ${input.agentId}, ${input.version}, ${input.versionStatus ?? 'published'}, 'U00008', 'T4 测试版本', ${database.json(fixtureAgentSpec({ agentId: input.agentId, version: input.version, name: input.name ?? 'T4 测试 Agent', description: input.description ?? 'T4 Agent 成员集成测试。', welcomeMessage: '', examplePrompts: ['测试'] as string[], systemPrompt: '你是 T4 集成测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: input.skillRefs }))}
     )
   `
   await database`update agents set visible_role_ids = ${database.json(input.roleIds)} where tenant_id = ${tenantId} and id = ${input.agentId}`

@@ -2,20 +2,20 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
-  AGENT_CAPABILITIES, capabilityFingerprint, capabilityFlagsFromSpec, capabilityForBuiltinTool,
+  AGENT_CAPABILITIES, capabilityFlagsFromSpec, capabilityForBuiltinTool,
   enabledCapabilityTools, mergeCapabilityFlags, normalizeCapabilityFlags, specCapabilitySwitches, type AgentCapabilityDefinition,
 } from './agent-capabilities.ts'
 import { agentSpecFromConfiguration } from '../modules/agent/agent-spec.ts'
 import { agentBuiltinToolNames, builtinTools, unavailableSkillTools } from '../modules/runtime/builtin-tools.ts'
 
-// 新增开关只在注册表加一行：这里用一个假开关证明读写、指纹、扁平列与工具装配都按表遍历，无需改其他代码。
+// 新增开关只在注册表加一行：这里用一个假开关证明读写与工具装配都按表遍历，无需改其他代码。
 const fakeRegistry: readonly AgentCapabilityDefinition[] = [
   ...AGENT_CAPABILITIES,
   { key: 'fakeTool', apiField: 'fakeToolEnabled', label: '假工具', switchLabel: '允许假工具', description: '测试用',
     introducedAfterEvidence: true, builtinTools: ['fake_tool'] },
 ]
 
-test('假开关：规范化、编辑合并、spec 读写、指纹与工具装配都按注册表遍历', () => {
+test('假开关：规范化、编辑合并、spec 读写与工具装配都按注册表遍历', () => {
   const off = normalizeCapabilityFlags({}, fakeRegistry) as Record<string, boolean>
   assert.equal(off.fakeToolEnabled, false)
   const on = normalizeCapabilityFlags({ fakeToolEnabled: true, webSearchEnabled: 'yes' }, fakeRegistry) as Record<string, boolean>
@@ -27,11 +27,9 @@ test('假开关：规范化、编辑合并、spec 读写、指纹与工具装配
   assert.equal(merged.fakeToolEnabled, true)
   assert.equal(merged.webSearchEnabled, true)
 
-  // 晚加入的开关关闭时不写入 spec、不进指纹；开启时写入。
+  // 晚加入的开关关闭时不写入 spec；开启时写入。
   assert.equal('fakeTool' in specCapabilitySwitches(off, fakeRegistry), false)
   assert.equal((specCapabilitySwitches(on, fakeRegistry) as Record<string, unknown>).fakeTool, true)
-  assert.equal('fakeToolEnabled' in capabilityFingerprint(off, fakeRegistry), false)
-  assert.equal(capabilityFingerprint(on, fakeRegistry).fakeToolEnabled, true)
   const roundTrip = capabilityFlagsFromSpec(specCapabilitySwitches(on, fakeRegistry), fakeRegistry) as Record<string, boolean>
   assert.deepEqual(roundTrip, on)
 
@@ -39,7 +37,7 @@ test('假开关：规范化、编辑合并、spec 读写、指纹与工具装配
   assert.deepEqual(enabledCapabilityTools(on, fakeRegistry), ['fake_tool'])
 })
 
-test('现有开关：spec 形状与指纹保持原样（早期开关始终写入，晚加入的只在开启时写入）', () => {
+test('现有开关：spec 形状保持原样（早期开关始终写入，晚加入的只在开启时写入）', () => {
   const base = {
     id: 'agent-capability-registry', name: '注册表', description: '注册表测试', systemPrompt: '你是注册表测试助手，只回答授权问题。',
     welcomeMessage: '', examplePrompts: ['示例'], skills: [], timeoutSeconds: 300, maxToolCalls: 20, maxOutputBytes: 65536,
@@ -47,8 +45,6 @@ test('现有开关：spec 形状与指纹保持原样（早期开关始终写入
   assert.deepEqual(agentSpecFromConfiguration(base, '0.1.0').capabilities, { skills: [], webSearch: false, projectTasks: false })
   assert.deepEqual(agentSpecFromConfiguration({ ...base, webFetchEnabled: true, skillCreationEnabled: true }, '0.1.0').capabilities,
     { skills: [], webSearch: false, projectTasks: false, skillCreation: true, webFetch: true })
-  assert.deepEqual(Object.keys(capabilityFingerprint({ webSearchEnabled: true, agentRecommendationEnabled: true, webFetchEnabled: true })),
-    ['webSearchEnabled', 'projectTasksEnabled', 'agentRecommendationEnabled', 'webFetchEnabled'])
 })
 
 test('每个由 Agent 开关装配的内置工具都在注册表中有对应开关', () => {

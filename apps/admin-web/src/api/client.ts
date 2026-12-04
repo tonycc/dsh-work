@@ -11,6 +11,8 @@ import type {
   AdminTaskSummary,
   AgentCapabilityDescriptor,
   AgentDefinition,
+  AgentLimits,
+  AgentSummary,
   AgentJoinedWorkspaceRecord,
   AgentAccess,
   AgentRoutine,
@@ -215,7 +217,12 @@ export const adminApi = {
   } = {}) =>
     request<SessionListPage>(`/sessions${listQuery({ ...input, run_id: runId, session_id: sessionId })}`),
   getWorkspaces: () => request<ManagedWorkspaceDefinition[]>('/workspaces'),
-  getAgents: () => request<AgentDefinition[]>('/agents'),
+  /** 列表只返回摘要字段；完整定义用 getAgent。 */
+  getAgents: () => request<AgentSummary[]>('/agents'),
+  getAgent: (agentId: string) =>
+    request<{ agent: AgentDefinition }>(`/agents/${encodeURIComponent(agentId)}?view=definition`),
+  /** 定义字段边界与验证限额（与服务端同一份）。 */
+  getAgentLimits: () => request<AgentLimits>('/agent-limits'),
   /** 能力开关注册表：能力页按此渲染开关。 */
   getAgentCapabilities: () => request<AgentCapabilityDescriptor[]>('/agent-capabilities'),
   getAgentVersion: (agentId: string, version: string) =>
@@ -230,15 +237,20 @@ export const adminApi = {
       method: 'PATCH',
       body: JSON.stringify(input),
     }),
-  setAgentStatus: (input: { agentId: string; status: 'published' | 'disabled' }) =>
+  setAgentStatus: (input: { agentId: string; status: 'published' | 'disabled'; expectedRevision?: string }) =>
     request<{ agent: AgentDefinition }>(`/agents/${encodeURIComponent(input.agentId)}/status`, {
       method: 'PATCH',
-      body: JSON.stringify({ status: input.status }),
+      body: JSON.stringify({ status: input.status, expectedRevision: input.expectedRevision }),
     }),
-  rollbackAgent: (input: { agentId: string; version: string }) =>
+  rollbackAgent: (input: { agentId: string; version: string; expectedRevision?: string }) =>
     request<{ agent: AgentDefinition }>(`/agents/${encodeURIComponent(input.agentId)}/rollback`, {
       method: 'POST',
-      body: JSON.stringify({ version: input.version }),
+      body: JSON.stringify({ version: input.version, expectedRevision: input.expectedRevision }),
+    }),
+  /** 放弃工作草稿，回到当前版本；从未发布的 Agent 不可放弃。 */
+  discardAgentDraft: (agentId: string, expectedRevision?: string) =>
+    request<AgentReleaseOverview>(`/agents/${encodeURIComponent(agentId)}/draft/discard`, {
+      method: 'POST', body: JSON.stringify({ expectedRevision }),
     }),
   setAgentWorkspaceJoin: (input: { agentId: string; allowWorkspaceJoin: boolean }) =>
     request<{ agent: AgentDefinition }>(`/agents/${encodeURIComponent(input.agentId)}`, {
@@ -305,6 +317,14 @@ export const adminApi = {
     request<AgentValidation>(`/agents/${encodeURIComponent(agentId)}/validations/${encodeURIComponent(validationId)}/cases/${encodeURIComponent(caseId)}/rerun`, { method: 'POST' }),
   setAgentValidationVerdict: (agentId: string, validationId: string, caseId: string, input: { verdict: 'passed' | 'failed'; note?: string }) =>
     request<AgentValidation>(`/agents/${encodeURIComponent(agentId)}/validations/${encodeURIComponent(validationId)}/cases/${encodeURIComponent(caseId)}/verdict`, {
+      method: 'POST', body: JSON.stringify(input),
+    }),
+  /** 把所有自动检查通过、尚未判定的案例一次判为通过。 */
+  passCheckedValidationCases: (agentId: string, validationId: string) =>
+    request<AgentValidation>(`/agents/${encodeURIComponent(agentId)}/validations/${encodeURIComponent(validationId)}/verdicts/pass-checked`, { method: 'POST' }),
+  /** 只改了欢迎语、示例问题的草稿：沿用当前版本的验证结果直接发布。 */
+  publishAgentCatalogChange: (agentId: string, input: { note?: string } = {}) =>
+    request<AgentReleaseOverview>(`/agents/${encodeURIComponent(agentId)}/publish-catalog`, {
       method: 'POST', body: JSON.stringify(input),
     }),
   publishAgent: (agentId: string, input: { validationId: string; note?: string }) =>

@@ -9,8 +9,9 @@ import AgentCreateDialog from '@/components/agent-detail/AgentCreateDialog.vue'
 import { useListPagination } from '@/composables/use-list-pagination'
 import { useAuthStore } from '@/stores/auth'
 import { useContentStore } from '@/stores/content'
-import type { AgentDefinition } from '@/types/domain'
+import type { AgentSummary } from '@/types/domain'
 import { activeVersionOf, availabilityOf, draftEntryStep, pendingVersionOf as pendingOf, type AgentDraftStep } from '@/utils/agent-status'
+import { formatDateTime } from '@/utils/format'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -35,29 +36,25 @@ function pendingVersionOf(agentId: string) {
   return pendingOf(contentStore.agents.find(agent => agent.id === agentId))
 }
 
-function availabilityTag(agent: AgentDefinition) {
+function availabilityTag(agent: AgentSummary) {
   return availabilityOf(agent)
 }
 
 /** 详情页只读查看与运维。 */
-function openDetail(agent: AgentDefinition) {
+function openDetail(agent: AgentSummary) {
   void router.push({ path: `/agents/${encodeURIComponent(agent.id)}` })
 }
 
 /** 草稿编辑流程：已冻结待发布时直接进入验证与发布，否则从职责与人格开始。 */
-function openDraft(agent: AgentDefinition, step?: AgentDraftStep) {
+function openDraft(agent: AgentSummary, step?: AgentDraftStep) {
   void router.push({
     path: `/agents/${encodeURIComponent(agent.id)}/draft`,
     query: { step: step ?? draftEntryStep(pendingVersionOf(agent.id)) },
   })
 }
 
-function formatUpdatedAt(value: string) {
-  const parsed = new Date(value)
-  return Number.isFinite(parsed.getTime()) ? parsed.toLocaleString('zh-CN', { hour12: false }) : value
-}
 
-async function changeAvailability(agent: AgentDefinition) {
+async function changeAvailability(agent: AgentSummary) {
   const disabling = agent.status !== 'disabled'
   const actionLabel = disabling ? '停用' : '启用'
   try {
@@ -69,7 +66,7 @@ async function changeAvailability(agent: AgentDefinition) {
       { confirmButtonText: `确认${actionLabel}`, cancelButtonText: '取消', type: 'warning' },
     )
     actionLoading.value = `status:${agent.id}`
-    await contentStore.setAgentStatus(agent.id, disabling ? 'disabled' : 'published')
+    await contentStore.setAgentStatus(agent.id, disabling ? 'disabled' : 'published', agent.revision)
     ElMessage.success(`Agent 已${actionLabel}，操作已写入审计`)
   } catch (cause) {
     if (cause instanceof Error) ElMessage.error(cause.message)
@@ -103,7 +100,7 @@ onMounted(async () => {
     </section>
 
     <section class="content-panel content-panel--flush agent-table">
-      <el-table class="data-table" v-loading="contentStore.loading" :data="pagedAgents" empty-text="暂无匹配的 Agent" @row-click="(row: AgentDefinition) => openDetail(row)">
+      <el-table class="data-table" v-loading="contentStore.loading" :data="pagedAgents" empty-text="暂无匹配的 Agent" @row-click="(row: AgentSummary) => openDetail(row)">
         <el-table-column label="Agent" min-width="300"><template #default="scope"><div class="agent-cell"><span class="agent-cell__mark">d</span><div><strong>{{ scope.row.name }}</strong><small>{{ scope.row.description }}</small></div></div></template></el-table-column>
         <el-table-column label="当前版本" width="120">
           <template #default="scope">
@@ -127,7 +124,7 @@ onMounted(async () => {
         <el-table-column prop="owner" label="负责人" min-width="140" />
         <el-table-column prop="visibility" label="可见范围" min-width="150" />
         <el-table-column label="更新时间" width="170">
-          <template #default="scope">{{ formatUpdatedAt(scope.row.updatedAt) }}</template>
+          <template #default="scope">{{ formatDateTime(scope.row.updatedAt) }}</template>
         </el-table-column>
         <el-table-column label="操作" width="260" fixed="right">
           <template #default="scope">
@@ -140,7 +137,7 @@ onMounted(async () => {
       <div class="table-footer table-footer--pager"><el-pagination v-model:current-page="agentPage" background layout="prev, pager, next" :total="filteredAgents.length" :page-size="10" /></div>
     </section>
 
-    <AgentCreateDialog v-model="createOpen" @created="(agent: AgentDefinition) => openDraft(agent, 'profile')" />
+    <AgentCreateDialog v-model="createOpen" @created="(agent: AgentSummary) => openDraft(agent, 'profile')" />
   </div>
 </template>
 

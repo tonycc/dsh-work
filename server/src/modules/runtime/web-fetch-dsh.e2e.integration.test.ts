@@ -176,7 +176,7 @@ describe('读取网页方案 P1：受控真实 DSH 下 web_fetch 的服务端复
       remoteExecution: containers,
     })
     const operations = new PostgresOperationsService(database, runtime, authorization, 'mock')
-    agents = new PostgresAgentService(database, operations)
+    agents = new PostgresAgentService(database)
     orchestration = new RunOrchestrationService(
       runs, conversations, new ModelGovernanceService(new PostgresModelGovernanceRepository(database)),
       runtime, content, operations, agents, undefined, authorization,

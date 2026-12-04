@@ -1,4 +1,4 @@
-import { normalizeCapabilityFlags } from '../../domain/agent-capabilities.ts'
+import { mergeCapabilityFlags, normalizeCapabilityFlags } from '../../domain/agent-capabilities.ts'
 import { SmokeModelUsageService } from './model-usage-service.ts'
 
 import { assertAgentSpecLimits } from '../../modules/agent/agent-spec.ts'
@@ -207,12 +207,28 @@ export class AdminQueryService {
     return Promise.all(agents.map(agent => this.withPending(agent)))
   }
 
+  /** 与 PostgreSQL 实现一致：列表只返回列表字段。 */
+  async listAgentSummaries() {
+    return (await this.getAgents()).map(agent => ({
+      id: agent.id, name: agent.name, description: agent.description, owner: agent.owner, department: agent.department,
+      visibility: agent.visibility, roleIds: agent.roleIds, allowWorkspaceJoin: agent.allowWorkspaceJoin, status: agent.status,
+      version: agent.version, activeVersion: agent.activeVersion ?? null, pendingVersionStatus: agent.pendingVersionStatus,
+      updatedAt: agent.updatedAt, revision: agent.revision,
+    }))
+  }
+
+  async getAgent(agentId: string) {
+    const agent = (await this.repository.read('agents')).find(item => item.id === agentId)
+    if (!agent) throw notFound(`Agent 不存在：${agentId}`)
+    return this.withPending(agent)
+  }
+
   /** 与 PostgreSQL 实现一致：工作版本指针上的草稿或冻结候选版本即待发布版本；能力开关另给出注册表映射。 */
-  private async withPending<T extends { id: string; version: string }>(agent: T) {
+  private async withPending<T extends { id: string; version: string; capabilities: object }>(agent: T) {
     const versions = await this.repository.read('agentVersions')
     const pending = versions.find(version => version.agentId === agent.id && version.version === agent.version
       && (version.status === 'draft' || version.status === 'candidate'))
-    return { ...agent, capabilities: normalizeCapabilityFlags(agent), pendingVersionStatus: pending ? pending.status as 'draft' | 'candidate' : null }
+    return { ...agent, capabilities: normalizeCapabilityFlags(agent.capabilities), pendingVersionStatus: pending ? pending.status as 'draft' | 'candidate' : null }
   }
 
   async getAgentVersionByNumber(agentId: string, version: string) {
@@ -272,13 +288,11 @@ export class AdminQueryService {
     const { actor, changeSummary, visibleRoleIds, executionRoleIds: _roles, executionDataScopes: _scopes, ...configuration } = normalizedInput
     void _roles
     void _scopes
+    const { webSearchEnabled: _webSearch, projectTasksEnabled: _projectTasks, agentRecommendationEnabled: _recommendation,
+      skillCreationEnabled: _skillCreation, webFetchEnabled: _webFetch, ...definition } = configuration
     const agent: AgentDefinition = {
-      ...configuration,
-      webSearchEnabled: configuration.webSearchEnabled === true,
-      projectTasksEnabled: configuration.projectTasksEnabled === true,
-      agentRecommendationEnabled: configuration.agentRecommendationEnabled === true,
-      skillCreationEnabled: configuration.skillCreationEnabled === true,
-      webFetchEnabled: configuration.webFetchEnabled === true,
+      ...definition,
+      capabilities: normalizeCapabilityFlags(configuration),
       roleIds: visibleRoleIds ?? [],
       visibility: visibleRoleIds?.length ? `指定 ${visibleRoleIds.length} 个角色` : '未设置',
       status: 'draft',
@@ -310,15 +324,18 @@ export class AdminQueryService {
     const { agentId, actor: _actor, expectedRevision: _revision, changeSummary, ...submittedConfiguration } = input
     void _actor
     void _revision
+    const { webSearchEnabled: _webSearch, projectTasksEnabled: _projectTasks, agentRecommendationEnabled: _recommendation,
+      skillCreationEnabled: _skillCreation, webFetchEnabled: _webFetch, ...submittedDefinition } = submittedConfiguration
     const configuration = {
-      ...submittedConfiguration,
+      ...submittedDefinition,
+      capabilities: mergeCapabilityFlags(submittedConfiguration, current.capabilities),
       owner: current.owner,
       department: current.department,
       welcomeMessage: normalizeWelcomeMessage(submittedConfiguration),
       workInstructions: (submittedConfiguration.workInstructions ?? current.workInstructions ?? '').trim(),
       mcpScope: normalizeAgentMcpScope(submittedConfiguration.mcpScope ?? current.mcpScope),
     }
-    assertDraftConfiguration({ id: agentId, changeSummary, ...configuration })
+    assertDraftConfiguration({ id: agentId, changeSummary, ...configuration, ...configuration.capabilities })
     const timestamp = prototypeTimestamp()
     const agent = await this.repository.updateAgent(agentId, {
       ...configuration,
@@ -386,11 +403,7 @@ export class AdminQueryService {
       maxToolCalls: target.maxToolCalls,
       timeoutSeconds: target.timeoutSeconds,
       skills: target.skills,
-      webSearchEnabled: target.webSearchEnabled,
-      projectTasksEnabled: target.projectTasksEnabled,
-      agentRecommendationEnabled: target.agentRecommendationEnabled,
-      skillCreationEnabled: target.skillCreationEnabled,
-      webFetchEnabled: target.webFetchEnabled,
+      capabilities: target.capabilities,
       updatedAt: timestamp,
     })
     await this.repository.updateAgentVersion(input.agentId, target.version, { status: 'published' })
@@ -610,11 +623,7 @@ function assertAgentReady(agent: AgentDefinition) {
     maxToolCalls: agent.maxToolCalls,
     timeoutSeconds: agent.timeoutSeconds,
     skills: agent.skills,
-    webSearchEnabled: agent.webSearchEnabled,
-    projectTasksEnabled: agent.projectTasksEnabled,
-    agentRecommendationEnabled: agent.agentRecommendationEnabled,
-    skillCreationEnabled: agent.skillCreationEnabled,
-    webFetchEnabled: agent.webFetchEnabled,
+    ...agent.capabilities,
     changeSummary: '发布校验',
   })
   if (!agent.roleIds.length) throw invalidRequest('发布前必须配置员工可见角色')
@@ -660,6 +669,8 @@ function unique(values: string[]) {
 
 function agentVersionSnapshot(agent: AgentDefinition) {
   return {
+    name: agent.name,
+    description: agent.description,
     welcomeMessage: agent.welcomeMessage,
     examplePrompts: [...agent.examplePrompts],
     systemPrompt: agent.systemPrompt,
@@ -669,10 +680,6 @@ function agentVersionSnapshot(agent: AgentDefinition) {
     maxToolCalls: agent.maxToolCalls,
     timeoutSeconds: agent.timeoutSeconds,
     skills: [...agent.skills],
-    webSearchEnabled: agent.webSearchEnabled,
-    projectTasksEnabled: agent.projectTasksEnabled,
-    agentRecommendationEnabled: agent.agentRecommendationEnabled,
-    skillCreationEnabled: agent.skillCreationEnabled,
-    webFetchEnabled: agent.webFetchEnabled,
+    capabilities: { ...agent.capabilities },
   }
 }

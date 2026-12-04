@@ -52,7 +52,7 @@ before(async () => {
   catalog = loadBuiltinSkillCatalog(catalogRoot)
   operations = new PostgresOperationsService(database, undefined, undefined, 'mock', catalog)
   skills = new PostgresSkillService(database, operations)
-  agents = new PostgresAgentService(database, operations, skills)
+  agents = new PostgresAgentService(database, skills)
 })
 
 after(async () => {

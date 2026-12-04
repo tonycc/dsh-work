@@ -24,11 +24,11 @@ before(async () => {
   throwaway = await createThrowawayDatabase({ namePrefix: 'dsh_work_runtime_snapshot_queries_test', maxConnections: 2 })
   database = throwaway.client
   const operations = new PostgresOperationsService(database)
-  agents = new PostgresAgentService(database, operations, new PostgresSkillService(database, operations))
+  agents = new PostgresAgentService(database, new PostgresSkillService(database, operations))
   // 单独一条带 debug 的连接，只统计运行快照发出的 SQL。
   counted = createDatabase({ url: throwaway.url, maxConnections: 1, debug: (_connection, query) => { queries.push(query) } })
   const countedOperations = new PostgresOperationsService(counted)
-  countedAgents = new PostgresAgentService(counted, countedOperations, new PostgresSkillService(counted, countedOperations))
+  countedAgents = new PostgresAgentService(counted, new PostgresSkillService(counted, countedOperations))
 })
 
 after(async () => {

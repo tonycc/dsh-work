@@ -4,6 +4,7 @@ import { onMounted, ref, watch } from 'vue'
 import { StatusTag } from '@dsh-work/ui-core'
 import { adminApi } from '@/api/client'
 import type { AgentRunSource, AgentRunSummary } from '@/types/domain'
+import { formatDateTime } from '@/utils/format'
 
 const props = defineProps<{ agentId: string }>()
 
@@ -33,11 +34,6 @@ async function load() {
   }
 }
 
-function formatTime(value: string | null) {
-  if (!value) return '—'
-  const parsed = new Date(value)
-  return Number.isFinite(parsed.getTime()) ? parsed.toLocaleString('zh-CN', { hour12: false }) : value
-}
 
 function duration(run: AgentRunSummary) {
   if (!run.startedAt || !run.endedAt) return '—'
@@ -60,7 +56,7 @@ onMounted(load)
       <el-button link type="primary" @click="load">重新读取</el-button>
     </el-alert>
     <el-table v-else v-loading="loading" class="data-table" :data="runs" empty-text="还没有运行记录">
-      <el-table-column label="开始时间" width="170"><template #default="scope">{{ formatTime(scope.row.startedAt ?? scope.row.createdAt) }}</template></el-table-column>
+      <el-table-column label="开始时间" width="170"><template #default="scope">{{ formatDateTime(scope.row.startedAt ?? scope.row.createdAt) }}</template></el-table-column>
       <el-table-column label="来源" width="100"><template #default="scope">{{ sourceLabel[scope.row.source as AgentRunSource] }}</template></el-table-column>
       <el-table-column label="内容" min-width="200"><template #default="scope"><span>{{ scope.row.sessionTitle ?? '—' }}</span><small class="cell-sub">发起人：{{ scope.row.requestedBy }}</small></template></el-table-column>
       <el-table-column label="版本" width="90"><template #default="scope"><span class="mono">{{ scope.row.version ? `v${scope.row.version}` : '—' }}</span></template></el-table-column>

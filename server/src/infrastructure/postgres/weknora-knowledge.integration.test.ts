@@ -50,7 +50,7 @@ before(async () => {
   database = throwaway.client
   const baseUrl = await double.start()
   const operations = new PostgresOperationsService(database)
-  agents = new PostgresAgentService(database, operations, new PostgresSkillService(database, operations))
+  agents = new PostgresAgentService(database, new PostgresSkillService(database, operations))
   conversations = new PostgresConversationRepository(database)
   const connection = new PostgresKnowledgeConnection(database, { bootstrap: { baseUrl, apiKey: double.apiKey, embeddingModelId: 'embed-1', timeoutMs: 500 } })
   await connection.ensureBootstrap()

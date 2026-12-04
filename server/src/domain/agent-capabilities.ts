@@ -1,8 +1,8 @@
 /**
- * Agent 能力开关注册表：每个开关在这里占一行，定义、API、指纹、内置工具装配与管理端开关列表都按本表遍历。
+ * Agent 能力开关注册表：每个开关在这里占一行，定义、API、内置工具装配与管理端开关列表都按本表遍历。
  *
  * 新增一个开关：在本表末尾加一行；开关影响运行时装配时，再在派发处加装配逻辑。不再新增迁移列，也不改 SQL。
- * 顺序即管理端开关的展示顺序，也是配置指纹中的键顺序：只在末尾追加，调整顺序会让编辑中的草稿修订失效一次。
+ * 顺序即管理端开关的展示顺序。
  */
 
 export interface AgentCapabilityDefinition {
@@ -15,7 +15,7 @@ export interface AgentCapabilityDefinition {
   switchLabel: string
   description: string
   /**
-   * 晚于既有定义与验证证据加入的开关：关闭时不写入 spec、也不进配置指纹，升级不改变已有定义的形状。
+   * 晚于既有定义与验证证据加入的开关：关闭时不写入 spec，升级不改变已有定义的形状。
    * 早期开关（联网搜索、项目任务）始终写入。
    */
   introducedAfterEvidence: boolean
@@ -119,17 +119,6 @@ export function specCapabilitySwitches(
     const enabled = field(flags, entry.apiField) === true
     return entry.introducedAfterEvidence && !enabled ? [] : [[entry.key, enabled]]
   })) as AgentSpecCapabilitySwitches
-}
-
-/** 配置指纹中的开关部分：晚加入的开关关闭时不进入指纹，升级不作废已有修订。 */
-export function capabilityFingerprint(
-  flags: object,
-  registry: readonly AgentCapabilityDefinition[] = AGENT_CAPABILITIES,
-): Record<string, boolean> {
-  return Object.fromEntries(registry.flatMap(entry => {
-    const enabled = field(flags, entry.apiField) === true
-    return entry.introducedAfterEvidence && !enabled ? [] : [[entry.apiField, enabled]]
-  }))
 }
 
 /** 开启某个内置工具的能力开关；不由 Agent 开关装配的工具返回 undefined。 */

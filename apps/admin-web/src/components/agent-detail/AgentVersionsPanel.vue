@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { StatusTag } from '@dsh-work/ui-core'
 import { adminApi } from '@/api/client'
 import { useContentStore } from '@/stores/content'
 import type { AgentVersionHistoryItem } from '@/types/domain'
+import { formatDateTime } from '@/utils/format'
+import AgentVersionCompareDialog from './AgentVersionCompareDialog.vue'
 
 /** 版本历史属于查看与运维：发布记录与回滚，不属于验证与发布流程。 */
 const props = defineProps<{ agentId: string; canManage: boolean }>()
@@ -18,6 +20,11 @@ const error = ref('')
 const loading = ref(false)
 const loadingMore = ref(false)
 const busy = ref('')
+/** 正在查看（并与当前版本对比）的版本号。 */
+const viewing = ref<string | null>(null)
+/** 当前版本：列表里标记为当前的一项；不在已读取的分页里时取 Agent 定义上的指针。 */
+const activeVersion = computed(() => versions.value.find(item => item.active)?.version
+  ?? contentStore.agentDetails[props.agentId]?.activeVersion ?? null)
 
 async function load() {
   const agentId = props.agentId
@@ -65,7 +72,7 @@ async function rollback(item: AgentVersionHistoryItem) {
   }
   busy.value = item.id
   try {
-    await contentStore.rollbackAgent(props.agentId, item.version)
+    await contentStore.rollbackAgent(props.agentId, item.version, contentStore.agentDetails[props.agentId]?.revision)
     ElMessage.success(`已回滚到 v${item.version}，操作已写入审计`)
     await load()
   } catch (cause) {
@@ -75,11 +82,6 @@ async function rollback(item: AgentVersionHistoryItem) {
   }
 }
 
-function formatTime(value: string | null) {
-  if (!value) return '—'
-  const parsed = new Date(value)
-  return Number.isFinite(parsed.getTime()) ? parsed.toLocaleString('zh-CN', { hour12: false }) : value
-}
 
 watch(() => props.agentId, load)
 onMounted(load)
@@ -96,19 +98,20 @@ defineExpose({ reload: load })
     </el-alert>
     <el-table v-else v-loading="loading" class="data-table" :data="versions" empty-text="暂无版本记录">
       <el-table-column label="版本" width="120"><template #default="scope"><span class="mono">v{{ scope.row.version }}</span><small v-if="scope.row.active" class="current-version">当前</small></template></el-table-column>
-      <el-table-column label="变更说明" min-width="200"><template #default="scope"><div class="version-summary"><strong>{{ scope.row.summary }}</strong><small>{{ scope.row.createdBy }} · {{ formatTime(scope.row.createdAt) }}</small></div></template></el-table-column>
+      <el-table-column label="变更说明" min-width="200"><template #default="scope"><div class="version-summary"><strong>{{ scope.row.summary }}</strong><small>{{ scope.row.createdBy }} · {{ formatDateTime(scope.row.createdAt) }}</small></div></template></el-table-column>
       <el-table-column label="状态" width="100"><template #default="scope"><StatusTag :status="scope.row.status" /></template></el-table-column>
-      <el-table-column label="发布" min-width="170"><template #default="scope"><small v-if="scope.row.publishedAt" class="hint">{{ scope.row.publishedBy }} · {{ formatTime(scope.row.publishedAt) }}</small><span v-else class="hint">—</span></template></el-table-column>
-      <el-table-column label="操作" width="110">
+      <el-table-column label="发布" min-width="170"><template #default="scope"><small v-if="scope.row.publishedAt" class="hint">{{ scope.row.publishedBy }} · {{ formatDateTime(scope.row.publishedAt) }}</small><span v-else class="hint">—</span></template></el-table-column>
+      <el-table-column label="操作" width="160">
         <template #default="scope">
+          <el-button link type="primary" data-action="view-agent-version" @click="viewing = scope.row.version">{{ scope.row.active || !activeVersion ? '查看' : '查看对比' }}</el-button>
           <el-button v-if="canManage && scope.row.publishedAt && !scope.row.active" link type="primary" :loading="busy === scope.row.id" :disabled="busy !== ''" data-action="rollback-agent" @click="rollback(scope.row)">回滚至此</el-button>
-          <span v-else class="hint">—</span>
         </template>
       </el-table-column>
     </el-table>
     <div v-if="!error && nextCursor" class="load-more">
       <el-button :loading="loadingMore" data-action="load-more-versions" @click="loadMore">加载更早的版本</el-button>
     </div>
+    <AgentVersionCompareDialog :agent-id="agentId" :version="viewing" :active-version="activeVersion" @close="viewing = null" />
   </section>
 </template>
 

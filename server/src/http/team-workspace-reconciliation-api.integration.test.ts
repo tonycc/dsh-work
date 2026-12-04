@@ -44,7 +44,7 @@ before(async () => {
 
   const authorization = new PostgresAuthorizationService(database)
   const operations = new PostgresOperationsService(database)
-  const agents = new PostgresAgentService(database, operations)
+  const agents = new PostgresAgentService(database)
   const agentMembers = new PostgresWorkspaceAgentMemberService(database, authorization, agents)
   reconciliation = new PostgresGrantReconciliationService(database, operations)
 

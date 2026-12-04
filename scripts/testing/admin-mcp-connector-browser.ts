@@ -74,7 +74,7 @@ const credentialSecrets = new PostgresEncryptedCredentialStore(database.client, 
   keyId: 'p1-browser-v1',
 })
 const mcpService = new PostgresMcpConnectorService(database.client, runtime, undefined, credentialSecrets)
-const agents = new PostgresAgentService(database.client, undefined, undefined, mcpService)
+const agents = new PostgresAgentService(database.client, undefined, mcpService)
 const router = new Router({ authenticateApi: testApiAuthenticator, testOnlyAdminPaths: path => path.startsWith('/api/admin/v1/test/') })
 const base = '/api/admin/v1'
 

@@ -156,10 +156,14 @@ interface WorkbenchSkillRow extends Omit<WorkbenchSkillDefinition, 'updatedAt'> 
   updatedAt: Date
 }
 
+/** 已发布 Skill 包指令正文的缓存条数（每条为一个 Skill 版本）。 */
+const ARTIFACT_INSTRUCTIONS_CACHE_SIZE = 500
+
 export class PostgresSkillService {
   private publicationAvailabilityChecker?: (references: string[], requiredPackages: string[]) => Promise<void>
   private pythonEnvironment: { image: string; packages: readonly string[]; modules: PythonModuleIndex | null } | null = null
   private readonly pythonGaps = new Map<string, string[]>()
+  private readonly artifactInstructions = new Map<string, string>()
   setPublicationAvailabilityChecker(checker: (references: string[], requiredPackages: string[]) => Promise<void>) { this.publicationAvailabilityChecker = checker }
 
   /**
@@ -173,6 +177,27 @@ export class PostgresSkillService {
 
   private runtimeFingerprint(skill: RuntimeSkillConfiguration) {
     return runtimeSkillFingerprint(skill, this.pythonEnvironment?.image)
+  }
+
+  /**
+   * 已发布 Skill 包的指令正文。包内容按 artifactRef 与指令摘要寻址、发布后不可变，按此缓存，
+   * 运行快照不必每次从包存储读取；Skill 与版本是否仍已发布每次实时查询，不受缓存影响。
+   */
+  private async publishedArtifactInstructions(artifact: SkillPackageArtifact): Promise<string> {
+    const key = `${artifact.artifactRef}#${artifact.instructionsSha256}`
+    const cached = this.artifactInstructions.get(key)
+    if (cached !== undefined) {
+      // 最近使用的移到末尾，超出容量时淘汰最早的。
+      this.artifactInstructions.delete(key)
+      this.artifactInstructions.set(key, cached)
+      return cached
+    }
+    const { instructions } = await this.requireArtifactStore().read(artifact)
+    this.artifactInstructions.set(key, instructions)
+    if (this.artifactInstructions.size > ARTIFACT_INSTRUCTIONS_CACHE_SIZE) {
+      this.artifactInstructions.delete(this.artifactInstructions.keys().next().value!)
+    }
+    return instructions
   }
 
   /** 某个 Skill 版本（`id@version`）在当前镜像中缺少的 Python 依赖（声明的包与重新扫描的 import）；按版本缓存。 */
@@ -728,9 +753,23 @@ export class PostgresSkillService {
   }
 
   async assertPublishedReferences(references: string[]): Promise<void> {
-    const parsed = unique(references).map(reference => ({ reference, ...parseReference(reference) }))
-    if (!parsed.length) return
-    // 一次查询校验全部引用（运行快照每次都会调用），再按原顺序报第一个不可用的引用。
+    const [missing] = await this.unpublishedReferences(references)
+    if (missing) throw skillConflict(`Agent 引用的 Skill 不存在、未发布或已停用：${missing}`, 'skill_dependency_unavailable')
+  }
+
+  /** 不存在、未发布或已停用的引用，按原顺序返回；一次查询校验全部引用（运行快照每次都会调用）。 */
+  async unpublishedReferences(references: string[]): Promise<string[]> {
+    // 格式错误的引用（例如缺少版本号的旧数据）同样记为不可用，不中断其余引用的校验。
+    const malformed: string[] = []
+    const parsed = unique(references).flatMap(reference => {
+      try {
+        return [{ reference, ...parseReference(reference) }]
+      } catch {
+        malformed.push(reference)
+        return []
+      }
+    })
+    if (!parsed.length) return malformed
     const rows = await this.database<{ id: string; version: string }[]>`
       select s.id, sv.version from skills s
       join skill_versions sv on sv.tenant_id = s.tenant_id and sv.skill_id = s.id
@@ -739,8 +778,8 @@ export class PostgresSkillService {
          and sv.version in ${this.database(unique(parsed.map(item => item.version)))} and sv.status = 'published'
     `
     const published = new Set(rows.map(row => `${row.id}@${row.version}`))
-    const missing = parsed.find(item => !published.has(`${item.id}@${item.version}`))
-    if (missing) throw skillConflict(`Agent 引用的 Skill 不存在、未发布或已停用：${missing.reference}`, 'skill_dependency_unavailable')
+    const unpublished = new Set([...malformed, ...parsed.filter(item => !published.has(`${item.id}@${item.version}`)).map(item => item.reference)])
+    return unique(references).filter(reference => unpublished.has(reference))
   }
 
   /**
@@ -793,9 +832,9 @@ export class PostgresSkillService {
           { skillName: row.name, missing },
         )
       }
-      const artifactContent = row.manifest.artifact ? await this.requireArtifactStore().read(row.manifest.artifact) : null
+      const artifactInstructions = row.manifest.artifact ? await this.publishedArtifactInstructions(row.manifest.artifact) : null
       pending.push(...(row.manifest.dependencies ?? []))
-      resolved.push({ id, name: row.name, description: row.description, version, instructions: artifactContent?.instructions ?? row.instructions, tools: row.tools,
+      resolved.push({ id, name: row.name, description: row.description, version, instructions: artifactInstructions ?? row.instructions, tools: row.tools,
         ...(row.manifest.artifact ? { artifact: row.manifest.artifact, files: row.manifest.artifact.files, disableModelInvocation: row.manifest.artifact.disableModelInvocation } : {}), ...(row.manifest.dependencies?.length ? { dependencies: row.manifest.dependencies } : {}) })
     }
     return resolved

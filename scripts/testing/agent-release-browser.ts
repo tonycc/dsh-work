@@ -146,7 +146,7 @@ const runtime = new SyntheticTrialRuntime()
 const authorization = new PostgresAuthorizationService(database.client)
 const mcp = new PostgresMcpConnectorService(database.client, runtime)
 const skills = new PostgresSkillService(database.client)
-const agents = new PostgresAgentService(database.client, undefined, skills, mcp)
+const agents = new PostgresAgentService(database.client, skills, mcp)
 const orchestration = new RunOrchestrationService(
   new PostgresRunRepository(database.client),
   new PostgresConversationRepository(database.client),

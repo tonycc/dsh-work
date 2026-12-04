@@ -453,11 +453,33 @@ export interface AgentDefinition {
   timeoutSeconds: number
   skills: string[]
   /** 能力开关（API 字段名 → 是否开启），字段见 GET /agent-capabilities 返回的注册表。 */
-  capabilities?: AgentCapabilityFlags
+  capabilities: AgentCapabilityFlags
   mcpScope?: AgentMcpScope
+  /** ISO 8601（UTC）。 */
   updatedAt: string
-  /** 草稿编辑的乐观并发修订，保存时回传为 expectedRevision；原型模式不提供。 */
+  /** Agent 的乐观并发修订：编辑草稿、启停、回退时回传为 expectedRevision；原型模式不提供。 */
   revision?: string
+}
+
+/** Agent 列表（GET /agents）只返回列表需要的字段；详情与编辑页按 id 读取完整定义。 */
+export type AgentSummary = Pick<AgentDefinition,
+  | 'id' | 'name' | 'description' | 'owner' | 'department' | 'visibility' | 'roleIds' | 'allowWorkspaceJoin'
+  | 'status' | 'version' | 'activeVersion' | 'pendingVersionStatus' | 'updatedAt' | 'revision'>
+
+/** GET /agent-limits：Agent Spec 字段边界与验证限额，前端表单校验与服务端共用。 */
+export interface AgentLimits {
+  spec: {
+    name: { min: number; max: number }
+    description: { min: number; max: number }
+    instructions: { min: number; max: number }
+    welcomeMessage: { max: number }
+    examplePrompts: { max: number; itemMax: number }
+    capabilities: { max: number }
+    timeoutSeconds: { min: number; max: number }
+    maxToolCalls: { min: number; max: number }
+    maxOutputBytes: { min: number; max: number }
+  }
+  release: { maxTestCases: number; maxTestCaseChars: number; maxNoteChars: number }
 }
 
 export interface AgentJoinedWorkspaceRecord {
@@ -609,6 +631,8 @@ export interface AgentVersionRecord {
   publishedBy?: string
   sourceVersion?: string
   summary: string
+  name: string
+  description: string
   welcomeMessage: string
   examplePrompts: string[]
   systemPrompt: string
@@ -617,12 +641,7 @@ export interface AgentVersionRecord {
   maxToolCalls: number
   timeoutSeconds: number
   skills: string[]
-  webSearchEnabled: boolean
-  projectTasksEnabled: boolean
-  agentRecommendationEnabled?: boolean
-  skillCreationEnabled?: boolean
-  /** 是否可读取网页（只能打开员工消息或联网搜索结果中的公网网址）。 */
-  webFetchEnabled?: boolean
+  capabilities: AgentCapabilityFlags
   mcpScope?: AgentMcpScope
 }
 
@@ -1131,7 +1150,7 @@ export interface AgentValidation {
 }
 
 export interface AgentReleaseCheck {
-  id: 'audience' | 'roles' | 'principal' | 'dependencies' | 'authorization' | 'mcp' | 'cases' | 'bindings'
+  id: 'audience' | 'roles' | 'principal' | 'dependencies' | 'authorization' | 'mcp' | 'cases'
   label: string
   passed: boolean
   detail: string
@@ -1141,6 +1160,10 @@ export interface AgentReleaseCheck {
 
 export interface AgentReleaseOverview {
   agentId: string
+  /** Agent 的乐观并发修订：放弃草稿时回传。 */
+  revision: string
+  /** 草稿与当前版本只有欢迎语、示例问题不同时为当前版本号，可沿用其验证结果直接发布；否则为 null。 */
+  catalogOnlyChangeOf: string | null
   activeVersion: { id: string; version: string } | null
   draft: { id: string; version: string; status: 'draft' | 'candidate' } | null
   candidate: { id: string; version: string } | null

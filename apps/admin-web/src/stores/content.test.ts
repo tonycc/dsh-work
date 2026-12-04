@@ -5,6 +5,8 @@ import type { AgentDefinition, GrantSourceReconciliationView, SkillDefinition, S
 
 const api = vi.hoisted(() => ({
   getAgents: vi.fn(),
+  getAgent: vi.fn(),
+  setAgentStatus: vi.fn(),
   getAgentVersionHistory: vi.fn(),
   getAgentJoinedWorkspaces: vi.fn(),
   getAuditEvents: vi.fn(),
@@ -225,6 +227,34 @@ describe('admin content store Agent 治理与授权来源对账', () => {
     expect(api.setAgentWorkspaceJoin).toHaveBeenCalledWith({ agentId: 'agent-t7', allowWorkspaceJoin: false })
     expect(agent.allowWorkspaceJoin).toBe(false)
     expect(store.agents[0]?.allowWorkspaceJoin).toBe(false)
+  })
+
+  it('按 id 读取完整定义：缓存详情并只把摘要字段同步到列表', async () => {
+    const { useContentStore } = await import('./content')
+    const store = useContentStore()
+    store.$patch({ agents: [{ ...makeAgent({ name: '旧名称' }) }] })
+    api.getAgent.mockResolvedValue({ agent: makeAgent({ name: '新名称', revision: '5' }) })
+
+    const agent = await store.loadAgent('agent-t7')
+
+    expect(api.getAgent).toHaveBeenCalledWith('agent-t7')
+    expect(agent.systemPrompt).toBe('你是 T7 测试 Agent。')
+    expect(store.agentDetails['agent-t7']?.revision).toBe('5')
+    expect(store.agents).toHaveLength(1)
+    expect(store.agents[0]?.name).toBe('新名称')
+    expect(store.agents[0]).not.toHaveProperty('systemPrompt')
+  })
+
+  it('启停 Agent 时回传修订号并更新详情', async () => {
+    const { useContentStore } = await import('./content')
+    const store = useContentStore()
+    api.setAgentStatus.mockResolvedValue({ agent: makeAgent({ status: 'disabled', revision: '6' }) })
+
+    await store.setAgentStatus('agent-t7', 'disabled', '5')
+
+    expect(api.setAgentStatus).toHaveBeenCalledWith({ agentId: 'agent-t7', status: 'disabled', expectedRevision: '5' })
+    expect(store.agentDetails['agent-t7']?.status).toBe('disabled')
+    expect(store.agents[0]?.status).toBe('disabled')
   })
 
   it('按 Agent 缓存只读的「已加入空间」清单', async () => {
