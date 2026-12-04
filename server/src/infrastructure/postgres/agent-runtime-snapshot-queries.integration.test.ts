@@ -59,7 +59,7 @@ test('一次运行快照的 SQL 查询次数固定：不再另查执行身份，
   const snapshot = await countedAgents.getRuntimeSnapshot(created.version.id)
   assert.deepEqual(snapshot.skills, ['skill-document@1.0.0'])
   assert.equal(snapshot.skillInstructions.length, 1)
-  assert.equal(snapshot.principalId.length > 0, true)
+  assert.ok(snapshot.principalId)
   // 主查询 1 + Skill 发布状态（批量）1 + 解析 Skill 版本 1 + 覆盖场景 1。
   assert.equal(queries.length, 4, `运行快照查询次数回退：\n${queries.join('\n---\n')}`)
   assert.equal(queries.some(query => /agent_principal_role_grants/.test(query)), false, '不再另查执行身份的岗位角色')
