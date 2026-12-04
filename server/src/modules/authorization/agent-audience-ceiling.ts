@@ -1,6 +1,6 @@
+import { tenantId } from '../../domain/tenant.ts'
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 export interface AudienceCeiling {
   /** The Agent's role grants that at least one visible role can actually reach. */

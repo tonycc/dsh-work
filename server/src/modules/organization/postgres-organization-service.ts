@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
@@ -8,7 +9,6 @@ import { isManagementPermission } from '../../domain/admin-permissions.ts'
 import { authorizationDenied } from '../../domain/authorization-errors.ts'
 import { invalidRequest, notFound, stateConflict } from '../../domain/request-errors.ts'
 
-const tenantId = 'tenant-dsh-work'
 const maxNameLength = 60
 const maxMembersPerRequest = 200
 

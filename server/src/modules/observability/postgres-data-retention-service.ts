@@ -1,7 +1,7 @@
+import { tenantId } from '../../domain/tenant.ts'
 import type { DatabaseClient } from '../../infrastructure/postgres/database.ts'
 import { defaultPlatformSettings, type PlatformSettingKey, type PlatformSettingsReader } from '../../domain/platform-settings.ts'
 
-const tenantId = 'tenant-dsh-work'
 const PURGE_BATCH = 5_000
 
 export interface DataRetentionResult {

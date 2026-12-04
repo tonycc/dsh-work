@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
 import { authorizationDenied } from '../../domain/authorization-errors.ts'
 import {
@@ -12,7 +13,6 @@ import {
   type AdminModule,
 } from '../../domain/admin-permissions.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 export interface AdminActor {
   id: string

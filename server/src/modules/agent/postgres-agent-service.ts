@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { assertDraftCopyPlan } from './agent-draft-copy-policy.ts'
 import type postgres from 'postgres'
 import { createHash, randomUUID } from 'node:crypto'
@@ -24,11 +25,19 @@ import { requireAdminModuleActor } from '../authorization/admin-actor.ts'
 import { assertAgentAccessWithinActor, assertAgentCapabilityWithinActor } from './agent-access-service.ts'
 import { agentSpecFromConfiguration, assembleAgentInstructions, assertAgentSpecContent, type AgentSpec } from './agent-spec.ts'
 import { normalizeAgentMcpScope } from '../tool/agent-mcp-scope.ts'
+import { agentVersionOrderDesc, nextAgentVersion } from './agent-version-number.ts'
 import { RequestError, accessDenied, dependencyUnavailable, invalidRequest, notFound, stateConflict } from '../../domain/request-errors.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 const asJson = (value: unknown) => JSON.parse(JSON.stringify(value))
+
+/**
+ * 真实 Agent 的工具审批模式固定为 `never`，不是 Agent 配置项。
+ * 持久化等待已于 2026-11-23 移出 PF-07：外部应用写入的授权由外部应用凭调用上下文负责，
+ * 当前没有需要人工审批的业务动作（见 docs/development/agent-platform-capabilities.v2.json 的 `removed`）。
+ * 出现需要人工审批的业务动作时重新设计，并作为新能力进入门禁。
+ */
+export const AGENT_APPROVAL_MODE = 'never' as const
 
 /**
  * Platform-seeded default assistant (0003 seed). It is the workbench's
@@ -177,6 +186,10 @@ export interface RuntimeAgentSnapshot {
   skillCreationEnabled: boolean
   /** PF-03 currently usable tenant MCP Connectors, fixed in the Attempt snapshot. */
   mcpConnections: McpConnectionSnapshot[]
+  /**
+   * 写入 Manifest 的审批模式。`getRuntimeSnapshot` 恒为 `AGENT_APPROVAL_MODE`（不可配置）；
+   * 其余取值只供 PF-04 持久化等待的回归测试替身使用。
+   */
   approvalMode: 'always' | 'risk_based' | 'never'
   /** Agent-level audience; execution roles come from the authorization decision. */
   roleIds: string[]
@@ -413,16 +426,14 @@ export class PostgresAgentService {
         `
       } else {
         if (!locked.activeVersionId && !locked.draftVersionId) throw stateConflict('Agent 没有可用于创建新版本的版本')
-        const [latest] = await transaction<{ version: string }[]>`
+        const latest = await transaction<{ version: string }[]>`
           select version from agent_versions
            where tenant_id = ${tenantId} and agent_id = ${input.agentId}
-           order by split_part(version, '.', 1)::integer desc,
-                    split_part(version, '.', 2)::integer desc,
-                    split_part(version, '.', 3)::integer desc
+           order by ${agentVersionOrderDesc(transaction)}
            limit 1
         `
         draftVersionId = `agent-version-${randomUUID()}`
-        const newVersion = nextVersion(latest?.version ?? locked.version)
+        const newVersion = nextAgentVersion(latest.map(row => row.version), locked.version)
         await insertDraftVersion(transaction, {
           id: draftVersionId, agentId: input.agentId, version: newVersion, configuration,
           spec: agentSpecFromConfiguration(configuration, newVersion, locked.agentSpec),
@@ -517,10 +528,10 @@ export class PostgresAgentService {
       and av.agent_id = ${input.agentId} and av.version = ${input.version} and av.status = 'published'
     `)
     if (!target) throw notFound(`已发布 Agent Version 不存在：${input.agentId}@${input.version}`)
-    await this.assertCapabilityReferences(target.skills, target.webSearchEnabled)
-
     if (!current.activeVersionId) throw stateConflict('尚未发布的 Agent 不能回滚')
     if (current.activeVersionId === target.id) throw stateConflict(`v${target.version} 已是当前活动版本，无需回滚`)
+    // 回滚与保存草稿走同一套引用复核：Skill、联网搜索与 MCP Connector 选择（MCP 在下方事务内加锁复核）。
+    await this.assertCapabilityReferences(target.skills, target.webSearchEnabled)
     const [activeBefore] = await this.database<{ version: string }[]>`
       select version from agent_versions where tenant_id = ${tenantId} and id = ${current.activeVersionId}
     `
@@ -538,6 +549,7 @@ export class PostgresAgentService {
          for share
       `
       if (!stillPublished) throw notFound(`已发布 Agent Version 不存在：${input.agentId}@${input.version}`)
+      await this.assertMcpConnectorSelection(target.mcpScope, transaction)
       const moved = await transaction<{ id: string }[]>`
         update agents set active_version_id = ${target.id}, name = ${target.name},
                           description = ${target.description},
@@ -796,7 +808,7 @@ export class PostgresAgentService {
     const skillExecutionTools = skillInstructions.flatMap(skill => skill.tools)
       .flatMap(reference => parseBuiltinToolReference(reference)?.name === 'python_execute' ? ['python_execute'] : [])
     const runtimeTools = unique([...agentBuiltinToolNames({ webSearchEnabled: row.webSearchEnabled, webFetchEnabled: row.webFetchEnabled }), ...skillExecutionTools])
-    const approvalMode = 'never' as const
+    const approvalMode = AGENT_APPROVAL_MODE
     const mcpConnections = await this.resolveMcpConnections(row.mcpScope)
     const runtimeSkills = this.skillService
       ? skillInstructions.map(skill => `${skill.id}@${skill.version}`)
@@ -868,11 +880,11 @@ export class PostgresAgentService {
     return toAgentDefinition(row)
   }
 
-  private async assertMcpConnectorSelection(scope: AgentMcpScope | undefined): Promise<void> {
+  private async assertMcpConnectorSelection(scope: AgentMcpScope | undefined, transaction?: DatabaseTransaction): Promise<void> {
     const normalized = normalizeAgentMcpScope(scope)
     if (normalized.mode !== 'selected') return
     if (!this.mcp) throw dependencyUnavailable('MCP Connector 服务未接入')
-    await this.mcp.validateSelection(normalized.connectorIds)
+    await this.mcp.validateSelection(normalized.connectorIds, transaction)
   }
 
   private async resolveMcpConnections(scope: AgentMcpScope | undefined): Promise<McpConnectionSnapshot[]> {
@@ -1094,11 +1106,6 @@ function assertAgentMutationRevision(row: AgentRow, expectedRevision?: string) {
   if (expectedRevision && agentMutationRevision(row) !== expectedRevision) {
     throw new RequestError(409, 'state_conflict', 'Agent 配置已变化（可能已被其他管理员或流程修改），请刷新后重新编辑')
   }
-}
-
-function nextVersion(current: string) {
-  const [major = 0, minor = 0] = current.split('.').map(Number)
-  return `${major}.${minor + 1}.0`
 }
 
 function unique(values: string[]) {

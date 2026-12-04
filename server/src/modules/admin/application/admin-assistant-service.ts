@@ -1,3 +1,4 @@
+import { tenantId } from '../../../domain/tenant.ts'
 import type { AgentDefinition, UpdateAgentDraftInput, UpdateRuntimeConfigurationInput } from '../../../domain/types.ts'
 import { normalizeDisabledTools } from '../../runtime/builtin-tools.ts'
 import type { DatabaseClient, DatabaseTransaction } from '../../../infrastructure/postgres/database.ts'
@@ -17,7 +18,6 @@ import { continueSkillSource, parseSkillSource, type SkillSource } from '../../s
 import type { PostgresOperationsService } from './postgres-operations-service.ts'
 import { RequestError, accessDenied, invalidRequest, notFound, stateConflict } from '../../../domain/request-errors.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 export type AdminTaskKind = 'skill-install' | 'agent-management' | 'platform-operations'
 export type AdminActionType = 'agent-update-draft' | 'agent-set-status' | 'runtime-update-configuration'

@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 
@@ -22,7 +23,6 @@ import {
 } from './dingtalk/dingtalk-bindings.ts'
 import type { DingTalkSettingsProvider } from './dingtalk/dingtalk-settings.ts'
 
-const tenantId = 'tenant-dsh-work'
 interface ValidatedSession {
   userId: string
   subject: string

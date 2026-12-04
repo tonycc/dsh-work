@@ -4,6 +4,7 @@
  * 每次调用按发起人（Manifest.user_context.user_id）复核权限，经既有项目任务服务写入；
  * 归因写入 created_via / 事件 metadata.via（经某 Agent）。不另建任务逻辑。
  */
+import { tenantId } from '../../../domain/tenant.ts'
 import type { DatabaseClient } from '../../../infrastructure/postgres/database.ts'
 import { authorizationDenied, requestInvalid } from '../../../domain/authorization-errors.ts'
 import type { RuntimeManifest } from '../../runtime/runtime-types.ts'
@@ -11,7 +12,6 @@ import { resolvePlatformTimezone } from '../../../domain/execution-time.ts'
 import { PlatformToolError, toolPreconditionFailed } from '../../runtime/platform-tool-contract.ts'
 import type { PostgresProjectService, ProjectTask, ProjectTaskAssigneeInput, ProjectTaskVia } from './postgres-project-service.ts'
 
-const tenantId = 'tenant-dsh-work'
 /** 列表按页读取任务再筛选；最多扫描这么多条，超过时如实告知结果不完整。 */
 const LIST_PAGE_SIZE = 100
 const LIST_SCAN_MAX = 1000

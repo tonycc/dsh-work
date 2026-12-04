@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { createHash } from 'node:crypto'
 
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
@@ -33,7 +34,6 @@ import {
 } from './automation-types.ts'
 import { RequestError, invalidRequest, stateConflict } from '../../domain/request-errors.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex')

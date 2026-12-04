@@ -1,3 +1,4 @@
+import { tenantId } from '../../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
 import { authorizationDenied, requestInvalid } from '../../../domain/authorization-errors.ts'
@@ -11,7 +12,6 @@ import type { DatabaseClient, DatabaseTransaction } from '../../../infrastructur
 import type { RuntimeManifest } from '../../runtime/runtime-types.ts'
 import { workspaceStateConflict } from './workspace-state-conflict-error.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 const terminalRunStatuses = ['succeeded', 'failed', 'cancelled']
 /** 认领后迟迟没有挂上 Run 的整理视为已中断，可由下一次触发接管。 */

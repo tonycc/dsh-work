@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import type { PendingQuery, Row } from 'postgres'
 
 import type { DatabaseClient } from '../../infrastructure/postgres/database.ts'
@@ -21,7 +22,6 @@ import {
   type UsageRange,
 } from '../../domain/usage-analytics.ts'
 
-const tenantId = 'tenant-dsh-work'
 const PURGE_BATCH = 5_000
 const UNKNOWN_AGENT = '未知 AI 同事'
 

@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
 import { PostgresAuthorizationService } from '../../modules/authorization/postgres-authorization-service.ts'
@@ -9,7 +10,6 @@ import { installationKey } from '../../modules/skill/skill-identity.ts'
 import { createSkillPackage } from '../../modules/skill/skill-package.ts'
 import type { DatabaseClient } from './database.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 export interface SkillDraftFixtureInput {
   name: string

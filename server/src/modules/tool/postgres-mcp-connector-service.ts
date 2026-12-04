@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { createHash, randomUUID } from 'node:crypto'
 
 import type { AgentMcpScope, ConnectorDefinition, McpConnectionTestResult, McpConnectorDeletionResult, McpInvocationAudit, McpReconciliationItem, McpReconciliationPage, RegisterMcpConnectorInput, TestMcpConnectionInput } from '../../domain/types.ts'
@@ -12,11 +13,11 @@ import { normalizeBearerToken, type PostgresEncryptedCredentialStore } from './p
 import { requireAdminModuleActor } from '../authorization/admin-actor.ts'
 import { mcpCallContextHeaders, mcpCallVisibility, type McpCallContextViewer, type McpCallVisibility } from '../../domain/mcp-call-context.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 /** Agent 与运行编排使用的 MCP 端口：调用方传入 Agent Version 的使用范围，MCP 模块不读取 Agent 表。 */
 export interface McpScopePort {
-  validateSelection(connectorIds: readonly string[]): Promise<void>
+  /** 传入事务时在该事务内以 `for share` 锁住选定连接器，防止并发删除与调用方的写入交错。 */
+  validateSelection(connectorIds: readonly string[], transaction?: DatabaseTransaction): Promise<void>
   resolveConnections(scope: AgentMcpScope | null | undefined): Promise<McpConnectionSnapshot[]>
   assertPinnedConnections(pins: readonly McpConnectionSnapshot[]): Promise<void>
 }
@@ -515,12 +516,14 @@ export class PostgresMcpConnectorService implements McpScopePort {
   /* ---------- Agent 与运行端口 ---------- */
 
   /** 草稿保存：选定的连接器必须存在且未删除；可用性在验证和执行准备时检查。 */
-  async validateSelection(connectorIds: readonly string[]): Promise<void> {
+  async validateSelection(connectorIds: readonly string[], transaction?: DatabaseTransaction): Promise<void> {
     if (!connectorIds.length) return
-    const rows = await this.database<{ id: string }[]>`
+    const sql = transaction ?? this.database
+    const rows = await sql<{ id: string }[]>`
       select id from connectors
        where tenant_id = ${tenantId} and protocol = 'mcp' and deleted_at is null
          and id = any(${[...connectorIds]})
+      ${transaction ? sql`for share` : sql``}
     `
     if (rows.length !== new Set(connectorIds).size) {
       throw new RequestError(422, 'validation_failed', '选定的 MCP Connector 不存在、已删除或不属于当前租户')

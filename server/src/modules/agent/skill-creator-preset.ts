@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -6,7 +7,6 @@ import { findPlatformAdminActor } from '../authorization/admin-actor.ts'
 import type { PostgresAgentValidationService } from './agent-validation-service.ts'
 import type { PostgresAgentService } from './postgres-agent-service.ts'
 
-const tenantId = 'tenant-dsh-work'
 /** 0002 引导的平台管理员；与 dsh-work 助手的预置负责人一致，不可用时取任一本地平台管理员。 */
 const bootstrapAdminId = 'U00008'
 

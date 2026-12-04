@@ -1,3 +1,4 @@
+import { tenantId } from '../../../domain/tenant.ts'
 import type { AttemptModelUsageLine } from '../../run/model-usage-meter-port.ts'
 import { randomUUID } from 'node:crypto'
 
@@ -24,7 +25,6 @@ import { requireAdminModuleActor } from '../../authorization/admin-actor.ts'
 import { redactSensitiveText, sanitizeSafeMetadata } from '../../../security/safe-observability.ts'
 import { dependencyUnavailable, invalidRequest, notFound, stateConflict } from '../../../domain/request-errors.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 export interface RuntimeMutationSnapshot {
   runtimeId: string

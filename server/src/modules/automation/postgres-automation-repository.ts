@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
@@ -16,7 +17,6 @@ import type {
 import { AutomationReasonCodes } from './automation-types.ts'
 import { recordAutomationOutcomeNotification } from '../notification/user-notification-writer.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 /**
  * 站内通知 NC-S3：定时执行被跳过时只为所有者无从知晓的原因通知。因所有者自己暂停、停用或改了

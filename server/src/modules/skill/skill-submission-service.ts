@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import type { PythonModuleIndex } from '../runtime/execution-backend.ts'
 import { randomUUID } from 'node:crypto'
 import { lstat, readdir, readFile } from 'node:fs/promises'
@@ -20,7 +21,6 @@ import type { SkillArtifactStore } from './skill-artifact-store.ts'
 import { releaseSubmissionDraft } from './skill-submission-review-service.ts'
 import { installationKey } from './skill-identity.ts'
 
-const tenantId = 'tenant-dsh-work'
 const MAX_LISTED_SKILLS = 50
 /** 每位员工同时待审核的提交上限（功能规则 5.6，原型确认为 5）。 */
 export const MAX_PENDING_SUBMISSIONS = 5

@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { authorizationDenied } from '../../domain/authorization-errors.ts'
 import { SkillError, skillNotFound, skillConflict, skillInvalid, skillUnavailable, skillInternalFailure } from './skill-errors.ts'
 import { ExecutionCapabilityUnavailableError } from '../runtime/execution-capabilities.ts'
@@ -25,7 +26,6 @@ import { missingPythonDependencies } from './skill-installation-plan.ts'
 import type { PythonModuleIndex } from '../runtime/execution-backend.ts'
 import { normalizeBuiltinSkillScenarios } from './builtin-skills.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 interface SkillRow {
   id: string

@@ -1,3 +1,4 @@
+import { tenantId as tenant } from '../../domain/tenant.ts'
 import type { PythonModuleIndex } from '../runtime/execution-backend.ts'
 import { skillNotFound, skillConflict } from './skill-errors.ts'
 import { DEFAULT_SKILL_TEST_PROMPT, installationKey, lockInstallationKey, nextInstalledVersion } from './skill-identity.ts'
@@ -21,7 +22,6 @@ import { acquireSkillSource, continueSkillSource, parseSkillSource, parseSkillLi
 import type { SkillArtifactStore } from './skill-artifact-store.ts'
 import { RequestError, accessDenied, invalidRequest, notFound, stateConflict } from '../../domain/request-errors.ts'
 
-const tenant = 'tenant-dsh-work'
 type SkillTestRunStatus = 'queued' | 'running' | 'waiting' | 'cancel_requested' | 'succeeded' | 'failed' | 'cancelled'
 export interface SkillTestProgressStep {
   id: string

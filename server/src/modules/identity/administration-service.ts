@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
@@ -8,7 +9,6 @@ import { assertRoleDepartmentGrantable } from '../organization/postgres-organiza
 import { assertCanGrant, assertCanManageUser, assertCanReduceRole, isPlatformAdminActor, loadRoleGrants, requireAdminModuleActor } from '../authorization/admin-actor.ts'
 import { authorizationDenied } from '../../domain/authorization-errors.ts'
 
-const tenantId = 'tenant-dsh-work'
 const managedScopeCode = 'application'
 
 export const permissionCatalog = [
@@ -359,7 +359,7 @@ export class IdentityAdministrationService {
     await this.database.begin(async (transaction) => {
       const [user] = await transaction<{ id: string; status: string }[]>`
         select id, status from users where tenant_id = ${tenantId} and id = ${input.userId}
-          and id in (select user_id from local_user_credentials where tenant_id = 'tenant-dsh-work')
+          and id in (select user_id from local_user_credentials where tenant_id = ${tenantId})
           and business_user
       `
       if (!user) throw notFound(`用户不存在：${input.userId}`)
@@ -404,7 +404,7 @@ export class IdentityAdministrationService {
       await assertCanManageUser(transaction, input.actorId, input.userId)
       const [user] = await transaction<{ id: string; status: string }[]>`
         select id, status from users where tenant_id = ${tenantId} and id = ${input.userId}
-          and id in (select user_id from local_user_credentials where tenant_id = 'tenant-dsh-work')
+          and id in (select user_id from local_user_credentials where tenant_id = ${tenantId})
       `
       if (!user) throw notFound(`员工不存在：${input.userId}`)
       if (input.roleId === 'role-platform-admin') {
@@ -441,7 +441,7 @@ export class IdentityAdministrationService {
     await this.database.begin(async (transaction) => {
       const [user] = await transaction<{ id: string }[]>`
         select id from users where tenant_id = ${tenantId} and id = ${input.userId}
-          and id in (select user_id from local_user_credentials where tenant_id = 'tenant-dsh-work')
+          and id in (select user_id from local_user_credentials where tenant_id = ${tenantId})
           and business_user
       `
       if (!user) throw notFound(`用户不存在：${input.userId}`)
@@ -464,7 +464,7 @@ export class IdentityAdministrationService {
     const count = await this.database.begin(async (transaction) => {
       const [user] = await transaction<{ id: string }[]>`
         select id from users where tenant_id = ${tenantId} and id = ${input.userId}
-          and id in (select user_id from local_user_credentials where tenant_id = 'tenant-dsh-work')
+          and id in (select user_id from local_user_credentials where tenant_id = ${tenantId})
       `
       if (!user) throw notFound(`用户不存在：${input.userId}`)
       await requireAdminModuleActor(transaction, input.actorId, 'identity', 'write')

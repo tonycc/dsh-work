@@ -18,7 +18,7 @@ import type { ProjectTaskThreadPort } from '../../workbench/application/postgres
 import type { ProjectArchivePort } from '../../workbench/application/postgres-project-archive-service.ts'
 import type { BuiltinSkillCatalog } from '../../skill/builtin-skills.ts'
 
-export const tenantId = 'tenant-dsh-work'
+export { tenantId } from '../../../domain/tenant.ts'
 export const runtimeId = 'runtime-local-01'
 
 export type PersistentWaitPort = Pick<PostgresPersistentWaitService, 'cancelRun' | 'activateWaiting' | 'cancelPreparingForAttempt'>

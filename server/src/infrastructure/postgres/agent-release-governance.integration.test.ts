@@ -769,6 +769,25 @@ test('回滚只移动当前版本指针，停用状态与进行中的草稿保�
   await assert.rejects(validation.listVersions(agentId, { before: 'agent-version-missing' }), /游标无效/)
 })
 
+test('回滚复核目标版本选定的 MCP Connector：已删除时拒绝回滚，活动版本不变', async () => {
+  const suffix = randomUUID().slice(0, 8)
+  const connector = await mcp.registerMcpConnector({
+    name: `回滚数据源 ${suffix}`, endpoint: `https://rollback-${suffix}.example.test/mcp`,
+    authType: 'none', scopeDescription: '仅用于隔离验证的合成数据', actor: ADMIN,
+  })
+  const agentId = `agent-rollback-mcp-${suffix}`
+  const created = await createDraftAgent(agentId, { skills: [], mcpScope: { mode: 'selected', connectorIds: [connector.id] } })
+  await validateAndPublish(agentId)
+  await agents.updateAgent({
+    ...created.agent, agentId, actor: ADMIN, mcpScope: { mode: 'none', connectorIds: [] }, changeSummary: '不再使用 MCP',
+  })
+  await validateAndPublish(agentId)
+  await mcp.deleteMcpConnector({ connectorId: connector.id, actor: ADMIN })
+  await assert.rejects(agents.rollback({ agentId, version: '0.1.0', actor: ADMIN }), /MCP Connector 不存在、已删除/)
+  const { items: history } = await validation.listVersions(agentId)
+  assert.equal(history.find(item => item.active)?.version, '0.2.0', '复核失败时不移动活动版本指针')
+})
+
 test('编辑器保存不改岗位权限，过期修订被拒绝', async () => {
   const agentId = `agent-editor-${randomUUID().slice(0, 8)}`
   const created = await createDraftAgent(agentId, { skills: [] })

@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
@@ -9,10 +10,10 @@ import type { McpScopePort } from '../tool/postgres-mcp-connector-service.ts'
 import type { PostgresAgentService } from './postgres-agent-service.ts'
 import type { ReleaseTrialResult, ReleaseTrialRunner } from './release-trial-runner.ts'
 import { unavailableSkillTools } from '../runtime/builtin-tools.ts'
+import { agentVersionOrderDesc } from './agent-version-number.ts'
 import type { AgentMcpScope } from '../../domain/types.ts'
 import { RequestError, invalidRequest, notFound, stateConflict } from '../../domain/request-errors.ts'
 
-const tenantId = 'tenant-dsh-work'
 const MAX_TEST_CASES = 20
 const MAX_TEST_CASE_CHARS = 2000
 /** Answers are kept in full for review up to this size. */
@@ -273,9 +274,7 @@ export class PostgresAgentValidationService {
            select split_part(c.version, '.', 1)::integer, split_part(c.version, '.', 2)::integer,
                   split_part(c.version, '.', 3)::integer
              from agent_versions c where c.tenant_id = ${tenantId} and c.id = ${before})` : this.database``}
-       order by split_part(av.version, '.', 1)::integer desc,
-                split_part(av.version, '.', 2)::integer desc,
-                split_part(av.version, '.', 3)::integer desc
+       order by ${agentVersionOrderDesc(this.database, 'av.version')}
        ${limit ? this.database`limit ${limit + 1}` : this.database``}
     `
     const page = limit ? rows.slice(0, limit) : rows

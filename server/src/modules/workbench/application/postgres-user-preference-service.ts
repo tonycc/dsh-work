@@ -1,3 +1,4 @@
+import { tenantId } from '../../../domain/tenant.ts'
 import type { DatabaseClient } from '../../../infrastructure/postgres/database.ts'
 import {
   defaultUserPreferences,
@@ -7,7 +8,6 @@ import {
   type UserPreferencesUpdate,
 } from './user-preferences.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 interface PreferenceRow {
   uiMode: UiMode

@@ -1,8 +1,8 @@
+import { tenantId } from '../../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
 import type { DatabaseTransaction } from '../../../infrastructure/postgres/database.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 /**
  * Team workspace activity kinds (batch 3 / 3-T7 / TW-08). The list is closed on

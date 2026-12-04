@@ -1,8 +1,8 @@
+import { tenantId } from '../../domain/tenant.ts'
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
 import { isManagementPermission, missingDataScopes, missingPermissions } from '../../domain/admin-permissions.ts'
 import { loadGrantCeiling, loadRoleGrants } from './admin-actor.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 export interface GrantCeilingException {
   kind: 'department-grant' | 'agent-access'

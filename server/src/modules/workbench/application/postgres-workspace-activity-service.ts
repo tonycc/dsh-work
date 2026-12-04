@@ -1,9 +1,9 @@
+import { tenantId } from '../../../domain/tenant.ts'
 import type { DatabaseClient } from '../../../infrastructure/postgres/database.ts'
 import { authorizationDenied, requestInvalid } from '../../../domain/authorization-errors.ts'
 import type { PostgresWorkspaceService } from './postgres-workspace-service.ts'
 import type { WorkspaceActivityKind, WorkspaceActivityObjectType } from './workspace-activity-writer.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 export interface WorkspaceActivityItem {
   id: string

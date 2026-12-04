@@ -1,3 +1,4 @@
+import { tenantId } from '../../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
 import type { DatabaseClient, DatabaseTransaction } from '../../../infrastructure/postgres/database.ts'
@@ -10,7 +11,6 @@ import {
 import { workspaceStateConflict } from './workspace-state-conflict-error.ts'
 import { invalidRequest } from '../../../domain/request-errors.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 export type WorkspaceLifecycleStatus = 'active' | 'archived'
 
