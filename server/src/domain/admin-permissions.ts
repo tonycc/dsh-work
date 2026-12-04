@@ -206,7 +206,6 @@ export type AdminRouteRule =
 const ROUTE_SEGMENT_RULES: Record<string, AdminRouteRule> = {
   session: { kind: 'session' },
   agents: { kind: 'module', module: 'agent' },
-  'agent-versions': { kind: 'module', module: 'agent' },
   'agent-capabilities': { kind: 'module', module: 'agent' },
   'experience-iterations': { kind: 'module', module: 'agent' },
   approvals: { kind: 'module', module: 'agent' },

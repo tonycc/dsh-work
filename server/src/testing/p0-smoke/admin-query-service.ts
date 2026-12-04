@@ -215,10 +215,6 @@ export class AdminQueryService {
     return { ...agent, capabilities: normalizeCapabilityFlags(agent), pendingVersionStatus: pending ? pending.status as 'draft' | 'candidate' : null }
   }
 
-  getAgentVersions() {
-    return this.repository.read('agentVersions')
-  }
-
   async getAgentVersionByNumber(agentId: string, version: string) {
     const record = (await this.repository.read('agentVersions'))
       .find(item => item.agentId === agentId && item.version === version)

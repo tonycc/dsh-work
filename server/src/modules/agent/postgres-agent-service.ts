@@ -256,11 +256,6 @@ export class PostgresAgentService {
     return { ...principal, roleIds: activeRoles.map(role => role.id) }
   }
 
-  /** 全部 Agent 的全部版本。仅为兼容旧接口 `GET /agent-versions` 保留，新代码按 Agent 或按 id 查询。 */
-  async getAgentVersions(): Promise<AgentVersionRecord[]> {
-    return this.queryVersions(this.database``)
-  }
-
   /** 单个版本；不存在时返回 undefined。 */
   async getAgentVersion(versionId: string): Promise<AgentVersionRecord | undefined> {
     const [version] = await this.queryVersions(this.database`and av.id = ${versionId}`)

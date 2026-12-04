@@ -11,8 +11,6 @@ export function registerAgentRoutes(router: Router, service: PostgresAgentServic
   router.get(`${basePath}/agents`, async () => envelope('admin', await service.getAgents(), 'postgres'))
   // 能力开关注册表（agent-capabilities.ts）：管理端能力页按此渲染开关列表。
   router.get(`${basePath}/agent-capabilities`, async () => envelope('admin', agentCapabilityDescriptors(), 'postgres'))
-  // 兼容旧客户端：全部 Agent 的全部版本。管理端已改为按 Agent 读取，下一个版本周期删除。
-  router.get(`${basePath}/agent-versions`, async () => envelope('admin', await service.getAgentVersions(), 'postgres'))
   router.get(`${basePath}/agents/:agentId/versions/:version`, async (_request, context) => {
     const record = await service.getAgentVersionByNumber(context.params.agentId!, context.params.version!)
     if (!record) throw notFound(`Agent Version 不存在：${context.params.agentId}@${context.params.version}`)
