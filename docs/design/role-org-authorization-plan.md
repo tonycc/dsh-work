@@ -1,7 +1,7 @@
 # 角色与组织架构权限模型收敛方案
 
 **状态：** 草案，待评审。RO1、RO4 已确认；其余为建议，待确认。未实现。
-**更新日期：** 2026-12-05（按 RO4 改写：角色只保留平台管理员与员工，业务可见范围改由组织架构决定）；2026-12-04（初稿）
+**更新日期：** 2026-12-05（补第 10 节“规范遵循”：验收旅程、Agent 设计规范、界面复用）；2026-12-05（按 RO4 改写：角色只保留平台管理员与员工，业务可见范围改由组织架构决定）；2026-12-04（初稿）
 **依据：** 2026-12-04 对“角色与组织架构是否冲突或冗余”的分析与数据范围盘点；2026-12-05 对权限目录的核对（第 4 节）；原型画布“角色与组织架构权限收敛原型”。
 **关联：** [功能规则](../development/feature-rules.md)第 3 节（项目空间）、第 5 节（Skill）、第 8 节（Agent 岗位权限）、第 10 节（组织架构）、第 11 节（企业知识库）、第 13 节（管理端模块权限）；[外部业务应用接入方案](external-app-integration-plan.md) EA2；[数据模型](data-model.md)；验收目录 `e2e/catalog/organization.md`、`e2e/catalog/admin-permissions.md`。
 
@@ -120,7 +120,7 @@ RO2（部门授权的呈现方式）随 RO7 取消。
 
 | 阶段 | 内容 |
 | --- | --- |
-| RO-S1 | 停用数据范围（界面、复核、快照），更新功能规则与验收目录 |
+| RO-S1 | 停用数据范围（界面、复核、快照），先写验收旅程，再改代码并更新功能规则（第 10 节） |
 | RO-S2 | 可见范围选择器：Agent、Skill 与知识库统一按部门与人员（RO5），保留旧字段只读 |
 | RO-S3 | Agent 能力授权替代岗位角色，删除工具的角色限制（RO6） |
 | RO-S4 | 角色收敛为平台管理员与员工；角色编辑器只剩管理类权限；删除部门授权；部门负责人（RO4、RO7、RO9）；迁移与报告 |
@@ -144,3 +144,15 @@ RO2（部门授权的呈现方式）随 RO7 取消。
 - **Agent 授权改动大。** 功能规则第 8、9 节与 Agent 发布、验证链路都依赖岗位角色；RO-S3 需要单独的验收与回归。
 - **受控记忆的 `allowed_role_ids` 用法尚未细查**，RO-S5 前要核对。
 - **迁移可能改变个别员工的可用范围。** 用迁移报告和前后比对兜底，上线前由管理员确认。
+
+## 10. 规范遵循（AGENTS.md）
+
+| 要求 | 本方案的做法 |
+| --- | --- |
+| 功能规则随规则变化同步更新 | 每个阶段在同一 PR 中更新 [功能规则](../development/feature-rules.md)：RO-S1 改第 3、8、13 节的数据范围条款；RO-S2 改第 5、8、11 节的可见范围；RO-S3 改第 8、9 节；RO-S4 改第 10、13 节；RO-S5 改第 3、11 节 |
+| Spec → Code → Verify → Test → Green | 每个阶段**实现前**先在验收目录写旅程：RO-S1 改 `admin-permissions.md`（AMP-01 删数据范围条款）、`project-space.md` 与 `collab-mode.md`（删除数据范围影响确认）、`agents.md`（Agent 权限页）；RO-S2 新增可见范围旅程到 `agents.md`、`knowledge.md`、`workbench.md`；RO-S3 改 `agents.md` 的验证与发布旅程；RO-S4 改 `organization.md`（删 ORG-P0-02、ORG-05～07，新增部门负责人与可见资源）与 `admin-permissions.md`（角色页只剩管理类角色）。运行结果写进 PR，不写进旅程条目 |
+| E2E 分层证据 | 每阶段至少 P0 冒烟（`scripts/testing/p0-smoke-server.ts` 数据同步改为两角色与可见范围）与 P1 集成；RO-S3 涉及 Agent 执行授权，另需 P2 真实 DSH 验收后才能宣称链路通过 |
+| 复用现有壳层、组件与 Design Token | 只改现有页面（`IdentityAccessView.vue`、`OrganizationView.vue`、`AgentAccessPanel.vue`、`WorkspaceInfoPanel.vue`、`AddGroupMembersDialog.vue` 等），不新建壳层；颜色、字号、圆角用 `packages/ui-core/src/styles/tokens.css` 与管理端 `styles.css` 的变量；可见范围选择器复用知识库现有的部门选择组件 |
+| 员工端两种模式与窄屏 | 员工端只有项目空间信息面板、群组“添加成员”与新建项目空间对话框受影响；A 工作模式、B 协作模式与窄屏（≤820px）都要预演，修改后同步 `e2e/collab-mode.spec.ts` 的相关断言；主导航不变 |
+| Agent 设计规范与生命周期模板 | RO6 改变 Agent 的授权方式：同一 PR 更新 [Agent 设计规范](../development/agent-design-standard.md) 3.1“Agent Principal 的角色与数据授权”为“能力批准”，确认 AS-07“能力声明、平台批准、执行身份”三者的检查点不变；按[生命周期模板](../development/agent-lifecycle-template.md)记录授权与发布行为的变化；验证与发布的复核改为检查能力批准，不降低 AS-11 的可追溯要求 |
+| Agent 执行统一使用 DSH | 不涉及执行链路；只改变平台在 Manifest 中装配哪些能力，Run/Attempt → Runtime Adapter → DSH 不变 |
