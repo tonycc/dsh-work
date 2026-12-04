@@ -843,6 +843,8 @@ export class PostgresAgentService {
           ...await this.skillService.resolveRuntimeSkills(selected),
         ])
       : []
+    // 只校验本次实际装配的 Skill（含依赖）：缺 Python 依赖而被跳过的固定 Skill 不进入运行，不再检查其工具；
+    // 会话选用的 Skill 缺依赖时上面已直接拒绝，先于工具校验报错。
     assertSkillToolsAvailable(skillInstructions, row.webSearchEnabled)
     // 内置工具按注册表装配：默认工具、Agent 开启的联网搜索与读取网页、Skill 需要的 Python 执行。
     // Runtime 停用清单在创建 Attempt 时扣除。

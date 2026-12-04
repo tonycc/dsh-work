@@ -33,7 +33,7 @@ before(async () => {
 
 after(async () => {
   await counted?.end().catch(() => undefined)
-  await throwaway.dispose()
+  await throwaway?.dispose()
 })
 
 function agentInput(id: string) {
