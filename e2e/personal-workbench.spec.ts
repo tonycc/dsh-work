@@ -95,33 +95,6 @@ test('NC-03: the sidebar bell above the avatar opens notifications and jumps to 
   await expect(panel).toBeHidden()
 })
 
-test('NC-03: on narrow screens the bell stays in the side menu and the panel is full screen', async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 760 })
-  await page.goto('/workbench')
-  await expect(page.getByTestId('mobile-menu-notification-dot')).toBeVisible()
-  await page.getByRole('button', { name: '打开导航' }).click()
-  await page.getByRole('button', { name: '通知，2 条未读' }).click()
-  const panel = page.getByRole('dialog', { name: '通知' })
-  await expect(panel).toBeVisible()
-  const box = await panel.boundingBox()
-  expect(box?.x ?? -1).toBe(0)
-  expect(box?.width ?? 0).toBeGreaterThanOrEqual(370)
-  await panel.getByRole('button', { name: /把你加入了项目/ }).click()
-  await expect(page).toHaveURL(/\/workspaces\/ws-supply/)
-  // 跳转后侧栏收起（移出视口），回到页面。
-  await expect(page.getByRole('navigation', { name: '员工工作台主导航' })).not.toBeInViewport()
-  await expect(page.getByTestId('mobile-menu-notification-dot')).toBeVisible()
-
-  // 读完全部后，菜单按钮上的未读圆点消失。
-  await page.getByRole('button', { name: '打开导航' }).click()
-  await page.getByRole('button', { name: '通知，1 条未读' }).click()
-  await panel.getByRole('button', { name: '全部标为已读' }).click()
-  await panel.getByRole('button', { name: '关闭通知' }).click()
-  await expect(page.getByTestId('mobile-menu-notification-dot')).toHaveCount(0)
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
-  expect(overflow).toBeLessThanOrEqual(0)
-})
-
 test('SKC-04: Skill plaza opens a new chat with the Skill creator, nothing prefilled', async ({ page }) => {
   await enableSkillCreator(page)
   await page.goto('/skills')

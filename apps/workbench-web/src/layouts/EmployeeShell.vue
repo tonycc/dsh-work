@@ -25,8 +25,6 @@ import { AppLogo } from '@dsh-work/ui-core'
 import ModeSwitchMenu from '@/components/ModeSwitchMenu.vue'
 import NotificationCenter from '@/components/NotificationCenter.vue'
 import { useWorkbenchBootstrap } from '@/composables/useWorkbenchBootstrap'
-import { isAndroidAppContainer } from '@/container/android'
-import { isDingTalkContainer } from '@/container/dingtalk'
 import { roleLabels, useAuthStore } from '@/stores/auth'
 import { useContentStore } from '@/stores/content'
 import { useNotificationStore } from '@/stores/notifications'
@@ -34,6 +32,7 @@ import { useKnowledgeStore } from '@/stores/knowledge'
 import { useTaskStore } from '@/stores/tasks'
 import type { TaskRun } from '@/types/domain'
 import { isTaskInArchivedWorkspace } from '@/utils/archived-workspaces'
+import { canOfferAppDownload, openAdminConsole, openAppDownload } from '@/utils/app-links'
 import { conversationRemovalNotice } from '@/utils/content-lifecycle'
 import { notifyActionFailure } from '@/utils/feedback'
 import { saveBlobAsFile } from '@/utils/save-file'
@@ -71,30 +70,14 @@ function navigate(path: string) {
   else void router.push(path)
 }
 
-function openAdmin() {
-  const baseUrl = siblingApplicationUrl(import.meta.env.VITE_ADMIN_URL, '4180')
-  window.location.assign(`${baseUrl}/overview`)
-}
-
-function siblingApplicationUrl(configured: string | undefined, port: string) {
-  if (configured) return configured.replace(/\/$/, '')
-  const url = new URL(window.location.href)
-  url.port = port
-  return url.origin
-}
-
 // 手机 App 下载页：App 和钉钉里不显示（已经在手机上用）。
-const showAppDownload = !isAndroidAppContainer() && !isDingTalkContainer()
-
-function openAppDownload() {
-  window.open(router.resolve('/app/android').href, '_blank', 'noopener')
-}
+const showAppDownload = canOfferAppDownload()
 
 function onAccountCommand(command: string | number | object) {
   const value = String(command)
-  if (value === 'app-download') return openAppDownload()
+  if (value === 'app-download') return openAppDownload(router.resolve('/app/android').href)
   if (value === 'user-center') navigate('/settings')
-  if (value === 'admin') openAdmin()
+  if (value === 'admin') openAdminConsole()
   if (value === 'logout') authStore.logout()
 }
 

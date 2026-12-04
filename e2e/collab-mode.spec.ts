@@ -20,11 +20,16 @@ async function chooseMode(page: Page, label: '工作模式' | '协作模式') {
   await page.getByRole('menuitem', { name: new RegExp(label) }).click()
 }
 
-async function switchToCollab(page: Page, options: { narrow?: boolean } = {}) {
+async function switchToCollab(page: Page) {
   await page.goto('/workbench')
-  // 窄屏下工作模式的侧栏（含 logo）收起在“打开导航”之后，这是 A 的现有交互。
-  if (options.narrow) await page.getByRole('button', { name: '打开导航' }).click()
   await chooseMode(page, '协作模式')
+  await expect(page).toHaveURL(/\/c\/chats$/)
+}
+
+/** 浏览器窄屏（≤820px）与钉钉窄屏相同：固定协作模式，不需要也不能切换。 */
+async function openNarrow(page: Page, width = 375, height = 760) {
+  await page.setViewportSize({ width, height })
+  await page.goto('/workbench')
   await expect(page).toHaveURL(/\/c\/chats$/)
 }
 
@@ -148,19 +153,22 @@ test('NC-03: the rail bell above the avatar opens notifications and a mention op
   await expect(page).toHaveURL(/\/c\/chats\/group\/ws-supply\/tasks\/ptask-smoke-notification$/)
 })
 
-test('NC-03: on narrow screens the bell sits next to the avatar in the top bar', async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 760 })
-  await switchToCollab(page, { narrow: true })
-  const bell = page.getByRole('button', { name: '通知，2 条未读' })
-  const avatar = page.getByRole('button', { name: '打开用户菜单' })
-  const [bellBox, avatarBox] = [await bell.boundingBox(), await avatar.boundingBox()]
-  expect(bellBox?.y ?? 99).toBeLessThan(52)
-  expect((bellBox?.x ?? 0) + (bellBox?.width ?? 0)).toBeLessThanOrEqual(avatarBox?.x ?? 0)
-  await bell.click()
-  const panel = page.getByRole('dialog', { name: '通知' })
-  expect((await panel.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(370)
-  await panel.getByRole('button', { name: '关闭通知' }).click()
-  await expect(panel).toBeHidden()
+test('NC-03: on narrow screens unread notifications show on "me" and open as a full page', async ({ page }) => {
+  await openNarrow(page)
+  const navigation = page.getByRole('navigation', { name: '协作模式主导航' })
+  // 窄屏没有网页顶栏的铃铛（浏览器与钉钉相同）：未读数显示在底部“我的”上。
+  await expect(page.getByRole('button', { name: /^通知/ })).toBeHidden()
+  await navigation.getByRole('button', { name: '我的，2 条未读通知' }).click()
+  await page.getByRole('link', { name: '通知，2 条未读', exact: true }).click()
+  await expect(page).toHaveURL(/\/c\/notifications$/)
+  // 浏览器没有宿主返回键：子页保留底部标签栏，并高亮“我的”。
+  await expect(navigation.getByRole('button', { name: /^我的/ })).toHaveAttribute('aria-current', 'page')
+  await page.getByRole('button', { name: /把你加入了项目/ }).click()
+  await expect(page).toHaveURL(/\/c\/chats\/group\/ws-supply$/)
+  await page.goBack()
+  await expect(navigation.getByRole('button', { name: '我的，1 条未读通知' })).toBeVisible()
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  expect(overflow).toBeLessThanOrEqual(0)
 })
 
 test('SKC-04: in collaboration mode the Skill plaza opens a direct chat with the Skill creator', async ({ page }) => {
@@ -206,20 +214,44 @@ test('MODE-E2E-18: in collaboration mode the Skill plaza starts a new conversati
   expect(withoutSkill).not.toHaveProperty('skillId')
 })
 
-test('MODE-E2E-03: collaboration shell uses a bottom tab bar on narrow screens', async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 760 })
-  await switchToCollab(page, { narrow: true })
+test('MODE-E2E-03: on narrow screens the browser uses the same tab bar as DingTalk, locked to collaboration mode', async ({ page }) => {
+  // 冒烟身份从缺省的工作模式开始：窄屏直接进入协作模式，不显示网页顶栏与模式菜单。
+  await openNarrow(page)
   const navigation = page.getByRole('navigation', { name: '协作模式主导航' })
-  // 窄屏底部标签栏显示入口名称。
-  await expect(navigation.getByRole('button')).toHaveText(['对话', 'AI 同事', '群组', '知识库', '定时任务'])
+  await expect(navigation.getByRole('button')).toHaveText(['对话', '通讯录', '知识库', /我的/])
   const box = await navigation.boundingBox()
   expect(box?.y ?? 0).toBeGreaterThan(600)
-  await navigation.getByRole('button', { name: '群组' }).click()
+  await expect(page.getByRole('button', { name: '打开用户菜单' })).toBeHidden()
+  await expect(page.getByRole('button', { name: '切换模式' })).toBeHidden()
+
+  // 通讯录：AI 同事与群组合并，页内切换，两者都高亮“通讯录”。浏览器没有宿主导航栏，标题照常显示在页内。
+  await navigation.getByRole('button', { name: '通讯录' }).click()
+  await expect(page).toHaveURL(/\/c\/agents$/)
+  await expect(page).toHaveTitle('通讯录 · dsh-work')
+  const contacts = page.getByRole('navigation', { name: '通讯录分类' })
+  await contacts.getByRole('link', { name: '群组' }).click()
   await expect(page).toHaveURL(/\/c\/groups$/)
-  await expect(page.getByRole('button', { name: '打开用户菜单' })).toBeVisible()
-  await expect(page.getByRole('button', { name: '切换模式' })).toBeVisible()
+  await expect(navigation.getByRole('button', { name: '通讯录' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('heading', { name: '群组', level: 1 })).toBeVisible()
+
+  // 我的：原头像菜单的入口（含下载手机 App）。
+  await navigation.getByRole('button', { name: /^我的/ }).click()
+  await expect(page).toHaveURL(/\/c\/me$/)
+  for (const name of ['通知，2 条未读', '定时任务', 'Skill 广场', '我的文件', '历史对话', '用户中心', '下载手机 App']) {
+    await expect(page.getByRole('link', { name, exact: true })).toBeVisible()
+  }
+  await page.getByRole('link', { name: '定时任务', exact: true }).click()
+  await expect(page).toHaveURL(/\/automations$/)
+  await expect(navigation).toBeVisible()
+  await expect(page.getByRole('heading', { name: '我的定时任务', level: 1 })).toBeVisible()
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
   expect(overflow).toBeLessThanOrEqual(0)
+
+  // 窄屏不改偏好：窗口变宽后回到工作模式（共用页地址不变，只换壳层）。
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await expect(page.getByRole('navigation', { name: '员工工作台主导航' })).toBeVisible()
+  await page.goto('/c/chats')
+  await expect(page).toHaveURL(/\/workbench/)
 })
 
 test('MODE-E2E-04: work-mode links, bookmarks and notifications land on the collaboration counterpart', async ({ page }) => {
@@ -304,13 +336,12 @@ test('MODE-E2E-07: a 1:1 chat shows its sessions with topic dividers and offers 
 })
 
 test('MODE-E2E-06/07: narrow screens go from the list to a full-screen chat and back', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 })
-  await switchToCollab(page, { narrow: true })
+  await openNarrow(page, 390, 844)
   const navigation = page.getByRole('navigation', { name: '协作模式主导航' })
   await page.getByRole('list', { name: '对话' }).getByRole('button', { name: /^dsh-work Assistant/ }).click()
   await expect(page.getByRole('list', { name: '对话' })).toBeHidden()
   await expect(page.getByRole('heading', { name: 'dsh-work Assistant', level: 1 })).toBeVisible()
-  // 对话整页显示：顶栏与底部标签栏隐藏，页头贴顶、输入框贴近底部。
+  // 对话整页显示：底部标签栏隐藏，页头贴顶、输入框贴近底部；浏览器里保留页内名称与返回。
   await expect(navigation).toBeHidden()
   await expect(page.getByRole('button', { name: '打开用户菜单' })).toBeHidden()
   expect((await page.getByRole('heading', { name: 'dsh-work Assistant', level: 1 }).boundingBox())?.y ?? 99).toBeLessThan(40)
