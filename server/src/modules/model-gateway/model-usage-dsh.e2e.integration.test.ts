@@ -227,7 +227,7 @@ describe('MR-S3 与 MR-S2 P1：受控真实 DSH 下的用量计量与路由时�
       remoteExecution: containers,
     })
     const operations = new PostgresOperationsService(database, runtime, authorization, 'mock')
-    agents = new PostgresAgentService(database, operations)
+    agents = new PostgresAgentService(database)
     models = new ModelGovernanceService(new PostgresModelGovernanceRepository(database))
     orchestration = new RunOrchestrationService(
       runs, conversations, models,

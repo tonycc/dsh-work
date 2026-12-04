@@ -609,7 +609,7 @@ async function start() {
     }
   }
   skills.setPublicationAvailabilityChecker(checkInstallationRuntime)
-  const agents = new PostgresAgentService(database, operations, skills, mcpService)
+  const agents = new PostgresAgentService(database, skills, mcpService)
   // 企业知识库（功能规则第 11 节）：连接由管理端配置（WK-S3），API Key 加密保存；部署配置 WEKNORA_*
   // 只在管理员保存 API Key 之前提供初始连接。执行前检索、员工端与管理端共用同一连接，保存后立即生效。
   const knowledgeConnection = new PostgresKnowledgeConnection(database, {

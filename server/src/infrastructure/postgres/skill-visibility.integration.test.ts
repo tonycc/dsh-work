@@ -58,7 +58,7 @@ before(async () => {
   database = throwaway.client
   operations = new PostgresOperationsService(database)
   skills = new PostgresSkillService(database, operations)
-  agents = new PostgresAgentService(database, operations, skills)
+  agents = new PostgresAgentService(database, skills)
   authorization = new PostgresAuthorizationService(database)
   await database`
     insert into roles (id, tenant_id, code, name, permissions)

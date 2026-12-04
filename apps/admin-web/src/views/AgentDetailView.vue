@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 
-import { StatusTag } from '@dsh-work/ui-core'
+import { ApiError, StatusTag } from '@dsh-work/ui-core'
 import AgentAccessPanel from '@/components/AgentAccessPanel.vue'
 import AgentRoutinePanel from '@/components/AgentRoutinePanel.vue'
 import AgentExperiencePanel from '@/components/agent-detail/AgentExperiencePanel.vue'
@@ -35,9 +35,12 @@ const authStore = useAuthStore()
 const contentStore = useContentStore()
 const ready = ref(false)
 const statusSaving = ref(false)
+/** 读取单个 Agent 定义失败的原因；404 视为不存在。 */
+const detailError = ref('')
+const notFound = ref(false)
 
 const agentId = computed(() => String(route.params.agentId ?? ''))
-const agent = computed(() => contentStore.agents.find(item => item.id === agentId.value))
+const agent = computed(() => contentStore.agentDetails[agentId.value])
 const pendingVersion = computed(() => pendingVersionOf(agent.value))
 const activeSection = computed<SectionId>(() => {
   const value = String(route.query.section ?? '')
@@ -46,7 +49,7 @@ const activeSection = computed<SectionId>(() => {
 // 分区首次访问后保持挂载（v-show 切换）：岗位权限的未保存输入不会因切分区丢失。
 const visitedSections = ref(new Set<SectionId>([activeSection.value]))
 watch(activeSection, id => visitedSections.value.add(id), { immediate: true })
-const loadFailed = computed(() => Boolean(contentStore.error) && !agent.value)
+const loadFailed = computed(() => Boolean(detailError.value) && !agent.value)
 const canManage = computed(() => authStore.canWrite('agent'))
 
 const activeVersion = computed(() => activeVersionOf(agent.value))
@@ -87,9 +90,21 @@ function onTabKeydown(event: KeyboardEvent, index: number) {
   void nextTick(() => document.getElementById(`agent-detail-tab-${target.id}`)?.focus())
 }
 
+/** 读取当前 Agent 的完整定义（列表只有摘要）。 */
+async function loadDetail() {
+  detailError.value = ''
+  notFound.value = false
+  try {
+    await contentStore.loadAgent(agentId.value)
+  } catch (cause) {
+    if (cause instanceof ApiError && cause.status === 404) notFound.value = true
+    else detailError.value = cause instanceof Error ? cause.message : 'Agent 加载失败'
+  }
+}
+
 async function reloadDetail() {
   contentStore.error = ''
-  await contentStore.load(true)
+  await Promise.all([contentStore.load(true), loadDetail()])
 }
 
 async function changeAvailability() {
@@ -110,7 +125,7 @@ async function changeAvailability() {
   }
   statusSaving.value = true
   try {
-    await contentStore.setAgentStatus(current.id, disabling ? 'disabled' : 'published')
+    await contentStore.setAgentStatus(current.id, disabling ? 'disabled' : 'published', current.revision)
     ElMessage.success(`Agent 已${label}，操作已写入审计`)
   } catch (cause) {
     ElMessage.error(cause instanceof Error ? cause.message : `${label}失败`)
@@ -120,21 +135,22 @@ async function changeAvailability() {
 }
 
 onMounted(async () => {
-  await contentStore.load()
+  await Promise.all([contentStore.load(), loadDetail()])
   ready.value = true
 })
+watch(agentId, (next, previous) => { if (ready.value && next !== previous) void loadDetail() })
 </script>
 
 <template>
   <div class="ops-page agent-detail-page">
     <el-alert v-if="contentStore.error" :title="contentStore.error" type="error" show-icon @close="contentStore.error = ''" />
 
-    <section v-if="!ready || (contentStore.loading && !agent)" class="content-panel detail-placeholder">
+    <section v-if="!ready" class="content-panel detail-placeholder">
       <el-skeleton :rows="6" animated />
     </section>
 
     <section v-else-if="loadFailed" class="content-panel detail-placeholder">
-      <el-result icon="error" title="Agent 加载失败" :sub-title="contentStore.error || '管理数据暂时无法读取。'">
+      <el-result icon="error" title="Agent 加载失败" :sub-title="detailError || '管理数据暂时无法读取。'">
         <template #extra>
           <el-button type="primary" @click="reloadDetail">重试</el-button>
           <el-button @click="router.push('/agents')">返回 Agent 管理</el-button>
@@ -202,7 +218,7 @@ onMounted(async () => {
           <div class="content-panel detail-card">
             <section class="detail-section">
               <header class="detail-section__head"><div><h3>岗位权限</h3><p>谁可以向它请求工作、它持有哪些岗位角色、能接触哪些数据。属于 Agent 而非版本，修改立即生效并写审计，不需要重新验证。</p></div></header>
-              <AgentAccessPanel :agent-id="agent.id" :can-manage="canManage" @updated="contentStore.reloadAgents()" />
+              <AgentAccessPanel :agent-id="agent.id" :can-manage="canManage" @updated="loadDetail()" />
             </section>
           </div>
           <AgentWorkspaceGovernance :agent="agent" :can-manage="canManage" />

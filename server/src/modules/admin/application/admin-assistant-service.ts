@@ -1,5 +1,5 @@
 import { tenantId } from '../../../domain/tenant.ts'
-import { AGENT_CAPABILITIES, normalizeCapabilityFlags, type AgentCapabilityField, type AgentCapabilityFlags } from '../../../domain/agent-capabilities.ts'
+import { AGENT_CAPABILITIES, normalizeCapabilityFlags, type AgentCapabilityFlags } from '../../../domain/agent-capabilities.ts'
 import type { AgentDefinition, UpdateAgentDraftInput, UpdateRuntimeConfigurationInput } from '../../../domain/types.ts'
 import { normalizeDisabledTools } from '../../runtime/builtin-tools.ts'
 import type { DatabaseClient, DatabaseTransaction } from '../../../infrastructure/postgres/database.ts'
@@ -94,9 +94,9 @@ interface ActionRow {
 type AgentSnapshot = Pick<AgentDefinition,
   'id' | 'name' | 'description' | 'owner' | 'department'
   | 'welcomeMessage' | 'examplePrompts' | 'systemPrompt' | 'workInstructions' | 'mcpScope'
-  | 'maxOutputBytes' | 'maxToolCalls' | 'timeoutSeconds' | 'skills' | AgentCapabilityField
+  | 'maxOutputBytes' | 'maxToolCalls' | 'timeoutSeconds' | 'skills'
   | 'status' | 'version'
-> & { revision: string }
+> & AgentCapabilityFlags & { revision: string }
 
 interface AgentStatusSnapshot {
   id: string
@@ -539,7 +539,7 @@ export class AdminAssistantService {
       timeoutSeconds: changes['timeoutSeconds'] === undefined ? agent.timeoutSeconds : readInteger(changes, 'timeoutSeconds', AGENT_SPEC_BOUNDS.timeoutSeconds.min, AGENT_SPEC_BOUNDS.timeoutSeconds.max),
       skills: readChangedStringArray(changes, 'skills', agent.skills, 100),
       ...Object.fromEntries(AGENT_CAPABILITIES.map(({ apiField }) =>
-        [apiField, readChangedBoolean(changes, apiField, agent[apiField])])) as AgentCapabilityFlags,
+        [apiField, readChangedBoolean(changes, apiField, agent.capabilities[apiField])])) as AgentCapabilityFlags,
       changeSummary: readChangedString(changes, 'changeSummary', summary, 1, 1000),
     }
     const comparableAfter = { ...after, id: after.agentId, status: agent.status, version: agent.version }
@@ -856,7 +856,7 @@ function agentSnapshot(agent: AgentDefinition, revision: string): AgentSnapshot 
     maxToolCalls: agent.maxToolCalls,
     timeoutSeconds: agent.timeoutSeconds,
     skills: [...agent.skills],
-    ...normalizeCapabilityFlags(agent),
+    ...normalizeCapabilityFlags(agent.capabilities),
     status: agent.status,
     version: agent.version,
     revision,
@@ -880,7 +880,7 @@ function agentDraftMatchesPlan(agent: AgentDefinition, after: Extract<StoredActi
     && agent.timeoutSeconds === after.timeoutSeconds
     && canonicalJson(agent.skills) === canonicalJson(after.skills)
     // 早于某个开关保存的计划没有该字段，按关闭比较。
-    && canonicalJson(normalizeCapabilityFlags(agent)) === canonicalJson(normalizeCapabilityFlags(after))
+    && canonicalJson(normalizeCapabilityFlags(agent.capabilities)) === canonicalJson(normalizeCapabilityFlags(after))
 }
 
 function actionResultSummary(plan: StoredActionPlan) {

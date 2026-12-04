@@ -29,7 +29,7 @@ before(async () => {
   throwaway = await createThrowawayDatabase({ namePrefix: 'dsh_work_builtin_tools_test', maxConnections: 3 })
   database = throwaway.client
   operations = new PostgresOperationsService(database)
-  agents = new PostgresAgentService(database, operations, new PostgresSkillService(database, operations))
+  agents = new PostgresAgentService(database, new PostgresSkillService(database, operations))
 })
 
 after(async () => {
@@ -85,8 +85,8 @@ test('Agent 运行装配默认内置工具，联网搜索按版本开关；Skill
     executionRoleIds: ['role-employee'], executionDataScopes: ['workspace:authorized'],
   }
   const created = await agents.createAgent({ ...base, id: `agent-builtin-${randomUUID().slice(0, 8)}` })
-  assert.equal(created.agent.webSearchEnabled, false)
-  assert.equal(created.agent.projectTasksEnabled, false)
+  assert.equal(created.agent.capabilities.webSearchEnabled, false)
+  assert.equal(created.agent.capabilities.projectTasksEnabled, false)
   const snapshot = await agents.getRuntimeSnapshot(created.version.id)
   assert.deepEqual(snapshot.runtimeTools, builtinTools.filter(tool => tool.assembly === 'always').map(tool => tool.name))
   assert.equal(snapshot.approvalMode, 'never')
@@ -101,19 +101,19 @@ test('Agent 运行装配默认内置工具，联网搜索按版本开关；Skill
   assert.ok(!(await agents.getRuntimeSnapshot(withSearch.version.id)).runtimeTools.includes('web_fetch'), '联网搜索不带上读取网页')
 
   // 读取网页（读取网页方案 WF3）：独立开关，默认关闭；开启后保存、编辑保留、进入快照与定义。
-  assert.equal(created.agent.webFetchEnabled, false)
+  assert.equal(created.agent.capabilities.webFetchEnabled, false)
   const withFetch = await agents.createAgent({ ...base, id: `agent-builtin-fetch-${randomUUID().slice(0, 8)}`, webFetchEnabled: true })
   const [fetchFlag] = await database<{ capability: boolean | null }[]>`
     select (agent_spec #>> '{capabilities,webFetch}')::boolean as capability
       from agent_versions where tenant_id = ${tenantId} and id = ${withFetch.version.id}
   `
   assert.deepEqual(fetchFlag, { capability: true })
-  assert.equal(withFetch.agent.webFetchEnabled, true)
+  assert.equal(withFetch.agent.capabilities.webFetchEnabled, true)
   const fetchTools = (await agents.getRuntimeSnapshot(withFetch.version.id)).runtimeTools
   assert.ok(fetchTools.includes('web_fetch'))
   assert.ok(!fetchTools.includes('web_search'))
   const edited = await agents.updateAgent({ ...withFetch.agent, agentId: withFetch.agent.id, actor: ADMIN, webFetchEnabled: undefined, description: '编辑描述，不动读取网页', changeSummary: '只改说明' })
-  assert.equal(edited.agent.webFetchEnabled, true, '编辑时省略则保留当前设置')
+  assert.equal(edited.agent.capabilities.webFetchEnabled, true, '编辑时省略则保留当前设置')
 
   const withTasks = await agents.createAgent({ ...base, id: `agent-builtin-tasks-${randomUUID().slice(0, 8)}`, projectTasksEnabled: true })
   const [taskFlag] = await database<{ projectTasksEnabled: boolean }[]>`
@@ -121,7 +121,7 @@ test('Agent 运行装配默认内置工具，联网搜索按版本开关；Skill
      where tenant_id = ${tenantId} and id = ${withTasks.version.id}
   `
   assert.equal(taskFlag?.projectTasksEnabled, true)
-  assert.equal(withTasks.agent.projectTasksEnabled, true)
+  assert.equal(withTasks.agent.capabilities.projectTasksEnabled, true)
   // 项目任务工具按运行时 workspace 装配，不进入 Agent 快照的默认 runtimeTools。
   assert.ok(!(await agents.getRuntimeSnapshot(withTasks.version.id)).runtimeTools.includes('project_tasks_list'))
 

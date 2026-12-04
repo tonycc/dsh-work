@@ -1,4 +1,6 @@
 import { agentCapabilityDescriptors } from '../../domain/agent-capabilities.ts'
+import { AGENT_SPEC_BOUNDS } from '../../modules/agent/agent-spec.ts'
+import { AGENT_RELEASE_LIMITS } from '../../modules/agent/agent-release-limits.ts'
 import type { PublishStatus, SkillDefinition, SkillReleaseRecord, SkillVersionRecord } from '../../domain/types.ts'
 import type { AdminQueryService } from './admin-query-service.ts'
 import { envelope, httpResult, readJsonBody, requireRequestIdentity, type Router } from '../../http/router.ts'
@@ -39,8 +41,11 @@ export function registerAdminRoutes(router: Router, service: AdminQueryService) 
     pageSize: Number(context.url.searchParams.get('page_size') ?? undefined),
   })))
   router.get(`${basePath}/workspaces`, async () => envelope('admin', await service.getManagedWorkspaces()))
-  router.get(`${basePath}/agents`, async () => envelope('admin', await service.getAgents()))
+  router.get(`${basePath}/agents`, async () => envelope('admin', await service.listAgentSummaries()))
   router.get(`${basePath}/agent-capabilities`, async () => envelope('admin', agentCapabilityDescriptors()))
+  router.get(`${basePath}/agent-limits`, async () => envelope('admin', { spec: AGENT_SPEC_BOUNDS, release: AGENT_RELEASE_LIMITS }))
+  // 冒烟不提供验证与发布概览（浏览器用例按需拦截）；只返回完整定义。
+  router.get(`${basePath}/agents/:agentId`, async (_request, context) => envelope('admin', { agent: await service.getAgent(context.params.agentId ?? '') }))
   router.get(`${basePath}/agents/:agentId/versions`, async (_request, context) => envelope('admin', await service.listAgentVersionHistory(
     context.params.agentId ?? '',
     { limit: context.url.searchParams.has('limit') ? Number(context.url.searchParams.get('limit')) : undefined,

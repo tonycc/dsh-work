@@ -28,7 +28,7 @@ async function withEnvironment(run: (env: {
   const throwaway = await createThrowawayDatabase({ namePrefix: 'dsh_work_skill_creator_preset_test', maxConnections: 4 })
   try {
     const skills = new PostgresSkillService(throwaway.client)
-    const agents = new PostgresAgentService(throwaway.client, undefined, skills)
+    const agents = new PostgresAgentService(throwaway.client, skills)
     const validation = new PostgresAgentValidationService(throwaway.client, agents, skills)
     await run({
       db: throwaway.client, agents, validation,

@@ -6,6 +6,7 @@ import { StatusTag } from '@dsh-work/ui-core'
 import { useListPagination } from '@/composables/use-list-pagination'
 import { useContentStore } from '@/stores/content'
 import type { AgentDefinition } from '@/types/domain'
+import { formatDateTime } from '@/utils/format'
 
 const props = defineProps<{ agent: AgentDefinition; canManage: boolean }>()
 
@@ -52,10 +53,6 @@ async function toggle(next: boolean) {
   }
 }
 
-function formatTime(value: string) {
-  const parsed = new Date(value)
-  return Number.isFinite(parsed.getTime()) ? parsed.toLocaleString('zh-CN', { hour12: false }) : value
-}
 
 watch(() => props.agent.id, load)
 onMounted(load)
@@ -88,7 +85,7 @@ onMounted(load)
       <el-table-column label="固定版本" width="100"><template #default="scope"><span class="mono">v{{ scope.row.version }}</span></template></el-table-column>
       <el-table-column label="成员状态" width="110"><template #default="scope"><StatusTag :status="scope.row.memberStatus === 'available' ? 'published' : 'disabled'" :label="scope.row.memberStatus === 'available' ? '可用' : '已停用'" /></template></el-table-column>
       <el-table-column prop="addedBy" label="加入人" min-width="120" />
-      <el-table-column label="加入时间" width="165"><template #default="scope">{{ formatTime(scope.row.createdAt) }}</template></el-table-column>
+      <el-table-column label="加入时间" width="165"><template #default="scope">{{ formatDateTime(scope.row.createdAt) }}</template></el-table-column>
     </el-table>
     <el-pagination v-model:current-page="currentPage" class="list-pagination" background hide-on-single-page layout="prev, pager, next" :total="joinedWorkspaces.length" :page-size="10" />
   </section>

@@ -1,4 +1,6 @@
 import { agentCapabilityDescriptors } from '../../domain/agent-capabilities.ts'
+import { AGENT_SPEC_BOUNDS } from '../../modules/agent/agent-spec.ts'
+import { AGENT_RELEASE_LIMITS } from '../../modules/agent/agent-release-limits.ts'
 import type { PostgresAgentService } from '../../modules/agent/postgres-agent-service.ts'
 import type { PostgresAgentAccessService, UpdateAgentAccessInput } from '../../modules/agent/agent-access-service.ts'
 import { envelope, httpResult, readJsonBody, requireRequestIdentity, routeValidationFailed, type Router } from '../router.ts'
@@ -8,9 +10,12 @@ import type { CreateAgentDraftInput, PublishStatus, UpdateAgentDraftInput } from
 const basePath = '/api/admin/v1'
 
 export function registerAgentRoutes(router: Router, service: PostgresAgentService, access: PostgresAgentAccessService) {
-  router.get(`${basePath}/agents`, async () => envelope('admin', await service.getAgents(), 'postgres'))
+  // 列表只返回列表字段；完整定义经 GET /agents/:agentId 读取。
+  router.get(`${basePath}/agents`, async () => envelope('admin', await service.listAgentSummaries(), 'postgres'))
   // 能力开关注册表（agent-capabilities.ts）：管理端能力页按此渲染开关列表。
   router.get(`${basePath}/agent-capabilities`, async () => envelope('admin', agentCapabilityDescriptors(), 'postgres'))
+  // 定义字段边界与验证输入上限：管理端表单校验与服务端共用一份，不再各写一份。
+  router.get(`${basePath}/agent-limits`, async () => envelope('admin', { spec: AGENT_SPEC_BOUNDS, release: AGENT_RELEASE_LIMITS }, 'postgres'))
   router.get(`${basePath}/agents/:agentId/versions/:version`, async (_request, context) => {
     const record = await service.getAgentVersionByNumber(context.params.agentId!, context.params.version!)
     if (!record) throw notFound(`Agent Version 不存在：${context.params.agentId}@${context.params.version}`)
@@ -35,22 +40,23 @@ export function registerAgentRoutes(router: Router, service: PostgresAgentServic
       actor: requireRequestIdentity(context, 'admin').userId,
     }, expectedRevision), 'postgres')
   })
+  // 启停与回滚带上读取时的修订号（expectedRevision）时，Agent 已被他人修改则返回 409。
   router.patch(`${basePath}/agents/:agentId/status`, async (request, context) => {
-    const input = await readJsonBody<{ status: Extract<PublishStatus, 'published' | 'disabled'> }>(request)
+    const input = await readJsonBody<{ status: Extract<PublishStatus, 'published' | 'disabled'>; expectedRevision?: unknown }>(request)
     return envelope('admin', await service.setStatus({
-      status: input.status,
+      status: input?.status,
       agentId: context.params.agentId ?? '',
       actor: requireRequestIdentity(context, 'admin').userId,
-    }), 'postgres')
+    }, readRevision(input?.expectedRevision)), 'postgres')
   })
   // 回滚只移动当前版本指针到任一曾发布的版本。
   router.post(`${basePath}/agents/:agentId/rollback`, async (request, context) => {
-    const input = await readJsonBody<{ version: string }>(request)
+    const input = await readJsonBody<{ version: string; expectedRevision?: unknown }>(request)
     return envelope('admin', await service.rollback({
-      version: input.version,
+      version: input?.version,
       agentId: context.params.agentId ?? '',
       actor: requireRequestIdentity(context, 'admin').userId,
-    }), 'postgres')
+    }, readRevision(input?.expectedRevision)), 'postgres')
   })
   // 平台治理开关（convergence §1）。
   router.patch(`${basePath}/agents/:agentId`, async (request, context) => {
@@ -81,4 +87,10 @@ export function registerAgentRoutes(router: Router, service: PostgresAgentServic
       actor: requireRequestIdentity(context, 'admin').userId,
     }), 'postgres')
   })
+}
+
+function readRevision(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'string' || !value.trim()) throw routeValidationFailed('修订号格式无效，请刷新后重试')
+  return value
 }

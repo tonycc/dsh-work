@@ -26,8 +26,8 @@ function versionRecord(version: string, status: AgentVersionRecord['status']): A
   return {
     id: `agent-version-${version}`, agentId: agent.id, version, status, createdAt: '2026-10-16 08:00', createdBy: '陈默',
     summary: '', welcomeMessage: '', examplePrompts: [], systemPrompt: agent.systemPrompt,
-    maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [], webSearchEnabled: false,
-    projectTasksEnabled: false,
+    maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [], capabilities: { webSearchEnabled: false, projectTasksEnabled: false },
+    name: agent.name, description: agent.description,
   }
 }
 
@@ -42,7 +42,10 @@ async function mountDetail(section?: string, permissions = ['admin:write'], opti
   const versions = options.versions ?? []
   // 服务端随 Agent 返回工作版本指针上的待发布状态；这里按同一规则从版本记录推导。
   const pending = versions.find(item => item.version === target.version && (item.status === 'draft' || item.status === 'candidate'))
-  content.$patch({ agents: [{ ...target, pendingVersionStatus: pending ? pending.status as 'draft' | 'candidate' : null }] })
+  const detail = { ...target, pendingVersionStatus: pending ? pending.status as 'draft' | 'candidate' : null }
+  content.$patch({ agents: [detail] })
+  // 详情页按 id 读取完整定义（列表只有摘要）。
+  vi.spyOn(adminApi, 'getAgent').mockImplementation(async () => ({ agent: detail }))
   vi.spyOn(adminApi, 'getAgentVersion').mockImplementation(async (_agentId, version) => {
     const record = versions.find(item => item.version === version)
     if (!record) throw new Error('not found')

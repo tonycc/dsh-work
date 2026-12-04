@@ -231,7 +231,7 @@ describe('EA-S1 P1：受控真实 DSH 下发调用上下文请求头', { skip, t
     const operations = new PostgresOperationsService(database, runtime, authorization, 'mock')
     const secrets = new PostgresEncryptedCredentialStore(database, { masterKeyBase64: randomBytes(32).toString('base64'), keyId: 'ea-p1-disposable' })
     mcp = new PostgresMcpConnectorService(database, runtime, operations, secrets)
-    agents = new PostgresAgentService(database, operations, undefined, mcp)
+    agents = new PostgresAgentService(database, undefined, mcp)
     agentMembers = new PostgresWorkspaceAgentMemberService(database, authorization, agents)
     orchestration = new RunOrchestrationService(
       runs, conversations, new ModelGovernanceService(new PostgresModelGovernanceRepository(database)),

@@ -31,7 +31,7 @@ before(async () => {
   artifactStore = new SkillArtifactStore(new LocalObjectStorage(artifactRoot, { fileMode: 0o400 }))
   skills = new PostgresSkillService(database, undefined, artifactStore)
   useSyntheticSkillTrials(database, skills)
-  agents = new PostgresAgentService(database, undefined, skills)
+  agents = new PostgresAgentService(database, skills)
 })
 
 after(async () => {

@@ -2,7 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
-import { AGENT_DRAFT_BOUNDS, emptyAgentDraftForm, validateAgentDraft } from '@/composables/use-agent-draft'
+import { AGENT_DRAFT_BOUNDS, emptyAgentDraftForm, ensureAgentLimits, validateAgentDraft } from '@/composables/use-agent-draft'
 import { useAuthStore } from '@/stores/auth'
 import { useContentStore } from '@/stores/content'
 import type { AgentDefinition } from '@/types/domain'
@@ -24,6 +24,7 @@ const errors = computed(() => {
 
 watch(open, value => {
   if (!value) return
+  void ensureAgentLimits()
   Object.assign(form, { name: '', description: '', systemPrompt: '' })
   attempted.value = false
 })

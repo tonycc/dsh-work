@@ -81,7 +81,7 @@ before(async () => {
   const auth = new PostgresAuthorizationService(database.client)
   operations = new PostgresOperationsService(database.client, runtime, auth)
   const skills = new PostgresSkillService(database.client, operations, artifactStore)
-  agents = new PostgresAgentService(database.client, operations, skills)
+  agents = new PostgresAgentService(database.client, skills)
   conversations = new PostgresConversationRepository(database.client)
   runs = new PostgresRunRepository(database.client)
   // B-03/I-04：Attempt 固定的绑定修订在执行前复核真实绑定服务。
@@ -271,8 +271,8 @@ test('guarded Runtime and Agent mutations reject a stale plan revision inside th
     maxToolCalls: agentBefore.agent.maxToolCalls,
     timeoutSeconds: agentBefore.agent.timeoutSeconds,
     skills: agentBefore.agent.skills,
-    webSearchEnabled: agentBefore.agent.webSearchEnabled,
-    projectTasksEnabled: agentBefore.agent.projectTasksEnabled,
+    webSearchEnabled: agentBefore.agent.capabilities.webSearchEnabled,
+    projectTasksEnabled: agentBefore.agent.capabilities.projectTasksEnabled,
     changeSummary: '并发更新测试',
     actor,
   }

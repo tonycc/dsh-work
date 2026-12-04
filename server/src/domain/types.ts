@@ -300,7 +300,12 @@ export type PublishStatus = 'draft' | 'published' | 'disabled'
 export type AgentVersionStatus = PublishStatus | 'candidate'
 
 /** 能力开关字段见 agent-capabilities.ts 注册表。 */
-export interface AgentDefinition extends AgentCapabilityFlags {
+/** 管理端 Agent 列表行：不带 SOUL.md、AGENTS.md 等正文；详情与编辑读取 GET /agents/:agentId。 */
+export type AgentSummary = Pick<AgentDefinition,
+  | 'id' | 'name' | 'description' | 'owner' | 'department' | 'visibility' | 'roleIds' | 'allowWorkspaceJoin'
+  | 'status' | 'version' | 'activeVersion' | 'pendingVersionStatus' | 'updatedAt' | 'revision'>
+
+export interface AgentDefinition {
   id: string
   name: string
   description: string
@@ -327,10 +332,11 @@ export interface AgentDefinition extends AgentCapabilityFlags {
   timeoutSeconds: number
   skills: string[]
   mcpScope?: AgentMcpScope
-  /** 全部能力开关（API 字段名 → 是否开启），与上面的同名字段一致；管理端能力页按注册表遍历它。 */
-  capabilities?: AgentCapabilityFlags
+  /** 全部能力开关（API 字段名 → 是否开启）；管理端能力页按注册表遍历它。 */
+  capabilities: AgentCapabilityFlags
+  /** ISO 8601（UTC）。 */
   updatedAt: string
-  /** 草稿编辑的乐观并发修订：保存时原样回传为 expectedRevision（F-05）。原型模式不提供。 */
+  /** Agent 修改的乐观并发修订号（agents.revision）：启停、回滚、保存草稿时原样回传为 expectedRevision。 */
   revision?: string
 }
 
@@ -368,17 +374,20 @@ export interface UpdateAgentDraftInput extends Omit<AgentDraftConfiguration, 'id
   expectedRevision?: string
 }
 
-export interface AgentVersionRecord extends AgentCapabilityFlags {
+export interface AgentVersionRecord {
   id: string
   agentId: string
   version: string
   status: AgentVersionStatus
+  /** ISO 8601（UTC）。 */
   createdAt: string
   createdBy: string
   publishedAt?: string
   publishedBy?: string
   sourceVersion?: string
   summary: string
+  name: string
+  description: string
   welcomeMessage: string
   examplePrompts: string[]
   systemPrompt: string
@@ -387,6 +396,7 @@ export interface AgentVersionRecord extends AgentCapabilityFlags {
   maxToolCalls: number
   timeoutSeconds: number
   skills: string[]
+  capabilities: AgentCapabilityFlags
   mcpScope?: AgentMcpScope
 }
 

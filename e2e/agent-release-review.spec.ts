@@ -44,6 +44,8 @@ function validation(cases: Array<ReturnType<typeof validationCase>>, status = 'c
 function overview(current: ReturnType<typeof validation> | null, overrides: Record<string, unknown> = {}) {
   return {
     agentId,
+    revision: '1',
+    catalogOnlyChangeOf: null,
     activeVersion: { id: 'agent-version-operations-030', version: '0.3.0' },
     draft: { id: 'agent-version-operations-040', version: '0.4.0', status: current ? 'candidate' : 'draft' },
     candidate: current ? { id: 'agent-version-operations-040', version: '0.4.0' } : null,
@@ -67,7 +69,7 @@ function overview(current: ReturnType<typeof validation> | null, overrides: Reco
 async function serveRelease(page: Page, release: ReturnType<typeof overview>) {
   await page.route(releasePath, async route => {
     if (route.request().method() !== 'GET') return route.fallback()
-    // 页面优先使用 Agent 列表中的定义；这里只需返回发布总览。
+    // 定义由页面另行按 ?view=definition 读取（不匹配本路由，走 P0 夹具）；这里只需返回发布总览。
     await route.fulfill({ json: { data: { agent: { id: agentId, name: '运营分析助手' }, release } } })
   })
   await page.route(`${releasePath}/versions`, route => route.fulfill({ json: { data: { items: [] } } }))
