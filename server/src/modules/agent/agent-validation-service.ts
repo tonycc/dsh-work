@@ -9,6 +9,7 @@ import type { McpScopePort } from '../tool/postgres-mcp-connector-service.ts'
 import type { PostgresAgentService } from './postgres-agent-service.ts'
 import type { ReleaseTrialResult, ReleaseTrialRunner } from './release-trial-runner.ts'
 import { unavailableSkillTools } from '../runtime/builtin-tools.ts'
+import { agentVersionOrderDesc } from './agent-version-number.ts'
 import type { AgentMcpScope } from '../../domain/types.ts'
 import { RequestError, invalidRequest, notFound, stateConflict } from '../../domain/request-errors.ts'
 
@@ -248,9 +249,7 @@ export class PostgresAgentValidationService {
         left join users creator on creator.tenant_id = av.tenant_id and creator.id = av.created_by
         left join users publisher on publisher.tenant_id = av.tenant_id and publisher.id = av.published_by
        where av.tenant_id = ${tenantId} and av.agent_id = ${agentId}
-       order by split_part(av.version, '.', 1)::integer desc,
-                split_part(av.version, '.', 2)::integer desc,
-                split_part(av.version, '.', 3)::integer desc
+       order by ${agentVersionOrderDesc(this.database, 'av.version')}
     `
     return rows.map(row => ({
       ...row,

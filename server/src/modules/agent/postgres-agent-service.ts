@@ -23,11 +23,20 @@ import { requireAdminModuleActor } from '../authorization/admin-actor.ts'
 import { assertAgentAccessWithinActor, assertAgentCapabilityWithinActor } from './agent-access-service.ts'
 import { agentSpecFromConfiguration, assembleAgentInstructions, assertAgentSpecContent, type AgentSpec } from './agent-spec.ts'
 import { normalizeAgentMcpScope } from '../tool/agent-mcp-scope.ts'
+import { nextAgentVersion } from './agent-version-number.ts'
 import { RequestError, accessDenied, dependencyUnavailable, invalidRequest, notFound, stateConflict } from '../../domain/request-errors.ts'
 
 const tenantId = 'tenant-dsh-work'
 
 const asJson = (value: unknown) => JSON.parse(JSON.stringify(value))
+
+/**
+ * 真实 Agent 的工具审批模式固定为 `never`，不是 Agent 配置项。
+ * 持久化等待已于 2026-11-23 移出 PF-07：外部应用写入的授权由外部应用凭调用上下文负责，
+ * 当前没有需要人工审批的业务动作（见 docs/development/agent-platform-capabilities.v2.json 的 `removed`）。
+ * 出现需要人工审批的业务动作时重新设计，并作为新能力进入门禁。
+ */
+export const AGENT_APPROVAL_MODE = 'never' as const
 
 /**
  * Platform-seeded default assistant (0003 seed). It is the workbench's
@@ -176,6 +185,10 @@ export interface RuntimeAgentSnapshot {
   skillCreationEnabled: boolean
   /** PF-03 currently usable tenant MCP Connectors, fixed in the Attempt snapshot. */
   mcpConnections: McpConnectionSnapshot[]
+  /**
+   * 写入 Manifest 的审批模式。`getRuntimeSnapshot` 恒为 `AGENT_APPROVAL_MODE`（不可配置）；
+   * 其余取值只供 PF-04 持久化等待的回归测试替身使用。
+   */
   approvalMode: 'always' | 'risk_based' | 'never'
   /** Agent-level audience; execution roles come from the authorization decision. */
   roleIds: string[]
@@ -427,16 +440,12 @@ export class PostgresAgentService {
         `
       } else {
         if (!locked.activeVersionId && !locked.draftVersionId) throw stateConflict('Agent 没有可用于创建新版本的版本')
-        const [latest] = await transaction<{ version: string }[]>`
+        const existing = await transaction<{ version: string }[]>`
           select version from agent_versions
            where tenant_id = ${tenantId} and agent_id = ${input.agentId}
-           order by split_part(version, '.', 1)::integer desc,
-                    split_part(version, '.', 2)::integer desc,
-                    split_part(version, '.', 3)::integer desc
-           limit 1
         `
         draftVersionId = `agent-version-${randomUUID()}`
-        const newVersion = nextVersion(latest?.version ?? locked.version)
+        const newVersion = nextAgentVersion(existing.map(row => row.version), locked.version)
         await transaction`
           insert into agent_versions (
             id, tenant_id, agent_id, version, name, description, welcome_message,
@@ -554,7 +563,8 @@ export class PostgresAgentService {
              av.project_tasks_enabled as "projectTasksEnabled",
              av.agent_recommendation_enabled as "agentRecommendationEnabled",
              av.skill_creation_enabled as "skillCreationEnabled",
-             av.web_fetch_enabled as "webFetchEnabled"
+             av.web_fetch_enabled as "webFetchEnabled",
+             av.mcp_scope as "mcpScope"
         from agent_versions av
         join users creator on creator.tenant_id = av.tenant_id and creator.id = av.created_by
         left join users publisher on publisher.tenant_id = av.tenant_id and publisher.id = av.published_by
@@ -562,7 +572,9 @@ export class PostgresAgentService {
          and av.version = ${input.version} and av.status = 'published'
     `
     if (!target) throw notFound(`已发布 Agent Version 不存在：${input.agentId}@${input.version}`)
+    // 回滚与保存草稿走同一套引用复核：Skill、联网搜索与 MCP Connector 选择。
     await this.assertCapabilityReferences(target.skills, target.webSearchEnabled)
+    await this.assertMcpConnectorSelection(target.mcpScope)
 
     if (!current.activeVersionId) throw stateConflict('尚未发布的 Agent 不能回滚')
     if (current.activeVersionId === target.id) throw stateConflict(`v${target.version} 已是当前活动版本，无需回滚`)
@@ -849,7 +861,7 @@ export class PostgresAgentService {
     const skillExecutionTools = skillInstructions.flatMap(skill => skill.tools)
       .flatMap(reference => parseBuiltinToolReference(reference)?.name === 'python_execute' ? ['python_execute'] : [])
     const runtimeTools = unique([...agentBuiltinToolNames({ webSearchEnabled: row.webSearchEnabled, webFetchEnabled: row.webFetchEnabled }), ...skillExecutionTools])
-    const approvalMode = 'never' as const
+    const approvalMode = AGENT_APPROVAL_MODE
     const mcpConnections = await this.resolveMcpConnections(row.mcpScope)
     const runtimeSkills = this.skillService
       ? skillInstructions.map(skill => `${skill.id}@${skill.version}`)
@@ -1120,11 +1132,6 @@ function assertAgentMutationRevision(row: AgentRow, expectedRevision?: string) {
   if (expectedRevision && agentMutationRevision(row) !== expectedRevision) {
     throw new RequestError(409, 'state_conflict', 'Agent 配置已变化（可能已被其他管理员或流程修改），请刷新后重新编辑')
   }
-}
-
-function nextVersion(current: string) {
-  const [major = 0, minor = 0] = current.split('.').map(Number)
-  return `${major}.${minor + 1}.0`
 }
 
 function unique(values: string[]) {
