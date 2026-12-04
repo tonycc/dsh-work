@@ -215,7 +215,8 @@ export const adminApi = {
     request<SessionListPage>(`/sessions${listQuery({ ...input, run_id: runId, session_id: sessionId })}`),
   getWorkspaces: () => request<ManagedWorkspaceDefinition[]>('/workspaces'),
   getAgents: () => request<AgentDefinition[]>('/agents'),
-  getAgentVersions: () => request<AgentVersionRecord[]>('/agent-versions'),
+  getAgentVersion: (agentId: string, version: string) =>
+    request<AgentVersionRecord>(`/agents/${encodeURIComponent(agentId)}/versions/${encodeURIComponent(version)}`),
   createAgentDraft: (input: CreateAgentDraftInput) =>
     request<{ agent: AgentDefinition; version: AgentVersionRecord }>('/agents', {
       method: 'POST',
@@ -281,8 +282,14 @@ export const adminApi = {
     request<{ agent: AgentDefinition; release: AgentReleaseOverview }>(`/agents/${encodeURIComponent(agentId)}`),
   getAgentRuns: (agentId: string, limit = 20) =>
     request<{ items: AgentRunSummary[] }>(`/agents/${encodeURIComponent(agentId)}/runs?limit=${limit}`),
-  getAgentVersionHistory: (agentId: string) =>
-    request<{ items: AgentVersionHistoryItem[] }>(`/agents/${encodeURIComponent(agentId)}/versions`),
+  /** 不传 limit 时返回全部版本（轻量字段）；传 limit 时按游标分页，`before` 为上一页的 nextCursor。 */
+  getAgentVersionHistory: (agentId: string, page: { limit?: number; before?: string | null } = {}) => {
+    const query = new URLSearchParams()
+    if (page.limit !== undefined) query.set('limit', String(page.limit))
+    if (page.before) query.set('before', page.before)
+    const suffix = query.size ? `?${query}` : ''
+    return request<{ items: AgentVersionHistoryItem[]; nextCursor?: string | null }>(`/agents/${encodeURIComponent(agentId)}/versions${suffix}`)
+  },
   replaceAgentTestCases: (agentId: string, prompts: string[]) =>
     request<AgentReleaseOverview>(`/agents/${encodeURIComponent(agentId)}/test-cases`, {
       method: 'PUT', body: JSON.stringify({ prompts }),

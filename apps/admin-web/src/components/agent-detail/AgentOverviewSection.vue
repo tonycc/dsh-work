@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 
+import { adminApi } from '@/api/client'
 import { useContentStore } from '@/stores/content'
 import type { AgentDefinition, AgentMcpScope, AgentVersionRecord } from '@/types/domain'
+import type { PendingVersion } from '@/utils/agent-status'
 
 /**
  * 详情页概览：只读展示当前版本的定义与能力。修改版本内容必须进入草稿编辑流程，
@@ -11,18 +13,31 @@ import type { AgentDefinition, AgentMcpScope, AgentVersionRecord } from '@/types
 const props = defineProps<{
   agent: AgentDefinition
   activeVersion: string | null
-  pendingVersion?: AgentVersionRecord
+  pendingVersion?: PendingVersion
   canManage: boolean
 }>()
 const emit = defineEmits<{ edit: [] }>()
 
 const contentStore = useContentStore()
 
-const activeRecord = computed(() => props.activeVersion
-  ? contentStore.agentVersions.find(item => item.agentId === props.agent.id && item.version === props.activeVersion)
-  : undefined)
+/** 当前版本的完整定义按需读取；读取失败时按“记录暂不可读”展示草稿内容。 */
+const activeRecord = ref<AgentVersionRecord>()
+const activeLoading = ref(false)
+watch(() => [props.agent.id, props.activeVersion] as const, async ([agentId, version]) => {
+  activeRecord.value = undefined
+  if (!version) return
+  activeLoading.value = true
+  try {
+    const record = await adminApi.getAgentVersion(agentId, version)
+    if (props.agent.id === agentId && props.activeVersion === version) activeRecord.value = record
+  } catch {
+    // 保持 undefined：界面提示当前版本记录暂不可读。
+  } finally {
+    if (props.agent.id === agentId && props.activeVersion === version) activeLoading.value = false
+  }
+}, { immediate: true })
 /** 有当前版本记录时展示当前版本；从未发布（或记录暂不可见）时展示工作草稿。 */
-const showingDraft = computed(() => !activeRecord.value && (!props.activeVersion || Boolean(props.pendingVersion)))
+const showingDraft = computed(() => !activeLoading.value && !activeRecord.value && (!props.activeVersion || Boolean(props.pendingVersion)))
 const source = computed(() => {
   const record = activeRecord.value
   const agent = props.agent

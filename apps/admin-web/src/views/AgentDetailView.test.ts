@@ -39,7 +39,16 @@ async function mountDetail(section?: string, permissions = ['admin:write'], opti
   setActivePinia(pinia)
   useAuthStore().$patch({ permissions })
   const content = useContentStore()
-  content.$patch({ agents: [options.agent ?? agent], agentVersions: options.versions ?? [] })
+  const target = options.agent ?? agent
+  const versions = options.versions ?? []
+  // 服务端随 Agent 返回工作版本指针上的待发布状态；这里按同一规则从版本记录推导。
+  const pending = versions.find(item => item.version === target.version && (item.status === 'draft' || item.status === 'candidate'))
+  content.$patch({ agents: [{ ...target, pendingVersionStatus: pending ? pending.status as 'draft' | 'candidate' : null }] })
+  vi.spyOn(adminApi, 'getAgentVersion').mockImplementation(async (_agentId, version) => {
+    const record = versions.find(item => item.version === version)
+    if (!record) throw new Error('not found')
+    return record
+  })
   vi.spyOn(content, 'load').mockResolvedValue(undefined)
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/agents/:agentId', name: 'agent-detail', component: AgentDetailView },

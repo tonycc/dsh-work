@@ -1,13 +1,20 @@
 import type { PostgresAgentService } from '../../modules/agent/postgres-agent-service.ts'
 import type { PostgresAgentAccessService, UpdateAgentAccessInput } from '../../modules/agent/agent-access-service.ts'
 import { envelope, httpResult, readJsonBody, requireRequestIdentity, routeValidationFailed, type Router } from '../router.ts'
+import { notFound } from '../../domain/request-errors.ts'
 import type { CreateAgentDraftInput, PublishStatus, UpdateAgentDraftInput } from '../../domain/types.ts'
 
 const basePath = '/api/admin/v1'
 
 export function registerAgentRoutes(router: Router, service: PostgresAgentService, access: PostgresAgentAccessService) {
   router.get(`${basePath}/agents`, async () => envelope('admin', await service.getAgents(), 'postgres'))
+  // 兼容旧客户端：全部 Agent 的全部版本。管理端已改为按 Agent 读取，下一个版本周期删除。
   router.get(`${basePath}/agent-versions`, async () => envelope('admin', await service.getAgentVersions(), 'postgres'))
+  router.get(`${basePath}/agents/:agentId/versions/:version`, async (_request, context) => {
+    const record = await service.getAgentVersionByNumber(context.params.agentId!, context.params.version!)
+    if (!record) throw notFound(`Agent Version 不存在：${context.params.agentId}@${context.params.version}`)
+    return envelope('admin', record, 'postgres')
+  })
   router.post(`${basePath}/agents`, async (request, context) => {
     const input = await readJsonBody<Omit<CreateAgentDraftInput, 'actor'>>(request)
     return httpResult(201, envelope('admin', await service.createAgent({

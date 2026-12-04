@@ -442,6 +442,8 @@ export interface AgentDefinition {
   version: string
   /** 当前版本指针指向的已发布版本；从未发布时为 null。`version` 是工作版本（有草稿时为草稿）。 */
   activeVersion?: string | null
+  /** 工作版本指针上尚未发布的版本状态：草稿 draft，验证时冻结为 candidate；没有待发布版本时为 null。 */
+  pendingVersionStatus?: 'draft' | 'candidate' | null
   welcomeMessage: string
   examplePrompts: string[]
   systemPrompt: string

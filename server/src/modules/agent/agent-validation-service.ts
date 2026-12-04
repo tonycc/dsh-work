@@ -111,6 +111,14 @@ export interface AgentVersionHistoryItem {
   active: boolean
 }
 
+export interface AgentVersionHistoryPage {
+  items: AgentVersionHistoryItem[]
+  /** 下一页游标（本页最后一个版本的 id）；null 表示没有更多。 */
+  nextCursor: string | null
+}
+
+const VERSION_HISTORY_PAGE_MAX = 100
+
 interface VersionShape {
   id: string
   agentId: string
@@ -236,7 +244,19 @@ export class PostgresAgentValidationService {
     return this.toValidation((await this.requireValidation(agentId, validationId)))
   }
 
-  async listVersions(agentId: string): Promise<AgentVersionHistoryItem[]> {
+  /**
+   * 版本历史，版本号从高到低，按游标分页：`before` 为上一页最后一个版本的 id，
+   * `nextCursor` 为 null 表示没有更多。不传 `limit` 时返回全部（兼容旧调用）。
+   */
+  async listVersions(agentId: string, options: { limit?: number; before?: string | null } = {}): Promise<AgentVersionHistoryPage> {
+    const limit = options.limit === undefined ? undefined : Math.min(Math.max(Math.trunc(options.limit), 1), VERSION_HISTORY_PAGE_MAX)
+    const before = options.before?.trim() || null
+    if (before) {
+      const [cursor] = await this.database<{ id: string }[]>`
+        select id from agent_versions where tenant_id = ${tenantId} and agent_id = ${agentId} and id = ${before}
+      `
+      if (!cursor) throw invalidRequest('版本分页游标无效，请刷新后重试')
+    }
     const rows = await this.database<(Omit<AgentVersionHistoryItem, 'createdAt' | 'publishedAt'> & {
       createdAt: Date; publishedAt: Date | null
     })[]>`
@@ -249,9 +269,16 @@ export class PostgresAgentValidationService {
         left join users creator on creator.tenant_id = av.tenant_id and creator.id = av.created_by
         left join users publisher on publisher.tenant_id = av.tenant_id and publisher.id = av.published_by
        where av.tenant_id = ${tenantId} and av.agent_id = ${agentId}
+         ${before ? this.database`and (split_part(av.version, '.', 1)::integer, split_part(av.version, '.', 2)::integer,
+                split_part(av.version, '.', 3)::integer) < (
+           select split_part(c.version, '.', 1)::integer, split_part(c.version, '.', 2)::integer,
+                  split_part(c.version, '.', 3)::integer
+             from agent_versions c where c.tenant_id = ${tenantId} and c.id = ${before})` : this.database``}
        order by ${agentVersionOrderDesc(this.database, 'av.version')}
+       ${limit ? this.database`limit ${limit + 1}` : this.database``}
     `
-    return rows.map(row => ({
+    const page = limit ? rows.slice(0, limit) : rows
+    const items = page.map(row => ({
       ...row,
       createdBy: row.createdBy ?? '',
       createdAt: row.createdAt.toISOString(),
@@ -259,6 +286,7 @@ export class PostgresAgentValidationService {
       publishedBy: row.publishedBy ?? null,
       active: Boolean(row.active),
     }))
+    return { items, nextCursor: limit && rows.length > limit ? items[items.length - 1]!.id : null }
   }
 
   /* ---------- Custom test questions ---------- */

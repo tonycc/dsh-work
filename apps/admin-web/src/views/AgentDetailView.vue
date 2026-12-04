@@ -38,8 +38,7 @@ const statusSaving = ref(false)
 
 const agentId = computed(() => String(route.params.agentId ?? ''))
 const agent = computed(() => contentStore.agents.find(item => item.id === agentId.value))
-const versions = computed(() => contentStore.agentVersions.filter(version => version.agentId === agentId.value))
-const pendingVersion = computed(() => pendingVersionOf(agent.value, contentStore.agentVersions))
+const pendingVersion = computed(() => pendingVersionOf(agent.value))
 const activeSection = computed<SectionId>(() => {
   const value = String(route.query.section ?? '')
   return sections.some(section => section.id === value) ? value as SectionId : 'overview'
@@ -217,7 +216,7 @@ onMounted(async () => {
         >
           <section class="detail-section" aria-label="主动任务">
             <header class="detail-section__head"><div><h3>主动任务</h3><p>按时间或事件主动工作，结果交给接收人。属于 Agent，修改立即生效；规则启用时固定当时的发布版本，启用中的任务提示词会自动列入验证案例。</p></div></header>
-            <AgentRoutinePanel :agent-id="agent.id" :versions="versions" :can-manage="canManage" />
+            <AgentRoutinePanel :agent-id="agent.id" :can-manage="canManage" />
           </section>
         </div>
         <div

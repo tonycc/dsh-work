@@ -258,7 +258,7 @@ test('S3 验证冻结草稿、后台运行案例并在全部判定通过后发�
        and action = 'agent.release.publish'
   `
   assert.equal(audit?.action, 'agent.release.publish')
-  const history = await validation.listVersions(agentId)
+  const { items: history } = await validation.listVersions(agentId)
   assert.deepEqual(history.map(item => [item.version, item.status, item.active]), [['0.1.0', 'published', true]])
   assert.equal(history[0]?.publishedBy, '发布管理员')
 
@@ -756,9 +756,17 @@ test('回滚只移动当前版本指针，停用状态与进行中的草稿保�
     agents.rollback({ agentId, version: '0.2.0', actor: ADMIN }),
   ])
   assert.equal(results.filter(result => result.status === 'fulfilled').length, 1)
-  const history = await validation.listVersions(agentId)
+  const { items: history } = await validation.listVersions(agentId)
   assert.deepEqual(history.map(item => [item.version, item.status]), [['0.3.0', 'draft'], ['0.2.0', 'published'], ['0.1.0', 'published']])
   assert.equal(history.find(item => item.active)?.version, '0.2.0')
+  // 版本历史按游标分页：版本号从高到低，游标为上一页最后一个版本的 id。
+  const firstPage = await validation.listVersions(agentId, { limit: 2 })
+  assert.deepEqual(firstPage.items.map(item => item.version), ['0.3.0', '0.2.0'])
+  assert.equal(firstPage.nextCursor, firstPage.items[1]!.id)
+  const secondPage = await validation.listVersions(agentId, { limit: 2, before: firstPage.nextCursor })
+  assert.deepEqual(secondPage.items.map(item => item.version), ['0.1.0'])
+  assert.equal(secondPage.nextCursor, null)
+  await assert.rejects(validation.listVersions(agentId, { before: 'agent-version-missing' }), /游标无效/)
 })
 
 test('回滚复核目标版本选定的 MCP Connector：已删除时拒绝回滚，活动版本不变', async () => {

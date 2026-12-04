@@ -1,5 +1,6 @@
 import { tenantId } from '../../domain/tenant.ts'
 import { assertDraftCopyPlan } from './agent-draft-copy-policy.ts'
+import type postgres from 'postgres'
 import { createHash, randomUUID } from 'node:crypto'
 
 import type {
@@ -264,29 +265,41 @@ export class PostgresAgentService {
     return { ...principal, roleIds: activeRoles.map(role => role.id) }
   }
 
+  /** 全部 Agent 的全部版本。仅为兼容旧接口 `GET /agent-versions` 保留，新代码按 Agent 或按 id 查询。 */
   async getAgentVersions(): Promise<AgentVersionRecord[]> {
-    const rows = await this.database<VersionRow[]>`
-      select av.id, av.agent_id as "agentId", av.version, av.name, av.description, av.status,
+    return this.queryVersions(this.database``)
+  }
+
+  /** 单个版本；不存在时返回 undefined。 */
+  async getAgentVersion(versionId: string): Promise<AgentVersionRecord | undefined> {
+    const [version] = await this.queryVersions(this.database`and av.id = ${versionId}`)
+    return version
+  }
+
+  /** 某个 Agent 的指定版本号（如 `0.2.0`）；不存在时返回 undefined。 */
+  async getAgentVersionByNumber(agentId: string, version: string): Promise<AgentVersionRecord | undefined> {
+    const [record] = await this.queryVersions(this.database`and av.agent_id = ${agentId} and av.version = ${version}`)
+    return record
+  }
+
+  private async queryVersions(filter: postgres.Fragment): Promise<AgentVersionRecord[]> {
+    return (await this.versionRows(filter)).map(toVersionRecord)
+  }
+
+  /** 版本行：元数据 + 定义列。`filter` 以 `and …` 追加在租户条件之后。 */
+  private versionRows(filter: postgres.Fragment, sql: DatabaseClient | DatabaseTransaction = this.database) {
+    return sql<VersionRow[]>`
+      select av.id, av.agent_id as "agentId", av.version, av.status,
              av.created_at as "createdAt", creator.display_name as "createdBy",
              av.published_at as "publishedAt", publisher.display_name as "publishedBy",
              av.source_version as "sourceVersion", av.change_summary as summary,
-             av.welcome_message as "welcomeMessage", av.example_prompts as "examplePrompts",
-             av.system_prompt as "systemPrompt", av.max_output_bytes as "maxOutputBytes",
-             av.max_tool_calls as "maxToolCalls",
-             av.timeout_seconds as "timeoutSeconds", av.skill_refs as skills, av.web_search_enabled as "webSearchEnabled",
-             av.project_tasks_enabled as "projectTasksEnabled",
-             av.agent_recommendation_enabled as "agentRecommendationEnabled",
-             av.skill_creation_enabled as "skillCreationEnabled",
-             av.web_fetch_enabled as "webFetchEnabled",
-             av.mcp_scope as "mcpScope",
-             av.agent_spec as "agentSpec"
+             ${versionDefinitionColumns(sql)}
         from agent_versions av
         join users creator on creator.tenant_id = av.tenant_id and creator.id = av.created_by
         left join users publisher on publisher.tenant_id = av.tenant_id and publisher.id = av.published_by
-       where av.tenant_id = ${tenantId}
+       where av.tenant_id = ${tenantId} ${filter}
        order by av.created_at desc
     `
-    return rows.map(toVersionRecord)
   }
 
   async createAgent(input: CreateAgentDraftInput) {
@@ -328,23 +341,9 @@ export class PostgresAgentService {
           ${transaction.json(visibleRoleIds)}
         )
       `
-      await transaction`
-        insert into agent_versions (
-          id, tenant_id, agent_id, version, name, description, welcome_message,
-          example_prompts, system_prompt, max_output_bytes,
-          max_tool_calls, timeout_seconds, skill_refs, web_search_enabled, project_tasks_enabled,
-          agent_recommendation_enabled, skill_creation_enabled, web_fetch_enabled, mcp_scope, agent_spec, status, created_by, change_summary
-        ) values (
-          ${versionId}, ${tenantId}, ${configuration.id}, ${version}, ${configuration.name},
-          ${configuration.description}, ${configuration.welcomeMessage}, ${transaction.json(configuration.examplePrompts)},
-          ${configuration.systemPrompt}, ${configuration.maxOutputBytes},
-          ${configuration.maxToolCalls}, ${configuration.timeoutSeconds}, ${transaction.json(configuration.skills)},
-          ${configuration.webSearchEnabled}, ${configuration.projectTasksEnabled},
-          ${configuration.agentRecommendationEnabled}, ${configuration.skillCreationEnabled}, ${configuration.webFetchEnabled},
-          ${transaction.json(asJson(configuration.mcpScope))},
-          ${transaction.json(asJson(spec))}, 'draft', ${actor.id}, ${configuration.changeSummary}
-        )
-      `
+      await insertDraftVersion(transaction, {
+        id: versionId, agentId: configuration.id, version, configuration, spec, createdBy: actor.id, sourceVersion: null,
+      })
       // Visibility is not execution authorization. Empty grants fail closed;
       // only explicit creation grants or a later access update can enable it.
       for (const roleId of executionRoleIds) await transaction`
@@ -419,23 +418,10 @@ export class PostgresAgentService {
       // A frozen candidate is validated as is (S3); editing it starts a new draft version.
       draftVersionId = locked.draftVersionId && locked.versionStatus === 'draft' ? locked.draftVersionId : null
       if (draftVersionId) {
+        const definition = versionDefinitionValues(transaction, configuration,
+          agentSpecFromConfiguration(configuration, locked.version, locked.agentSpec))
         await transaction`
-          update agent_versions
-             set name = ${configuration.name}, description = ${configuration.description},
-                 welcome_message = ${configuration.welcomeMessage},
-                 example_prompts = ${transaction.json(configuration.examplePrompts)},
-                 system_prompt = ${configuration.systemPrompt},
-                 max_output_bytes = ${configuration.maxOutputBytes}, max_tool_calls = ${configuration.maxToolCalls},
-                 timeout_seconds = ${configuration.timeoutSeconds},
-                 skill_refs = ${transaction.json(configuration.skills)},
-                 web_search_enabled = ${configuration.webSearchEnabled},
-                 project_tasks_enabled = ${configuration.projectTasksEnabled},
-                 agent_recommendation_enabled = ${configuration.agentRecommendationEnabled},
-                 skill_creation_enabled = ${configuration.skillCreationEnabled},
-                 web_fetch_enabled = ${configuration.webFetchEnabled},
-                 mcp_scope = ${transaction.json(asJson(configuration.mcpScope))},
-                 agent_spec = ${transaction.json(asJson(agentSpecFromConfiguration(configuration, locked.version, locked.agentSpec)))},
-                 change_summary = ${configuration.changeSummary}
+          update agent_versions set ${transaction(definition)}
            where tenant_id = ${tenantId} and id = ${draftVersionId} and status = 'draft'
         `
       } else {
@@ -448,25 +434,11 @@ export class PostgresAgentService {
         `
         draftVersionId = `agent-version-${randomUUID()}`
         const newVersion = nextAgentVersion(latest.map(row => row.version), locked.version)
-        await transaction`
-          insert into agent_versions (
-            id, tenant_id, agent_id, version, name, description, welcome_message,
-            example_prompts, system_prompt, max_output_bytes,
-            max_tool_calls, timeout_seconds, skill_refs, web_search_enabled, project_tasks_enabled,
-            agent_recommendation_enabled, skill_creation_enabled, web_fetch_enabled, mcp_scope, agent_spec, status, created_by, source_version, change_summary
-          ) values (
-            ${draftVersionId}, ${tenantId}, ${input.agentId}, ${newVersion},
-            ${configuration.name}, ${configuration.description}, ${configuration.welcomeMessage},
-            ${transaction.json(configuration.examplePrompts)}, ${configuration.systemPrompt},
-            ${configuration.maxOutputBytes}, ${configuration.maxToolCalls}, ${configuration.timeoutSeconds},
-            ${transaction.json(configuration.skills)}, ${configuration.webSearchEnabled},
-            ${configuration.projectTasksEnabled}, ${configuration.agentRecommendationEnabled},
-            ${configuration.skillCreationEnabled}, ${configuration.webFetchEnabled},
-            ${transaction.json(asJson(configuration.mcpScope))},
-            ${transaction.json(asJson(agentSpecFromConfiguration(configuration, newVersion, locked.agentSpec)))},
-            'draft', ${actor.id}, ${locked.version}, ${configuration.changeSummary}
-          )
-        `
+        await insertDraftVersion(transaction, {
+          id: draftVersionId, agentId: input.agentId, version: newVersion, configuration,
+          spec: agentSpecFromConfiguration(configuration, newVersion, locked.agentSpec),
+          createdBy: actor.id, sourceVersion: locked.version,
+        })
       }
       if (options.draftCopyOnly) {
         // Do not modify published catalog metadata, active version or runtime policy.
@@ -552,27 +524,9 @@ export class PostgresAgentService {
     const actor = await this.requireActor(input.actor)
     const [current] = await this.readAgentRows(input.agentId)
     if (!current) throw notFound(`Agent 不存在：${input.agentId}`)
-    const [target] = await this.database<VersionRow[]>`
-      select av.id, av.agent_id as "agentId", av.version, av.name, av.description, av.status, av.created_at as "createdAt",
-             creator.display_name as "createdBy", av.published_at as "publishedAt",
-             publisher.display_name as "publishedBy", av.source_version as "sourceVersion",
-             av.change_summary as summary,
-             av.welcome_message as "welcomeMessage", av.example_prompts as "examplePrompts",
-             av.system_prompt as "systemPrompt", av.max_output_bytes as "maxOutputBytes",
-             av.max_tool_calls as "maxToolCalls",
-             av.timeout_seconds as "timeoutSeconds", av.skill_refs as skills,
-             av.web_search_enabled as "webSearchEnabled",
-             av.project_tasks_enabled as "projectTasksEnabled",
-             av.agent_recommendation_enabled as "agentRecommendationEnabled",
-             av.skill_creation_enabled as "skillCreationEnabled",
-             av.web_fetch_enabled as "webFetchEnabled",
-             av.mcp_scope as "mcpScope"
-        from agent_versions av
-        join users creator on creator.tenant_id = av.tenant_id and creator.id = av.created_by
-        left join users publisher on publisher.tenant_id = av.tenant_id and publisher.id = av.published_by
-       where av.tenant_id = ${tenantId} and av.agent_id = ${input.agentId}
-         and av.version = ${input.version} and av.status = 'published'
-    `
+    const [target] = await this.versionRows(this.database`
+      and av.agent_id = ${input.agentId} and av.version = ${input.version} and av.status = 'published'
+    `)
     if (!target) throw notFound(`已发布 Agent Version 不存在：${input.agentId}@${input.version}`)
     if (!current.activeVersionId) throw stateConflict('尚未发布的 Agent 不能回滚')
     if (current.activeVersionId === target.id) throw stateConflict(`v${target.version} 已是当前活动版本，无需回滚`)
@@ -820,18 +774,8 @@ export class PostgresAgentService {
     })[]>`
       select av.id as "versionId", av.agent_id as "agentId", ep.id as "principalId",
              ep.authorization_version as "principalAuthorizationVersion",
-             av.name, av.description, av.welcome_message as "welcomeMessage",
-             av.example_prompts as "examplePrompts", av.mcp_scope as "mcpScope",
-             av.system_prompt as "systemPrompt", av.skill_refs as skills,
-             av.web_search_enabled as "webSearchEnabled",
-             av.project_tasks_enabled as "projectTasksEnabled",
-             av.agent_recommendation_enabled as "agentRecommendationEnabled",
-             av.skill_creation_enabled as "skillCreationEnabled",
-             av.web_fetch_enabled as "webFetchEnabled",
+             ${versionDefinitionColumns(this.database)},
              a.visible_role_ids as "roleIds",
-             av.max_output_bytes as "maxOutputBytes", av.max_tool_calls as "maxToolCalls",
-             av.timeout_seconds as "timeoutSeconds",
-             av.agent_spec as "agentSpec",
              av.status as "versionStatus",
              coalesce(av.agent_spec #> '{model,requirements}', '[]'::jsonb) as "modelRequirements"
         from agent_versions av
@@ -842,9 +786,8 @@ export class PostgresAgentService {
     `
     if (!row) throw notFound(`Agent Version 不存在或 Agent 执行身份已停用：${versionId}`)
     const skills = mergeSkillReferences(row.skills, additionalSkillReferences)
-    const principal = await this.getAgentExecutionPrincipal(row.agentId)
-    if (principal.status !== 'active') throw authorizationDenied('Agent 执行身份已停用')
-    await this.assertCapabilityReferences(skills, row.webSearchEnabled)
+    // 主查询已要求执行身份为 active，不再另查执行身份；Skill 只解析一次，校验复用解析结果。
+    await this.skillService?.assertPublishedReferences(skills)
     // 依赖登记（2026-11-04）：执行镜像缺少 Python 依赖时，Agent 固定引用的 Skill 本次不装配并告知模型，
     // 其余照常运行；员工在会话中直接选用的 Skill 缺依赖时拒绝本次运行。
     // 按合并后的列表拆分（同一 Skill 只保留一个版本，会话选用的版本优先）；员工在会话中选用的引用即使 AI 同事也固定了，
@@ -857,6 +800,9 @@ export class PostgresAgentService {
           ...await this.skillService.resolveRuntimeSkills(selected),
         ])
       : []
+    // 只校验本次实际装配的 Skill（含依赖）：缺 Python 依赖而被跳过的固定 Skill 不进入运行，不再检查其工具；
+    // 会话选用的 Skill 缺依赖时上面已直接拒绝，先于工具校验报错。
+    assertSkillToolsAvailable(skillInstructions, row.webSearchEnabled)
     // 内置工具按注册表装配：默认工具、Agent 开启的联网搜索与读取网页、Skill 需要的 Python 执行。
     // Runtime 停用清单在创建 Attempt 时扣除。
     const skillExecutionTools = skillInstructions.flatMap(skill => skill.tools)
@@ -888,11 +834,7 @@ export class PostgresAgentService {
     if (!this.skillService) return
     await this.skillService.assertPublishedReferences(skills)
     // 只校验配置（保存与运行前共用）；执行镜像缺 Python 依赖由运行与 Agent 验证处理，不阻止保存。
-    const runtimeSkills = await this.skillService.resolveRuntimeSkills(skills, { dependencyGaps: 'ignore' })
-    const problems = unavailableSkillTools(runtimeSkills.flatMap(skill => skill.tools), { webSearchEnabled })
-    if (problems.length) {
-      throw authorizationDenied(`所选 Skill 需要的工具不可用：${problems.join('、')}`, { status: 422, code: 'invalid_request', suggestion: '按提示调整输入内容或文件后重新提交。' })
-    }
+    assertSkillToolsAvailable(await this.skillService.resolveRuntimeSkills(skills, { dependencyGaps: 'ignore' }), webSearchEnabled)
   }
 
   private async requireActor(userId: string, sql: DatabaseClient | DatabaseTransaction = this.database) {
@@ -900,57 +842,36 @@ export class PostgresAgentService {
   }
 
   private async readAgentRows(agentId?: string): Promise<AgentRow[]> {
-    return this.database<AgentRow[]>`
-      select a.id, av.name, av.description, av.welcome_message as "welcomeMessage",
+    return this.agentRows(
+      this.database,
+      agentId ? this.database`and a.id = ${agentId}` : this.database``,
+      this.database`order by a.updated_at desc`,
+    )
+  }
+
+  private async lockAgentForMutation(transaction: DatabaseTransaction, agentId: string): Promise<AgentRow | undefined> {
+    const [row] = await this.agentRows(transaction, transaction`and a.id = ${agentId}`, transaction`for update of a, av`)
+    return row
+  }
+
+  /** Agent 行：平台列 + 工作版本（有草稿时为草稿，否则为当前版本）的定义列。 */
+  private agentRows(sql: DatabaseClient | DatabaseTransaction, filter: postgres.Fragment, tail: postgres.Fragment) {
+    return sql<AgentRow[]>`
+      select a.id, ${versionDefinitionColumns(sql)},
              owner.display_name as owner, coalesce(owner.department_id, '未分配部门') as department,
              a.status as "persistedStatus", a.active_version_id as "activeVersionId",
              a.draft_version_id as "draftVersionId", av.id as "versionId", av.version,
              av.status as "versionStatus", active.version as "activeVersion",
-             av.system_prompt as "systemPrompt", a.visible_role_ids as "roleIds",
-             av.example_prompts as "examplePrompts",
-             a.allow_workspace_join as "allowWorkspaceJoin",
-             av.max_output_bytes as "maxOutputBytes", av.max_tool_calls as "maxToolCalls",
-             av.timeout_seconds as "timeoutSeconds",
-             av.skill_refs as skills, av.web_search_enabled as "webSearchEnabled",
-             av.project_tasks_enabled as "projectTasksEnabled",
-             av.agent_recommendation_enabled as "agentRecommendationEnabled",
-             av.skill_creation_enabled as "skillCreationEnabled", av.web_fetch_enabled as "webFetchEnabled", av.mcp_scope as "mcpScope",
-             av.agent_spec as "agentSpec", a.updated_at as "updatedAt"
+             a.visible_role_ids as "roleIds", a.allow_workspace_join as "allowWorkspaceJoin",
+             a.updated_at as "updatedAt"
         from agents a
         join users owner on owner.tenant_id = a.tenant_id and owner.id = a.owner_user_id
         join agent_versions av on av.tenant_id = a.tenant_id
          and av.id = coalesce(a.draft_version_id, a.active_version_id)
         left join agent_versions active on active.tenant_id = a.tenant_id and active.id = a.active_version_id
-       where a.tenant_id = ${tenantId} ${agentId ? this.database`and a.id = ${agentId}` : this.database``}
-       order by a.updated_at desc
+       where a.tenant_id = ${tenantId} ${filter}
+       ${tail}
     `
-  }
-
-  private async lockAgentForMutation(transaction: DatabaseTransaction, agentId: string): Promise<AgentRow | undefined> {
-    const [row] = await transaction<AgentRow[]>`
-      select a.id, av.name, av.description, av.welcome_message as "welcomeMessage",
-             owner.display_name as owner, coalesce(owner.department_id, '未分配部门') as department,
-             a.status as "persistedStatus", a.active_version_id as "activeVersionId",
-             a.draft_version_id as "draftVersionId", av.id as "versionId", av.version,
-             av.status as "versionStatus",
-             av.system_prompt as "systemPrompt", a.visible_role_ids as "roleIds",
-             av.example_prompts as "examplePrompts",
-             a.allow_workspace_join as "allowWorkspaceJoin",
-             av.max_output_bytes as "maxOutputBytes", av.max_tool_calls as "maxToolCalls",
-             av.timeout_seconds as "timeoutSeconds",
-             av.skill_refs as skills, av.web_search_enabled as "webSearchEnabled",
-             av.project_tasks_enabled as "projectTasksEnabled",
-             av.agent_recommendation_enabled as "agentRecommendationEnabled",
-             av.skill_creation_enabled as "skillCreationEnabled", av.web_fetch_enabled as "webFetchEnabled", av.mcp_scope as "mcpScope",
-             av.agent_spec as "agentSpec", a.updated_at as "updatedAt"
-        from agents a
-        join users owner on owner.tenant_id = a.tenant_id and owner.id = a.owner_user_id
-        join agent_versions av on av.tenant_id = a.tenant_id
-         and av.id = coalesce(a.draft_version_id, a.active_version_id)
-       where a.tenant_id = ${tenantId} and a.id = ${agentId}
-       for update of a, av
-    `
-    return row
   }
 
   private async requireAgent(agentId: string): Promise<AgentDefinition> {
@@ -974,9 +895,8 @@ export class PostgresAgentService {
 
   private async requireAgentResult(agentId: string, versionId: string) {
     const agent = await this.requireAgent(agentId)
-    const versions = await this.getAgentVersions()
-    const version = versions.find(item => item.id === versionId)
-    if (!version) throw notFound(`Agent Version 不存在：${versionId}`)
+    const version = await this.getAgentVersion(versionId)
+    if (!version || version.agentId !== agentId) throw notFound(`Agent Version 不存在：${versionId}`)
     return { agent, version }
   }
 
@@ -984,6 +904,57 @@ export class PostgresAgentService {
     return this.operations?.appendAudit(actorId, action, agentId, result, `trace-agent-${randomUUID()}`, detail)
       ?? Promise.resolve()
   }
+}
+
+type NormalizedConfiguration = ReturnType<typeof normalizeConfiguration>
+
+/** 版本定义列（扁平列 + agent_spec）：各处读取共用，新增定义字段只改这里与 versionDefinitionValues。 */
+function versionDefinitionColumns(sql: DatabaseClient | DatabaseTransaction) {
+  return sql`
+    av.name, av.description, av.welcome_message as "welcomeMessage",
+    av.example_prompts as "examplePrompts", av.system_prompt as "systemPrompt",
+    av.max_output_bytes as "maxOutputBytes", av.max_tool_calls as "maxToolCalls",
+    av.timeout_seconds as "timeoutSeconds", av.skill_refs as skills,
+    av.web_search_enabled as "webSearchEnabled", av.project_tasks_enabled as "projectTasksEnabled",
+    av.agent_recommendation_enabled as "agentRecommendationEnabled",
+    av.skill_creation_enabled as "skillCreationEnabled", av.web_fetch_enabled as "webFetchEnabled",
+    av.mcp_scope as "mcpScope", av.agent_spec as "agentSpec"
+  `
+}
+
+/** 写入版本定义列的值：新建草稿与就地更新草稿共用。 */
+function versionDefinitionValues(sql: DatabaseClient | DatabaseTransaction, configuration: NormalizedConfiguration, spec: AgentSpec) {
+  return {
+    name: configuration.name,
+    description: configuration.description,
+    welcome_message: configuration.welcomeMessage,
+    example_prompts: sql.json(configuration.examplePrompts),
+    system_prompt: configuration.systemPrompt,
+    max_output_bytes: configuration.maxOutputBytes,
+    max_tool_calls: configuration.maxToolCalls,
+    timeout_seconds: configuration.timeoutSeconds,
+    skill_refs: sql.json(configuration.skills),
+    web_search_enabled: configuration.webSearchEnabled,
+    project_tasks_enabled: configuration.projectTasksEnabled,
+    agent_recommendation_enabled: configuration.agentRecommendationEnabled,
+    skill_creation_enabled: configuration.skillCreationEnabled,
+    web_fetch_enabled: configuration.webFetchEnabled,
+    mcp_scope: sql.json(asJson(configuration.mcpScope)),
+    agent_spec: sql.json(asJson(spec)),
+    change_summary: configuration.changeSummary,
+  }
+}
+
+function insertDraftVersion(transaction: DatabaseTransaction, input: {
+  id: string; agentId: string; version: string; configuration: NormalizedConfiguration; spec: AgentSpec
+  createdBy: string; sourceVersion: string | null
+}) {
+  const row = {
+    id: input.id, tenant_id: tenantId, agent_id: input.agentId, version: input.version,
+    ...versionDefinitionValues(transaction, input.configuration, input.spec),
+    status: 'draft', created_by: input.createdBy, source_version: input.sourceVersion,
+  }
+  return transaction`insert into agent_versions ${transaction(row)}`
 }
 
 function normalizeConfiguration(
@@ -1039,6 +1010,8 @@ function toAgentDefinition(row: AgentRow): AgentDefinition {
     status: row.persistedStatus === 'disabled' ? 'disabled' : row.draftVersionId ? 'draft' : row.persistedStatus,
     version: row.version,
     activeVersion: row.activeVersion ?? null,
+    pendingVersionStatus: row.draftVersionId && (row.versionStatus === 'draft' || row.versionStatus === 'candidate')
+      ? row.versionStatus : null,
     welcomeMessage: row.welcomeMessage,
     examplePrompts: row.examplePrompts,
     systemPrompt: row.systemPrompt,
@@ -1179,4 +1152,12 @@ function uniqueSkills<T extends { id: string; version: string }>(skills: T[]): T
     seen.add(key)
     return true
   })
+}
+
+/** Skill（含依赖）需要的内置工具必须能由该 Agent 提供；保存校验与运行快照共用，运行快照传入已解析的结果。 */
+function assertSkillToolsAvailable(runtimeSkills: Array<{ tools: string[] }>, webSearchEnabled: boolean) {
+  const problems = unavailableSkillTools(runtimeSkills.flatMap(skill => skill.tools), { webSearchEnabled })
+  if (problems.length) {
+    throw authorizationDenied(`所选 Skill 需要的工具不可用：${problems.join('、')}`, { status: 422, code: 'invalid_request', suggestion: '按提示调整输入内容或文件后重新提交。' })
+  }
 }

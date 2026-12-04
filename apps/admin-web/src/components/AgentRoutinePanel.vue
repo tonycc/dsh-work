@@ -3,13 +3,15 @@ import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi } from '@/api/client'
 import type { AgentAccess, AgentRoutine, AgentRoutineExecution, AgentRoutineSchedule,
-  AgentJoinedWorkspaceRecord, AgentVersionRecord, IdentityUserSummary } from '@/types/domain'
+  AgentJoinedWorkspaceRecord, AgentVersionHistoryItem, IdentityUserSummary } from '@/types/domain'
 
 const props = defineProps<{
   agentId: string
-  versions: AgentVersionRecord[]
   canManage: boolean
 }>()
+
+/** 本 Agent 的版本（轻量字段），用于选择固定版本与显示版本号。 */
+const versions = ref<AgentVersionHistoryItem[]>([])
 
 const loading = ref(false)
 const saving = ref(false)
@@ -39,9 +41,9 @@ const eventType = ref('')
 const timeoutSeconds = ref<number | undefined>()
 const maxToolCalls = ref<number | undefined>()
 const maxOutputBytes = ref<number | undefined>()
-const publishedVersions = computed(() => props.versions.filter(version => version.status === 'published'))
+const publishedVersions = computed(() => versions.value.filter(version => version.status === 'published'))
 const versionLabel = (id: string) => {
-  const version = props.versions.find(item => item.id === id)
+  const version = versions.value.find(item => item.id === id)
   return version ? `v${version.version}` : id
 }
 const schedule = computed<AgentRoutineSchedule>(() => scheduleKind.value === 'event'
@@ -72,10 +74,11 @@ async function load() {
   const agentId = props.agentId
   loading.value = true
   try {
-    const [records, spaces, users] = await Promise.allSettled([
+    const [records, spaces, users, history] = await Promise.allSettled([
       adminApi.getAgentRoutines(agentId), adminApi.getAgentJoinedWorkspaces(agentId),
       // 接收人候选只在能修改时需要（Agent 修改权限可读取员工姓名的精简列表，功能规则第 13 节）。
       props.canManage ? adminApi.getIdentityUsers({ status: 'active', pageSize: 100 }) : Promise.reject(new Error('read only')),
+      adminApi.getAgentVersionHistory(agentId),
     ])
     if (props.agentId !== agentId) return
     if (records.status === 'rejected') throw records.reason
@@ -85,6 +88,7 @@ async function load() {
         && space.workspaceStatus === 'active' && space.memberStatus === 'available')
       : []
     recipients.value = users.status === 'fulfilled' ? users.value.items : []
+    versions.value = history.status === 'fulfilled' ? history.value.items : []
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '主动任务加载失败')
   } finally {
