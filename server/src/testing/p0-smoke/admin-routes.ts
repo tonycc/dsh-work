@@ -1,3 +1,4 @@
+import { agentCapabilityDescriptors } from '../../domain/agent-capabilities.ts'
 import type { PublishStatus, SkillDefinition, SkillReleaseRecord, SkillVersionRecord } from '../../domain/types.ts'
 import type { AdminQueryService } from './admin-query-service.ts'
 import { envelope, httpResult, readJsonBody, requireRequestIdentity, type Router } from '../../http/router.ts'
@@ -40,6 +41,7 @@ export function registerAdminRoutes(router: Router, service: AdminQueryService) 
   router.get(`${basePath}/workspaces`, async () => envelope('admin', await service.getManagedWorkspaces()))
   router.get(`${basePath}/agents`, async () => envelope('admin', await service.getAgents()))
   router.get(`${basePath}/agent-versions`, async () => envelope('admin', await service.getAgentVersions()))
+  router.get(`${basePath}/agent-capabilities`, async () => envelope('admin', agentCapabilityDescriptors()))
   router.get(`${basePath}/agents/:agentId/versions`, async (_request, context) => envelope('admin', await service.listAgentVersionHistory(
     context.params.agentId ?? '',
     { limit: context.url.searchParams.has('limit') ? Number(context.url.searchParams.get('limit')) : undefined,

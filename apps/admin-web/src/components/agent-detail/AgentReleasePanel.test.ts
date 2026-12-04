@@ -25,8 +25,7 @@ const agent: AgentDefinition = {
   allowWorkspaceJoin: false, status: 'draft', version: '0.1.0',
   welcomeMessage: '', examplePrompts: ['示例：总结周报'], systemPrompt: '你是测试 Agent。',
   maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300,
-  skills: [], webSearchEnabled: false,
-    projectTasksEnabled: false, updatedAt: '2026-10-16T00:00:00.000Z',
+  skills: [], capabilities: { webSearchEnabled: false, projectTasksEnabled: false }, updatedAt: '2026-10-16T00:00:00.000Z',
 }
 
 function validationCase(overrides: Partial<ValidationCase>): ValidationCase {

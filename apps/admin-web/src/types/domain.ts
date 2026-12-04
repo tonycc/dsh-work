@@ -452,16 +452,8 @@ export interface AgentDefinition {
   maxToolCalls: number
   timeoutSeconds: number
   skills: string[]
-  /** 是否允许联网搜索（web_search）；其他内置工具由平台统一装配。 */
-  webSearchEnabled: boolean
-  /** 是否允许项目任务管理（project_task_*）。 */
-  projectTasksEnabled: boolean
-  /** 是否可推荐其他 AI 同事（只在员工个人对话中生效）。 */
-  agentRecommendationEnabled?: boolean
-  /** 是否可创建 Skill（只在员工个人对话中生效，草稿由员工提交审核）。 */
-  skillCreationEnabled?: boolean
-  /** 是否可读取网页（只能打开员工消息或联网搜索结果中的公网网址）。 */
-  webFetchEnabled?: boolean
+  /** 能力开关（API 字段名 → 是否开启），字段见 GET /agent-capabilities 返回的注册表。 */
+  capabilities?: AgentCapabilityFlags
   mcpScope?: AgentMcpScope
   updatedAt: string
   /** 草稿编辑的乐观并发修订，保存时回传为 expectedRevision；原型模式不提供。 */
@@ -589,15 +581,8 @@ export interface AgentDraftConfiguration {
   maxToolCalls: number
   timeoutSeconds: number
   skills: string[]
-  /** 编辑时省略则保留当前设置，新建时默认关闭。 */
-  webSearchEnabled?: boolean
-  /** 编辑时省略则保留当前设置，新建时默认关闭。 */
-  projectTasksEnabled?: boolean
-  /** 编辑时省略则保留当前设置，新建时默认关闭。 */
-  agentRecommendationEnabled?: boolean
-  skillCreationEnabled?: boolean
-  /** 是否可读取网页（只能打开员工消息或联网搜索结果中的公网网址）。 */
-  webFetchEnabled?: boolean
+  /** 能力开关按注册表字段平铺（如 webSearchEnabled）；编辑时省略则保留当前设置，新建时默认关闭。 */
+  [capabilityField: `${string}Enabled`]: boolean | undefined
   mcpScope?: AgentMcpScope
   changeSummary: string
 }
@@ -1500,6 +1485,18 @@ export interface TimeoutChain {
   limiter: string
   layers: string[]
   warning?: string
+}
+
+/** 能力开关（API 字段名 → 是否开启）。 */
+export type AgentCapabilityFlags = Record<string, boolean>
+
+/** 能力开关注册表的一项（GET /agent-capabilities），管理端能力页按顺序渲染开关。 */
+export interface AgentCapabilityDescriptor {
+  key: string
+  apiField: string
+  label: string
+  switchLabel: string
+  description: string
 }
 
 /** Runtime 的单次执行超时（Agent 能力页提示实际生效超时，RP-S3）。 */

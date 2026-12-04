@@ -57,7 +57,7 @@ test('Agent draft flow autosaves AGENTS.md and MCP scope; detail shows it read-o
   await expect(webFetch).not.toBeChecked()
   await expect(capabilities.getByText(/只能打开员工在对话中给出的网址，以及联网搜索结果中的网址/)).toBeVisible()
   // Element Plus 把真实开关输入框视觉隐藏，点击可见的开关本体；状态仍按可访问的 switch 断言。
-  await capabilities.getByTestId('agent-web-fetch-switch').click()
+  await capabilities.getByTestId('agent-capability-web-fetch-switch').click()
   await expect(webFetch).toBeChecked()
   await expect(status).toHaveText('已保存')
 

@@ -5,7 +5,7 @@ import { adminApi } from '@/api/client'
 
 import { AGENT_DRAFT_BOUNDS, useAgentDraftEditor } from '@/composables/use-agent-draft'
 import { useContentStore } from '@/stores/content'
-import type { AgentMcpScope, ConnectorDefinition, RuntimeLimit } from '@/types/domain'
+import type { AgentCapabilityDescriptor, AgentMcpScope, ConnectorDefinition, RuntimeLimit } from '@/types/domain'
 
 const editor = useAgentDraftEditor()
 const form = editor.form
@@ -25,6 +25,25 @@ const selectedMcpConnectors = computed(() => form.mcpScope.connectorIds.map(id =
   mcpConnectors.value.find(connector => connector.id === id)))
 /** 接受调度的 Runtime 中最短的单次执行超时（只读选择器）：运行可能落到任一 Runtime；读取失败时不提示。 */
 const runtimeLimit = ref<RuntimeLimit | null>(null)
+/** 能力开关按服务端注册表渲染（GET /agent-capabilities），新增开关不改本组件。 */
+const capabilities = ref<AgentCapabilityDescriptor[]>([])
+const capabilityError = ref(false)
+async function loadCapabilities() {
+  capabilityError.value = false
+  try {
+    capabilities.value = await adminApi.getAgentCapabilities()
+  } catch {
+    capabilityError.value = true
+  }
+}
+onMounted(loadCapabilities)
+function setCapability(field: string, enabled: boolean) {
+  if ((form.capabilities[field] === true) === enabled) return
+  form.capabilities = { ...form.capabilities, [field]: enabled }
+}
+function kebab(key: string) {
+  return key.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)
+}
 onMounted(async () => {
   try {
     const limits = await adminApi.getRuntimeLimits()
@@ -72,27 +91,19 @@ function showMcpTools(connector: ConnectorDefinition) {
         <p v-if="restrictedSelectedSkills.length" class="field-help field-help--warning" role="status" data-testid="agent-restricted-skill-hint">{{ restrictedSelectedSkills.join('、') }} 只对部分角色可见；加入后，能使用这个 Agent 的员工都能间接用到它。</p>
       </el-form-item>
 
-      <el-form-item label="联网搜索">
-        <el-switch v-model="form.webSearchEnabled" :disabled="readonly" active-text="允许联网搜索" aria-label="允许联网搜索" data-testid="agent-web-search-switch" />
-        <p class="field-help">开启后 Agent 可使用 web_search 检索公开网页，查询内容会发送到外部搜索服务。读取与生成工作区文件等基础工具始终由平台提供；需要联网搜索的 Skill 只能在开启后引用。</p>
-      </el-form-item>
-
-      <el-form-item label="读取网页">
-        <el-switch v-model="form.webFetchEnabled" :disabled="readonly" active-text="允许读取网页" aria-label="允许读取网页" data-testid="agent-web-fetch-switch" />
-        <p class="field-help">开启后 Agent 可打开公网网页读取正文，但只能打开员工在对话中给出的网址，以及联网搜索结果中的网址；网址含密钥、个人信息或保密词时不会打开，每次运行的读取次数有上限，在管理端“平台配置”中设定（默认 10 次）。内网页面与需要登录的页面打不开，请改用附件或知识库。</p>
-      </el-form-item>
-
-      <el-form-item label="项目任务管理">
-        <el-switch v-model="form.projectTasksEnabled" :disabled="readonly" active-text="允许查看与维护项目任务" aria-label="允许查看与维护项目任务" data-testid="agent-project-tasks-switch" />
-        <p class="field-help">开启后，该 Agent 在其所在的项目空间（群组）中可由成员发起运行时查看与维护项目任务；写入按发起人权限执行，Agent 新建的 Agent 任务执行规则为手动。个人对话与系统运行不装配这些工具。</p>
-      </el-form-item>
-      <el-form-item label="推荐其他 AI 同事">
-        <el-switch v-model="form.agentRecommendationEnabled" :disabled="readonly" active-text="可推荐其他 AI 同事" aria-label="可推荐其他 AI 同事" data-testid="agent-recommendation-switch" />
-        <p class="field-help">开启后，员工在个人对话中问“该找谁”或问题更适合其他 AI 同事时，该 Agent 可在回复下推荐同事卡片，员工点击后与该同事开始新对话。只推荐员工本人可用的 AI 同事；团队空间、定时任务与发布验证不装配。</p>
-      </el-form-item>
-      <el-form-item label="创建 Skill">
-        <el-switch v-model="form.skillCreationEnabled" :disabled="readonly" active-text="可创建 Skill" aria-label="可创建 Skill" data-testid="agent-skill-creation-switch" />
-        <p class="field-help">开启后，该 Agent 可在员工个人对话中查看员工已能使用的 Skill，并把写好的 Skill 保存为草稿；草稿作为卡片显示在回复下，由员工决定是否提交平台管理员审核。团队空间、定时任务与发布验证不装配。</p>
+      <p v-if="capabilityError" class="field-help field-help--warning" role="alert" data-testid="agent-capabilities-error">
+        能力开关读取失败，暂时无法查看或修改联网搜索等开关。<el-button link type="primary" data-testid="agent-capabilities-retry" @click="loadCapabilities">重试</el-button>
+      </p>
+      <el-form-item v-for="capability in capabilities" :key="capability.key" :label="capability.label">
+        <el-switch
+          :model-value="form.capabilities[capability.apiField] === true"
+          :disabled="readonly"
+          :active-text="capability.switchLabel"
+          :aria-label="capability.switchLabel"
+          :data-testid="`agent-capability-${kebab(capability.key)}-switch`"
+          @update:model-value="(value: string | number | boolean) => setCapability(capability.apiField, value === true)"
+        />
+        <p class="field-help">{{ capability.description }}</p>
       </el-form-item>
 
       <div class="subsection-heading"><strong>MCP 外部连接</strong><span>按整个 Connector 选择，不逐工具配置</span></div>
