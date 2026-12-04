@@ -34,8 +34,9 @@ export async function publishDraftWithSealedTrial(
     assert.equal(published.length, 1)
     await tx`
       update agents a
-         set active_version_id = av.id, name = av.name, description = av.description,
-             welcome_message = av.welcome_message,
+         set active_version_id = av.id, name = av.agent_spec #>> '{metadata,name}',
+             description = av.agent_spec #>> '{metadata,description}',
+             welcome_message = av.agent_spec #>> '{catalog,welcomeMessage}',
              draft_version_id = case when a.draft_version_id = av.id then null else a.draft_version_id end,
              status = case when a.status = 'disabled' then 'disabled' else 'published' end,
              updated_at = now()

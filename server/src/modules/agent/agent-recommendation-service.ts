@@ -103,7 +103,7 @@ export class AgentRecommendationService {
     if (!runIds.length) return []
     const rows = await this.database<Array<{ id: string; runId: string; agentId: string; reason: string; suggestedPrompt: string | null; name: string | null; description: string | null }>>`
       select rec.id, rec.run_id as "runId", rec.agent_id as "agentId", rec.reason, rec.suggested_prompt as "suggestedPrompt",
-             av.name, av.description
+             av.agent_spec #>> '{metadata,name}' as name, av.agent_spec #>> '{metadata,description}' as description
         from agent_recommendations rec
         join runs r on r.tenant_id = rec.tenant_id and r.id = rec.run_id and r.current_attempt_id = rec.attempt_id
         join agents a on a.tenant_id = rec.tenant_id and a.id = rec.agent_id

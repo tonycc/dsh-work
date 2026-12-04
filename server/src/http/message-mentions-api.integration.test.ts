@@ -307,15 +307,9 @@ async function createPublishedAgent(input: {
   const versionId = `agent-version-${input.id}-1-0-0`
   await database`
     insert into agent_versions (
-      id, tenant_id, agent_id, version, name, description, welcome_message,
-      example_prompts, system_prompt, max_output_bytes, max_tool_calls,
-      timeout_seconds, skill_refs, status, created_by, change_summary, agent_spec
+      id, tenant_id, agent_id, version, status, created_by, change_summary, agent_spec
     ) values (
-      ${versionId}, ${tenantId}, ${input.id}, '1.0.0', ${input.name ?? 'TW10 测试 Agent'}, 'TW-10 测试。',
-      '', ${database.json(['测试'] as string[])}, '你是 TW-10 集成测试 Agent。',
-      65536, 20, 300, ${database.json(input.skillRefs ?? [])},
-      'published', 'U00008', 'TW-10 测试版本',
-      ${database.json(fixtureAgentSpec({ agentId: input.id, version: '1.0.0', name: input.name ?? 'TW10 测试 Agent', description: 'TW-10 测试。', welcomeMessage: '', examplePrompts: ['测试'] as string[], systemPrompt: '你是 TW-10 集成测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: input.skillRefs ?? [] }))}
+      ${versionId}, ${tenantId}, ${input.id}, '1.0.0', 'published', 'U00008', 'TW-10 测试版本', ${database.json(fixtureAgentSpec({ agentId: input.id, version: '1.0.0', name: input.name ?? 'TW10 测试 Agent', description: 'TW-10 测试。', welcomeMessage: '', examplePrompts: ['测试'] as string[], systemPrompt: '你是 TW-10 集成测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: input.skillRefs ?? [] }))}
     )
   `
   await database`update agents set visible_role_ids = ${database.json(['role-employee'] as string[])} where tenant_id = ${tenantId} and id = ${input.id}`

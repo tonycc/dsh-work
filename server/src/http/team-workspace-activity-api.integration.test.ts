@@ -978,15 +978,9 @@ async function createPublishedAgent(agentId: string) {
   `
   await database`
     insert into agent_versions (
-      id, tenant_id, agent_id, version, name, description, welcome_message,
-      example_prompts, system_prompt, max_output_bytes, max_tool_calls,
-      timeout_seconds, skill_refs, status, created_by, change_summary, agent_spec
+      id, tenant_id, agent_id, version, status, created_by, change_summary, agent_spec
     ) values (
-      ${versionId}, ${tenantId}, ${agentId}, '1.0.0', '动态测试 Agent', '3-T7 Agent 成员动态。',
-      '', ${database.json(['测试'] as string[])}, '你是动态测试 Agent。',
-      65536, 20, 300, ${database.json([] as string[])},
-      'published', 'U00008', '3-T7 测试版本',
-      ${database.json(fixtureAgentSpec({ agentId: agentId, version: '1.0.0', name: '动态测试 Agent', description: '3-T7 Agent 成员动态。', welcomeMessage: '', examplePrompts: ['测试'] as string[], systemPrompt: '你是动态测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [] as string[] }))}
+      ${versionId}, ${tenantId}, ${agentId}, '1.0.0', 'published', 'U00008', '3-T7 测试版本', ${database.json(fixtureAgentSpec({ agentId: agentId, version: '1.0.0', name: '动态测试 Agent', description: '3-T7 Agent 成员动态。', welcomeMessage: '', examplePrompts: ['测试'] as string[], systemPrompt: '你是动态测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [] as string[] }))}
     )
   `
   await database`update agents set visible_role_ids = ${database.json(['role-employee'] as string[])} where tenant_id = ${tenantId} and id = ${agentId}`

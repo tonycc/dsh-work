@@ -140,7 +140,7 @@ export class PostgresWorkspaceTimelineService {
            and s.id not in (select session_id from task_sessions)
       ),
       tasks as (
-        select pt.*, coalesce(au.display_name, wav.name, ag.name, 'Agent') as assignee_name
+        select pt.*, coalesce(au.display_name, wav.agent_spec #>> '{metadata,name}', ag.name, 'Agent') as assignee_name
           from project_tasks pt
           left join users au on au.tenant_id = pt.tenant_id and au.id = pt.assignee_user_id
           left join workspace_agent_members wam on wam.tenant_id = pt.tenant_id and wam.id = pt.assignee_agent_member_id

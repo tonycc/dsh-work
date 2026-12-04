@@ -94,7 +94,7 @@ test('Agent 运行装配默认内置工具，联网搜索按版本开关；Skill
 
   const withSearch = await agents.createAgent({ ...base, id: `agent-builtin-web-${randomUUID().slice(0, 8)}`, webSearchEnabled: true })
   const [stored] = await database<{ webSearchEnabled: boolean }[]>`
-    select web_search_enabled as "webSearchEnabled" from agent_versions where tenant_id = ${tenantId} and id = ${withSearch.version.id}
+    select (agent_spec #>> '{capabilities,webSearch}')::boolean as "webSearchEnabled" from agent_versions where tenant_id = ${tenantId} and id = ${withSearch.version.id}
   `
   assert.equal(stored?.webSearchEnabled, true)
   assert.ok((await agents.getRuntimeSnapshot(withSearch.version.id)).runtimeTools.includes('web_search'))
@@ -103,11 +103,11 @@ test('Agent 运行装配默认内置工具，联网搜索按版本开关；Skill
   // 读取网页（读取网页方案 WF3）：独立开关，默认关闭；开启后保存、编辑保留、进入快照与定义。
   assert.equal(created.agent.webFetchEnabled, false)
   const withFetch = await agents.createAgent({ ...base, id: `agent-builtin-fetch-${randomUUID().slice(0, 8)}`, webFetchEnabled: true })
-  const [fetchFlag] = await database<{ webFetchEnabled: boolean; capability: boolean | null }[]>`
-    select web_fetch_enabled as "webFetchEnabled", (agent_spec #>> '{capabilities,webFetch}')::boolean as capability
+  const [fetchFlag] = await database<{ capability: boolean | null }[]>`
+    select (agent_spec #>> '{capabilities,webFetch}')::boolean as capability
       from agent_versions where tenant_id = ${tenantId} and id = ${withFetch.version.id}
   `
-  assert.deepEqual(fetchFlag, { webFetchEnabled: true, capability: true })
+  assert.deepEqual(fetchFlag, { capability: true })
   assert.equal(withFetch.agent.webFetchEnabled, true)
   const fetchTools = (await agents.getRuntimeSnapshot(withFetch.version.id)).runtimeTools
   assert.ok(fetchTools.includes('web_fetch'))
@@ -117,7 +117,7 @@ test('Agent 运行装配默认内置工具，联网搜索按版本开关；Skill
 
   const withTasks = await agents.createAgent({ ...base, id: `agent-builtin-tasks-${randomUUID().slice(0, 8)}`, projectTasksEnabled: true })
   const [taskFlag] = await database<{ projectTasksEnabled: boolean }[]>`
-    select project_tasks_enabled as "projectTasksEnabled" from agent_versions
+    select (agent_spec #>> '{capabilities,projectTasks}')::boolean as "projectTasksEnabled" from agent_versions
      where tenant_id = ${tenantId} and id = ${withTasks.version.id}
   `
   assert.equal(taskFlag?.projectTasksEnabled, true)

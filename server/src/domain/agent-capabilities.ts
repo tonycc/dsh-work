@@ -21,38 +21,33 @@ export interface AgentCapabilityDefinition {
   introducedAfterEvidence: boolean
   /** 开启后由 Agent 版本装配的内置工具（注册表中 assembly 为 agent-opt-in 的工具）。 */
   builtinTools: readonly string[]
-  /**
-   * 过渡期的扁平列：写入时由定义派生，只供尚未改读 agent_spec 的外部读取方使用；扁平列删除后去掉。
-   * 新开关不需要扁平列。
-   */
-  legacyColumn?: string
 }
 
 export const AGENT_CAPABILITIES = [
   {
     key: 'webSearch', apiField: 'webSearchEnabled', label: '联网搜索', switchLabel: '允许联网搜索',
     description: '开启后 Agent 可使用 web_search 检索公开网页，查询内容会发送到外部搜索服务。读取与生成工作区文件等基础工具始终由平台提供；需要联网搜索的 Skill 只能在开启后引用。',
-    introducedAfterEvidence: false, builtinTools: ['web_search'], legacyColumn: 'web_search_enabled',
+    introducedAfterEvidence: false, builtinTools: ['web_search'],
   },
   {
     key: 'projectTasks', apiField: 'projectTasksEnabled', label: '项目任务管理', switchLabel: '允许查看与维护项目任务',
     description: '开启后，该 Agent 在其所在的项目空间（群组）中可由成员发起运行时查看与维护项目任务；写入按发起人权限执行，Agent 新建的 Agent 任务执行规则为手动。个人对话与系统运行不装配这些工具。',
-    introducedAfterEvidence: false, builtinTools: [], legacyColumn: 'project_tasks_enabled',
+    introducedAfterEvidence: false, builtinTools: [],
   },
   {
     key: 'agentRecommendation', apiField: 'agentRecommendationEnabled', label: '推荐其他 AI 同事', switchLabel: '可推荐其他 AI 同事',
     description: '开启后，员工在个人对话中问“该找谁”或问题更适合其他 AI 同事时，该 Agent 可在回复下推荐同事卡片，员工点击后与该同事开始新对话。只推荐员工本人可用的 AI 同事；团队空间、定时任务与发布验证不装配。',
-    introducedAfterEvidence: true, builtinTools: [], legacyColumn: 'agent_recommendation_enabled',
+    introducedAfterEvidence: true, builtinTools: [],
   },
   {
     key: 'skillCreation', apiField: 'skillCreationEnabled', label: '创建 Skill', switchLabel: '可创建 Skill',
     description: '开启后，该 Agent 可在员工个人对话中查看员工已能使用的 Skill，并把写好的 Skill 保存为草稿；草稿作为卡片显示在回复下，由员工决定是否提交平台管理员审核。团队空间、定时任务与发布验证不装配。',
-    introducedAfterEvidence: true, builtinTools: [], legacyColumn: 'skill_creation_enabled',
+    introducedAfterEvidence: true, builtinTools: [],
   },
   {
     key: 'webFetch', apiField: 'webFetchEnabled', label: '读取网页', switchLabel: '允许读取网页',
     description: '开启后 Agent 可打开公网网页读取正文，但只能打开员工在对话中给出的网址，以及联网搜索结果中的网址；网址含密钥、个人信息或保密词时不会打开，每次运行的读取次数有上限，在管理端“平台配置”中设定（默认 10 次）。内网页面与需要登录的页面打不开，请改用附件或知识库。',
-    introducedAfterEvidence: true, builtinTools: ['web_fetch'], legacyColumn: 'web_fetch_enabled',
+    introducedAfterEvidence: true, builtinTools: ['web_fetch'],
   },
 ] as const satisfies readonly AgentCapabilityDefinition[]
 
@@ -135,14 +130,6 @@ export function capabilityFingerprint(
     const enabled = field(flags, entry.apiField) === true
     return entry.introducedAfterEvidence && !enabled ? [] : [[entry.apiField, enabled]]
   }))
-}
-
-/** 过渡期扁平列的写入值（列名 → 是否开启）。 */
-export function capabilityLegacyColumnValues(
-  flags: object,
-  registry: readonly AgentCapabilityDefinition[] = AGENT_CAPABILITIES,
-): Record<string, boolean> {
-  return Object.fromEntries(registry.flatMap(entry => entry.legacyColumn ? [[entry.legacyColumn, field(flags, entry.apiField) === true]] : []))
 }
 
 /** 开启某个内置工具的能力开关；不由 Agent 开关装配的工具返回 undefined。 */

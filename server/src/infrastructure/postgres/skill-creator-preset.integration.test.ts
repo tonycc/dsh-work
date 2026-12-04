@@ -65,9 +65,10 @@ test('SKC-05: a fresh environment gets an unpublished draft; roles make it relea
       systemPrompt: string; spec: unknown; mcpScope: unknown
     }[]>`
       select a.status, a.active_version_id as "activeVersionId", a.visible_role_ids as "visibleRoleIds",
-             a.owner_user_id as "ownerUserId", v.status as "versionStatus", v.skill_creation_enabled as "skillCreation",
-             v.agent_recommendation_enabled as recommendation, v.web_search_enabled as "webSearch",
-             v.system_prompt as "systemPrompt", v.agent_spec as spec, v.mcp_scope as "mcpScope"
+             a.owner_user_id as "ownerUserId", v.status as "versionStatus", coalesce((v.agent_spec #>> '{capabilities,skillCreation}')::boolean, false) as "skillCreation",
+             coalesce((v.agent_spec #>> '{capabilities,agentRecommendation}')::boolean, false) as recommendation,
+             (v.agent_spec #>> '{capabilities,webSearch}')::boolean as "webSearch",
+             v.agent_spec #>> '{instructions,body}' as "systemPrompt", v.agent_spec as spec, v.mcp_scope as "mcpScope"
         from agents a join agent_versions v on v.tenant_id = a.tenant_id and v.id = a.draft_version_id
        where a.id = ${preset.id}
     `
@@ -104,7 +105,7 @@ test('SKC-05: a fresh environment gets an unpublished draft; roles make it relea
     assert.deepEqual((await validation.getOverview(preset.id)).checks.filter(check => !check.passed), [])
 
     assert.deepEqual(await seed(), { status: 'skipped', reason: 'exists' })
-    const [{ count }] = await db<{ count: number }[]>`select count(*)::int as count from agent_versions where skill_creation_enabled`
+    const [{ count }] = await db<{ count: number }[]>`select count(*)::int as count from agent_versions where (agent_spec #>> '{capabilities,skillCreation}')::boolean`
     assert.equal(count, 1)
   })
 })

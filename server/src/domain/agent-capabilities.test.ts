@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
-  AGENT_CAPABILITIES, capabilityFingerprint, capabilityFlagsFromSpec, capabilityForBuiltinTool, capabilityLegacyColumnValues,
+  AGENT_CAPABILITIES, capabilityFingerprint, capabilityFlagsFromSpec, capabilityForBuiltinTool,
   enabledCapabilityTools, mergeCapabilityFlags, normalizeCapabilityFlags, specCapabilitySwitches, type AgentCapabilityDefinition,
 } from './agent-capabilities.ts'
 import { agentSpecFromConfiguration } from '../modules/agent/agent-spec.ts'
@@ -35,8 +35,6 @@ test('假开关：规范化、编辑合并、spec 读写、指纹与工具装配
   const roundTrip = capabilityFlagsFromSpec(specCapabilitySwitches(on, fakeRegistry), fakeRegistry) as Record<string, boolean>
   assert.deepEqual(roundTrip, on)
 
-  // 新开关不需要扁平列。
-  assert.equal(Object.keys(capabilityLegacyColumnValues(on, fakeRegistry)).length, AGENT_CAPABILITIES.length)
   assert.equal(capabilityForBuiltinTool('fake_tool', fakeRegistry)?.apiField, 'fakeToolEnabled')
   assert.deepEqual(enabledCapabilityTools(on, fakeRegistry), ['fake_tool'])
 })
@@ -51,10 +49,6 @@ test('现有开关：spec 形状与指纹保持原样（早期开关始终写入
     { skills: [], webSearch: false, projectTasks: false, skillCreation: true, webFetch: true })
   assert.deepEqual(Object.keys(capabilityFingerprint({ webSearchEnabled: true, agentRecommendationEnabled: true, webFetchEnabled: true })),
     ['webSearchEnabled', 'projectTasksEnabled', 'agentRecommendationEnabled', 'webFetchEnabled'])
-  assert.deepEqual(capabilityLegacyColumnValues({ webFetchEnabled: true }), {
-    web_search_enabled: false, project_tasks_enabled: false, agent_recommendation_enabled: false,
-    skill_creation_enabled: false, web_fetch_enabled: true,
-  })
 })
 
 test('每个由 Agent 开关装配的内置工具都在注册表中有对应开关', () => {

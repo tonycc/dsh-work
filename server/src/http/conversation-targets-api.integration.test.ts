@@ -280,10 +280,8 @@ async function seedAgent(agentId: string, versions: Array<{ id: string; version:
   `
   for (const item of versions) {
     await database`
-      insert into agent_versions (id, tenant_id, agent_id, version, name, description, system_prompt, skill_refs, status, created_by, agent_spec)
-      values (${item.id}, ${tenantId}, ${agentId}, ${item.version}, ${agentId === 's5c-agent-x' ? '库存助手' : '排产助手'},
-              ${item.description}, '测试', '[]', 'published', ${employeeA},
-      ${database.json(fixtureAgentSpec({ agentId: agentId, version: item.version, name: agentId === 's5c-agent-x' ? '库存助手' : '排产助手', description: item.description, systemPrompt: '测试', skills: [] }))})
+      insert into agent_versions (id, tenant_id, agent_id, version, status, created_by, agent_spec)
+      values (${item.id}, ${tenantId}, ${agentId}, ${item.version}, 'published', ${employeeA}, ${database.json(fixtureAgentSpec({ agentId: agentId, version: item.version, name: agentId === 's5c-agent-x' ? '库存助手' : '排产助手', description: item.description, systemPrompt: '测试', skills: [] }))})
     `
   }
   await database`

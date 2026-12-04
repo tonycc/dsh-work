@@ -859,15 +859,9 @@ async function seedAgent(workspacePrefix: string, versionId: string) {
   `
   await database`
     insert into agent_versions (
-      id, tenant_id, agent_id, version, name, description, welcome_message,
-      example_prompts, system_prompt, max_output_bytes, max_tool_calls,
-      timeout_seconds, skill_refs, status, created_by, change_summary, agent_spec
+      id, tenant_id, agent_id, version, status, created_by, change_summary, agent_spec
     ) values (
-      ${versionId}, ${tenantId}, ${agentId}, '1.0.0', 'T2 归档测试 Agent', 'T2 归档测试版本。',
-      '', ${database.json([] as string[])}, '你是 T2 集成测试 Agent。',
-      65536, 20, 300, ${database.json([] as string[])},
-      'published', 'U00008', 'T2 测试版本',
-      ${database.json(fixtureAgentSpec({ agentId: agentId, version: '1.0.0', name: 'T2 归档测试 Agent', description: 'T2 归档测试版本。', welcomeMessage: '', examplePrompts: [] as string[], systemPrompt: '你是 T2 集成测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [] as string[] }))}
+      ${versionId}, ${tenantId}, ${agentId}, '1.0.0', 'published', 'U00008', 'T2 测试版本', ${database.json(fixtureAgentSpec({ agentId: agentId, version: '1.0.0', name: 'T2 归档测试 Agent', description: 'T2 归档测试版本。', welcomeMessage: '', examplePrompts: [] as string[], systemPrompt: '你是 T2 集成测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [] as string[] }))}
     )
   `
   await database`update agents set visible_role_ids = ${database.json(['role-employee'] as string[])} where tenant_id = ${tenantId} and id = ${agentId}`

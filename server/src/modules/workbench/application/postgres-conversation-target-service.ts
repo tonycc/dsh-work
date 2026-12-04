@@ -97,7 +97,7 @@ export class PostgresConversationTargetService implements ConversationTargetStor
       ),
       targets as (
         select t.type, t.id, t.last_active_at,
-               coalesce(cur.name, ag.name) as name, coalesce(cur.description, ag.description, '') as description
+               coalesce(cur.agent_spec #>> '{metadata,name}', ag.name) as name, coalesce(cur.agent_spec #>> '{metadata,description}', ag.description, '') as description
           from agent_targets t
           join agents ag on ag.tenant_id = ${tenantId} and ag.id = t.id
           left join agent_versions cur on cur.tenant_id = ag.tenant_id and cur.id = ag.active_version_id
@@ -199,7 +199,7 @@ export class PostgresConversationTargetService implements ConversationTargetStor
     const cursor = input.cursor ? decodeTargetCursor(input.cursor) : null
     const sql = this.database
     const [agent] = await sql<Array<{ id: string; name: string; description: string; activeVersionId: string | null; version: string | null }>>`
-      select ag.id, coalesce(cur.name, ag.name) as name, coalesce(cur.description, ag.description, '') as description,
+      select ag.id, coalesce(cur.agent_spec #>> '{metadata,name}', ag.name) as name, coalesce(cur.agent_spec #>> '{metadata,description}', ag.description, '') as description,
              ag.active_version_id as "activeVersionId", cur.version
         from agents ag
         left join agent_versions cur on cur.tenant_id = ag.tenant_id and cur.id = ag.active_version_id
