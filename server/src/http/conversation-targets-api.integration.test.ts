@@ -9,6 +9,7 @@ import { PostgresAgentService } from '../modules/agent/postgres-agent-service.ts
 import { PostgresConversationTargetService } from '../modules/workbench/application/postgres-conversation-target-service.ts'
 import { Router } from './router.ts'
 import { registerConversationTargetRoutes } from './workbench/conversation-target-routes.ts'
+import { fixtureAgentSpec } from '../testing/agent-spec-fixture.ts'
 
 // MODE-API-02（e2e/TEST-CATALOG.md）：协作模式对话对象——单聊按 AI 同事聚合本人的个人会话，
 // 群组只含本人所在的活动项目空间；续写判断由服务端给出。
@@ -279,9 +280,10 @@ async function seedAgent(agentId: string, versions: Array<{ id: string; version:
   `
   for (const item of versions) {
     await database`
-      insert into agent_versions (id, tenant_id, agent_id, version, name, description, system_prompt, skill_refs, status, created_by)
+      insert into agent_versions (id, tenant_id, agent_id, version, name, description, system_prompt, skill_refs, status, created_by, agent_spec)
       values (${item.id}, ${tenantId}, ${agentId}, ${item.version}, ${agentId === 's5c-agent-x' ? '库存助手' : '排产助手'},
-              ${item.description}, '测试', '[]', 'published', ${employeeA})
+              ${item.description}, '测试', '[]', 'published', ${employeeA},
+      ${database.json(fixtureAgentSpec({ agentId: agentId, version: item.version, name: agentId === 's5c-agent-x' ? '库存助手' : '排产助手', description: item.description, systemPrompt: '测试', skills: [] }))})
     `
   }
   await database`

@@ -30,6 +30,7 @@ import { registerWorkspaceMemberRoutes } from './workbench/workspace-member-rout
 import { PostgresWorkspaceMemberService } from '../modules/workbench/application/postgres-workspace-member-service.ts'
 import { registerConversationRoutes } from './workbench/conversation-routes.ts'
 import { LocalObjectStorage } from '../infrastructure/storage/local-object-storage.ts'
+import { fixtureAgentSpec } from '../testing/agent-spec-fixture.ts'
 
 const databaseUrl = process.env.DSH_WORK_TEST_DATABASE_URL
 if (!databaseUrl) throw new Error('DSH_WORK_TEST_DATABASE_URL 未配置')
@@ -1569,12 +1570,13 @@ async function createAgentVersion(input: {
     insert into agent_versions (
       id, tenant_id, agent_id, version, name, description, welcome_message,
       example_prompts, system_prompt, max_output_bytes, max_tool_calls,
-      timeout_seconds, skill_refs, status, created_by, change_summary
+      timeout_seconds, skill_refs, status, created_by, change_summary, agent_spec
     ) values (
       ${versionId}, ${tenantId}, ${input.agentId}, ${input.version}, 'T4 测试 Agent', 'T4 Agent 成员集成测试。',
       '', ${database.json(['测试'] as string[])}, '你是 T4 集成测试 Agent。',
       65536, 20, 300, ${database.json(input.skillRefs)},
-      ${input.versionStatus ?? 'published'}, 'U00008', 'T4 测试版本'
+      ${input.versionStatus ?? 'published'}, 'U00008', 'T4 测试版本',
+      ${database.json(fixtureAgentSpec({ agentId: input.agentId, version: input.version, name: 'T4 测试 Agent', description: 'T4 Agent 成员集成测试。', welcomeMessage: '', examplePrompts: ['测试'] as string[], systemPrompt: '你是 T4 集成测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: input.skillRefs }))}
     )
   `
   await database`update agents set visible_role_ids = ${database.json(input.roleIds)} where tenant_id = ${tenantId} and id = ${input.agentId}`

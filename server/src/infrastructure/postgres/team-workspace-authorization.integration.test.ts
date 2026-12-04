@@ -9,6 +9,7 @@ import { PostgresWorkspaceGrantSourceService } from '../../modules/authorization
 import { classifyHttpError } from '../../http/router.ts'
 import { createDatabase, type DatabaseClient } from './database.ts'
 import { createThrowawayDatabase, type ThrowawayDatabase } from './test-database.ts'
+import { fixtureAgentSpec } from '../../testing/agent-spec-fixture.ts'
 
 const databaseUrl = process.env.DSH_WORK_TEST_DATABASE_URL
 if (!databaseUrl) throw new Error('DSH_WORK_TEST_DATABASE_URL 未配置')
@@ -812,12 +813,13 @@ async function createCandidateAgent(input: {
       insert into agent_versions (
         id, tenant_id, agent_id, version, name, description, welcome_message,
         example_prompts, system_prompt, max_output_bytes, max_tool_calls,
-        timeout_seconds, skill_refs, status, created_by, change_summary
+        timeout_seconds, skill_refs, status, created_by, change_summary, agent_spec
       ) values (
         ${versionId}, ${tenantId}, ${input.id}, '1.0.0', '候选测试 Agent', '用于验证团队空间 Agent 候选过滤。',
         '', ${transaction.json(['测试'] as string[])}, '你是候选测试 Agent。',
         65536, 20, 300, ${transaction.json([] as string[])},
-        ${versionStatus}, 'U00001', '候选过滤测试'
+        ${versionStatus}, 'U00001', '候选过滤测试',
+      ${transaction.json(fixtureAgentSpec({ agentId: input.id, version: '1.0.0', name: '候选测试 Agent', description: '用于验证团队空间 Agent 候选过滤。', welcomeMessage: '', examplePrompts: ['测试'] as string[], systemPrompt: '你是候选测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [] as string[] }))}
       )
     `
     await transaction`update agents set visible_role_ids = ${transaction.json(input.roleIds)} where tenant_id = ${tenantId} and id = ${input.id}`
@@ -883,12 +885,13 @@ async function seedAuthorizableAgent(workspaceId: string, versionId: string, vis
     insert into agent_versions (
       id, tenant_id, agent_id, version, name, description, welcome_message,
       example_prompts, system_prompt, max_output_bytes, max_tool_calls,
-      timeout_seconds, skill_refs, status, created_by, change_summary
+      timeout_seconds, skill_refs, status, created_by, change_summary, agent_spec
     ) values (
       ${versionId}, ${tenantId}, ${agentId}, '1.0.0', '5-T4 测试 Agent', '5-T4 用例版本。', '',
       ${database.json([] as string[])}, '你是 5-T4 测试 Agent。',
       65536, 20, 300, ${database.json([] as string[])},
-      'published', 'U00008', '5-T4 测试版本'
+      'published', 'U00008', '5-T4 测试版本',
+      ${database.json(fixtureAgentSpec({ agentId: agentId, version: '1.0.0', name: '5-T4 测试 Agent', description: '5-T4 用例版本。', welcomeMessage: '', examplePrompts: [] as string[], systemPrompt: '你是 5-T4 测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [] as string[] }))}
     )
   `
   await database`update agents set visible_role_ids = ${database.json(visibleRoleIds)} where tenant_id = ${tenantId} and id = ${agentId}`
@@ -934,12 +937,13 @@ test('5-T4 后续：三处原先落 500/409 的授权拒绝已类型化为 403�
     insert into agent_versions (
       id, tenant_id, agent_id, version, name, description, welcome_message,
       example_prompts, system_prompt, max_output_bytes, max_tool_calls,
-      timeout_seconds, skill_refs, status, created_by, change_summary
+      timeout_seconds, skill_refs, status, created_by, change_summary, agent_spec
     ) values (
       ${noGrantVersion}, ${tenantId}, ${`${noGrantWorkspace}-agent`}, '1.0.0', '5-T4 无授权 Agent', '5-T4 用例。', '',
       ${database.json([] as string[])}, '你是 5-T4 测试 Agent。',
       65536, 20, 300, ${database.json([] as string[])},
-      'published', 'U00008', '5-T4 测试版本'
+      'published', 'U00008', '5-T4 测试版本',
+      ${database.json(fixtureAgentSpec({ agentId: `${noGrantWorkspace}-agent`, version: '1.0.0', name: '5-T4 无授权 Agent', description: '5-T4 用例。', welcomeMessage: '', examplePrompts: [] as string[], systemPrompt: '你是 5-T4 测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [] as string[] }))}
     )
   `
   await database`update agents set visible_role_ids = ${database.json(['role-employee'] as string[])} where tenant_id = ${tenantId} and id = ${`${noGrantWorkspace}-agent`}`

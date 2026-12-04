@@ -23,6 +23,7 @@ import { PostgresConversationRepository } from '../../modules/workbench/applicat
 import { PostgresWorkspaceAgentMemberService } from '../../modules/workbench/application/postgres-workspace-agent-member-service.ts'
 import type { DatabaseClient } from './database.ts'
 import { createThrowawayDatabase, type ThrowawayDatabase } from './test-database.ts'
+import { fixtureAgentSpec } from '../../testing/agent-spec-fixture.ts'
 
 const databaseUrl = process.env.DSH_WORK_TEST_DATABASE_URL
 if (!databaseUrl) throw new Error('DSH_WORK_TEST_DATABASE_URL 未配置')
@@ -246,11 +247,12 @@ test('personal Skill sessions use a compatible stable default Agent and reject a
       insert into agent_versions (
         id, tenant_id, agent_id, version, name, description, welcome_message,
         example_prompts, system_prompt, max_output_bytes, max_tool_calls,
-        timeout_seconds, skill_refs, status, created_by, published_at
+        timeout_seconds, skill_refs, status, created_by, published_at, agent_spec
       ) values (
         ${agentVersionId}, 'tenant-dsh-work', ${agentId}, '1.0.0', '未开启联网搜索的候选 Agent',
         '验证 Skill 与 Agent 的工具兼容选择。', '', '[]', '只处理不需要工具的文本任务。', 65536, 20, 300, '[]',
-        'published', 'U00008', now()
+        'published', 'U00008', now(),
+      ${transaction.json(fixtureAgentSpec({ agentId: agentId, version: '1.0.0', name: '未开启联网搜索的候选 Agent', description: '验证 Skill 与 Agent 的工具兼容选择。', welcomeMessage: '', examplePrompts: [], systemPrompt: '只处理不需要工具的文本任务。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [] }))}
       )
     `
     await transaction`update agents set visible_role_ids = '["role-employee"]' where tenant_id = 'tenant-dsh-work' and id = ${agentId}`
