@@ -784,7 +784,7 @@ test('回滚复核目标版本选定的 MCP Connector：已删除时拒绝回滚
   await validateAndPublish(agentId)
   await mcp.deleteMcpConnector({ connectorId: connector.id, actor: ADMIN })
   await assert.rejects(agents.rollback({ agentId, version: '0.1.0', actor: ADMIN }), /MCP Connector 不存在、已删除/)
-  const history = await validation.listVersions(agentId)
+  const { items: history } = await validation.listVersions(agentId)
   assert.equal(history.find(item => item.active)?.version, '0.2.0', '复核失败时不移动活动版本指针')
 })
 
