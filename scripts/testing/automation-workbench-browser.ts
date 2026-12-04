@@ -118,12 +118,15 @@ fixture.router.post('/api/workbench/v1/test/automations/:automationId/publish-ag
   const versionId = `agent-version-${randomUUID()}`
   await fixture.db.client`
     insert into agent_versions (
-      id, tenant_id, agent_id, version, name, description, system_prompt,
-      skill_refs, web_search_enabled, project_tasks_enabled, status, created_by, agent_spec
+      id, tenant_id, agent_id, version, name, description, welcome_message, example_prompts, system_prompt,
+      max_output_bytes, max_tool_calls, timeout_seconds, skill_refs, web_search_enabled, project_tasks_enabled,
+      agent_recommendation_enabled, skill_creation_enabled, web_fetch_enabled, mcp_scope,
+      status, created_by, agent_spec
     )
-    select ${versionId}, tenant_id, agent_id, '2.0.0', name, description, system_prompt,
-           skill_refs, web_search_enabled, project_tasks_enabled, 'published', ${ownerUserId},
-           jsonb_set(agent_spec, '{metadata,version}', '"2.0.0"')
+    select ${versionId}, tenant_id, agent_id, '2.0.0', name, description, welcome_message, example_prompts, system_prompt,
+           max_output_bytes, max_tool_calls, timeout_seconds, skill_refs, web_search_enabled, project_tasks_enabled,
+           agent_recommendation_enabled, skill_creation_enabled, web_fetch_enabled, mcp_scope,
+           'published', ${ownerUserId}, jsonb_set(agent_spec, '{metadata,version}', '"2.0.0"')
       from agent_versions
      where tenant_id = ${testTenant} and id = ${task.agentVersionId}
   `

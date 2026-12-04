@@ -244,8 +244,9 @@ test('运行中 Agent 成员升级版本后仍可写入；成员停用后拒绝�
   await database`
     insert into agent_versions
     select * from jsonb_populate_record(null::agent_versions,
-      (select to_jsonb(av) from agent_versions av where av.tenant_id = ${tenantId} and av.id = ${space.agentVersionId})
-        || jsonb_build_object('id', ${upgradedVersionId}::text, 'version', '1.0.1'))
+      (select to_jsonb(av) || jsonb_build_object('id', ${upgradedVersionId}::text, 'version', '1.0.1',
+         'agent_spec', jsonb_set(av.agent_spec, '{metadata,version}', '"1.0.1"'))
+         from agent_versions av where av.tenant_id = ${tenantId} and av.id = ${space.agentVersionId}))
   `
   await database`update workspace_agent_members set agent_version_id = ${upgradedVersionId} where tenant_id = ${tenantId} and id = ${space.agentMemberId}`
   try {
