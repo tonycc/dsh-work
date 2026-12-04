@@ -129,7 +129,11 @@ test('Agent lifecycle publishes, versions, rolls back and controls employee visi
   assert.equal((await agents.getAgents()).find(agent => agent.id === agentId)?.version, '0.3.0')
 
   // 发布历史保存在版本上：每个曾发布的版本保留发布时间与发布人。
-  const published = (await agents.getAgentVersions()).filter(version => version.agentId === agentId && version.status === 'published')
+  const versionNumbers = (await database<{ version: string }[]>`
+    select version from agent_versions where agent_id = ${agentId}
+  `).map(row => row.version)
+  const published = (await Promise.all(versionNumbers.map(version => agents.getAgentVersionByNumber(agentId, version))))
+    .filter(version => version?.status === 'published').map(version => version!)
   assert.deepEqual(published.map(version => version.version).sort(), ['0.1.0', '0.2.0'])
   assert.ok(published.every(version => version.publishedAt && version.publishedBy))
 

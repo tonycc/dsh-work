@@ -40,7 +40,6 @@ export function registerAdminRoutes(router: Router, service: AdminQueryService) 
   })))
   router.get(`${basePath}/workspaces`, async () => envelope('admin', await service.getManagedWorkspaces()))
   router.get(`${basePath}/agents`, async () => envelope('admin', await service.getAgents()))
-  router.get(`${basePath}/agent-versions`, async () => envelope('admin', await service.getAgentVersions()))
   router.get(`${basePath}/agent-capabilities`, async () => envelope('admin', agentCapabilityDescriptors()))
   router.get(`${basePath}/agents/:agentId/versions`, async (_request, context) => envelope('admin', await service.listAgentVersionHistory(
     context.params.agentId ?? '',
