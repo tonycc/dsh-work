@@ -292,8 +292,7 @@ function makeAgent(overrides: Partial<AgentDefinition> = {}): AgentDefinition {
     maxToolCalls: 20,
     timeoutSeconds: 300,
     skills: [],
-    webSearchEnabled: false,
-    projectTasksEnabled: false,
+    capabilities: { webSearchEnabled: false, projectTasksEnabled: false },
     updatedAt: '2026-09-10 10:00',
     ...overrides,
   }

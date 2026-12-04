@@ -1,4 +1,5 @@
 /** Prototype server domain model. Frontend applications own their API DTOs independently. */
+import type { AgentCapabilityFlags } from './agent-capabilities.ts'
 import type { TaskResult } from './task-result.ts'
 
 export type UserRole = 'employee' | 'department_manager' | 'business_admin' | 'platform_admin' | 'auditor'
@@ -298,7 +299,8 @@ export type PublishStatus = 'draft' | 'published' | 'disabled'
 /** S3：验证时草稿冻结为 candidate（不可变），通过验证后发布为 published。 */
 export type AgentVersionStatus = PublishStatus | 'candidate'
 
-export interface AgentDefinition {
+/** 能力开关字段见 agent-capabilities.ts 注册表。 */
+export interface AgentDefinition extends AgentCapabilityFlags {
   id: string
   name: string
   description: string
@@ -324,23 +326,16 @@ export interface AgentDefinition {
   maxToolCalls: number
   timeoutSeconds: number
   skills: string[]
-  /** 是否允许联网搜索（web_search）；其他内置工具由平台统一装配。 */
-  webSearchEnabled: boolean
-  /** 是否允许项目任务管理（project_task_*）；仅团队空间运行装配，见项目空间方案 S6。 */
-  projectTasksEnabled: boolean
-  /** 是否可推荐其他 AI 同事；仅个人对话的员工交互运行装配（功能规则 2.4）。 */
-  agentRecommendationEnabled: boolean
-  /** 是否可创建 Skill（功能规则 5.6）；仅个人对话的员工交互运行装配。 */
-  skillCreationEnabled: boolean
-  /** 是否可读取网页（web_fetch，读取网页方案 WF3）；只能打开员工消息与联网搜索结果中的公网网址。 */
-  webFetchEnabled: boolean
   mcpScope?: AgentMcpScope
+  /** 全部能力开关（API 字段名 → 是否开启），与上面的同名字段一致；管理端能力页按注册表遍历它。 */
+  capabilities?: AgentCapabilityFlags
   updatedAt: string
   /** 草稿编辑的乐观并发修订：保存时原样回传为 expectedRevision（F-05）。原型模式不提供。 */
   revision?: string
 }
 
-export interface AgentDraftConfiguration {
+/** 能力开关（见 agent-capabilities.ts）：编辑时省略则保留当前设置，新建时默认关闭。 */
+export interface AgentDraftConfiguration extends Partial<AgentCapabilityFlags> {
   id: string
   name: string
   description: string
@@ -354,16 +349,6 @@ export interface AgentDraftConfiguration {
   maxToolCalls: number
   timeoutSeconds: number
   skills: string[]
-  /** 是否允许联网搜索（web_search）；编辑时省略则保留当前设置，新建时默认关闭。 */
-  webSearchEnabled?: boolean
-  /** 是否允许项目任务管理；编辑时省略则保留当前设置，新建时默认关闭。 */
-  projectTasksEnabled?: boolean
-  /** 是否可推荐其他 AI 同事；编辑时省略则保留当前设置，新建时默认关闭。 */
-  agentRecommendationEnabled?: boolean
-  /** 是否可创建 Skill；编辑时省略则保留当前设置，新建时默认关闭。 */
-  skillCreationEnabled?: boolean
-  /** 是否可读取网页；编辑时省略则保留当前设置，新建时默认关闭。 */
-  webFetchEnabled?: boolean
   mcpScope?: AgentMcpScope
   changeSummary: string
 }
@@ -383,7 +368,7 @@ export interface UpdateAgentDraftInput extends Omit<AgentDraftConfiguration, 'id
   expectedRevision?: string
 }
 
-export interface AgentVersionRecord {
+export interface AgentVersionRecord extends AgentCapabilityFlags {
   id: string
   agentId: string
   version: string
@@ -402,16 +387,6 @@ export interface AgentVersionRecord {
   maxToolCalls: number
   timeoutSeconds: number
   skills: string[]
-  /** 是否允许联网搜索（web_search）；其他内置工具由平台统一装配。 */
-  webSearchEnabled: boolean
-  /** 是否允许项目任务管理（project_task_*）。 */
-  projectTasksEnabled: boolean
-  /** 是否可推荐其他 AI 同事。 */
-  agentRecommendationEnabled: boolean
-  /** 是否可创建 Skill。 */
-  skillCreationEnabled: boolean
-  /** 是否可读取网页。 */
-  webFetchEnabled: boolean
   mcpScope?: AgentMcpScope
 }
 

@@ -9,14 +9,17 @@ import { provideAgentDraftEditor, type AgentDraftEditor } from '@/composables/us
 import AgentCapabilitySection from './AgentCapabilitySection.vue'
 
 // RP-E2E-06（e2e/catalog/admin-platform.md）：Agent 运行超时大于接受调度的 Runtime 中最短的单次执行超时时提示实际生效值。
-beforeEach(() => { setActivePinia(createPinia()) })
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.spyOn(adminApi, 'getAgentCapabilities').mockResolvedValue([])
+})
 afterEach(() => vi.restoreAllMocks())
 
-function mountSection() {
+function mountSection(canEdit = false) {
   let editor!: AgentDraftEditor
   const Host = defineComponent({
     setup() {
-      editor = provideAgentDraftEditor(ref(undefined), { canEdit: ref(false) })
+      editor = provideAgentDraftEditor(ref(undefined), { canEdit: ref(canEdit) })
       return () => h(AgentCapabilitySection)
     },
   })
@@ -51,6 +54,39 @@ it('读不到 Runtime 超时（例如没有权限）时不提示，也不报错'
   try {
     await flushPromises()
     expect(wrapper.find('[data-testid="agent-effective-timeout"]').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+// 能力开关注册表（重构方案第 2 项）：能力页按服务端注册表渲染，新增开关（这里用一个假开关）不改组件。
+it('按注册表渲染能力开关，切换后写入草稿的 capabilities', async () => {
+  vi.spyOn(adminApi, 'getRuntimeLimits').mockResolvedValue([])
+  vi.spyOn(adminApi, 'getAgentCapabilities').mockResolvedValue([
+    { key: 'webSearch', apiField: 'webSearchEnabled', label: '联网搜索', switchLabel: '允许联网搜索', description: '联网搜索说明' },
+    { key: 'fakeCapability', apiField: 'fakeCapabilityEnabled', label: '假开关', switchLabel: '允许假开关', description: '只用于测试的开关' },
+  ])
+  const { wrapper, editor } = mountSection(true)
+  try {
+    await flushPromises()
+    expect(wrapper.text()).toContain('假开关')
+    expect(wrapper.text()).toContain('只用于测试的开关')
+    const fake = wrapper.get('[data-testid="agent-capability-fake-capability-switch"]')
+    await fake.trigger('click')
+    expect(editor().form.capabilities).toMatchObject({ fakeCapabilityEnabled: true })
+    expect(editor().form.capabilities.webSearchEnabled).not.toBe(true)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('读不到能力开关注册表时提示刷新', async () => {
+  vi.spyOn(adminApi, 'getRuntimeLimits').mockResolvedValue([])
+  vi.spyOn(adminApi, 'getAgentCapabilities').mockRejectedValue(new Error('network'))
+  const { wrapper } = mountSection()
+  try {
+    await flushPromises()
+    expect(wrapper.find('[data-testid="agent-capabilities-error"]').exists()).toBe(true)
   } finally {
     wrapper.unmount()
   }

@@ -2,7 +2,7 @@ import { computed, inject, onBeforeUnmount, provide, reactive, ref, watch, type 
 
 import { AdminApiError } from '@/api/client'
 import { useContentStore } from '@/stores/content'
-import type { AgentDefinition, AgentMcpScope } from '@/types/domain'
+import type { AgentCapabilityFlags, AgentDefinition, AgentMcpScope } from '@/types/domain'
 
 /** 与服务端 AGENT_SPEC_BOUNDS 一致；服务端仍是最终校验。 */
 export const AGENT_DRAFT_BOUNDS = {
@@ -24,11 +24,8 @@ export interface AgentDraftForm {
   systemPrompt: string
   workInstructions: string
   skills: string[]
-  webSearchEnabled: boolean
-  projectTasksEnabled: boolean
-  agentRecommendationEnabled: boolean
-  skillCreationEnabled: boolean
-  webFetchEnabled: boolean
+  /** 能力开关（API 字段名 → 是否开启）；能力页按注册表渲染，未出现的字段即关闭。 */
+  capabilities: AgentCapabilityFlags
   mcpScope: AgentMcpScope
   timeoutSeconds: number
   maxToolCalls: number
@@ -60,7 +57,7 @@ const editorKey: InjectionKey<AgentDraftEditor> = Symbol('agent-draft-editor')
 export function emptyAgentDraftForm(): AgentDraftForm {
   return {
     name: '', description: '', welcomeMessage: '', examplePrompts: ['请介绍你能提供哪些帮助'],
-    systemPrompt: '', workInstructions: '', skills: [], webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false,
+    systemPrompt: '', workInstructions: '', skills: [], capabilities: {},
     mcpScope: { mode: 'none', connectorIds: [] },
     timeoutSeconds: 300, maxToolCalls: 20, maxOutputBytes: 65536,
   }
@@ -75,11 +72,7 @@ export function draftFormFromAgent(agent: AgentDefinition): AgentDraftForm {
     systemPrompt: agent.systemPrompt,
     workInstructions: agent.workInstructions ?? '',
     skills: [...agent.skills],
-    webSearchEnabled: agent.webSearchEnabled,
-    projectTasksEnabled: agent.projectTasksEnabled,
-    agentRecommendationEnabled: agent.agentRecommendationEnabled === true,
-    skillCreationEnabled: agent.skillCreationEnabled === true,
-    webFetchEnabled: agent.webFetchEnabled === true,
+    capabilities: { ...agent.capabilities },
     mcpScope: agent.mcpScope?.mode === 'selected'
       ? { mode: 'selected', connectorIds: [...agent.mcpScope.connectorIds] }
       : { mode: 'none', connectorIds: [] },
@@ -203,11 +196,7 @@ export function provideAgentDraftEditor(agent: Ref<AgentDefinition | undefined>,
           systemPrompt: value.systemPrompt,
           workInstructions: value.workInstructions,
           skills: value.skills,
-          webSearchEnabled: value.webSearchEnabled,
-          projectTasksEnabled: value.projectTasksEnabled,
-          agentRecommendationEnabled: value.agentRecommendationEnabled,
-          skillCreationEnabled: value.skillCreationEnabled,
-          webFetchEnabled: value.webFetchEnabled,
+          ...value.capabilities,
           mcpScope: value.mcpScope.mode === 'selected' ? value.mcpScope : { mode: value.mcpScope.mode, connectorIds: [] },
           timeoutSeconds: value.timeoutSeconds,
           maxToolCalls: value.maxToolCalls,

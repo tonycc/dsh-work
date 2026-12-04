@@ -1,4 +1,8 @@
 import { tenantId } from '../../domain/tenant.ts'
+import {
+  capabilityFingerprint, capabilityFlagsFromSpec, capabilityLegacyColumnValues, mergeCapabilityFlags, normalizeCapabilityFlags,
+  type AgentCapabilityField, type AgentCapabilityFlags,
+} from '../../domain/agent-capabilities.ts'
 import { assertDraftCopyPlan } from './agent-draft-copy-policy.ts'
 import type postgres from 'postgres'
 import { createHash, randomUUID } from 'node:crypto'
@@ -47,7 +51,8 @@ export const AGENT_APPROVAL_MODE = 'never' as const
  */
 export const DEFAULT_WORKBENCH_AGENT_ID = 'agent-dsh-work-assistant'
 
-interface AgentRow {
+/** Agent 行：能力开关由 agent_spec 映射（agent-capabilities.ts 注册表）。 */
+interface AgentRow extends AgentCapabilityFlags {
   agentSpec: AgentSpec
   /** Status of the editable version row: a frozen candidate is no longer edited in place. */
   versionStatus: 'draft' | 'candidate' | 'published' | 'disabled'
@@ -73,11 +78,6 @@ interface AgentRow {
   maxToolCalls: number
   timeoutSeconds: number
   skills: string[]
-  webSearchEnabled: boolean
-  projectTasksEnabled: boolean
-  agentRecommendationEnabled: boolean
-  skillCreationEnabled: boolean
-  webFetchEnabled: boolean
   mcpScope: AgentMcpScope
   updatedAt: Date
 }
@@ -90,18 +90,14 @@ export type AgentFingerprintSource = Omit<Pick<AgentRow,
   | 'systemPrompt'
   | 'examplePrompts'
   | 'skills'
-  | 'webSearchEnabled'
-  | 'projectTasksEnabled'
-  | 'agentRecommendationEnabled'
-  | 'skillCreationEnabled'
-  | 'webFetchEnabled'
+  | AgentCapabilityField
   | 'mcpScope'
   | 'maxOutputBytes'
   | 'maxToolCalls'
   | 'timeoutSeconds'
 >, 'mcpScope'> & { mcpScope?: AgentMcpScope; agentSpec?: AgentSpec }
 
-interface VersionRow {
+interface VersionRow extends AgentCapabilityFlags {
   id: string
   agentId: string
   agentSpec: AgentSpec
@@ -122,11 +118,6 @@ interface VersionRow {
   maxToolCalls: number
   timeoutSeconds: number
   skills: string[]
-  webSearchEnabled: boolean
-  projectTasksEnabled: boolean
-  agentRecommendationEnabled: boolean
-  skillCreationEnabled: boolean
-  webFetchEnabled: boolean
   mcpScope: AgentMcpScope
 }
 
@@ -287,8 +278,8 @@ export class PostgresAgentService {
   }
 
   /** 版本行：元数据 + 定义列。`filter` 以 `and …` 追加在租户条件之后。 */
-  private versionRows(filter: postgres.Fragment, sql: DatabaseClient | DatabaseTransaction = this.database) {
-    return sql<VersionRow[]>`
+  private async versionRows(filter: postgres.Fragment, sql: DatabaseClient | DatabaseTransaction = this.database): Promise<VersionRow[]> {
+    const rows = await sql<Omit<VersionRow, AgentCapabilityField>[]>`
       select av.id, av.agent_id as "agentId", av.version, av.status,
              av.created_at as "createdAt", creator.display_name as "createdBy",
              av.published_at as "publishedAt", publisher.display_name as "publishedBy",
@@ -300,6 +291,7 @@ export class PostgresAgentService {
        where av.tenant_id = ${tenantId} ${filter}
        order by av.created_at desc
     `
+    return rows.map(withCapabilityFlags)
   }
 
   async createAgent(input: CreateAgentDraftInput) {
@@ -324,7 +316,7 @@ export class PostgresAgentService {
       roleIds: executionRoleIds, dataScopes: executionDataScopes,
       widened: executionRoleIds.length > 0 || executionDataScopes.length > 0,
     })
-    await this.assertCapabilityReferences(configuration.skills, configuration.webSearchEnabled)
+    await this.assertCapabilityReferences(configuration.skills, configuration)
     await this.assertMcpConnectorSelection(configuration.mcpScope)
     const versionId = `agent-version-${randomUUID()}`
     const version = '0.1.0'
@@ -392,17 +384,13 @@ export class PostgresAgentService {
         ...input,
         id: input.agentId,
         mcpScope: input.mcpScope ?? current.mcpScope,
-        webSearchEnabled: input.webSearchEnabled ?? current.webSearchEnabled,
-        projectTasksEnabled: input.projectTasksEnabled ?? current.projectTasksEnabled,
-        agentRecommendationEnabled: input.agentRecommendationEnabled ?? current.agentRecommendationEnabled,
-        skillCreationEnabled: input.skillCreationEnabled ?? current.skillCreationEnabled,
-        webFetchEnabled: input.webFetchEnabled ?? current.webFetchEnabled,
+        ...mergeCapabilityFlags(input, current),
       },
       current.owner,
       current.department,
     )
     assertConfiguration(configuration)
-    await this.assertCapabilityReferences(configuration.skills, configuration.webSearchEnabled)
+    await this.assertCapabilityReferences(configuration.skills, configuration)
     await this.assertMcpConnectorSelection(configuration.mcpScope)
 
     let draftVersionId = current.draftVersionId
@@ -531,7 +519,7 @@ export class PostgresAgentService {
     if (!current.activeVersionId) throw stateConflict('尚未发布的 Agent 不能回滚')
     if (current.activeVersionId === target.id) throw stateConflict(`v${target.version} 已是当前活动版本，无需回滚`)
     // 回滚与保存草稿走同一套引用复核：Skill、联网搜索与 MCP Connector 选择（MCP 在下方事务内加锁复核）。
-    await this.assertCapabilityReferences(target.skills, target.webSearchEnabled)
+    await this.assertCapabilityReferences(target.skills, target)
     const [activeBefore] = await this.database<{ version: string }[]>`
       select version from agent_versions where tenant_id = ${tenantId} and id = ${current.activeVersionId}
     `
@@ -685,15 +673,8 @@ export class PostgresAgentService {
     const candidates = agentId ? agents.filter(agent => agent.id === agentId) : agents
     if (!candidates.length) throw (agentId ? notFound('Agent 不存在或当前用户不可用') : accessDenied('当前用户没有可用 Agent'))
     for (const candidate of candidates) {
-      const [row] = await this.database<{
-        activeVersionId: string
-        skills: string[]
-        webSearchEnabled: boolean
-        projectTasksEnabled: boolean
-      }[]>`
-        select a.active_version_id as "activeVersionId", av.skill_refs as skills,
-               av.web_search_enabled as "webSearchEnabled",
-               av.project_tasks_enabled as "projectTasksEnabled"
+      const [row] = await this.database<{ activeVersionId: string; agentSpec: AgentSpec }[]>`
+        select a.active_version_id as "activeVersionId", av.agent_spec as "agentSpec"
           from agents a
           join agent_versions av on av.tenant_id = a.tenant_id and av.id = a.active_version_id
          where a.tenant_id = ${tenantId} and a.id = ${candidate.id}
@@ -702,8 +683,8 @@ export class PostgresAgentService {
       if (!additionalSkillReferences.length) return row.activeVersionId
       try {
         await this.assertCapabilityReferences(
-          mergeSkillReferences(row.skills, additionalSkillReferences),
-          row.webSearchEnabled,
+          mergeSkillReferences(row.agentSpec.capabilities.skills, additionalSkillReferences),
+          capabilityFlagsFromSpec(row.agentSpec.capabilities),
         )
         return row.activeVersionId
       } catch (error) {
@@ -769,9 +750,8 @@ export class PostgresAgentService {
     versionId: string,
     additionalSkillReferences: string[] = [],
   ): Promise<RuntimeAgentSnapshot> {
-    const [row] = await this.database<(Omit<RuntimeAgentSnapshot, 'skillInstructions' | 'runtimeTools' | 'approvalMode' | 'mcpConnections'> & AgentFingerprintSource & {
-      agentId: string; agentSpec: AgentSpec; versionStatus: AgentVersionStatus
-    })[]>`
+    const [found] = await this.database<(Omit<RuntimeAgentSnapshot, 'skillInstructions' | 'runtimeTools' | 'approvalMode' | 'mcpConnections' | AgentCapabilityField>
+      & Omit<AgentFingerprintSource, AgentCapabilityField> & { agentId: string; agentSpec: AgentSpec; versionStatus: AgentVersionStatus })[]>`
       select av.id as "versionId", av.agent_id as "agentId", ep.id as "principalId",
              ep.authorization_version as "principalAuthorizationVersion",
              ${versionDefinitionColumns(this.database)},
@@ -784,7 +764,8 @@ export class PostgresAgentService {
           and ep.kind = 'agent' and ep.status = 'active'
        where av.tenant_id = ${tenantId} and av.id = ${versionId}
     `
-    if (!row) throw notFound(`Agent Version 不存在或 Agent 执行身份已停用：${versionId}`)
+    if (!found) throw notFound(`Agent Version 不存在或 Agent 执行身份已停用：${versionId}`)
+    const row = withCapabilityFlags(found)
     const skills = mergeSkillReferences(row.skills, additionalSkillReferences)
     // 主查询已要求执行身份为 active，不再另查执行身份；Skill 只解析一次，校验复用解析结果。
     await this.skillService?.assertPublishedReferences(skills)
@@ -802,12 +783,12 @@ export class PostgresAgentService {
       : []
     // 只校验本次实际装配的 Skill（含依赖）：缺 Python 依赖而被跳过的固定 Skill 不进入运行，不再检查其工具；
     // 会话选用的 Skill 缺依赖时上面已直接拒绝，先于工具校验报错。
-    assertSkillToolsAvailable(skillInstructions, row.webSearchEnabled)
+    assertSkillToolsAvailable(skillInstructions, row)
     // 内置工具按注册表装配：默认工具、Agent 开启的联网搜索与读取网页、Skill 需要的 Python 执行。
     // Runtime 停用清单在创建 Attempt 时扣除。
     const skillExecutionTools = skillInstructions.flatMap(skill => skill.tools)
       .flatMap(reference => parseBuiltinToolReference(reference)?.name === 'python_execute' ? ['python_execute'] : [])
-    const runtimeTools = unique([...agentBuiltinToolNames({ webSearchEnabled: row.webSearchEnabled, webFetchEnabled: row.webFetchEnabled }), ...skillExecutionTools])
+    const runtimeTools = unique([...agentBuiltinToolNames(row), ...skillExecutionTools])
     const approvalMode = AGENT_APPROVAL_MODE
     const mcpConnections = await this.resolveMcpConnections(row.mcpScope)
     const runtimeSkills = this.skillService
@@ -828,11 +809,11 @@ export class PostgresAgentService {
   }
 
   /** Skill 必须已发布；Skill 需要的内置工具必须能由该 Agent 提供（联网搜索须开启）。 */
-  private async assertCapabilityReferences(skills: string[], webSearchEnabled: boolean) {
+  private async assertCapabilityReferences(skills: string[], flags: AgentCapabilityFlags) {
     if (!this.skillService) return
     await this.skillService.assertPublishedReferences(skills)
     // 只校验配置（保存与运行前共用）；执行镜像缺 Python 依赖由运行与 Agent 验证处理，不阻止保存。
-    assertSkillToolsAvailable(await this.skillService.resolveRuntimeSkills(skills, { dependencyGaps: 'ignore' }), webSearchEnabled)
+    assertSkillToolsAvailable(await this.skillService.resolveRuntimeSkills(skills, { dependencyGaps: 'ignore' }), flags)
   }
 
   private async requireActor(userId: string, sql: DatabaseClient | DatabaseTransaction = this.database) {
@@ -853,8 +834,8 @@ export class PostgresAgentService {
   }
 
   /** Agent 行：平台列 + 工作版本（有草稿时为草稿，否则为当前版本）的定义列。 */
-  private agentRows(sql: DatabaseClient | DatabaseTransaction, filter: postgres.Fragment, tail: postgres.Fragment) {
-    return sql<AgentRow[]>`
+  private async agentRows(sql: DatabaseClient | DatabaseTransaction, filter: postgres.Fragment, tail: postgres.Fragment): Promise<AgentRow[]> {
+    const rows = await sql<Omit<AgentRow, AgentCapabilityField>[]>`
       select a.id, ${versionDefinitionColumns(sql)},
              owner.display_name as owner, coalesce(owner.department_id, '未分配部门') as department,
              a.status as "persistedStatus", a.active_version_id as "activeVersionId",
@@ -870,6 +851,7 @@ export class PostgresAgentService {
        where a.tenant_id = ${tenantId} ${filter}
        ${tail}
     `
+    return rows.map(withCapabilityFlags)
   }
 
   private async requireAgent(agentId: string): Promise<AgentDefinition> {
@@ -921,14 +903,13 @@ function versionDefinitionColumns(sql: DatabaseClient | DatabaseTransaction) {
     (av.agent_spec #>> '{limits,maxToolCalls}')::integer as "maxToolCalls",
     (av.agent_spec #>> '{limits,timeoutSeconds}')::integer as "timeoutSeconds",
     av.agent_spec #> '{capabilities,skills}' as skills,
-    -- 开关缺省即关闭（可选开关只在开启时写入定义）。
-    coalesce((av.agent_spec #>> '{capabilities,webSearch}')::boolean, false) as "webSearchEnabled",
-    coalesce((av.agent_spec #>> '{capabilities,projectTasks}')::boolean, false) as "projectTasksEnabled",
-    coalesce((av.agent_spec #>> '{capabilities,agentRecommendation}')::boolean, false) as "agentRecommendationEnabled",
-    coalesce((av.agent_spec #>> '{capabilities,skillCreation}')::boolean, false) as "skillCreationEnabled",
-    coalesce((av.agent_spec #>> '{capabilities,webFetch}')::boolean, false) as "webFetchEnabled",
     av.mcp_scope as "mcpScope", av.agent_spec as "agentSpec"
   `
+}
+
+/** 由 agent_spec 补上能力开关（注册表遍历），供行映射、指纹与运行时装配使用。 */
+function withCapabilityFlags<Row extends { agentSpec: AgentSpec }>(row: Row): Row & AgentCapabilityFlags {
+  return { ...row, ...capabilityFlagsFromSpec(row.agentSpec.capabilities) }
 }
 
 /**
@@ -946,11 +927,7 @@ function versionDefinitionValues(sql: DatabaseClient | DatabaseTransaction, conf
     max_tool_calls: spec.limits.maxToolCalls,
     timeout_seconds: spec.limits.timeoutSeconds,
     skill_refs: sql.json(spec.capabilities.skills),
-    web_search_enabled: spec.capabilities.webSearch,
-    project_tasks_enabled: spec.capabilities.projectTasks,
-    agent_recommendation_enabled: spec.capabilities.agentRecommendation === true,
-    skill_creation_enabled: spec.capabilities.skillCreation === true,
-    web_fetch_enabled: spec.capabilities.webFetch === true,
+    ...capabilityLegacyColumnValues(capabilityFlagsFromSpec(spec.capabilities)),
     mcp_scope: sql.json(asJson(configuration.mcpScope)),
     agent_spec: sql.json(asJson(spec)),
     change_summary: configuration.changeSummary,
@@ -973,7 +950,7 @@ function normalizeConfiguration(
   input: AgentDraftConfiguration,
   owner: string,
   department: string,
-): AgentDraftConfiguration & { webSearchEnabled: boolean; projectTasksEnabled: boolean; agentRecommendationEnabled: boolean; skillCreationEnabled: boolean; webFetchEnabled: boolean } {
+): AgentDraftConfiguration & AgentCapabilityFlags {
   const welcomeMessage = input.welcomeMessage.trim()
     || `你好，我是${input.name.trim() || '企业 Agent'}。${input.description.trim() || '我会协助你完成工作。'}`.slice(0, 120)
   return {
@@ -987,17 +964,13 @@ function normalizeConfiguration(
     systemPrompt: input.systemPrompt.trim(),
     ...(input.workInstructions !== undefined ? { workInstructions: input.workInstructions?.trim() ?? '' } : {}),
     skills: unique(input.skills),
-    webSearchEnabled: input.webSearchEnabled === true,
-    projectTasksEnabled: input.projectTasksEnabled === true,
-    agentRecommendationEnabled: input.agentRecommendationEnabled === true,
-    skillCreationEnabled: input.skillCreationEnabled === true,
-    webFetchEnabled: input.webFetchEnabled === true,
+    ...normalizeCapabilityFlags(input),
     mcpScope: normalizeAgentMcpScope(input.mcpScope),
     changeSummary: input.changeSummary.trim() || '更新 Agent 配置',
   }
 }
 
-function assertConfiguration(input: AgentDraftConfiguration & { webSearchEnabled: boolean; projectTasksEnabled: boolean; agentRecommendationEnabled: boolean; skillCreationEnabled: boolean; webFetchEnabled: boolean }) {
+function assertConfiguration(input: AgentDraftConfiguration & AgentCapabilityFlags) {
   if (!/^[a-z][a-z0-9-]{2,47}$/.test(input.id)) throw invalidRequest('Agent 标识格式不正确')
   // 定义字段与包入口共用同一规范化校验（AgentSpec 内容边界）。
   assertAgentSpecContent(agentSpecFromConfiguration(input, ''))
@@ -1032,11 +1005,8 @@ function toAgentDefinition(row: AgentRow): AgentDefinition {
     maxToolCalls: row.maxToolCalls,
     timeoutSeconds: row.timeoutSeconds,
     skills: row.skills,
-    webSearchEnabled: row.webSearchEnabled,
-    projectTasksEnabled: row.projectTasksEnabled,
-    agentRecommendationEnabled: row.agentRecommendationEnabled,
-    skillCreationEnabled: row.skillCreationEnabled,
-    webFetchEnabled: row.webFetchEnabled,
+    ...normalizeCapabilityFlags(row),
+    capabilities: normalizeCapabilityFlags(row),
     mcpScope: normalizeAgentMcpScope(row.mcpScope),
     updatedAt: formatDateTime(row.updatedAt),
     revision: agentMutationRevision(row),
@@ -1067,11 +1037,7 @@ function toVersionRecord(row: VersionRow): AgentVersionRecord {
     maxToolCalls: row.maxToolCalls,
     timeoutSeconds: row.timeoutSeconds,
     skills: row.skills,
-    webSearchEnabled: row.webSearchEnabled,
-    projectTasksEnabled: row.projectTasksEnabled,
-    agentRecommendationEnabled: row.agentRecommendationEnabled,
-    skillCreationEnabled: row.skillCreationEnabled,
-    webFetchEnabled: row.webFetchEnabled,
+    ...normalizeCapabilityFlags(row),
     mcpScope: normalizeAgentMcpScope(row.mcpScope),
   }
 }
@@ -1088,14 +1054,8 @@ export function configurationFingerprint(row: AgentFingerprintSource) {
     // 调整可见范围不作废试运行证据，由发布事务复核角色有效性并单独审计。平台数据范围上限仍计入。
     examplePrompts: [...row.examplePrompts],
     skills: [...row.skills].sort(),
-    webSearchEnabled: row.webSearchEnabled,
-    projectTasksEnabled: row.projectTasksEnabled,
-    // 推荐开关晚于既有证据加入：关闭时不进入指纹，升级不作废已有验证结果。
-    ...(row.agentRecommendationEnabled ? { agentRecommendationEnabled: true } : {}),
-    // 可创建 Skill 同样晚于既有证据加入：关闭时不进入指纹。
-    ...(row.skillCreationEnabled ? { skillCreationEnabled: true } : {}),
-    // 读取网页同样晚于既有证据加入：关闭时不进入指纹。
-    ...(row.webFetchEnabled ? { webFetchEnabled: true } : {}),
+    // 晚于既有证据加入的开关关闭时不进入指纹，升级不作废已有修订（见注册表 introducedAfterEvidence）。
+    ...capabilityFingerprint(row),
     mcpScope: normalizeAgentMcpScope(row.mcpScope),
     maxOutputBytes: row.maxOutputBytes,
     maxToolCalls: row.maxToolCalls,
@@ -1167,8 +1127,8 @@ function uniqueSkills<T extends { id: string; version: string }>(skills: T[]): T
 }
 
 /** Skill（含依赖）需要的内置工具必须能由该 Agent 提供；保存校验与运行快照共用，运行快照传入已解析的结果。 */
-function assertSkillToolsAvailable(runtimeSkills: Array<{ tools: string[] }>, webSearchEnabled: boolean) {
-  const problems = unavailableSkillTools(runtimeSkills.flatMap(skill => skill.tools), { webSearchEnabled })
+function assertSkillToolsAvailable(runtimeSkills: Array<{ tools: string[] }>, flags: AgentCapabilityFlags) {
+  const problems = unavailableSkillTools(runtimeSkills.flatMap(skill => skill.tools), flags)
   if (problems.length) {
     throw authorizationDenied(`所选 Skill 需要的工具不可用：${problems.join('、')}`, { status: 422, code: 'invalid_request', suggestion: '按提示调整输入内容或文件后重新提交。' })
   }

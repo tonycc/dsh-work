@@ -1,3 +1,4 @@
+import { normalizeCapabilityFlags } from '../../domain/agent-capabilities.ts'
 import { SmokeModelUsageService } from './model-usage-service.ts'
 
 import { assertAgentSpecLimits } from '../../modules/agent/agent-spec.ts'
@@ -206,12 +207,12 @@ export class AdminQueryService {
     return Promise.all(agents.map(agent => this.withPending(agent)))
   }
 
-  /** 与 PostgreSQL 实现一致：工作版本指针上的草稿或冻结候选版本即待发布版本。 */
+  /** 与 PostgreSQL 实现一致：工作版本指针上的草稿或冻结候选版本即待发布版本；能力开关另给出注册表映射。 */
   private async withPending<T extends { id: string; version: string }>(agent: T) {
     const versions = await this.repository.read('agentVersions')
     const pending = versions.find(version => version.agentId === agent.id && version.version === agent.version
       && (version.status === 'draft' || version.status === 'candidate'))
-    return { ...agent, pendingVersionStatus: pending ? pending.status as 'draft' | 'candidate' : null }
+    return { ...agent, capabilities: normalizeCapabilityFlags(agent), pendingVersionStatus: pending ? pending.status as 'draft' | 'candidate' : null }
   }
 
   getAgentVersions() {

@@ -7,6 +7,8 @@
  * platform-tool-contracts.ts。
  */
 
+import { capabilityForBuiltinTool, enabledCapabilityTools, type AgentCapabilityFlags } from '../../domain/agent-capabilities.ts'
+
 /** 内置工具引用沿用 name@version 写法；版本固定，随代码发布。 */
 export const BUILTIN_TOOL_VERSION = '1.0.0'
 
@@ -160,25 +162,18 @@ export function knowledgeSearchToolNames(input: { personalConversation: boolean;
   return input.personalConversation && input.knowledgeStatus === 'ok' ? [knowledgeSearchToolName] : []
 }
 
-/** Agent 版本开关与它所开启的工具（assembly 为 agent-opt-in）。 */
-const optInSwitches: Record<string, 'webSearchEnabled' | 'webFetchEnabled'> = {
-  web_search: 'webSearchEnabled',
-  web_fetch: 'webFetchEnabled',
-}
-
 /**
  * Agent 运行装配的 DSH 工具名称：默认工具，加上 Agent 开启的联网搜索与读取网页；去掉 Runtime 停用的工具。
  * `bash` 不在其中：它取决于本次启动的执行容器是否可用，由派发时装配（executionToolNames）。
  */
-export function agentBuiltinToolNames(input: {
-  webSearchEnabled: boolean
-  webFetchEnabled?: boolean
+export function agentBuiltinToolNames(input: Partial<AgentCapabilityFlags> & {
   disabledTools?: readonly string[]
 }): string[] {
   const disabled = new Set(input.disabledTools ?? [])
+  // agent-opt-in 工具由能力开关注册表中开启的开关装配。
+  const enabled = new Set(enabledCapabilityTools(input))
   return builtinTools
-    .filter(tool => tool.assembly === 'always'
-      || (tool.assembly === 'agent-opt-in' && input[optInSwitches[tool.name]!] === true))
+    .filter(tool => tool.assembly === 'always' || (tool.assembly === 'agent-opt-in' && enabled.has(tool.name)))
     .map(tool => tool.name)
     .filter(name => !disabled.has(name))
 }
@@ -197,12 +192,18 @@ export function skillToolName(value: string): string | undefined {
  * Skill 依赖的工具在该 Agent 上是否可用。返回不可用的引用及原因；空数组表示通过。
  * 平台运行工具（activate_skill、python_execute）由运行内容装配，始终视为可用。
  */
-export function unavailableSkillTools(references: readonly string[], agent: { webSearchEnabled: boolean }): string[] {
+export function unavailableSkillTools(references: readonly string[], agent: Partial<AgentCapabilityFlags>): string[] {
   const problems: string[] = []
   for (const reference of new Set(references)) {
     const tool = parseBuiltinToolReference(reference)
     if (!tool || tool.assembly === 'purpose' || tool.assembly === 'workspace' || tool.assembly === 'execution-container' || tool.assembly === 'personal-conversation' || tool.name === 'web_fetch') problems.push(`${reference}（平台不提供该工具）`)
-    else if (tool.assembly === 'agent-opt-in' && !agent.webSearchEnabled) problems.push(`${reference}（Agent 未开启联网搜索）`)
+    else if (tool.assembly === 'agent-opt-in') {
+      // 按注册表找到开启该工具的开关，而不是只认联网搜索。
+      const capability = capabilityForBuiltinTool(tool.name)
+      if (!capability || (agent as Record<string, unknown>)[capability.apiField] !== true) {
+        problems.push(`${reference}（Agent 未开启${capability?.label ?? tool.label}）`)
+      }
+    }
   }
   return problems
 }

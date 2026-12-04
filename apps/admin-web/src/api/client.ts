@@ -9,6 +9,7 @@ import type { AdminConversation, SkillInstallation } from '../types/assistant'
 import type {
   AdminSession,
   AdminTaskSummary,
+  AgentCapabilityDescriptor,
   AgentDefinition,
   AgentJoinedWorkspaceRecord,
   AgentAccess,
@@ -215,6 +216,8 @@ export const adminApi = {
     request<SessionListPage>(`/sessions${listQuery({ ...input, run_id: runId, session_id: sessionId })}`),
   getWorkspaces: () => request<ManagedWorkspaceDefinition[]>('/workspaces'),
   getAgents: () => request<AgentDefinition[]>('/agents'),
+  /** 能力开关注册表：能力页按此渲染开关。 */
+  getAgentCapabilities: () => request<AgentCapabilityDescriptor[]>('/agent-capabilities'),
   getAgentVersion: (agentId: string, version: string) =>
     request<AgentVersionRecord>(`/agents/${encodeURIComponent(agentId)}/versions/${encodeURIComponent(version)}`),
   createAgentDraft: (input: CreateAgentDraftInput) =>

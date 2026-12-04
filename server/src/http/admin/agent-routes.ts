@@ -1,3 +1,4 @@
+import { agentCapabilityDescriptors } from '../../domain/agent-capabilities.ts'
 import type { PostgresAgentService } from '../../modules/agent/postgres-agent-service.ts'
 import type { PostgresAgentAccessService, UpdateAgentAccessInput } from '../../modules/agent/agent-access-service.ts'
 import { envelope, httpResult, readJsonBody, requireRequestIdentity, routeValidationFailed, type Router } from '../router.ts'
@@ -8,6 +9,8 @@ const basePath = '/api/admin/v1'
 
 export function registerAgentRoutes(router: Router, service: PostgresAgentService, access: PostgresAgentAccessService) {
   router.get(`${basePath}/agents`, async () => envelope('admin', await service.getAgents(), 'postgres'))
+  // 能力开关注册表（agent-capabilities.ts）：管理端能力页按此渲染开关列表。
+  router.get(`${basePath}/agent-capabilities`, async () => envelope('admin', agentCapabilityDescriptors(), 'postgres'))
   // 兼容旧客户端：全部 Agent 的全部版本。管理端已改为按 Agent 读取，下一个版本周期删除。
   router.get(`${basePath}/agent-versions`, async () => envelope('admin', await service.getAgentVersions(), 'postgres'))
   router.get(`${basePath}/agents/:agentId/versions/:version`, async (_request, context) => {

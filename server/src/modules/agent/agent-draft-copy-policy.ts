@@ -1,4 +1,5 @@
 import type { AgentDefinition, UpdateAgentDraftInput } from '../../domain/types.ts'
+import { AGENT_CAPABILITIES } from '../../domain/agent-capabilities.ts'
 import { requestInvalid } from '../../domain/authorization-errors.ts'
 import { canonicalJson } from '../runtime/canonical-json.ts'
 
@@ -7,7 +8,7 @@ export const DRAFT_COPY_FIELDS = ['name', 'description', 'welcomeMessage', 'exam
 export const DRAFT_COPY_POLICY = 'draft-copy-v1' as const
 const protectedFields = ['owner', 'department', 'systemPrompt',
   'workInstructions', 'mcpScope', 'maxOutputBytes', 'maxToolCalls', 'timeoutSeconds', 'skills',
-  'webSearchEnabled', 'projectTasksEnabled', 'agentRecommendationEnabled', 'skillCreationEnabled', 'webFetchEnabled'] as const
+  ...AGENT_CAPABILITIES.map(entry => entry.apiField)] as const
 
 type CopyBefore = Pick<AgentDefinition, 'id' | 'status' | typeof DRAFT_COPY_FIELDS[number] | typeof protectedFields[number]>
 type CopyAfter = Omit<UpdateAgentDraftInput, 'actor'>
