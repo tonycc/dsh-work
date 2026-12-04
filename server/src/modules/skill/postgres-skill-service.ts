@@ -728,16 +728,19 @@ export class PostgresSkillService {
   }
 
   async assertPublishedReferences(references: string[]): Promise<void> {
-    for (const reference of unique(references)) {
-      const { id, version } = parseReference(reference)
-      const [row] = await this.database<{ id: string }[]>`
-        select sv.id from skills s
-        join skill_versions sv on sv.tenant_id = s.tenant_id and sv.skill_id = s.id
-         where s.tenant_id = ${tenantId} and s.id = ${id} and s.status = 'published'
-           and sv.version = ${version} and sv.status = 'published'
-      `
-      if (!row) throw skillConflict(`Agent 引用的 Skill 不存在、未发布或已停用：${reference}`, 'skill_dependency_unavailable')
-    }
+    const parsed = unique(references).map(reference => ({ reference, ...parseReference(reference) }))
+    if (!parsed.length) return
+    // 一次查询校验全部引用（运行快照每次都会调用），再按原顺序报第一个不可用的引用。
+    const rows = await this.database<{ id: string; version: string }[]>`
+      select s.id, sv.version from skills s
+      join skill_versions sv on sv.tenant_id = s.tenant_id and sv.skill_id = s.id
+       where s.tenant_id = ${tenantId} and s.id in ${this.database(unique(parsed.map(item => item.id)))}
+         and s.status = 'published'
+         and sv.version in ${this.database(unique(parsed.map(item => item.version)))} and sv.status = 'published'
+    `
+    const published = new Set(rows.map(row => `${row.id}@${row.version}`))
+    const missing = parsed.find(item => !published.has(`${item.id}@${item.version}`))
+    if (missing) throw skillConflict(`Agent 引用的 Skill 不存在、未发布或已停用：${missing.reference}`, 'skill_dependency_unavailable')
   }
 
   /**

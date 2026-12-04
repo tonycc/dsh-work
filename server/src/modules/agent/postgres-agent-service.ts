@@ -829,9 +829,8 @@ export class PostgresAgentService {
     `
     if (!row) throw notFound(`Agent Version 不存在或 Agent 执行身份已停用：${versionId}`)
     const skills = mergeSkillReferences(row.skills, additionalSkillReferences)
-    const principal = await this.getAgentExecutionPrincipal(row.agentId)
-    if (principal.status !== 'active') throw authorizationDenied('Agent 执行身份已停用')
-    await this.assertCapabilityReferences(skills, row.webSearchEnabled)
+    // 主查询已要求执行身份为 active，不再另查执行身份；Skill 只解析一次，校验复用解析结果。
+    await this.skillService?.assertPublishedReferences(skills)
     // 依赖登记（2026-11-04）：执行镜像缺少 Python 依赖时，Agent 固定引用的 Skill 本次不装配并告知模型，
     // 其余照常运行；员工在会话中直接选用的 Skill 缺依赖时拒绝本次运行。
     // 按合并后的列表拆分（同一 Skill 只保留一个版本，会话选用的版本优先）；员工在会话中选用的引用即使 AI 同事也固定了，
@@ -844,6 +843,7 @@ export class PostgresAgentService {
           ...await this.skillService.resolveRuntimeSkills(selected),
         ])
       : []
+    assertSkillToolsAvailable(skillInstructions, row.webSearchEnabled)
     // 内置工具按注册表装配：默认工具、Agent 开启的联网搜索与读取网页、Skill 需要的 Python 执行。
     // Runtime 停用清单在创建 Attempt 时扣除。
     const skillExecutionTools = skillInstructions.flatMap(skill => skill.tools)
@@ -875,11 +875,7 @@ export class PostgresAgentService {
     if (!this.skillService) return
     await this.skillService.assertPublishedReferences(skills)
     // 只校验配置（保存与运行前共用）；执行镜像缺 Python 依赖由运行与 Agent 验证处理，不阻止保存。
-    const runtimeSkills = await this.skillService.resolveRuntimeSkills(skills, { dependencyGaps: 'ignore' })
-    const problems = unavailableSkillTools(runtimeSkills.flatMap(skill => skill.tools), { webSearchEnabled })
-    if (problems.length) {
-      throw authorizationDenied(`所选 Skill 需要的工具不可用：${problems.join('、')}`, { status: 422, code: 'invalid_request', suggestion: '按提示调整输入内容或文件后重新提交。' })
-    }
+    assertSkillToolsAvailable(await this.skillService.resolveRuntimeSkills(skills, { dependencyGaps: 'ignore' }), webSearchEnabled)
   }
 
   private async requireActor(userId: string, sql: DatabaseClient | DatabaseTransaction = this.database) {
@@ -1171,4 +1167,12 @@ function uniqueSkills<T extends { id: string; version: string }>(skills: T[]): T
     seen.add(key)
     return true
   })
+}
+
+/** Skill（含依赖）需要的内置工具必须能由该 Agent 提供；保存校验与运行快照共用，运行快照传入已解析的结果。 */
+function assertSkillToolsAvailable(runtimeSkills: Array<{ tools: string[] }>, webSearchEnabled: boolean) {
+  const problems = unavailableSkillTools(runtimeSkills.flatMap(skill => skill.tools), { webSearchEnabled })
+  if (problems.length) {
+    throw authorizationDenied(`所选 Skill 需要的工具不可用：${problems.join('、')}`, { status: 422, code: 'invalid_request', suggestion: '按提示调整输入内容或文件后重新提交。' })
+  }
 }
