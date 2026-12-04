@@ -81,13 +81,15 @@ fixture.router.post('/api/workbench/v1/test/collab/agents/:agentId/stale-latest-
   if (!latest) return envelope('workbench', { sessionId: null })
   const staleVersionId = `${latest.versionId}-p1-stale`
   const [current] = await fixture.db.client<Record<string, unknown>[]>`select * from agent_versions where tenant_id = ${testTenant} and id = ${latest.versionId}`
-  const columns = Object.keys(current!).filter(column => column !== 'id' && column !== 'version')
+  const columns = Object.keys(current!).filter(column => column !== 'id' && column !== 'version' && column !== 'agent_spec')
     .map(column => `"${column.replaceAll('"', '""')}"`).join(', ')
+  const staleVersion = `0.0.${Date.now()}`
   await fixture.db.client.unsafe(
-    `insert into agent_versions (id, version, ${columns})
-     select $1, $2, ${columns} from agent_versions where tenant_id = $3 and id = $4
+    `insert into agent_versions (id, version, agent_spec, ${columns})
+     select $1, $2, jsonb_set(agent_spec, '{metadata,version}', to_jsonb($2::text)), ${columns}
+       from agent_versions where tenant_id = $3 and id = $4
      on conflict (id) do nothing`,
-    [staleVersionId, `0.0.${Date.now()}`, testTenant, latest.versionId],
+    [staleVersionId, staleVersion, testTenant, latest.versionId],
   )
   await fixture.db.client`update sessions set agent_version_id = ${staleVersionId} where tenant_id = ${testTenant} and id = ${latest.sessionId}`
   return envelope('workbench', { sessionId: latest.sessionId })

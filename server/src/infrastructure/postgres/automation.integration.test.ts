@@ -26,6 +26,7 @@ import type { DatabaseClient } from './database.ts'
 import { createThrowawayDatabase, type ThrowawayDatabase } from './test-database.ts'
 import { testAttemptManifest } from './test-attempt-manifest.ts'
 import { LocalObjectStorage } from '../storage/local-object-storage.ts'
+import { fixtureAgentSpec } from '../../testing/agent-spec-fixture.ts'
 
 const tenantId = 'tenant-dsh-work'
 
@@ -139,10 +140,11 @@ async function seedOwner(prefix: string) {
   `
   await database`
     insert into agent_versions (
-      id, tenant_id, agent_id, version, name, description, system_prompt, skill_refs, status, created_by
+      id, tenant_id, agent_id, version, name, description, system_prompt, skill_refs, status, created_by, agent_spec
     ) values (
       ${versionId}, ${tenantId}, ${agentId}, '1.0.0', '自动任务测试 Agent', '', '你是自动任务集成测试 Agent，请准确完成任务输入。',
-      '[]', 'published', ${userId}
+      '[]', 'published', ${userId},
+      ${database.json(fixtureAgentSpec({ agentId: agentId, version: '1.0.0', name: '自动任务测试 Agent', description: '', systemPrompt: '你是自动任务集成测试 Agent，请准确完成任务输入。', skills: [] }))}
     )
   `
   await database`update agents set visible_role_ids = ${database.json(['role-employee'])} where tenant_id = ${tenantId} and id = ${agentId}`
