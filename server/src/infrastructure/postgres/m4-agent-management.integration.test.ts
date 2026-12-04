@@ -53,6 +53,8 @@ test('Agent lifecycle publishes, versions, rolls back and controls employee visi
   assert.equal(created.agent.owner, '陈默')
   assert.equal(created.agent.status, 'draft')
   assert.equal(created.agent.version, '0.1.0')
+  assert.equal(created.agent.pendingVersionStatus, 'draft')
+  assert.equal(created.version.agentId, agentId)
 
   // 状态直改不再能发布草稿：必须经验证与发布（全部案例判定通过）
   await assert.rejects(
@@ -61,6 +63,7 @@ test('Agent lifecycle publishes, versions, rolls back and controls employee visi
   )
   await publishDraft(agentId)
   assert.equal((await agents.getAgents()).find(agent => agent.id === agentId)?.status, 'published')
+  assert.equal((await agents.getAgents()).find(agent => agent.id === agentId)?.pendingVersionStatus, null)
 
   const employeeAgents = await agents.listWorkbenchAgents('U00001')
   assert.ok(employeeAgents.some(agent => agent.id === agentId && agent.version === '0.1.0'))
@@ -129,4 +132,11 @@ test('Agent lifecycle publishes, versions, rolls back and controls employee visi
   const published = (await agents.getAgentVersions()).filter(version => version.agentId === agentId && version.status === 'published')
   assert.deepEqual(published.map(version => version.version).sort(), ['0.1.0', '0.2.0'])
   assert.ok(published.every(version => version.publishedAt && version.publishedBy))
+
+  // 按 Agent 与版本号读取单个版本，不再全量读取全部版本。
+  const v010 = await agents.getAgentVersionByNumber(agentId, '0.1.0')
+  assert.equal(v010?.agentId, agentId)
+  assert.equal((await agents.getAgentVersion(v010!.id))?.version, '0.1.0')
+  assert.equal(await agents.getAgentVersion('agent-version-missing'), undefined)
+  assert.equal(await agents.getAgentVersionByNumber(agentId, '9.9.9'), undefined)
 })

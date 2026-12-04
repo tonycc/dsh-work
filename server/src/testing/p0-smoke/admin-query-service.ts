@@ -201,12 +201,51 @@ export class AdminQueryService {
       })
   }
 
-  getAgents() {
-    return this.repository.read('agents')
+  async getAgents() {
+    const agents = await this.repository.read('agents')
+    return Promise.all(agents.map(agent => this.withPending(agent)))
+  }
+
+  /** 与 PostgreSQL 实现一致：工作版本指针上的草稿或冻结候选版本即待发布版本。 */
+  private async withPending<T extends { id: string; version: string }>(agent: T) {
+    const versions = await this.repository.read('agentVersions')
+    const pending = versions.find(version => version.agentId === agent.id && version.version === agent.version
+      && (version.status === 'draft' || version.status === 'candidate'))
+    return { ...agent, pendingVersionStatus: pending ? pending.status as 'draft' | 'candidate' : null }
   }
 
   getAgentVersions() {
     return this.repository.read('agentVersions')
+  }
+
+  async getAgentVersionByNumber(agentId: string, version: string) {
+    const record = (await this.repository.read('agentVersions'))
+      .find(item => item.agentId === agentId && item.version === version)
+    if (!record) throw notFound(`Agent Version 不存在：${agentId}@${version}`)
+    return record
+  }
+
+  /** 与 PostgreSQL 实现一致的版本历史分页：版本号从高到低，游标为上一页最后一个版本的 id。 */
+  async listAgentVersionHistory(agentId: string, options: { limit?: number; before?: string | null } = {}) {
+    const [agents, versions] = await Promise.all([this.repository.read('agents'), this.repository.read('agentVersions')])
+    const activeVersion = agents.find(agent => agent.id === agentId)?.activeVersion ?? null
+    const key = (version: string) => version.split('.').map(Number)
+    const compare = (a: string, b: string) => {
+      const [x, y] = [key(a), key(b)]
+      for (let index = 0; index < 3; index += 1) if ((x[index] ?? 0) !== (y[index] ?? 0)) return (y[index] ?? 0) - (x[index] ?? 0)
+      return 0
+    }
+    const all = versions.filter(item => item.agentId === agentId).sort((a, b) => compare(a.version, b.version))
+    const start = options.before ? all.findIndex(item => item.id === options.before) + 1 : 0
+    const page = options.limit === undefined ? all.slice(start) : all.slice(start, start + options.limit)
+    const items = page.map(item => ({
+      id: item.id, version: item.version, status: item.status, summary: item.summary,
+      createdAt: item.createdAt, createdBy: item.createdBy,
+      publishedAt: item.publishedAt ?? null, publishedBy: item.publishedBy ?? null,
+      active: item.version === activeVersion,
+    }))
+    const hasMore = options.limit !== undefined && start + options.limit < all.length
+    return { items, nextCursor: hasMore ? items[items.length - 1]!.id : null }
   }
 
   async createAgentDraft(input: CreateAgentDraftInput) {
@@ -260,7 +299,8 @@ export class AdminQueryService {
       summary: changeSummary.trim() || '创建初始草稿版本。',
       ...agentVersionSnapshot(agent),
     }
-    return this.repository.createAgentDraft(agent, versionRecord)
+    const created = await this.repository.createAgentDraft(agent, versionRecord)
+    return { ...created, agent: await this.withPending(created.agent) }
   }
 
   async updateAgentDraft(input: UpdateAgentDraftInput) {
@@ -291,7 +331,7 @@ export class AdminQueryService {
       summary: changeSummary.trim() || '更新 Agent 草稿配置。',
       ...agentVersionSnapshot(agent),
     })
-    return { agent, version }
+    return { agent: await this.withPending(agent), version }
   }
 
   async setAgentStatus(input: {
@@ -319,7 +359,7 @@ export class AdminQueryService {
       status: input.status,
       ...(action === 'published' ? { publishedAt: timestamp, publishedBy: input.actor } : {}),
     })
-    return { agent }
+    return { agent: await this.withPending(agent) }
   }
 
   async rollbackAgent(input: { agentId: string; version: string; actor: string }) {
@@ -357,7 +397,7 @@ export class AdminQueryService {
       updatedAt: timestamp,
     })
     await this.repository.updateAgentVersion(input.agentId, target.version, { status: 'published' })
-    return { agent }
+    return { agent: await this.withPending(agent) }
   }
 
   getSkills() {

@@ -1,4 +1,5 @@
 import { assertDraftCopyPlan } from './agent-draft-copy-policy.ts'
+import type postgres from 'postgres'
 import { createHash, randomUUID } from 'node:crypto'
 
 import type {
@@ -251,7 +252,24 @@ export class PostgresAgentService {
     return { ...principal, roleIds: activeRoles.map(role => role.id) }
   }
 
+  /** 全部 Agent 的全部版本。仅为兼容旧接口 `GET /agent-versions` 保留，新代码按 Agent 或按 id 查询。 */
   async getAgentVersions(): Promise<AgentVersionRecord[]> {
+    return this.queryVersions(this.database``)
+  }
+
+  /** 单个版本；不存在时返回 undefined。 */
+  async getAgentVersion(versionId: string): Promise<AgentVersionRecord | undefined> {
+    const [version] = await this.queryVersions(this.database`and av.id = ${versionId}`)
+    return version
+  }
+
+  /** 某个 Agent 的指定版本号（如 `0.2.0`）；不存在时返回 undefined。 */
+  async getAgentVersionByNumber(agentId: string, version: string): Promise<AgentVersionRecord | undefined> {
+    const [record] = await this.queryVersions(this.database`and av.agent_id = ${agentId} and av.version = ${version}`)
+    return record
+  }
+
+  private async queryVersions(filter: postgres.Fragment): Promise<AgentVersionRecord[]> {
     const rows = await this.database<VersionRow[]>`
       select av.id, av.agent_id as "agentId", av.version, av.name, av.description, av.status,
              av.created_at as "createdAt", creator.display_name as "createdBy",
@@ -270,7 +288,7 @@ export class PostgresAgentService {
         from agent_versions av
         join users creator on creator.tenant_id = av.tenant_id and creator.id = av.created_by
         left join users publisher on publisher.tenant_id = av.tenant_id and publisher.id = av.published_by
-       where av.tenant_id = ${tenantId}
+       where av.tenant_id = ${tenantId} ${filter}
        order by av.created_at desc
     `
     return rows.map(toVersionRecord)
@@ -961,9 +979,8 @@ export class PostgresAgentService {
 
   private async requireAgentResult(agentId: string, versionId: string) {
     const agent = await this.requireAgent(agentId)
-    const versions = await this.getAgentVersions()
-    const version = versions.find(item => item.id === versionId)
-    if (!version) throw notFound(`Agent Version 不存在：${versionId}`)
+    const version = await this.getAgentVersion(versionId)
+    if (!version || version.agentId !== agentId) throw notFound(`Agent Version 不存在：${versionId}`)
     return { agent, version }
   }
 
@@ -1026,6 +1043,8 @@ function toAgentDefinition(row: AgentRow): AgentDefinition {
     status: row.persistedStatus === 'disabled' ? 'disabled' : row.draftVersionId ? 'draft' : row.persistedStatus,
     version: row.version,
     activeVersion: row.activeVersion ?? null,
+    pendingVersionStatus: row.draftVersionId && (row.versionStatus === 'draft' || row.versionStatus === 'candidate')
+      ? row.versionStatus : null,
     welcomeMessage: row.welcomeMessage,
     examplePrompts: row.examplePrompts,
     systemPrompt: row.systemPrompt,

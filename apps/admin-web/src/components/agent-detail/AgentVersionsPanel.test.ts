@@ -75,3 +75,24 @@ it('只读用户看不到回滚操作；读取失败时可以重试', async () =
     failing.unmount()
   }
 })
+
+it('版本较多时分页读取，点击“加载更早的版本”接着上一页读取', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const load = vi.spyOn(adminApi, 'getAgentVersionHistory')
+    .mockResolvedValueOnce({ items: history.slice(0, 2), nextCursor: 'agent-version-2' })
+    .mockResolvedValueOnce({ items: history.slice(2), nextCursor: null })
+  const wrapper = mount(AgentVersionsPanel, { props: { agentId, canManage: true }, global: { plugins: [pinia, ElementPlus] } })
+  await flushPromises()
+  try {
+    expect(load).toHaveBeenLastCalledWith(agentId, { limit: 20 })
+    expect(wrapper.text()).not.toContain('第一版')
+    await wrapper.get('[data-action="load-more-versions"]').trigger('click')
+    await flushPromises()
+    expect(load).toHaveBeenLastCalledWith(agentId, { limit: 20, before: 'agent-version-2' })
+    expect(wrapper.text()).toContain('第一版')
+    expect(wrapper.find('[data-action="load-more-versions"]').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
+})

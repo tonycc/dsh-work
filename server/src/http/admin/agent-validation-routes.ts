@@ -39,7 +39,13 @@ export function registerAgentValidationRoutes(
 
   router.get(`${basePath}/agents/:agentId/versions`, async (_request, context) => {
     requireRequestIdentity(context, 'admin')
-    return envelope('admin', { items: await available().listVersions(agentId(context)) }, 'postgres')
+    const params = context.url.searchParams
+    const rawLimit = params.get('limit')
+    const limit = rawLimit === null ? undefined : Number(rawLimit)
+    if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
+      throw new RequestError(400, 'validation_failed', 'limit 必须为正整数')
+    }
+    return envelope('admin', await available().listVersions(agentId(context), { limit, before: params.get('before') }), 'postgres')
   })
 
   router.put(`${basePath}/agents/:agentId/test-cases`, async (request, context) => {

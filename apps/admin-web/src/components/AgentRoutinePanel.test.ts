@@ -24,6 +24,7 @@ function joined(overrides: Partial<AgentJoinedWorkspaceRecord>): AgentJoinedWork
 describe('AgentRoutinePanel', () => {
   it('offers only project spaces the Agent has joined and can still work in', async () => {
     vi.spyOn(adminApi, 'getAgentRoutines').mockResolvedValue([])
+    vi.spyOn(adminApi, 'getAgentVersionHistory').mockResolvedValue({ items: [] })
     vi.spyOn(adminApi, 'getIdentityUsers').mockResolvedValue({ items: [] } as never)
     const allSpaces = vi.spyOn(adminApi, 'getWorkspaces')
     const joinedSpaces = vi.spyOn(adminApi, 'getAgentJoinedWorkspaces').mockResolvedValue({ items: [
@@ -32,7 +33,7 @@ describe('AgentRoutinePanel', () => {
       joined({ workspaceId: 'ws-disabled', workspaceName: '已停用成员项目', memberStatus: 'disabled' }),
     ] })
     const wrapper = mount(AgentRoutinePanel, {
-      props: { agentId: 'purchase-analyst', versions: [], canManage: true },
+      props: { agentId: 'purchase-analyst', canManage: true },
       global: { plugins: [ElementPlus], stubs: { teleport: true } },
     })
     wrappers.push(wrapper)

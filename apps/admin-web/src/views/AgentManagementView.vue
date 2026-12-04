@@ -32,7 +32,7 @@ const { currentPage: agentPage, pagedItems: pagedAgents } =
   useListPagination(filteredAgents, { resetOn: [query, statusFilter] })
 
 function pendingVersionOf(agentId: string) {
-  return pendingOf(contentStore.agents.find(agent => agent.id === agentId), contentStore.agentVersions)
+  return pendingOf(contentStore.agents.find(agent => agent.id === agentId))
 }
 
 function availabilityTag(agent: AgentDefinition) {

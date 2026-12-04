@@ -9,7 +9,6 @@ import type {
   AgentDraftConfiguration,
   CreateAgentDraftInput,
   AgentJoinedWorkspaceRecord,
-  AgentVersionRecord,
   AuditEvent,
   ConnectorDefinition,
   BuiltinToolStatus,
@@ -33,7 +32,6 @@ export const useContentStore = defineStore('admin-content', () => {
   const runtimes = ref<RuntimeDefinition[]>([])
   const workspaces = ref<ManagedWorkspaceDefinition[]>([])
   const agents = ref<AgentDefinition[]>([])
-  const agentVersions = ref<AgentVersionRecord[]>([])
   const skills = ref<SkillDefinition[]>([])
   const skillVersions = ref<SkillVersionRecord[]>([])
   const skillReleaseRecords = ref<SkillReleaseRecord[]>([])
@@ -85,7 +83,6 @@ export const useContentStore = defineStore('admin-content', () => {
       runtimeData,
       workspaceData,
       agentData,
-      agentVersionData,
       skillData,
       skillVersionData,
       skillReleaseData,
@@ -101,7 +98,6 @@ export const useContentStore = defineStore('admin-content', () => {
       when(authStore.canRead('connector'), adminApi.getRuntimes, []),
       when(authStore.canRead('ops'), adminApi.getWorkspaces, []),
       when(authStore.canRead('agent'), adminApi.getAgents, []),
-      when(authStore.canRead('agent'), adminApi.getAgentVersions, []),
       when(authStore.canRead('skill') || authStore.canWrite('agent'), adminApi.getSkills, []),
       when(authStore.canRead('skill'), adminApi.getSkillVersions, []),
       when(authStore.canRead('skill'), adminApi.getSkillReleaseRecords, []),
@@ -115,7 +111,6 @@ export const useContentStore = defineStore('admin-content', () => {
     runtimes.value = runtimeData
     workspaces.value = workspaceData
     agents.value = agentData
-    agentVersions.value = agentVersionData
     skills.value = skillData
     skillVersions.value = skillVersionData
     skillReleaseRecords.value = skillReleaseData
@@ -133,9 +128,7 @@ export const useContentStore = defineStore('admin-content', () => {
    */
   async function reloadAgents() {
     if (!authStore.canRead('agent')) return
-    const [agentData, agentVersionData] = await Promise.all([adminApi.getAgents(), adminApi.getAgentVersions()])
-    agents.value = agentData
-    agentVersions.value = agentVersionData
+    agents.value = await adminApi.getAgents()
   }
 
   async function reloadSkills() {
@@ -184,17 +177,12 @@ export const useContentStore = defineStore('admin-content', () => {
   ) {
     const result = await adminApi.setAgentStatus({ agentId, status })
     replaceById(agents.value, result.agent)
-    const version = agentVersions.value.find(
-      (item) => item.agentId === agentId && item.version === result.agent.version,
-    )
-    if (version) version.status = status
     return result.agent
   }
 
   async function createAgentDraft(input: CreateAgentDraftInput) {
     const result = await adminApi.createAgentDraft(input)
     agents.value.unshift(result.agent)
-    agentVersions.value.unshift(result.version)
     return result.agent
   }
 
@@ -206,17 +194,12 @@ export const useContentStore = defineStore('admin-content', () => {
       ...(expectedRevision ? { expectedRevision } : {}),
     })
     replaceById(agents.value, result.agent)
-    replaceById(agentVersions.value, result.version)
     return result.agent
   }
 
   async function rollbackAgent(agentId: string, version: string) {
     const result = await adminApi.rollbackAgent({ agentId, version })
     replaceById(agents.value, result.agent)
-    const target = agentVersions.value.find(
-      (item) => item.agentId === agentId && item.version === version,
-    )
-    if (target) target.status = 'published'
     return result.agent
   }
 
@@ -382,7 +365,6 @@ export const useContentStore = defineStore('admin-content', () => {
     runtimes,
     workspaces,
     agents,
-    agentVersions,
     skills,
     skillVersions,
     skillReleaseRecords,
