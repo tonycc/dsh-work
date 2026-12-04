@@ -552,7 +552,7 @@ export interface AgentRoutineExecution {
   id: string
   routineId: string
   triggerId: string
-  kind: 'scheduled' | 'manual' | 'event' | 'missed'
+  kind: 'scheduled' | 'manual' | 'event' | 'missed' | 'retry'
   plannedSlotUtc: string | null
   missedFromUtc: string | null
   missedToUtc: string | null
@@ -1302,6 +1302,10 @@ export interface ErrorExplanation {
   advice: string
   links: Array<{ label: string; path: string }>
   health: boolean
+  /** 失败分层：平台原因、模型或工具原因、权限审批或人为操作；不分层的为 null。 */
+  layer: 'platform' | 'model_tool' | 'policy' | null
+  /** 平台会自动重试时的说明；不会自动重试的为 null。 */
+  autoRetry: string | null
 }
 
 /** 当前系统健康摘要（执行与运行时类错误的详情中附上；当前状态，不代表发生时）。 */

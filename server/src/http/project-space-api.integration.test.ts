@@ -623,6 +623,47 @@ test('S4 定时执行：到点以 Agent 身份执行、执行中跳过、停机�
   await drainRuntime()
 })
 
+test('无人值守重试：定时执行被服务重启中断后在同一任务对话重试一次，重试不再被重试', async () => {
+  await drainRuntime()
+  const ws = await seedSpace('restart-retry')
+  const agentMemberId = await joinAgent(ws, 'restart-retry')
+  const tasksPath = `${base}/workspaces/${ws.id}/project-tasks`
+  const task = (await api('POST', tasksPath, {
+    as: ws.member, body: { title: '每日巡检', assignee: { type: 'agent', id: agentMemberId } },
+  })).body.data as TaskView
+  const slot = new Date(Math.floor((Date.now() - 2 * 60_000) / 60_000) * 60_000)
+  await api('PATCH', `${tasksPath}/${task.id}`, { as: ws.member, body: { schedule: { kind: 'daily', timeOfDay: wallClock(slot, task.schedule!.timezone) } } })
+  await database`update project_tasks set next_slot_utc = ${slot} where tenant_id = ${tenantId} and id = ${task.id}`
+  await projects.processDueSchedules(new Date())
+  const events = async () => ((await api('GET', `${tasksPath}/${task.id}/events`, { as: ws.viewer })).body.data as Array<{ kind: string; metadata: Record<string, unknown> }>)
+  const runId = String((await events()).find(event => event.kind === 'scheduled_run')!.metadata.runId)
+  await waitForManifest(runId)
+  runtime.releaseAll()
+  await waitForRun(runId)
+  /** 模拟重启恢复的结果：当前 Attempt 记为 SERVICE_RESTARTED，Run 失败。 */
+  const interrupt = async (id: string) => {
+    await database`update run_attempts a set status = 'failed', error_code = 'SERVICE_RESTARTED'
+      from runs r where r.tenant_id = a.tenant_id and r.current_attempt_id = a.id and r.tenant_id = ${tenantId} and r.id = ${id}`
+    await database`update runs set status = 'failed' where tenant_id = ${tenantId} and id = ${id}`
+  }
+  await interrupt(runId)
+
+  await projects.retryAfterRestart()
+  const retried = (await events()).filter(event => event.kind === 'scheduled_run' && event.metadata.retryOf === runId)
+  assert.equal(retried.length, 1)
+  const retryRunId = String(retried[0]!.metadata.runId)
+  assert.notEqual(retryRunId, runId)
+  const manifest = await waitForManifest(retryRunId)
+  assert.equal(manifest.user_context.user_id, ws.member, '重试沿用规则设置人归因')
+  runtime.releaseAll()
+  await waitForRun(retryRunId)
+
+  await interrupt(retryRunId)
+  await projects.retryAfterRestart()
+  assert.equal((await events()).filter(event => event.kind === 'scheduled_run').length, 2, '每次定时执行最多重试一次')
+  await drainRuntime()
+})
+
 test('S4 连续失败：连续失败 3 次暂停定时执行，成功清零，恢复后继续', async () => {
   await drainRuntime()
   const ws = await seedSpace('failing')

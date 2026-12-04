@@ -307,3 +307,41 @@ test('数据防护预检：真实预检写入主动任务的保存与触发审�
   assert.equal(execution.runId, null)
   assert.equal(await blockCount('routine-trigger'), triggerBlocks + 1)
 })
+
+test('无人值守重试：事件触发被服务重启中断后重试一次，重试不再被重试', async () => {
+  const [workspace] = await database<{ id: string }[]>`
+    select id from workspaces where tenant_id = ${tenantId} and workspace_type = 'personal' and created_by = 'U00001'
+  `
+  const draft = await service.create('U00008', {
+    agentId, agentVersionId: versionId, workspaceId: workspace!.id, recipientUserId: 'U00001',
+    name: '重启重试', schedule: { kind: 'event', eventType: 'restart.retry', timezone: 'Asia/Shanghai' },
+    inputTemplate: { prompt: '处理事件' },
+  })
+  await service.enable('U00008', agentId, draft.id, {
+    expectedRevision: draft.revision, roleIds: ['role-employee'],
+    dataScopes: ['enterprise:authorized', 'workspace:authorized'],
+  })
+  const interrupt = async (runId: string) => {
+    const run = await runs.getRun(tenantId, runId)
+    await database`update run_attempts set status = 'failed', ended_at = now(), error_code = 'SERVICE_RESTARTED'
+      where tenant_id = ${tenantId} and id = ${run!.currentAttemptId}`
+    await database`update runs set status = 'failed', updated_at = now() where tenant_id = ${tenantId} and id = ${runId}`
+  }
+  const original = await service.triggerEvent('U00008', agentId, draft.id, {
+    eventType: 'restart.retry', source: 'test', eventId: 'restart-1',
+  })
+  assert.equal(original.admissionStatus, 'accepted')
+  await interrupt(original.runId!)
+
+  await service.retryAfterRestart()
+  const executions = await service.executions('U00008', agentId, draft.id)
+  const retry = executions.find(execution => execution.kind === 'retry')
+  assert.equal(retry?.retryOfExecutionId, original.id)
+  assert.equal(retry?.admissionStatus, 'accepted')
+  assert.notEqual(retry?.runId, original.runId)
+
+  await interrupt(retry!.runId!)
+  await service.retryAfterRestart()
+  assert.equal((await service.executions('U00008', agentId, draft.id)).length, 2)
+  await service.setStatus('U00008', agentId, draft.id, 'disabled')
+})
