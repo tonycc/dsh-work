@@ -50,23 +50,11 @@ for (const [path, title] of pages) {
   })
 }
 
-test('SHELL-HEADER-01: on narrow screens the header clears the menu button and the collaboration top bar', async ({ page }) => {
+test('SHELL-HEADER-01: on narrow screens the header sticks to the top above the tab bar', async ({ page }) => {
+  // 窄屏（浏览器与钉钉相同）固定协作模式，没有网页顶栏：页头吸在屏幕顶部，底部是标签栏。
   await page.setViewportSize({ width: 375, height: 760 })
-
-  // 工作模式：左上角浮动菜单按钮不压住标题。
   await page.goto('/automations')
-  const heading = page.getByRole('heading', { name: '我的定时任务', level: 1 })
-  const menu = await page.getByRole('button', { name: '打开导航' }).boundingBox()
-  const headingBox = await heading.boundingBox()
-  expect(menu && headingBox && headingBox.x >= menu.x + menu.width).toBe(true)
-
-  // 协作模式：页头吸在 52px 固定顶栏之下。
-  await page.getByRole('button', { name: '打开导航' }).click()
-  await page.getByRole('button', { name: '切换模式' }).click()
-  await page.getByRole('menuitem', { name: /协作模式/ }).click()
-  // 定时任务是两种模式的共用页，切换后停留在原地。
   await expect(page.getByRole('navigation', { name: '协作模式主导航' })).toBeVisible()
-  await expect(page).toHaveURL(/\/automations$/)
   await expect(pageBanner(page, '我的定时任务')).toBeVisible()
-  expect(await scrollAndMeasure(page, '我的定时任务')).toBeCloseTo(52, 0)
+  expect(await scrollAndMeasure(page, '我的定时任务')).toBeCloseTo(0, 0)
 })

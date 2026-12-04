@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
-import { AlarmClock, ArrowRight, Bell, Clock, Document, Grid, Setting } from '@element-plus/icons-vue'
+import { AlarmClock, ArrowRight, Bell, Clock, Document, Grid, Iphone, Monitor, Setting } from '@element-plus/icons-vue'
 
 import { useAuthStore } from '@/stores/auth'
 import { useNotificationStore } from '@/stores/notifications'
+import { canOfferAppDownload, openAdminConsole } from '@/utils/app-links'
 
 /**
- * 钉钉内底部“我的”（功能规则：B 主导航的钉钉例外）：钉钉里没有网页顶栏的铃铛与头像菜单，
- * 通知、定时任务与原头像菜单的入口都在这里。各入口打开的是两种模式共用的同一页面，没有第二份实现。
+ * 窄屏底部“我的”（浏览器与钉钉相同，功能规则：B 主导航的窄屏例外）：窄屏没有网页顶栏的铃铛与头像菜单，
+ * 通知、定时任务与原头像菜单的入口（含下载手机 App、打开管理后台）都在这里。各入口打开的是两种模式共用的
+ * 同一页面，没有第二份实现。
  */
 const authStore = useAuthStore()
 const notifications = useNotificationStore()
@@ -27,6 +29,8 @@ const groups = computed(() => [
   ],
   [
     { label: '用户中心', to: '/settings', icon: Setting, badge: '' },
+    // 手机 App 下载页：App 和钉钉里不显示（已经在手机上用）。
+    ...(canOfferAppDownload() ? [{ label: '下载手机 App', to: '/app/android', icon: Iphone, badge: '' }] : []),
   ],
 ])
 
@@ -55,6 +59,11 @@ onMounted(() => void notifications.refreshUnread())
         <span v-if="entry.badge" class="collab-me__badge" aria-hidden="true">{{ entry.badge }}</span>
         <el-icon class="collab-me__chevron" aria-hidden="true"><ArrowRight /></el-icon>
       </RouterLink>
+      <button v-if="index === groups.length - 1 && authStore.canAccessAdmin" type="button" class="collab-me__row collab-me__row--button" @click="openAdminConsole()">
+        <el-icon class="collab-me__icon" aria-hidden="true"><Monitor /></el-icon>
+        <span class="collab-me__label">打开管理后台</span>
+        <el-icon class="collab-me__chevron" aria-hidden="true"><ArrowRight /></el-icon>
+      </button>
     </nav>
 
     <button v-if="authStore.canLogout" type="button" class="collab-me__logout" @click="authStore.logout()">退出登录</button>
@@ -127,6 +136,17 @@ onMounted(() => void notifications.refreshUnread())
 }
 
 .collab-me__row + .collab-me__row { border-top: 1px solid #f0f0ee; }
+.collab-me__row--button {
+  width: 100%;
+  border-right: 0;
+  border-bottom: 0;
+  border-left: 0;
+  background: #fff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.collab-me__row--button:first-child { border-top: 0; }
 .collab-me__row:active { background: #f4f4f2; }
 .collab-me__icon { font-size: var(--dsh-font-size-header); }
 .collab-me__label { flex: 1; font-size: var(--dsh-font-size-subheading); }

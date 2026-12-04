@@ -17,7 +17,21 @@ vi.mock('@/api/client', () => ({
   },
 }))
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+const dingTalkUserAgent = 'Mozilla/5.0 (iPhone) AliApp(DingTalk/7.6.0) DingTalk/7.6.0'
+
+/** 模拟窗口宽度：窄屏（≤820px）或宽屏。 */
+function stubScreen(narrow: boolean) {
+  vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: narrow, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+}
+
+function tabs(wrapper: Awaited<ReturnType<typeof setup>>['wrapper']) {
+  return wrapper.get('nav[aria-label="协作模式主导航"]').findAll('button')
+}
 
 async function setup(role: 'employee' | 'platform_admin', path = '/c/chats') {
   vi.mocked(workbenchApi.getSession).mockResolvedValue({
@@ -55,17 +69,57 @@ async function setup(role: 'employee' | 'platform_admin', path = '/c/chats') {
 
 describe('CollabShell', () => {
   it('turns off nav tooltips on narrow screens, where the tab bar already shows labels', async () => {
-    const matchMedia = (matches: boolean) => vi.fn().mockReturnValue({ matches, addEventListener: vi.fn(), removeEventListener: vi.fn() })
-    vi.stubGlobal('matchMedia', matchMedia(true))
+    stubScreen(true)
     const narrow = await setup('employee')
-    expect(narrow.wrapper.findAllComponents({ name: 'ElTooltip' }).map(t => t.props('disabled'))).toEqual([true, true, true, true])
+    expect(narrow.wrapper.findAllComponents({ name: 'ElTooltip' }).map(t => t.props('disabled'))).toEqual([true, true, true])
     narrow.wrapper.unmount()
 
-    vi.stubGlobal('matchMedia', matchMedia(false))
+    stubScreen(false)
     const wide = await setup('employee')
     expect(wide.wrapper.findAllComponents({ name: 'ElTooltip' }).map(t => t.props('disabled'))).toEqual([false, false, false, false])
     wide.wrapper.unmount()
-    vi.unstubAllGlobals()
+  })
+
+  // 浏览器窄屏与钉钉窄屏是同一套导航：底部“对话、通讯录、（知识库、）我的”，铃铛与头像菜单收进“我的”。
+  for (const [host, userAgent] of [['browser', undefined], ['DingTalk', dingTalkUserAgent]] as const) {
+    it(`uses the shared narrow tab bar in the ${host}`, async () => {
+      if (userAgent) vi.stubGlobal('navigator', { userAgent })
+      stubScreen(true)
+      const { wrapper, router, push } = await setup('employee')
+      expect(tabs(wrapper).map(b => b.text())).toEqual(['对话', '通讯录', '我的'])
+      await tabs(wrapper)[1].trigger('click')
+      expect(push).toHaveBeenCalledWith('/c/agents')
+      // 通讯录合并 AI 同事与群组；“我的”的子页（定时任务等）高亮“我的”。
+      await router.push('/c/groups/ws-1')
+      await flushPromises()
+      expect(wrapper.findAll('nav button[aria-current="page"]').map(b => b.text())).toEqual(['通讯录'])
+      await router.push('/automations')
+      await flushPromises()
+      expect(wrapper.findAll('nav button[aria-current="page"]').map(b => b.text())).toEqual(['我的'])
+      // 只有宿主导航栏（钉钉）带来的差异：页面标题与返回交给钉钉导航栏。
+      expect(wrapper.find('.collab-shell--host-nav').exists()).toBe(host === 'DingTalk')
+      wrapper.unmount()
+    })
+  }
+
+  it('keeps the tab bar on "me" subpages in the browser, which has no host back button', async () => {
+    stubScreen(true)
+    const { wrapper } = await setup('employee', '/settings')
+    expect(wrapper.find('.collab-shell--immersive').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('shows chats full screen on narrow screens in the browser, keeping the in-page back', async () => {
+    stubScreen(true)
+    const page = { template: '<div>对话</div>' }
+    const { wrapper, router } = await setup('employee')
+    router.addRoute({ path: '/c/chats/agent/:agentId', name: 'collab-agent-chat', component: page })
+    await router.push('/c/chats/agent/a1')
+    await flushPromises()
+    expect(wrapper.find('.collab-shell--immersive').exists()).toBe(true)
+    // 浏览器里不隐藏页内对话头与返回（没有 host-nav）。
+    expect(wrapper.find('.collab-shell--host-nav').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('renders the four primary nav buttons in order', async () => {
@@ -116,16 +170,13 @@ describe('CollabShell', () => {
 
   it('renders no rail, tab bar, logout or admin entry inside the Android App (mobile plan M0)', async () => {
     vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; Android 14; wv) Chrome/130 Mobile DshWorkAndroid/0.1.0' })
-    try {
-      const { wrapper } = await setup('platform_admin')
-      expect(wrapper.find('.collab-shell--app').exists()).toBe(true)
-      expect(wrapper.find('nav[aria-label="协作模式主导航"]').exists()).toBe(false)
-      expect(wrapper.text()).not.toContain('退出登录')
-      expect(wrapper.text()).not.toContain('打开管理后台')
-      expect(wrapper.text()).toContain('页面')
-      wrapper.unmount()
-    } finally {
-      vi.unstubAllGlobals()
-    }
+    stubScreen(true)
+    const { wrapper } = await setup('platform_admin')
+    expect(wrapper.find('.collab-shell--app').exists()).toBe(true)
+    expect(wrapper.find('nav[aria-label="协作模式主导航"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('退出登录')
+    expect(wrapper.text()).not.toContain('打开管理后台')
+    expect(wrapper.text()).toContain('页面')
+    wrapper.unmount()
   })
 })
