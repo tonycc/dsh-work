@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { createHash, randomUUID } from 'node:crypto'
 
 import type { AgentMcpScope, ConnectorDefinition, McpConnectionTestResult, McpConnectorDeletionResult, McpInvocationAudit, McpReconciliationItem, McpReconciliationPage, RegisterMcpConnectorInput, TestMcpConnectionInput } from '../../domain/types.ts'
@@ -12,7 +13,6 @@ import { normalizeBearerToken, type PostgresEncryptedCredentialStore } from './p
 import { requireAdminModuleActor } from '../authorization/admin-actor.ts'
 import { mcpCallContextHeaders, mcpCallVisibility, type McpCallContextViewer, type McpCallVisibility } from '../../domain/mcp-call-context.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 /** Agent 与运行编排使用的 MCP 端口：调用方传入 Agent Version 的使用范围，MCP 模块不读取 Agent 表。 */
 export interface McpScopePort {

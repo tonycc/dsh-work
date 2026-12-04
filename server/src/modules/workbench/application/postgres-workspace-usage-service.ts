@@ -1,3 +1,4 @@
+import { tenantId } from '../../../domain/tenant.ts'
 import type { DatabaseClient } from '../../../infrastructure/postgres/database.ts'
 import {
   AuthorizationDeniedError,
@@ -7,7 +8,6 @@ import {
 import type { PostgresAuthorizationService } from '../../authorization/postgres-authorization-service.ts'
 import type { PostgresWorkspaceService } from './postgres-workspace-service.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 /** 冻结契约（批次 4 §2）：只接受 7d / 30d，缺省 7d。 */
 const rangeDaysByValue: Record<string, number> = { '7d': 7, '30d': 30 }

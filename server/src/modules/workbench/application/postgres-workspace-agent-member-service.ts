@@ -1,3 +1,4 @@
+import { tenantId } from '../../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
 import { signalTeamAuthChange } from '../../authorization/postgres-workspace-grant-source-service.ts'
@@ -18,7 +19,6 @@ import {
 } from './workspace-activity-writer.ts'
 import { RequestError, invalidRequest } from '../../../domain/request-errors.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 /**
  * 不可用原因的判定（5-T1）：单条查询内联三个条件，按「版本失效 → 平台未授权 →

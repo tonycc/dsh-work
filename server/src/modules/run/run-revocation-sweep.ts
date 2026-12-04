@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { authorizationDenied, isAuthorizationDenial } from '../../domain/authorization-errors.ts'
 import type { DatabaseClient } from '../../infrastructure/postgres/database.ts'
 import type { PostgresAuthorizationService } from '../authorization/postgres-authorization-service.ts'
@@ -6,7 +7,6 @@ import type { RunRepository } from './run-repository.ts'
 import type { JsonObject } from './run-types.ts'
 import { TEAM_AUTH_CHANGE_CHANNEL } from '../authorization/postgres-workspace-grant-source-service.ts'
 
-const tenantId = 'tenant-dsh-work'
 /**
  * 兜底轮询间隔。撤权变更提交时经 `pg_notify` 立即唤醒扫描（审核 35），轮询只补漏掉的信号：
  * 监听连接断开重连的间隙、未经 `signalTeamAuthChange` 的写入路径。在途任务另有执行期复核兜底。

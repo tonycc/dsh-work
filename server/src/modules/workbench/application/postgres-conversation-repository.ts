@@ -1,3 +1,4 @@
+import { tenantId } from '../../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
 import type { AgentRecommendationView, ChatMessage, RunStep, SkillDraftView, TaskRun, TaskRunError } from '../../../domain/types.ts'
@@ -14,7 +15,6 @@ import type { ContextMessage, MessagePosition, StoredConversationSummary } from 
 import { recordMentionNotifications } from '../../notification/user-notification-writer.ts'
 import { stripCitationFooters } from '../../../domain/citation-footer.ts'
 
-const tenantId = 'tenant-dsh-work'
 const conversationHistoryMessageLimit = 12
 const conversationHistoryCharacterLimit = 24_000
 /** SSE 活动轮询跟踪的最近活跃会话数上限（评审 M8 查询边界）。 */

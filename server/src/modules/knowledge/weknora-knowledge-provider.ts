@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { createHash, randomUUID } from 'node:crypto'
 
 import type { AuditTrail } from '../../domain/audit-trail.ts'
@@ -10,7 +11,6 @@ import type { PostgresKnowledgeConnection } from './knowledge-connection.ts'
 import { WeKnoraRequestError, WeKnoraUnavailableError, type WeKnoraClient, type WeKnoraFailureReason } from './weknora-client.ts'
 import { knowledgeFooterHeading, knowledgeFooterNotes } from '../../domain/citation-footer.ts'
 
-const tenantId = 'tenant-dsh-work'
 const maxContextDocuments = 3
 const searchMatchCount = 10
 /** Agent 知识检索工具每个 Attempt 最多调用的次数（KS3）。 */

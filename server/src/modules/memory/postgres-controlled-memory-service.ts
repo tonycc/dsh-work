@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { createHash, randomUUID } from 'node:crypto'
 
 import type { DatabaseClient } from '../../infrastructure/postgres/database.ts'
@@ -8,7 +9,6 @@ import type { RuntimeControlledMemory, RuntimeManifest } from '../runtime/runtim
 import { RequestError, notFound } from '../../domain/request-errors.ts'
 import { memoryFooterHeading } from '../../domain/citation-footer.ts'
 
-const tenantId = 'tenant-dsh-work'
 const maxContextMemories = 3
 const maxExcerptCharacters = 1200
 const unavailableContent = '[内容已撤回或超过可使用期限，不再展示正文]'

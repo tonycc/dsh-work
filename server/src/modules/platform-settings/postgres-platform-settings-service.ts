@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
 import { isAuthorizationDenial } from '../../domain/authorization-errors.ts'
@@ -32,7 +33,6 @@ import {
   type RuntimeSummary,
 } from './runtime-parameters-overview.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 interface SettingRow {
   key: string

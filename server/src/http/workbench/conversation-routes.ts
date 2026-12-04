@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import type { PostgresConversationRepository } from '../../modules/workbench/application/postgres-conversation-repository.ts'
 import type { PostgresWorkspaceAgentMemberService } from '../../modules/workbench/application/postgres-workspace-agent-member-service.ts'
 import type { RunOrchestrationService } from '../../modules/run/run-orchestration-service.ts'
@@ -28,7 +29,6 @@ import { invalidRequest } from '../../domain/request-errors.ts'
 import { armRunEventWaiter } from '../../modules/run/run-event-notifier.ts'
 
 const basePath = '/api/workbench/v1'
-const tenantId = 'tenant-dsh-work'
 
 export function registerConversationRoutes(
   router: Router,

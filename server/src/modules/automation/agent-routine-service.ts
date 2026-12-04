@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import type { AutomationInputPolicy } from './automation-service.ts'
 import { createHash, randomUUID } from 'node:crypto'
 
@@ -14,7 +15,6 @@ import type { JsonObject } from '../../domain/run-state.ts'
 import type { AutomationBudget, AutomationSchedule } from './automation-types.ts'
 import { RequestError } from '../../domain/request-errors.ts'
 
-const tenantId = 'tenant-dsh-work'
 const maxPromptLength = 20_000
 const maxPendingPerAgent = 10
 const maxPendingGlobal = 200

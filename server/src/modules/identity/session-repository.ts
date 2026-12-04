@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
 import type { UserProfile, UserRole } from '../../domain/types.ts'
@@ -6,7 +7,6 @@ import type { ApiAudience } from './types.ts'
 import { authorizationDenied } from '../../domain/authorization-errors.ts'
 import { hasModuleAdministrationAccess } from '../../domain/admin-permissions.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 export interface LocalAuthorizationContext {
   profile: UserProfile

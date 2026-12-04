@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 import type { DatabaseClient } from '../../infrastructure/postgres/database.ts'
 import type { AgentRecommendationView } from '../../domain/types.ts'
@@ -7,7 +8,6 @@ import { isAuthorizationDenial } from '../../domain/authorization-errors.ts'
 import type { PostgresAuthorizationService } from '../authorization/postgres-authorization-service.ts'
 import type { PostgresAgentService, WorkbenchAgentDefinition } from './postgres-agent-service.ts'
 
-const tenantId = 'tenant-dsh-work'
 const MAX_COLLEAGUES = 50
 const MAX_REASON_LENGTH = 120
 const MAX_SUGGESTED_PROMPT_LENGTH = 500

@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { createHash, randomUUID } from 'node:crypto'
 
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
@@ -10,7 +11,6 @@ import type { JsonObject, RunRecord } from './run-types.ts'
 import { PostgresRunRepository } from './postgres-run-repository.ts'
 import { RequestError, notFound, stateConflict } from '../../domain/request-errors.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 export type ApprovalDecision = 'approved' | 'rejected'
 export interface PersistentApprovalRecord {

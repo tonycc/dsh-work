@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
@@ -15,7 +16,6 @@ import { skillConflict, skillInvalid } from './skill-errors.ts'
 import { recordUserNotification } from '../notification/user-notification-writer.ts'
 import { DEFAULT_SKILL_TEST_PROMPT, installationKey, lockInstallationKey, nextInstalledVersion } from './skill-identity.ts'
 
-const tenantId = 'tenant-dsh-work'
 const SUBMISSION_CATEGORY = '员工创建 Skill'
 
 type SkillService = Pick<PostgresSkillService,

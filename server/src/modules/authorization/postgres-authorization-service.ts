@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
 import type { DatabaseClient } from '../../infrastructure/postgres/database.ts'
@@ -11,7 +12,6 @@ import { resolveAudienceCeiling, type AudienceCeiling } from './agent-audience-c
 import type { RuntimeManifest } from '../runtime/runtime-types.ts'
 import { invalidRequest, notFound } from '../../domain/request-errors.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 export interface IdentityRow {
   id: string

@@ -1,9 +1,9 @@
+import { tenantId } from '../../domain/tenant.ts'
 import assert from 'node:assert/strict'
 
 import type { PostgresAgentService } from '../../modules/agent/postgres-agent-service.ts'
 import type { DatabaseClient } from './database.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 /**
  * 测试夹具：把草稿直接发布为当前版本（不运行验证）。生命周期/引用类套件借此聚焦

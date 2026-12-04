@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
 import type { DatabaseClient } from '../../infrastructure/postgres/database.ts'
@@ -8,7 +9,6 @@ import type { PostgresEncryptedCredentialStore } from '../tool/postgres-encrypte
 import { knowledgeCredentialRefId, normalizeApiKey, normalizeBaseUrl, sameBaseUrl, type PostgresKnowledgeConnection } from './knowledge-connection.ts'
 import { WeKnoraRequestError, WeKnoraUnavailableError, type WeKnoraClient } from './weknora-client.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 export interface KnowledgeAdminConnection {
   configured: boolean

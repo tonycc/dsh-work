@@ -1,3 +1,4 @@
+import { tenantId } from '../../../domain/tenant.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, readFile, readdir } from 'node:fs/promises'
 import { extname, join, resolve } from 'node:path'
@@ -28,7 +29,6 @@ import { invalidRequest, stateConflict } from '../../../domain/request-errors.ts
 import type { ObjectStorage } from '../../../domain/object-storage.ts'
 import { assertRealWorkspaceDirectory } from '../../../infrastructure/storage/workspace-directory.ts'
 
-const tenantId = 'tenant-dsh-work'
 const allowedExtensions = new Set(['.pdf', '.docx', '.xlsx', '.csv', '.txt', '.md'])
 
 interface FileRow {

@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { assertDraftCopyPlan } from './agent-draft-copy-policy.ts'
 import { createHash, randomUUID } from 'node:crypto'
 
@@ -26,7 +27,6 @@ import { normalizeAgentMcpScope } from '../tool/agent-mcp-scope.ts'
 import { nextAgentVersion } from './agent-version-number.ts'
 import { RequestError, accessDenied, dependencyUnavailable, invalidRequest, notFound, stateConflict } from '../../domain/request-errors.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 const asJson = (value: unknown) => JSON.parse(JSON.stringify(value))
 

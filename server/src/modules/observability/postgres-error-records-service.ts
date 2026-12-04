@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
 import type { PendingQuery, Row } from 'postgres'
@@ -39,7 +40,6 @@ import { fingerprintOf } from './client-error-report.ts'
 import { endpointName, endpointsNamed } from './endpoint-names.ts'
 import { occurrenceExplanation } from './occurrence-explanation.ts'
 
-const tenantId = 'tenant-dsh-work'
 const PURGE_BATCH = 5_000
 
 /** 浏览器堆栈按版本还原（OB7）；未配置时详情显示原始帧位置。 */

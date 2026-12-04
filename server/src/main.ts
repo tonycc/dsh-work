@@ -1,3 +1,4 @@
+import { tenantId } from './domain/tenant.ts'
 import { resolvePlatformTimezone } from './domain/execution-time.ts'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -399,7 +400,7 @@ async function start() {
   const modelGovernanceForPolicy = new ModelGovernanceService(modelRepository)
   const inputPolicy = new DataProtectionInputPreflight({
     store: dataProtectionStore,
-    tenantId: 'tenant-dsh-work',
+    tenantId,
     routeTrustLevel: async () => (await modelGovernanceForPolicy.resolveDefaultRoute()).trustLevel,
     onError: message => { console.warn(message) },
   })

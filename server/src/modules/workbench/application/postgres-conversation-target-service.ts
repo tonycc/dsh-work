@@ -1,3 +1,4 @@
+import { tenantId } from '../../../domain/tenant.ts'
 import type { DatabaseClient } from '../../../infrastructure/postgres/database.ts'
 import { notFound } from '../../../domain/request-errors.ts'
 import {
@@ -18,7 +19,6 @@ import {
 import { readableWorkspacePredicate } from './postgres-workspace-service.ts'
 import { markMentionNotificationsRead } from '../../notification/user-notification-writer.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 /** 当前员工可用的 AI 同事（与 AI 同事页、新对话同一口径：已发布、角色可见、执行身份有效）。 */
 export interface WorkbenchAgentDirectory {

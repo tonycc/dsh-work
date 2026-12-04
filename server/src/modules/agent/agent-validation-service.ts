@@ -1,3 +1,4 @@
+import { tenantId } from '../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
@@ -13,7 +14,6 @@ import { agentVersionOrderDesc } from './agent-version-number.ts'
 import type { AgentMcpScope } from '../../domain/types.ts'
 import { RequestError, invalidRequest, notFound, stateConflict } from '../../domain/request-errors.ts'
 
-const tenantId = 'tenant-dsh-work'
 const MAX_TEST_CASES = 20
 const MAX_TEST_CASE_CHARS = 2000
 /** Answers are kept in full for review up to this size. */

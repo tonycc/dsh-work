@@ -1,3 +1,4 @@
+import { tenantId } from '../../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
 import { authorizationDenied, isAuthorizationDenial, requestInvalid } from '../../../domain/authorization-errors.ts'
@@ -19,7 +20,6 @@ import { recordUserNotification } from '../../notification/user-notification-wri
 import { workspaceStateConflict } from './workspace-state-conflict-error.ts'
 import type { ClientTerminal } from '../../../domain/usage-analytics.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 /** Run 仍会继续推进的状态：任务线程同一时间只允许一个。 */
 const activeRunStatuses = ['queued', 'running', 'waiting', 'cancel_requested']

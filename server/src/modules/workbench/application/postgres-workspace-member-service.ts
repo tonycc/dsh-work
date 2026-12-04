@@ -1,3 +1,4 @@
+import { tenantId } from '../../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
 import type { DatabaseClient, DatabaseTransaction } from '../../../infrastructure/postgres/database.ts'
@@ -12,7 +13,6 @@ import {
 import { recordUserNotification } from '../../notification/user-notification-writer.ts'
 import { RequestError, invalidRequest } from '../../../domain/request-errors.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 export type MemberRole = 'owner' | 'admin' | 'member' | 'viewer'
 

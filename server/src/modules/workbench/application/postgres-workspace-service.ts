@@ -1,8 +1,8 @@
+import { tenantId } from '../../../domain/tenant.ts'
 import type { DatabaseClient, DatabaseTransaction } from '../../../infrastructure/postgres/database.ts'
 import { authorizationDenied } from '../../../domain/authorization-errors.ts'
 import { notFound } from '../../../domain/request-errors.ts'
 
-const tenantId = 'tenant-dsh-work'
 
 export type WorkspaceType = 'personal' | 'team'
 
