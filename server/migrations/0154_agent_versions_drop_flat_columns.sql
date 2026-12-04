@@ -19,3 +19,11 @@ alter table agent_versions
   drop column agent_recommendation_enabled,
   drop column skill_creation_enabled,
   drop column web_fetch_enabled;
+
+-- 删除列会一并删除其上的限额检查（0005、0046）；改在 agent_spec 上保留同样的数据库约束，与 AGENT_SPEC_BOUNDS 一致。
+alter table agent_versions
+  add constraint agent_versions_spec_limits check (
+    (agent_spec #>> '{limits,timeoutSeconds}')::integer between 30 and 600
+    and (agent_spec #>> '{limits,maxToolCalls}')::integer between 1 and 100
+    and (agent_spec #>> '{limits,maxOutputBytes}')::integer between 1024 and 1048576
+  );
