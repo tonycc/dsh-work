@@ -47,6 +47,7 @@ test('P1 Agent work procedures, default tools, and MCP scopes use the same persi
   const draftVersion = async () => {
     const current = (await data<Array<{ id: string; version: string }>>(await page.request.get('/api/admin/v1/agents')))
       .find(item => item.id === agentId)
+    expect(current, `Agent 列表中应有 ${agentId}`).toBeTruthy()
     return data<Version>(await page.request.get(`/api/admin/v1/agents/${agentId}/versions/${current!.version}`))
   }
   await expect.poll(async () => (await draftVersion())?.mcpScope).toEqual({ mode: 'selected', connectorIds: [connector.id] })
