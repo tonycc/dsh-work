@@ -80,13 +80,20 @@ it('按注册表渲染能力开关，切换后写入草稿的 capabilities', asy
   }
 })
 
-it('读不到能力开关注册表时提示刷新', async () => {
+it('读不到能力开关注册表时提示，可以重试', async () => {
   vi.spyOn(adminApi, 'getRuntimeLimits').mockResolvedValue([])
-  vi.spyOn(adminApi, 'getAgentCapabilities').mockRejectedValue(new Error('network'))
+  const load = vi.spyOn(adminApi, 'getAgentCapabilities').mockRejectedValueOnce(new Error('network')).mockResolvedValueOnce([
+    { key: 'webSearch', apiField: 'webSearchEnabled', label: '联网搜索', switchLabel: '允许联网搜索', description: '联网搜索说明' },
+  ])
   const { wrapper } = mountSection()
   try {
     await flushPromises()
     expect(wrapper.find('[data-testid="agent-capabilities-error"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="agent-capabilities-retry"]').trigger('click')
+    await flushPromises()
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-testid="agent-capabilities-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="agent-capability-web-search-switch"]').exists()).toBe(true)
   } finally {
     wrapper.unmount()
   }

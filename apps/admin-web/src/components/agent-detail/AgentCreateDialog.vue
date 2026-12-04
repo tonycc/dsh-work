@@ -38,9 +38,11 @@ async function create() {
   if (Object.values(errors.value).some(Boolean)) return
   saving.value = true
   try {
-    const defaults = emptyAgentDraftForm()
+    // 能力开关按字段平铺提交（与保存草稿一致），不带表单内部的 capabilities 映射。
+    const { capabilities, ...defaults } = emptyAgentDraftForm()
     const agent = await contentStore.createAgentDraft({
       ...defaults,
+      ...capabilities,
       id: createAgentId(),
       name: form.name.trim(),
       description: form.description.trim(),

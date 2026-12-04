@@ -28,13 +28,15 @@ const runtimeLimit = ref<RuntimeLimit | null>(null)
 /** 能力开关按服务端注册表渲染（GET /agent-capabilities），新增开关不改本组件。 */
 const capabilities = ref<AgentCapabilityDescriptor[]>([])
 const capabilityError = ref(false)
-onMounted(async () => {
+async function loadCapabilities() {
+  capabilityError.value = false
   try {
     capabilities.value = await adminApi.getAgentCapabilities()
   } catch {
     capabilityError.value = true
   }
-})
+}
+onMounted(loadCapabilities)
 function setCapability(field: string, enabled: boolean) {
   if ((form.capabilities[field] === true) === enabled) return
   form.capabilities = { ...form.capabilities, [field]: enabled }
@@ -89,7 +91,9 @@ function showMcpTools(connector: ConnectorDefinition) {
         <p v-if="restrictedSelectedSkills.length" class="field-help field-help--warning" role="status" data-testid="agent-restricted-skill-hint">{{ restrictedSelectedSkills.join('、') }} 只对部分角色可见；加入后，能使用这个 Agent 的员工都能间接用到它。</p>
       </el-form-item>
 
-      <p v-if="capabilityError" class="field-help field-help--warning" role="alert" data-testid="agent-capabilities-error">能力开关读取失败，请刷新页面后重试。</p>
+      <p v-if="capabilityError" class="field-help field-help--warning" role="alert" data-testid="agent-capabilities-error">
+        能力开关读取失败，暂时无法查看或修改联网搜索等开关。<el-button link type="primary" data-testid="agent-capabilities-retry" @click="loadCapabilities">重试</el-button>
+      </p>
       <el-form-item v-for="capability in capabilities" :key="capability.key" :label="capability.label">
         <el-switch
           :model-value="form.capabilities[capability.apiField] === true"

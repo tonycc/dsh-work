@@ -1487,7 +1487,6 @@ export interface TimeoutChain {
   warning?: string
 }
 
-/** Runtime 的单次执行超时（Agent 能力页提示实际生效超时，RP-S3）。 */
 /** 能力开关（API 字段名 → 是否开启）。 */
 export type AgentCapabilityFlags = Record<string, boolean>
 
@@ -1500,6 +1499,7 @@ export interface AgentCapabilityDescriptor {
   description: string
 }
 
+/** Runtime 的单次执行超时（Agent 能力页提示实际生效超时，RP-S3）。 */
 export interface RuntimeLimit {
   id: string
   name: string

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 
 import type { DatabaseClient } from '../../infrastructure/postgres/database.ts'
 import { unavailableSkillTools } from '../runtime/builtin-tools.ts'
+import { capabilityFlagsFromSpec, type AgentCapabilityField, type AgentCapabilityFlags } from '../../domain/agent-capabilities.ts'
 import { redactSensitiveText } from '../../security/safe-observability.ts'
 import { authorizationDenied } from '../../domain/authorization-errors.ts'
 import { installedSkillReferences, type KnownBuiltinSkill } from '../../domain/builtin-skill-ref.ts'
@@ -19,11 +20,14 @@ export interface IdentityRow {
   permissions: string[]
 }
 
-interface AgentAuthorizationRow {
+/** agent_spec 中授权需要的部分：Skill 引用与能力开关。 */
+type SpecCapabilities = { capabilities: { skills: string[] } }
+
+/** 能力开关由 agent_spec 按注册表映射，Skill 所需工具据此判断（agent-capabilities.ts）。 */
+interface AgentAuthorizationRow extends AgentCapabilityFlags {
   agentId: string
   versionId: string
   skillReferences: string[]
-  webSearchEnabled: boolean
   visibleRoleIds: string[]
 }
 
@@ -647,14 +651,15 @@ export class PostgresAuthorizationService {
       || dataScopes.some(scope => !principal.dataScopes.includes(scope))) {
       throw authorizationDenied('Agent 身份的角色或数据授权已撤销')
     }
-    const [version] = await this.database<{ webSearchEnabled: boolean; skills: string[] }[]>`
-      select web_search_enabled as "webSearchEnabled", skill_refs as skills
+    const [version] = await this.database<{ agentSpec: SpecCapabilities }[]>`
+      select agent_spec as "agentSpec"
         from agent_versions
        where tenant_id = ${tenantId} and id = ${agentVersionId}
     `
     if (!version) throw authorizationDenied('试运行的 Agent Version 不存在')
-    const skillVersions = await this.resolveSkillVersions(version.skills)
-    const missingSkillTools = unavailableSkillTools(skillVersions.flatMap(skill => skill.toolReferences ?? []), version)
+    const skillVersions = await this.resolveSkillVersions(version.agentSpec.capabilities.skills)
+    const missingSkillTools = unavailableSkillTools(skillVersions.flatMap(skill => skill.toolReferences ?? []),
+      capabilityFlagsFromSpec(version.agentSpec.capabilities))
     if (missingSkillTools.length) {
       throw authorizationDenied(`所选 Skill 需要的工具不可用：${missingSkillTools.join('、')}`)
     }
@@ -1045,9 +1050,9 @@ export class PostgresAuthorizationService {
   }
 
   private async requireAgentVersion(versionId: string): Promise<AgentAuthorizationRow> {
-    const [row] = await this.database<AgentAuthorizationRow[]>`
-      select av.agent_id as "agentId", av.id as "versionId", av.skill_refs as "skillReferences",
-             av.web_search_enabled as "webSearchEnabled",
+    const [row] = await this.database<(Omit<AgentAuthorizationRow, AgentCapabilityField> & { agentSpec: SpecCapabilities })[]>`
+      select av.agent_id as "agentId", av.id as "versionId", av.agent_spec #> '{capabilities,skills}' as "skillReferences",
+             av.agent_spec as "agentSpec",
              a.visible_role_ids as "visibleRoleIds"
         from agent_versions av
         join agents a on a.tenant_id = av.tenant_id and a.id = av.agent_id
@@ -1057,7 +1062,8 @@ export class PostgresAuthorizationService {
          and av.status = 'published' and a.status = 'published'
     `
     if (!row) throw authorizationDenied('Agent Version 不存在、未发布或 Agent 执行身份已停用')
-    return row
+    const { agentSpec, ...rest } = row
+    return { ...rest, ...capabilityFlagsFromSpec(agentSpec.capabilities) }
   }
 
   /** 一次查询解析全部 Skill 引用；任一引用不可用时按引用顺序报告第一个。 */
