@@ -1384,6 +1384,26 @@ export interface RunProblemDetail extends RunProblem {
   diagnostic: RunDiagnostic | null
   ruleExplanation: ErrorExplanation | null
   health?: RuntimeHealthSummary
+  /** 上下文回执；还没有 Attempt 时为 null。 */
+  contextReceipt: ContextReceipt | null
+}
+
+/** 上下文回执（与服务端 domain/context-receipt.ts 同构）：只有元数据，不含正文。 */
+export interface ContextReceiptItem {
+  kind: 'system_prompt' | 'message' | 'history' | 'summary' | 'file' | 'knowledge' | 'memory'
+    | 'project_brief' | 'project_archive' | 'skill' | 'mcp' | 'resume'
+  label: string | null
+  detail: string | null
+  size: number | null
+  hash: string | null
+  delivery: 'prompt' | 'file' | 'on_demand' | 'tool'
+  loaded: boolean | null
+}
+
+export interface ContextReceipt {
+  attemptId: string
+  manifestHash: string | null
+  items: ContextReceiptItem[]
 }
 
 export interface ErrorLookupResult {
