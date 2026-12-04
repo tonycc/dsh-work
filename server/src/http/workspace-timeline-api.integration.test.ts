@@ -191,9 +191,8 @@ async function seed() {
     values ('s5d-agent', ${tenantId}, '库存助手', '', '', ${owner}, ${owner}, 'published', null)
   `
   await database`
-    insert into agent_versions (id, tenant_id, agent_id, version, name, description, system_prompt, skill_refs, status, created_by, agent_spec)
-    values ('s5d-agent-v1', ${tenantId}, 's5d-agent', '1.0.0', '库存助手', '', '测试', '[]', 'published', ${owner},
-      ${database.json(fixtureAgentSpec({ agentId: 's5d-agent', version: '1.0.0', name: '库存助手', description: '', systemPrompt: '测试', skills: [] }))})
+    insert into agent_versions (id, tenant_id, agent_id, version, status, created_by, agent_spec)
+    values ('s5d-agent-v1', ${tenantId}, 's5d-agent', '1.0.0', 'published', ${owner}, ${database.json(fixtureAgentSpec({ agentId: 's5d-agent', version: '1.0.0', name: '库存助手', description: '', systemPrompt: '测试', skills: [] }))})
   `
   await database`update agents set active_version_id = 's5d-agent-v1' where tenant_id = ${tenantId} and id = 's5d-agent'`
   await database`

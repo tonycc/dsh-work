@@ -1,6 +1,6 @@
 import { tenantId } from '../../domain/tenant.ts'
 import {
-  capabilityFingerprint, capabilityFlagsFromSpec, capabilityLegacyColumnValues, mergeCapabilityFlags, normalizeCapabilityFlags,
+  capabilityFingerprint, capabilityFlagsFromSpec, mergeCapabilityFlags, normalizeCapabilityFlags,
   type AgentCapabilityField, type AgentCapabilityFlags,
 } from '../../domain/agent-capabilities.ts'
 import { assertDraftCopyPlan } from './agent-draft-copy-policy.ts'
@@ -643,9 +643,10 @@ export class PostgresAgentService {
       : unique(sessionRoleIds)
     if (roleIds.length === 0) return []
     return this.database<WorkbenchAgentDefinition[]>`
-      select a.id, av.name, av.description, av.welcome_message as "welcomeMessage",
-             av.version, av.example_prompts as "examplePrompts",
-             av.skill_creation_enabled as "canCreateSkills"
+      select a.id, av.agent_spec #>> '{metadata,name}' as name, av.agent_spec #>> '{metadata,description}' as description,
+             av.agent_spec #>> '{catalog,welcomeMessage}' as "welcomeMessage",
+             av.version, av.agent_spec #> '{catalog,examplePrompts}' as "examplePrompts",
+             coalesce((av.agent_spec #>> '{capabilities,skillCreation}')::boolean, false) as "canCreateSkills"
         from agents a
         join agent_versions av on av.tenant_id = a.tenant_id and av.id = a.active_version_id
         join execution_principals ep on ep.tenant_id = a.tenant_id and ep.agent_id = a.id
@@ -912,22 +913,9 @@ function withCapabilityFlags<Row extends { agentSpec: AgentSpec }>(row: Row): Ro
   return { ...row, ...capabilityFlagsFromSpec(row.agentSpec.capabilities) }
 }
 
-/**
- * 写入版本定义列的值：新建草稿与就地更新草稿共用。agent_spec 是定义的唯一来源；
- * 扁平列由 spec 派生，只供尚未迁移的外部读取方（授权、Skill 创建预设、工作台列表）使用，PR8 改为生成列后删除。
- */
+/** 写入版本定义的值：新建草稿与就地更新草稿共用。定义只存 agent_spec；mcp_scope 是平台字段，仍为版本列。 */
 function versionDefinitionValues(sql: DatabaseClient | DatabaseTransaction, configuration: NormalizedConfiguration, spec: AgentSpec) {
   return {
-    name: spec.metadata.name,
-    description: spec.metadata.description,
-    welcome_message: spec.catalog.welcomeMessage,
-    example_prompts: sql.json(spec.catalog.examplePrompts),
-    system_prompt: spec.instructions.body,
-    max_output_bytes: spec.limits.maxOutputBytes,
-    max_tool_calls: spec.limits.maxToolCalls,
-    timeout_seconds: spec.limits.timeoutSeconds,
-    skill_refs: sql.json(spec.capabilities.skills),
-    ...capabilityLegacyColumnValues(capabilityFlagsFromSpec(spec.capabilities)),
     mcp_scope: sql.json(asJson(configuration.mcpScope)),
     agent_spec: sql.json(asJson(spec)),
     change_summary: configuration.changeSummary,

@@ -226,7 +226,7 @@ test('S3 验证冻结草稿、后台运行案例并在全部判定通过后发�
   const frozen = await versionRow(created.version.id)
   assert.equal(frozen?.status, 'candidate')
   await assert.rejects(database`
-    update agent_versions set system_prompt = 'changed after freeze' where tenant_id = ${tenantId} and id = ${created.version.id}
+    update agent_versions set agent_spec = jsonb_set(agent_spec, '{instructions,body}', '"changed after freeze"') where tenant_id = ${tenantId} and id = ${created.version.id}
   `, /candidate versions are immutable/)
 
   const done = await waitFor(agentId, started.validation!.id, completed, '验证未完成')

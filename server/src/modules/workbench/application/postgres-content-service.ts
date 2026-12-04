@@ -511,7 +511,7 @@ export class PostgresContentService {
              av.source_run_id as "runId", a.workspace_id as "workspaceId",
              w.workspace_type as "workspaceType", s.status as "sourceSessionStatus",
              pt.id as "taskId", pt.title as "taskTitle",
-             agv.name as "agentName", agv.version as "agentVersion", ru.display_name as "initiatedBy"
+             agv.agent_spec #>> '{metadata,name}' as "agentName", agv.version as "agentVersion", ru.display_name as "initiatedBy"
         from artifacts a
         join artifact_versions av on av.tenant_id = a.tenant_id and av.artifact_id = a.id
         join file_objects f on f.tenant_id = av.tenant_id and f.id = av.file_object_id

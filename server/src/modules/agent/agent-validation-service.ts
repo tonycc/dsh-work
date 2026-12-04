@@ -492,8 +492,9 @@ export class PostgresAgentValidationService {
       // Publication does not re-enable a disabled Agent; that stays a separate action.
       await tx`
         update agents a
-           set active_version_id = av.id, name = av.name, description = av.description,
-               welcome_message = av.welcome_message,
+           set active_version_id = av.id, name = av.agent_spec #>> '{metadata,name}',
+               description = av.agent_spec #>> '{metadata,description}',
+               welcome_message = av.agent_spec #>> '{catalog,welcomeMessage}',
                draft_version_id = case when a.draft_version_id = av.id then null else a.draft_version_id end,
                status = case when a.status = 'disabled' then 'disabled' else 'published' end,
                updated_at = now()
@@ -757,10 +758,10 @@ export class PostgresAgentValidationService {
 
   private async loadVersion(versionId: string): Promise<VersionShape | undefined> {
     const [row] = await this.database<VersionShape[]>`
-      select id, agent_id as "agentId", version, status, skill_refs as skills,
-             web_search_enabled as "webSearchEnabled",
-             project_tasks_enabled as "projectTasksEnabled",
-             example_prompts as "examplePrompts", mcp_scope as "mcpScope"
+      select id, agent_id as "agentId", version, status, agent_spec #> '{capabilities,skills}' as skills,
+             coalesce((agent_spec #>> '{capabilities,webSearch}')::boolean, false) as "webSearchEnabled",
+             coalesce((agent_spec #>> '{capabilities,projectTasks}')::boolean, false) as "projectTasksEnabled",
+             agent_spec #> '{catalog,examplePrompts}' as "examplePrompts", mcp_scope as "mcpScope"
         from agent_versions where tenant_id = ${tenantId} and id = ${versionId}
     `
     return row

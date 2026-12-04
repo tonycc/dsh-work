@@ -173,7 +173,7 @@ test('general admin chat proposes delegation and executes a specialist plan only
   const agentId = String(agentAction.after.agentId)
   const desiredDescription = String(agentAction.after.description)
   const [beforeAgent] = await database.client<{ description: string }[]>`
-    select av.description from agents a
+    select av.agent_spec #>> '{metadata,description}' as description from agents a
     join agent_versions av on av.tenant_id = a.tenant_id and av.id = coalesce(a.draft_version_id, a.active_version_id)
     where a.tenant_id = ${tenant} and a.id = ${agentId}
   `
@@ -181,7 +181,7 @@ test('general admin chat proposes delegation and executes a specialist plan only
   const agentExecuted = await assistant.confirmAction(actor, agentAction.id, agentAction.planSha256)
   assert.equal(agentExecuted.actions.at(-1)?.status, 'executed')
   const [afterAgent] = await database.client<{ description: string }[]>`
-    select av.description from agents a join agent_versions av on av.tenant_id = a.tenant_id and av.id = a.draft_version_id
+    select av.agent_spec #>> '{metadata,description}' as description from agents a join agent_versions av on av.tenant_id = a.tenant_id and av.id = a.draft_version_id
     where a.tenant_id = ${tenant} and a.id = ${agentId}
   `
   assert.equal(afterAgent?.description, desiredDescription)

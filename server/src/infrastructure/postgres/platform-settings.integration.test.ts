@@ -462,7 +462,8 @@ test('knowledge and model timeouts are read from the snapshot after each save (R
 test('the overview counts enabled automations whose effective timeout exceeds the Runtime timeout (RP-S3, PR #181 N1)', async () => {
   const settings = new PostgresPlatformSettingsService(database)
   const [version] = await database<{ id: string; timeoutSeconds: number }[]>`
-    select id, timeout_seconds as "timeoutSeconds" from agent_versions where tenant_id = ${tenantId} order by timeout_seconds desc, id limit 1
+    select id, (agent_spec #>> '{limits,timeoutSeconds}')::integer as "timeoutSeconds" from agent_versions where tenant_id = ${tenantId}
+     order by (agent_spec #>> '{limits,timeoutSeconds}')::integer desc, id limit 1
   `
   assert.ok(version, 'seed has an Agent version')
   const [runtime] = await settings.runtimeLimits()

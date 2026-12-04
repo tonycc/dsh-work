@@ -99,7 +99,7 @@ async function runFor(agentVersionId: string, prompt = '这件事该找哪个 AI
 
 test('迁移为 dsh-work 助手发布开启推荐的新版本', async () => {
   const [row] = await database<{ id: string; enabled: boolean }[]>`
-    select av.id, av.agent_recommendation_enabled as enabled
+    select av.id, coalesce((av.agent_spec #>> '{capabilities,agentRecommendation}')::boolean, false) as enabled
       from agents a join agent_versions av on av.tenant_id = a.tenant_id and av.id = a.active_version_id
      where a.tenant_id = ${tenantId} and a.id = 'agent-dsh-work-assistant'`
   assert.deepEqual(row, { id: 'agent-version-dsh-work-assistant-agent-recommendation-1', enabled: true })

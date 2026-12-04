@@ -78,14 +78,16 @@ export async function seedSkillCreatorDraft(
     select a.id,
            a.active_version_id is null and exists (
              select 1 from agent_versions d
-              where d.tenant_id = a.tenant_id and d.id = a.draft_version_id and d.skill_creation_enabled
+              where d.tenant_id = a.tenant_id and d.id = a.draft_version_id
+                and coalesce((d.agent_spec #>> '{capabilities,skillCreation}')::boolean, false)
            ) as unpublished,
            exists (select 1 from agent_test_cases c where c.tenant_id = a.tenant_id and c.agent_id = a.id) as "hasTestCases"
       from agents a
      where a.tenant_id = ${tenantId}
        and (a.id = ${preset.id} or exists (
          select 1 from agent_versions v
-          where v.tenant_id = a.tenant_id and v.agent_id = a.id and v.skill_creation_enabled
+          where v.tenant_id = a.tenant_id and v.agent_id = a.id
+            and coalesce((v.agent_spec #>> '{capabilities,skillCreation}')::boolean, false)
        ))
      order by (a.id = ${preset.id}) desc
      limit 1
