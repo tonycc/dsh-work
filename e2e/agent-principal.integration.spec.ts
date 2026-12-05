@@ -44,7 +44,7 @@ test('AE-02 administrator governs an independent Agent executor without changing
   // 撤销一项声明的能力：员工执行被拒绝；「全部批准」后恢复。
   const recommendation = access.getByTestId('agent-capability').filter({ hasText: '推荐其他 AI 同事' })
   await expect(recommendation).toContainText('已批准')
-  await recommendation.getByRole('checkbox').uncheck({ force: true })
+  await recommendation.locator('.el-checkbox').click()
   await expect(recommendation).toContainText('待批准，暂不可用')
   await access.getByRole('button', { name: '保存', exact: true }).click()
   await page.getByRole('button', { name: '确认更新' }).click()
@@ -164,7 +164,7 @@ test('AE-02 the draft flow requires visibility, approves capabilities by hand an
   await section.getByTestId('visibility-all').click()
   const knowledge = section.getByTestId('agent-capability').filter({ hasText: '检索企业知识库' })
   await expect(knowledge).toContainText('未批准')
-  await knowledge.getByRole('checkbox').check({ force: true })
+  await knowledge.locator('.el-checkbox').click()
   await expect(section.getByText('数据范围')).toHaveCount(0)
 
   await page.getByRole('button', { name: '下一步：验证与发布' }).click()
