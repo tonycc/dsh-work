@@ -74,12 +74,7 @@ pnpm test:e2e
 | Agent 独立执行身份 P1 浏览器集成 | `pnpm exec playwright test --project=agent-principal`（专用可丢弃 PostgreSQL 与受控服务，不并入 P0 冒烟） |
 | Agent 定义与默认工具、MCP 范围 | `pnpm test:unit src/modules/agent src/modules/tool`、`pnpm test:integration src/infrastructure/postgres/agent-release-governance.integration.test.ts`、`pnpm test:mcp:integration`、`pnpm exec playwright test --project=agent-capabilities`（后者使用专用可丢弃 PostgreSQL 与合成 MCP） |
 
-`pnpm verify` 统一运行四组静态检查，也可用 `pnpm verify contracts runtime` 选择范围：
-
-- `project`：必要文件、文档链接、测试命令及 CI 接线。
-- `contracts`：API 路径、错误字段、Runtime Schema 和合成测试数据结构。
-- `runtime`：版本锁、环境模板、生产兼容限制与探针入口。
-- `security`：身份与授权边界、子进程凭据隔离及安全迁移约束。
+`pnpm verify` 运行全部静态检查，`pnpm verify --help` 列出分组，也可用 `pnpm verify contracts runtime` 选择范围。
 
 历史 `verify:m*` 命令已替换为这个入口；函数名、页面文案等重复字符串校验由对应行为测试覆盖。里程碑与评审批次的具名测试命令（`test:m4:*`、`test:m5:*`、`test:review:*` 等）已于 2026-11-29 删除，针对性运行改用 `pnpm test:unit <目录或文件>`、`pnpm test:integration <目录或文件>`；只保留 PF-07 能力矩阵引用的 `test:m1`、`test:m2:integration`、`test:m3:integration`、`test:mcp:integration`、`test:pf05:integration`、`test:e2e:mcp-admin`。CI 统一使用按文件名归类的 `test:unit` 与 `test:integration`，不再逐个登记。静态检查不代表行为测试成功；`pnpm test:scripts` 验证检查器的拒绝场景和探针流程，不连接数据库或真实模型。
 

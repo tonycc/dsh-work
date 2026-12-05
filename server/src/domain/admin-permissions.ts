@@ -264,7 +264,7 @@ export function adminRouteRule(path: string): AdminRouteRule | null {
   return ROUTE_SEGMENT_RULES[segment ?? ''] ?? null
 }
 
-/** 已登记的一级路径段，供覆盖测试断言 OpenAPI 每条路径都有归属。 */
+/** 已登记的一级路径段，供路由注册测试断言没有失去路由的权限条目。 */
 export function registeredAdminRouteSegments(): string[] {
   return Object.keys(ROUTE_SEGMENT_RULES)
 }
