@@ -8,6 +8,7 @@ import type { PostgresAuthorizationService } from '../authorization/postgres-aut
 import type { RuntimeControlledMemory, RuntimeManifest } from '../runtime/runtime-types.ts'
 import { RequestError, notFound } from '../../domain/request-errors.ts'
 import { memoryFooterHeading } from '../../domain/citation-footer.ts'
+import { audienceRoleIds } from '../authorization/resource-visibility.ts'
 
 const maxContextMemories = 3
 const maxExcerptCharacters = 1200
@@ -1041,19 +1042,19 @@ export class PostgresControlledMemoryService {
 
   private async currentAgentRoles(agentVersionId: string | null, candidateRoles: string[]): Promise<string[]> {
     if (!agentVersionId || !candidateRoles.length) return []
-    const [target] = await this.database<{ declaredRoles: string[]; grantedRoles: string[] }[]>`
-      select a.visible_role_ids as "declaredRoles",
+    const [target] = await this.database<{ agentId: string; grantedRoles: string[] }[]>`
+      select av.agent_id as "agentId",
              coalesce(jsonb_agg(g.role_id) filter (where g.role_id is not null), '[]'::jsonb) as "grantedRoles"
         from agent_versions av
-        join agents a on a.tenant_id = av.tenant_id and a.id = av.agent_id
         join execution_principals ep on ep.tenant_id = av.tenant_id and ep.agent_id = av.agent_id
           and ep.kind = 'agent' and ep.status = 'active'
         left join agent_principal_role_grants g on g.tenant_id = ep.tenant_id and g.principal_id = ep.id
        where av.tenant_id = ${tenantId} and av.id = ${agentVersionId} and av.status <> 'disabled'
-       group by av.id, a.visible_role_ids
+       group by av.id, av.agent_id
     `
     if (!target) return []
-    const declared = new Set(target.declaredRoles)
+    // 可见范围（RO-S2）内在职员工持有的角色，取代原来的“可见角色”。
+    const declared = new Set(await audienceRoleIds(this.database, 'agent', target.agentId))
     const granted = new Set(target.grantedRoles)
     return candidateRoles.filter(roleId => declared.has(roleId) && granted.has(roleId))
   }

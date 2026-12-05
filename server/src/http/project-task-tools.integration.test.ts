@@ -27,6 +27,7 @@ import { PostgresWorkspaceAgentMemberService } from '../modules/workbench/applic
 import { RequestError } from '../domain/request-errors.ts'
 import { PlatformToolError } from '../modules/runtime/platform-tool-contract.ts'
 import { fixtureAgentSpec } from '../testing/agent-spec-fixture.ts'
+import { grantRoleVisibility } from '../testing/visibility-fixture.ts'
 
 const tenantId = 'tenant-dsh-work'
 const signal = new AbortController().signal
@@ -376,6 +377,7 @@ async function seed() {
     insert into agents (id, tenant_id, name, description, welcome_message, owner_user_id, created_by, status, active_version_id, allow_workspace_join, visible_role_ids)
     values (${agentId}, ${tenantId}, ${agentName}, 'S6 集成测试助手。', '', ${owner}, ${owner}, 'published', null, true, ${database.json(['role-employee'])})
   `
+  await grantRoleVisibility(database, 'agent', agentId, ['role-employee'])
   await database`
     insert into agent_versions (
       id, tenant_id, agent_id, version, status, created_by, change_summary, agent_spec

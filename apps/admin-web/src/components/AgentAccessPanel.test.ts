@@ -17,7 +17,15 @@ function accessFixture(): AgentAccess {
   return {
     agentId: 'purchase-analyst', revision: 3, principalId: 'principal-agent-purchase-analyst',
     principalStatus: 'active',
-    visibleRoleIds: ['role-finance', 'role-purchase'], roleIds: [], dataScopes: [],
+    visibility: {
+      all: false,
+      departments: [
+        { id: 'dept-finance', name: '财务部', includeDescendants: true, active: true },
+        { id: 'dept-purchase', name: '采购部', includeDescendants: false, active: true },
+      ],
+      users: [],
+    },
+    roleIds: [], dataScopes: [],
     roleOptions: [
       { id: 'role-finance', name: '财务部', status: 'active' },
       { id: 'role-purchase', name: '采购部', status: 'active' },
@@ -33,6 +41,7 @@ function accessFixture(): AgentAccess {
 }
 
 function mountPanel(embedded = false) {
+  vi.spyOn(adminApi, 'getVisibilityOptions').mockResolvedValue({ departments: [], employees: [] })
   const wrapper = mount(AgentAccessPanel, {
     props: { agentId: 'purchase-analyst', canManage: true, embedded },
     global: {
@@ -40,6 +49,7 @@ function mountPanel(embedded = false) {
       stubs: {
         teleport: true,
         ElSelect: { template: '<div class="el-select-stub"><slot /></div>' },
+        ElTreeSelect: { template: '<div class="el-tree-select-stub" />' },
         ElOption: { props: ['value', 'label'], template: '<div class="option-stub" :data-value="value"><slot /></div>' },
       },
     },
@@ -54,7 +64,8 @@ describe('AgentAccessPanel', () => {
     const wrapper = mountPanel()
     await flushPromises()
     const overview = wrapper.get('[data-testid="agent-access-overview"]').text()
-    expect(overview).toContain('财务部、采购部可以向它请求工作')
+    expect(overview).toContain('财务部（含下级）、采购部可以使用它')
+    expect(wrapper.text()).not.toContain('可见角色')
     expect(overview).toContain('未持有岗位角色')
     expect(overview).toContain('每天 08:00，向采购主管交付「异常汇总」')
     // 数据范围已停用（RO-S1）。
@@ -79,7 +90,7 @@ describe('AgentAccessPanel', () => {
     await expect(exposed.save()).resolves.toBe(true)
     expect(update).toHaveBeenCalledWith('purchase-analyst', {
       expectedRevision: 3,
-      visibleRoleIds: ['role-finance', 'role-purchase'],
+      visibility: { all: false, departments: [{ id: 'dept-finance', includeDescendants: true }, { id: 'dept-purchase', includeDescendants: false }], userIds: [] },
       roleIds: ['role-purchase-analyst'],
       principalStatus: 'active',
     })
@@ -102,7 +113,7 @@ describe('AgentAccessPanel', () => {
     expect(exposed.dirty).toBe(false)
     expect(exposed.validateRequired()).toBe(false)
     await flushPromises()
-    // 可见角色已选，岗位角色必填项标为错误（错误文案由 ElFormItem 过渡渲染，这里断言错误状态）。
+    // 可见范围已选，岗位角色必填项标为错误（错误文案由 ElFormItem 过渡渲染，这里断言错误状态）。
     expect(wrapper.findAll('.el-form-item.is-error')).toHaveLength(1)
     expect(update).not.toHaveBeenCalled()
   })
@@ -127,12 +138,25 @@ describe('AgentAccessPanel', () => {
     vi.spyOn(adminApi, 'getAgentAccess').mockResolvedValue({ ...fixture, roleIds: ['role-platform-admin'] })
     const wrapper = mountPanel(true)
     await flushPromises()
-    const jobRoleSelect = wrapper.findAll('.el-select-stub')[1]!
+    const jobRoleSelect = wrapper.get('.el-select-stub[aria-label="岗位角色"]')
     const options = jobRoleSelect.findAll('.option-stub')
     // 含管理权限的角色排在最后并带风险标记，其余保持原顺序；不自动选择。
     expect(options.map(option => option.attributes('data-value'))).toEqual(['role-finance', 'role-purchase', 'role-purchase-analyst', 'role-platform-admin'])
     expect(options.at(-1)!.find('[data-testid="role-privileged-tag"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="role-needed-tag"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="role-privileged-warning"]').text()).toContain('平台管理员 含管理权限')
+  })
+
+  it('detail: choosing specific departments and people with none picked blocks saving', async () => {
+    vi.spyOn(adminApi, 'getAgentAccess').mockResolvedValue(accessFixture())
+    const update = vi.spyOn(adminApi, 'updateAgentAccess')
+    const wrapper = mountPanel()
+    await flushPromises()
+    const form = (wrapper.vm.$ as unknown as { setupState: { form: { visibility: { all: boolean; departments: unknown[]; userIds: string[] } } } }).setupState.form
+    form.visibility = { all: false, departments: [], userIds: [] }
+    await flushPromises()
+    expect(wrapper.get('[data-action="save-agent-access"]').attributes('disabled')).toBeDefined()
+    await expect((wrapper.vm as unknown as { save: () => Promise<boolean> }).save()).resolves.toBe(false)
+    expect(update).not.toHaveBeenCalled()
   })
 })

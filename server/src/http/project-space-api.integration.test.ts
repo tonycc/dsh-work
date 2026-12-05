@@ -35,6 +35,7 @@ import { registerConversationRoutes } from './workbench/conversation-routes.ts'
 import { registerProjectRoutes } from './workbench/project-routes.ts'
 import { registerWorkspaceAgentMemberRoutes } from './workbench/workspace-agent-member-routes.ts'
 import { fixtureAgentSpec } from '../testing/agent-spec-fixture.ts'
+import { grantRoleVisibility } from '../testing/visibility-fixture.ts'
 
 const tenantId = 'tenant-dsh-work'
 const base = '/api/workbench/v1'
@@ -1081,9 +1082,10 @@ async function joinAgent(ws: { id: string; owner: string }, label: string): Prom
     )
   `
   await database`
-    update agents set visible_role_ids = ${database.json(['role-employee'] as string[])}, active_version_id = ${versionId}
+    update agents set active_version_id = ${versionId}
      where tenant_id = ${tenantId} and id = ${agentId}
   `
+  await grantRoleVisibility(database, 'agent', agentId, ['role-employee'])
   await database`
     insert into agent_principal_role_grants (tenant_id, principal_id, role_id)
     values (${tenantId}, ${`principal-agent-${agentId}`}, 'role-employee')

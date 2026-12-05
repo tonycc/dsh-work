@@ -21,6 +21,7 @@ import { buildSkillInstallationPlan, externalizeSkillInstallationPlan, installat
 import { acquireSkillSource, continueSkillSource, parseSkillSource, parseSkillLink, type SkillSource } from './skill-source.ts'
 import type { SkillArtifactStore } from './skill-artifact-store.ts'
 import { RequestError, accessDenied, invalidRequest, notFound, stateConflict } from '../../domain/request-errors.ts'
+import { replaceVisibility } from '../authorization/resource-visibility.ts'
 
 type SkillTestRunStatus = 'queued' | 'running' | 'waiting' | 'cancel_requested' | 'succeeded' | 'failed' | 'cancelled'
 export interface SkillTestProgressStep {
@@ -530,6 +531,8 @@ export class AdminSkillInstallationService {
         insert into skills (id, tenant_id, key, installation_key, name, category, description, owner_user_id, created_by, status)
         values (${identity.skillId}, ${tenant}, ${identity.skillId}, ${key}, ${pkg.name}, '已安装 Skill', ${pkg.description}, ${userId}, ${userId}, 'draft')
       `
+      // 新安装的 Skill 默认全体员工可见（功能规则 5.3），之后由管理员在 Skill 详情调整。
+      await replaceVisibility(tx, 'skill', identity.skillId, { all: true, departments: [], userIds: [] }, userId)
       return identity
     }
     const [sameVersion] = await tx<{ versionId: string; version: string }[]>`

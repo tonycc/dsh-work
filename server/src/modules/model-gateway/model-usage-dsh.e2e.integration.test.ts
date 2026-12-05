@@ -265,7 +265,7 @@ describe('MR-S3 与 MR-S2 P1：受控真实 DSH 下的用量计量与路由时�
     const id = `agent-mr-s3-${suffix}-${nonce}`
     const created = await agents.createAgent({
       id, name: `MR-S3 ${suffix}`, description: '一次性核对模型用量计量。', owner: employee, department: '验收',
-      visibleRoleIds: ['role-employee'], executionRoleIds: ['role-employee'], executionDataScopes: ['workspace:authorized'],
+      visibility: { all: true }, executionRoleIds: ['role-employee'], executionDataScopes: ['workspace:authorized'],
       welcomeMessage: '', examplePrompts: ['搜一下模型用量'],
       systemPrompt: '你是一次性验收助手。按用户要求联网搜索并简短回答。', workInstructions: '', skills: [],
       mcpScope: { mode: 'none', connectorIds: [] }, webSearchEnabled: true,

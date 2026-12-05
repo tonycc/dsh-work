@@ -27,6 +27,7 @@ import type {
 import type { DatabaseClient } from './database.ts'
 import { createThrowawayDatabase, type ThrowawayDatabase } from './test-database.ts'
 import { PostgresAgentRunHistory } from '../../modules/agent/agent-run-history.ts'
+import { toVisibilityInput, type VisibilityInput } from '../../modules/authorization/resource-visibility.ts'
 
 if (!process.env.DSH_WORK_TEST_DATABASE_URL) throw new Error('DSH_WORK_TEST_DATABASE_URL 未配置')
 
@@ -95,11 +96,11 @@ async function createAdminUser(id: string) {
 }
 
 /** S2: access (audience, roles, scopes) is Agent-level and changes immediately. */
-async function setAccess(agentId: string, change: { visibleRoleIds?: string[]; roleIds?: string[]; dataScopes?: string[] }) {
+async function setAccess(agentId: string, change: { visibility?: VisibilityInput; roleIds?: string[]; dataScopes?: string[] }) {
   const current = await access.getAccess(agentId)
   return access.updateAccess({
     agentId, actor: ADMIN, expectedRevision: current.revision,
-    visibleRoleIds: change.visibleRoleIds ?? current.visibleRoleIds,
+    visibility: change.visibility ?? toVisibilityInput(current.visibility),
     roleIds: change.roleIds ?? current.roleIds,
     dataScopes: change.dataScopes ?? current.dataScopes,
   })
@@ -107,7 +108,7 @@ async function setAccess(agentId: string, change: { visibleRoleIds?: string[]; r
 
 async function createDraftAgent(id: string, options: {
   skills?: string[]; webSearchEnabled?: boolean; projectTasksEnabled?: boolean; webFetchEnabled?: boolean
-  dataScopes?: string[]; visibleRoleIds?: string[]; roleIds?: string[]
+  dataScopes?: string[]; visibility?: VisibilityInput; roleIds?: string[]
   mcpScope?: AgentMcpScope; examplePrompts?: string[]
 } = {}) {
   return agents.createAgent({
@@ -116,7 +117,7 @@ async function createDraftAgent(id: string, options: {
     description: '基于历史退款记录预测高风险订单并给出处理建议。',
     owner: '发布管理员',
     department: '平台治理',
-    visibleRoleIds: options.visibleRoleIds ?? ['role-employee'],
+    visibility: options.visibility ?? { all: true },
     executionRoleIds: options.roleIds ?? ['role-employee'],
     executionDataScopes: options.dataScopes ?? ['workspace:authorized'],
     welcomeMessage: '',
@@ -354,13 +355,13 @@ test('S3 机器检查失败的案例不能判为通过，不通过须写原因�
 
 test('S3 验证前检查未通过时不冻结、不创建 Attempt；补齐岗位权限后可验证', async () => {
   const agentId = `agent-precheck-${randomUUID().slice(0, 8)}`
-  const created = await createDraftAgent(agentId, { skills: [], visibleRoleIds: [] })
+  const created = await createDraftAgent(agentId, { skills: [], visibility: { all: false } })
   const overview = await validation.getOverview(agentId)
   assert.equal(overview.checks.find(check => check.id === 'audience')?.passed, false)
-  await assert.rejects(validation.startValidation(agentId, ADMIN), /验证前检查未通过：可见角色/)
+  await assert.rejects(validation.startValidation(agentId, ADMIN), /验证前检查未通过：可见范围/)
   assert.equal((await versionRow(created.version.id))?.status, 'draft')
   assert.equal(await attemptCount(created.version.id), 0)
-  await setAccess(agentId, { visibleRoleIds: ['role-employee'] })
+  await setAccess(agentId, { visibility: { all: true } })
   const done = await runValidation(agentId)
   assert.equal(done.cases[0]?.status, 'succeeded')
 })
@@ -380,19 +381,19 @@ test('S3 岗位角色必填：未授予时验证前检查不通过，撤掉全�
   await assert.rejects(validation.publish(agentId, ADMIN, { validationId: done.id }), /岗位角色/)
 })
 
-test('验证以可见角色可及的权限为上限：Agent 多出的角色不进入试运行，数据范围已停用（RO-S1）', async () => {
+test('验证以可见员工可及的权限为上限：Agent 多出的角色不进入试运行，数据范围已停用（RO-S1）', async () => {
   const agentId = `agent-ceiling-${randomUUID().slice(0, 8)}`
   await createDraftAgent(agentId, { skills: [] })
-  // domain:operations 只授予工作空间，可见角色的员工都拿不到；role-platform-admin 不是可见角色。
+  // 可见员工持有的非管理类角色才进入试运行；role-platform-admin 是管理类角色，不进入。
   await setAccess(agentId, {
-    visibleRoleIds: ['role-employee'], roleIds: ['role-employee', 'role-platform-admin'],
+    visibility: { all: true }, roleIds: ['role-employee', 'role-platform-admin'],
     dataScopes: ['workspace:authorized', 'domain:operations'],
   })
   const check = (await validation.getOverview(agentId)).checks.find(item => item.id === 'authorization')
   assert.equal(check?.passed, true)
   assert.match(check?.detail ?? '', /（1 个角色）/)
-  // 项目空间按 Agent 全部岗位角色执行：可见角色以外的角色要提示未经验证，但不阻断。
-  assert.match(check?.warning ?? '', /不在可见角色内，验证不会覆盖/)
+  // 项目空间按 Agent 全部岗位角色执行：可见员工未持有的角色要提示未经验证，但不阻断。
+  assert.match(check?.warning ?? '', /不在可见员工的角色内，验证不会覆盖/)
   const done = await runValidation(agentId)
   const manifest = trialRuntime.manifest(done.cases[0]!.runId!)
   assert.deepEqual(manifest?.user_context.role_ids, ['role-employee'])
@@ -403,7 +404,8 @@ test('S3 调整岗位权限不作废验证，发布时复核当前授权', async
   const agentId = `agent-widen-${randomUUID().slice(0, 8)}`
   await createDraftAgent(agentId, { skills: [] })
   const done = await approveAll(agentId, await runValidation(agentId))
-  await setAccess(agentId, { visibleRoleIds: ['role-employee', 'role-platform-admin'], dataScopes: ['workspace:authorized', 'enterprise:authorized'] })
+  await setAccess(agentId, { visibility: { all: false }, dataScopes: ['workspace:authorized', 'enterprise:authorized'] })
+  await setAccess(agentId, { visibility: { all: true } })
   assert.equal((await validation.getValidation(agentId, done.id)).publishable, true)
   await setAccess(agentId, { roleIds: [] })
   await assert.rejects(validation.publish(agentId, ADMIN, { validationId: done.id }), /岗位角色/)
@@ -701,7 +703,7 @@ test('基础 Agent 不继承创建者权限；岗位角色必填，授予后无�
   const agentId = `agent-basic-${randomUUID().slice(0, 8)}`
   await agents.createAgent({
     id: agentId, name: '文本整理助手', description: '只整理用户本次输入的文字并指出不确定信息。',
-    owner: '发布管理员', department: '平台治理', visibleRoleIds: ['role-employee'],
+    owner: '发布管理员', department: '平台治理', visibility: { all: true },
     welcomeMessage: '', examplePrompts: ['请整理这段文字'],
     systemPrompt: '你是独立的文本整理 AI 员工。只处理用户本次提供的文字，不读取企业业务数据。',
     maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300,
@@ -792,12 +794,13 @@ test('编辑器保存不改岗位权限，过期修订被拒绝', async () => {
   const agentId = `agent-editor-${randomUUID().slice(0, 8)}`
   const created = await createDraftAgent(agentId, { skills: [] })
   const opened = await agents.getMutationSnapshot(agentId)
-  await setAccess(agentId, { visibleRoleIds: ['role-employee', 'role-platform-admin'] })
+  await setAccess(agentId, { visibility: { userIds: ['U00001'] } })
   assert.equal((await agents.getAgents()).find(item => item.id === agentId)?.revision, opened.revision)
   const saved = await agents.updateAgent({
     ...created.agent, agentId, actor: ADMIN, systemPrompt: `${PROMPT}遇到无法核实的数据时明确说明。`, changeSummary: '编辑器保存',
   }, opened.revision)
-  assert.deepEqual([...saved.agent.roleIds].sort(), ['role-employee', 'role-platform-admin'])
+  assert.deepEqual((await access.getAccess(agentId)).visibility.users.map(user => user.id), ['U00001'])
+  void saved
   await assert.rejects(agents.updateAgent({ ...created.agent, agentId, actor: ADMIN, changeSummary: '过期编辑' }, opened.revision), /Agent 配置已变化/)
 })
 
@@ -826,7 +829,7 @@ test('已发布 Agent 保存草稿不改员工端名称与说明，发布后才�
   const agentId = `agent-leak-${randomUUID().slice(0, 8)}`
   const created = await createDraftAgent(agentId, { skills: [] })
   await validateAndPublish(agentId)
-  await setAccess(agentId, { visibleRoleIds: ['role-employee'] })
+  await setAccess(agentId, { visibility: { all: true } })
   await agents.updateAgent({ ...created.agent, agentId, actor: ADMIN, name: '退款预测助手草稿名', description: '草稿里的新说明，还没有发布给员工。', changeSummary: '改名' })
   assert.equal((await agentRow(agentId))?.name, '退款预测助手', '草稿名称不能写进员工端展示副本')
   const employeeView = (await agents.listWorkbenchAgents('U00001')).find(agent => agent.id === agentId)

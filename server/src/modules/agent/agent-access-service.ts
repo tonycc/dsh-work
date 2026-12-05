@@ -6,6 +6,8 @@ import { isManagementPermission } from '../../domain/admin-permissions.ts'
 import { authorizationDenied } from '../../domain/authorization-errors.ts'
 import { RequestError, invalidRequest, notFound } from '../../domain/request-errors.ts'
 import { appendAgentAudit } from './agent-audit.ts'
+import type { ResourceVisibility } from '../../domain/types.ts'
+import { normalizeVisibility, readNormalizedVisibility, readOneVisibility, replaceVisibility, visibilityDiff, visibilityWidened } from '../authorization/resource-visibility.ts'
 
 const MAX_ENTRIES = 100
 
@@ -27,7 +29,8 @@ export interface AgentAccess {
   revision: number
   principalId: string
   principalStatus: 'active' | 'disabled'
-  visibleRoleIds: string[]
+  /** 谁能用它（RO-S2）：全体员工，或部门与人员。 */
+  visibility: ResourceVisibility
   roleIds: string[]
   dataScopes: string[]
   roleOptions: AgentAccessRoleOption[]
@@ -42,9 +45,9 @@ export interface UpdateAgentAccessInput {
   agentId: string
   actor: string
   expectedRevision: number
-  visibleRoleIds: string[]
+  visibility: unknown
   roleIds: string[]
-  dataScopes: string[]
+  dataScopes?: string[]
   principalStatus?: 'active' | 'disabled'
 }
 
@@ -57,10 +60,10 @@ export class PostgresAgentAccessService {
 
   async getAccess(agentId: string): Promise<AgentAccess> {
     const [row] = await this.database<{
-      agentId: string; visibleRoleIds: string[]; principalId: string; principalStatus: 'active' | 'disabled'
+      agentId: string; principalId: string; principalStatus: 'active' | 'disabled'
       revision: number; roleIds: string[]; dataScopes: string[]
     }[]>`
-      select a.id as "agentId", a.visible_role_ids as "visibleRoleIds",
+      select a.id as "agentId",
              ep.id as "principalId", ep.status as "principalStatus", a.access_revision as revision,
              coalesce((select jsonb_agg(g.role_id order by g.role_id) from agent_principal_role_grants g
                        where g.tenant_id = ep.tenant_id and g.principal_id = ep.id), '[]'::jsonb) as "roleIds",
@@ -92,7 +95,7 @@ export class PostgresAgentAccessService {
       revision: row.revision,
       principalId: row.principalId,
       principalStatus: row.principalStatus,
-      visibleRoleIds: [...row.visibleRoleIds].sort(),
+      visibility: await readOneVisibility(this.database, 'agent', row.agentId),
       roleIds: row.roleIds,
       dataScopes: row.dataScopes,
       roleOptions,
@@ -103,7 +106,7 @@ export class PostgresAgentAccessService {
 
   async updateAccess(input: UpdateAgentAccessInput): Promise<AgentAccess> {
     const actor = await requireAdminModuleActor(this.database, input.actor, 'agent', 'write')
-    const visibleRoleIds = readList(input.visibleRoleIds, '可见角色')
+    const visibility = await normalizeVisibility(this.database, input.visibility, 'Agent 可见范围')
     const roleIds = readList(input.roleIds, '岗位角色')
     // 数据范围已停用（RO-S1）：忽略旧客户端传入的字段。
     const dataScopes: string[] = []
@@ -125,19 +128,16 @@ export class PostgresAgentAccessService {
       if (principal.revision !== input.expectedRevision) {
         throw new RequestError(409, 'AGENT_ACCESS_REVISION_CONFLICT', 'Agent 岗位权限已被修改，请刷新后重试')
       }
-      const [current] = await transaction<{ visibleRoleIds: string[]; roleIds: string[]; dataScopes: string[] }[]>`
-        select a.visible_role_ids as "visibleRoleIds",
-               coalesce((select jsonb_agg(g.role_id) from agent_principal_role_grants g
+      const [current] = await transaction<{ roleIds: string[]; dataScopes: string[] }[]>`
+        select coalesce((select jsonb_agg(g.role_id) from agent_principal_role_grants g
                          where g.tenant_id = a.tenant_id and g.principal_id = ${principal.id}), '[]'::jsonb) as "roleIds",
                '[]'::jsonb as "dataScopes"
           from agents a where a.tenant_id = ${tenantId} and a.id = ${input.agentId}
       `
       // Keeping an already-granted role that has since been disabled is allowed (it grants
       // nothing at runtime); adding a role requires it to be active.
-      const added = [
-        ...visibleRoleIds.filter(role => !current!.visibleRoleIds.includes(role)),
-        ...roleIds.filter(role => !current!.roleIds.includes(role)),
-      ]
+      const added = roleIds.filter(role => !current!.roleIds.includes(role))
+      const currentVisibility = await readNormalizedVisibility(transaction, 'agent', input.agentId)
       if (added.length) {
         const known = await transaction<{ id: string }[]>`
           select id from roles where tenant_id = ${tenantId} and status = 'active' and id = any(${[...new Set(added)]})
@@ -145,20 +145,19 @@ export class PostgresAgentAccessService {
         if (known.length !== new Set(added).size) throw invalidRequest('岗位权限包含无效或已停用的角色')
       }
       const status = input.principalStatus ?? principal.status
-      const visibleChange = diff(current!.visibleRoleIds, visibleRoleIds)
       await assertAgentAccessWithinActor(transaction, actor.id, {
         roleIds,
         dataScopes,
-        // 放宽（新增岗位角色、新增可见角色或重新启用执行身份）时才复核；只移除不受影响。
+        // 放宽（新增岗位角色、扩大可见范围或重新启用执行身份）时才复核；只收窄不受影响。
         widened: roleIds.some(role => !current!.roleIds.includes(role))
-          || visibleChange.added.length > 0
+          || visibilityWidened(currentVisibility, visibility)
           || (principal.status === 'disabled' && status === 'active'),
       })
       await transaction`
-        update agents set visible_role_ids = ${transaction.json(visibleRoleIds)},
-               access_revision = access_revision + 1, updated_at = now()
+        update agents set access_revision = access_revision + 1, updated_at = now()
          where tenant_id = ${tenantId} and id = ${input.agentId}
       `
+      await replaceVisibility(transaction, 'agent', input.agentId, visibility, actor.id)
       await replaceGrants(transaction, 'agent_principal_role_grants', 'role_id', principal.id, roleIds)
       // Grant changes bump the principal's authorization_version through triggers;
       // a status change bumps it here. An audience-only change leaves it untouched.
@@ -170,7 +169,7 @@ export class PostgresAgentAccessService {
         `
       }
       const changes = {
-        visibleRoleIds: visibleChange,
+        visibility: visibilityDiff(currentVisibility, visibility),
         roleIds: diff(current!.roleIds, roleIds),
         ...(status !== principal.status ? { principalStatus: { from: principal.status, to: status } } : {}),
       }

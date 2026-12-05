@@ -49,6 +49,8 @@ flowchart LR
 | `org_departments` | 部门树（迁移 0113，ORG-S1，[功能规则第 10 节](../development/feature-rules.md#10-组织架构org-s1org-s2)） | 每租户一个根部门（迁移创建）；`path` 为根到本部门的 ID 路径，不能移到自己下级之下；同一上级下有效部门不重名；删除置为 `removed`；写操作按租户串行 |
 | `org_department_members` | 员工所属部门（迁移 0113） | 员工可属于多个部门、至多一个主部门；`users.department_id` 只作显示，等于主部门名称，没有主部门时为空；迁移 0113 清空了历史部门文本 |
 | `org_department_grants` | 部门授予的角色（迁移 0114，ORG-S2） | 同一部门同一角色至多一条有效授权；展开为 `user_roles`（`source_key = 'department:<grant_id>'`），随成员与部门变化重算；管理类角色（`admin:`、`audit:`、`data-protection:` 前缀）不能授予，非平台管理员授出的角色不能超过本人；部门删除后置为 `invalid` |
+| `resource_visibility_grants` | Agent、Skill、企业知识库的可见范围（迁移 0157，RO-S2） | `subject_type` 为 `all`（全体员工，`subject_id` 为空）、`department`（可选含下级）或 `user`；同一资源同一对象至多一条；读取时按员工当前部门与在职状态实时计算；知识库的部门授权仍在 `external_knowledge_base_grants`，本表只存全体员工与人员 |
+| `resource_visibility_migration_report` | 迁移 0157 的逐人差异报告 | 按角色可见换算为可见范围后，每名在职员工可用 Agent 与 Skill 的增减（`gained` / `lost`）；只写一次，供管理员复核 |
 | `roles`、`user_roles`、`data_scope_grants` | 本地角色、用户角色、数据范围授权 | 过期角色不生效；任何变更由触发器递增本地授权版本，请求按当前版本重新计算；`roles.permissions` 可含管理端模块权限码（`admin:<模块>:read|write`，[功能规则第 13 节](../development/feature-rules.md#13-管理端模块权限amp-s1amp-s2)），管理判定只认 `source_key = 'local'` |
 | `system_settings` | 早期的租户级设置 | 当前代码未读写 |
 | `user_preferences` | 员工端界面偏好（迁移 0094） | 每个账号一行；`ui_mode` 为 `work` 或 `collab`，无记录时为工作模式；只影响界面，不改变权限 |

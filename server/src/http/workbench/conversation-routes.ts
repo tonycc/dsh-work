@@ -136,7 +136,7 @@ export function registerConversationRoutes(
     // omitted workspaceIds keep the existing resolution path untouched
     // (AC-23).
     const selectedSkillVersion = skillId && skills
-      ? await skills.resolveWorkbenchSkillVersion(skillId, access?.roleIds ?? identity.roleIds)
+      ? await skills.resolveWorkbenchSkillVersion(skillId, userId)
       : undefined
     const workspaceType = await authorization.resolveWorkspaceType(workspaceId, userId)
     // TW-10：团队空间会话是全队共享讨论，创建时不再强制绑定 Agent 成员——
@@ -181,11 +181,11 @@ export function registerConversationRoutes(
   if (skills) {
     router.get(`${basePath}/skills`, async (_request, context) => {
       const identity = requireRequestIdentity(context, 'workbench')
-      const access = await authorization.authorizeWorkbench({
+      await authorization.authorizeWorkbench({
         userId: identity.userId,
         ...sessionAuthorizationContext(identity),
       })
-      return envelope('workbench', await skills.listWorkbenchSkills(access.roleIds), 'postgres')
+      return envelope('workbench', await skills.listWorkbenchSkills(identity.userId), 'postgres')
     })
   }
 

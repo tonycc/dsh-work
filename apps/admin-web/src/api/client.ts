@@ -43,6 +43,8 @@ import type {
   HealthComponent,
   IdentityRoleSummary,
   UpdateAgentAccessInput,
+  VisibilityInput,
+  VisibilityOptions,
   IdentityUserPage,
   IdentityUserSummary,
   ListPage,
@@ -162,6 +164,8 @@ export const adminApi = {
     request<KnowledgeAdminBaseList>(`/knowledge/bases/${encodeURIComponent(knowledgeBaseId)}`, { method: 'DELETE' }),
   addKnowledgeGrant: (knowledgeBaseId: string, input: { departmentId: string; includeDescendants?: boolean }) =>
     request<KnowledgeAdminBaseList>(`/knowledge/bases/${encodeURIComponent(knowledgeBaseId)}/grants`, { method: 'POST', body: JSON.stringify(input) }),
+  setKnowledgeAudience: (knowledgeBaseId: string, input: { allEmployees: boolean; userIds: string[] }) =>
+    request<KnowledgeAdminBaseList>(`/knowledge/bases/${encodeURIComponent(knowledgeBaseId)}/audience`, { method: 'PUT', body: JSON.stringify(input) }),
   revokeKnowledgeGrant: (knowledgeBaseId: string, grantId: string) =>
     request<KnowledgeAdminBaseList>(`/knowledge/bases/${encodeURIComponent(knowledgeBaseId)}/grants/${encodeURIComponent(grantId)}`, { method: 'DELETE' }),
   getExperienceIterationAgents: () =>
@@ -368,11 +372,11 @@ export const adminApi = {
     request<SkillTestRunProgress>(`/skill-submissions/${encodeURIComponent(id)}/test-runs`, { method: 'POST', body: JSON.stringify({ versionId }) }),
   getSkillSubmissionTestRun: (id: string, runId: string) =>
     request<SkillTestRunProgress>(`/skill-submissions/${encodeURIComponent(id)}/test-runs/${encodeURIComponent(runId)}`),
-  approveSkillSubmission: (id: string, input: { versionId: string; visibleRoleIds: string[] | null }) =>
+  approveSkillSubmission: (id: string, input: { versionId: string; visibility: VisibilityInput }) =>
     request<SkillSubmissionReviewDetail & { skill: SkillDefinition }>(`/skill-submissions/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify(input) }),
   rejectSkillSubmission: (id: string, input: { versionId: string; note: string }) =>
     request<SkillSubmissionReviewDetail>(`/skill-submissions/${encodeURIComponent(id)}/reject`, { method: 'POST', body: JSON.stringify(input) }),
-  setSkillVisibility: (skillId: string, input: { roleIds: string[] | null; reason: string }) =>
+  setSkillVisibility: (skillId: string, input: { visibility: VisibilityInput; reason: string }) =>
     request<SkillDefinition>(`/skills/${encodeURIComponent(skillId)}/visibility`, { method: 'PUT', body: JSON.stringify(input) }),
   getMcpReconciliation: (status: 'pending' | 'resolved', connectorId?: string) =>
     request<McpReconciliationPage>(`/connectors/mcp/invocations/reconciliation${listQuery({ status, connector_id: connectorId })}`),
@@ -558,6 +562,7 @@ export const adminApi = {
   setLocalAccountStatus: (userId: string, status: 'active' | 'disabled') =>
     request<{ userId: string; status: string }>(`/identity/users/${encodeURIComponent(userId)}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
   getOrganization: () => request<OrganizationSnapshot>('/organization'),
+  getVisibilityOptions: () => request<VisibilityOptions>('/visibility-options'),
   createDepartment: (parentId: string, name: string) =>
     request<OrganizationSnapshot>('/organization/departments', { method: 'POST', body: JSON.stringify({ parentId, name }) }),
   updateDepartment: (departmentId: string, input: { name?: string; parentId?: string }) =>

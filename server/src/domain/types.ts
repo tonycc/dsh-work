@@ -2,6 +2,13 @@
 import type { AgentCapabilityFlags } from './agent-capabilities.ts'
 import type { TaskResult } from './task-result.ts'
 
+/** 可见范围（RO-S2）：全体员工，或部门（含下级与否）与指定人员。已删除的部门、停用的人员标为 active=false。 */
+export interface ResourceVisibility {
+  all: boolean
+  departments: Array<{ id: string; name: string; includeDescendants: boolean; active: boolean }>
+  users: Array<{ id: string; name: string; active: boolean }>
+}
+
 export type UserRole = 'employee' | 'department_manager' | 'business_admin' | 'platform_admin' | 'auditor'
 
 /** Versioned Agent policy; Connector administration and credentials stay tenant-owned. */
@@ -361,8 +368,8 @@ export interface AgentDraftConfiguration extends Partial<AgentCapabilityFlags> {
 
 export interface CreateAgentDraftInput extends AgentDraftConfiguration {
   actor: string
-  /** 初始访问授权（选填）；之后通过 Agent 访问授权接口调整。 */
-  visibleRoleIds?: string[]
+  /** 初始可见范围（选填，RO-S2）；之后通过 Agent 访问授权接口调整。 */
+  visibility?: unknown
   executionRoleIds?: string[]
   executionDataScopes?: string[]
 }
@@ -417,8 +424,8 @@ export interface SkillDefinition {
   testPrompt: string
   /** 管理员设置的“覆盖内置场景”：运行中有该 Skill 时去掉对应场景的平台内置 Skill。 */
   coveredBuiltinScenarios: string[]
-  /** Skill 可见范围：null 为全员；否则只有这些角色的员工能在 Skill 广场选用（Agent 固定引用不受限）。 */
-  visibleRoleIds: string[] | null
+  /** Skill 可见范围（RO-S2）：只有范围内的员工能在 Skill 广场选用（Agent 固定引用不受限）。 */
+  visibility: ResourceVisibility
   /** 待发布版本来自员工提交：只能在“待审核”中审核发布，详情页不提供发布。 */
   submissionDraft?: boolean
   /** 当前执行镜像缺少的、活动版本需要的 Python 依赖（包名或“模块 X”）；为空时不返回。 */
@@ -441,9 +448,9 @@ export interface SkillSubmissionReviewItem {
   versionId: string
   versionNumber: number
   scriptCount: number
-  /** 通过后的修订：已发布 Skill 的 ID 与当前可见范围（null 为全员），审核时默认沿用。 */
+  /** 通过后的修订：已发布 Skill 的 ID 与当前可见范围，审核时默认沿用。 */
   publishedSkillId?: string
-  publishedVisibleRoleIds?: string[] | null
+  publishedVisibility?: ResourceVisibility
   trial: { status: SkillSubmissionTrialStatus; runId?: string; testedAt?: string }
   submittedAt: string
 }

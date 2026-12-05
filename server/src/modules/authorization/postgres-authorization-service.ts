@@ -10,6 +10,7 @@ import { installedSkillReferences, type KnownBuiltinSkill } from '../../domain/b
 import { loadLocalAdminPermissions, requireAdminAccessActor, requireAdminModuleActor } from './admin-actor.ts'
 import { adminModuleForPurpose, type AdminLevel, type AdminModule } from '../../domain/admin-permissions.ts'
 import { resolveAudienceCeiling, type AudienceCeiling } from './agent-audience-ceiling.ts'
+import { isVisibleToUser } from './resource-visibility.ts'
 import type { RuntimeManifest } from '../runtime/runtime-types.ts'
 import { invalidRequest, notFound } from '../../domain/request-errors.ts'
 
@@ -332,16 +333,13 @@ export class PostgresAuthorizationService {
     )
     // Catalog visibility belongs to the human user. Agent execution roles are
     // independent grants and may be empty for a text-only Agent.
-    if (!intersects(context.roleIds, agent.visibleRoleIds)) {
-      // 5-T4 发现、父代理修复：这是真授权拒绝，但文案不含 403 正则里的任何片段
-      // （「不可使用」不在 `/没有.*权限|不可访问|不是成员|不可调用|未授权|不是平台管理员/`），
-      // 因此此前经 HTTP 暴露会落 500 operation_failed——那是误分类。现改为类型化 403。
-      throw authorizationDenied('当前用户角色不可使用所选 Agent')
+    // 可见范围（RO-S2）：按部门与人员实时计算。
+    if (!await isVisibleToUser(this.database, 'agent', agent.agentId, input.userId)) {
+      throw authorizationDenied('你不在所选 Agent 的可见范围内，不可使用')
     }
-    // Skill 可见范围同样属于发起的人：只复核员工选择的根 Skill，按其本人当前角色（团队空间里
-    // audienceRoleIds 是 Agent 角色，不能用）。Agent 固定引用与依赖 Skill 不受可见范围限制。
+    // Skill 可见范围同样属于发起的人：只复核员工选择的根 Skill。Agent 固定引用与依赖 Skill 不受可见范围限制。
     if (input.selectedSkillReference) {
-      await this.assertSelectedSkillVisible(input.selectedSkillReference, context.roleIds)
+      await this.assertSelectedSkillVisible(input.selectedSkillReference, input.userId)
     }
     // Data collections enforce the scopes they actually require; built-in tools only touch
     // the Run workspace and are not role-gated.
@@ -573,15 +571,15 @@ export class PostgresAuthorizationService {
   }
 
   /**
-   * Re-checks the agent version's role visibility at write time (1A-T4): the
-   * candidate picker filters by visible_role_ids, but a caller can submit an
+   * Re-checks the agent's visibility (RO-S2) at write time (1A-T4): the
+   * candidate picker filters by visibility, but a caller can submit an
    * agent id directly, so the add path must not rely on the picker for
    * authorization. Mirrors the authorizeRuntime check.
    */
-  async assertAgentVersionVisibleToRoles(agentVersionId: string, roleIds: string[], label = '所选 Agent') {
+  async assertAgentVersionVisibleToUser(agentVersionId: string, userId: string) {
     const agent = await this.requireAgentVersion(agentVersionId)
-    if (!intersects(roleIds, agent.visibleRoleIds)) {
-      throw authorizationDenied(`当前用户角色不可使用${label}`)
+    if (!await isVisibleToUser(this.database, 'agent', agent.agentId, userId)) {
+      throw authorizationDenied('你不在所选 Agent 的可见范围内，不可使用')
     }
     return agent
   }
@@ -605,14 +603,14 @@ export class PostgresAuthorizationService {
     return row?.reference ?? null
   }
 
-  private async assertSelectedSkillVisible(reference: string, roleIds: string[]): Promise<void> {
+  private async assertSelectedSkillVisible(reference: string, userId: string): Promise<void> {
     const { id } = parseReference(reference, 'Skill ')
-    const [row] = await this.database<{ visibleRoleIds: string[] | null }[]>`
-      select visible_role_ids as "visibleRoleIds" from skills where tenant_id = ${tenantId} and id = ${id}
+    const [row] = await this.database<{ id: string }[]>`
+      select id from skills where tenant_id = ${tenantId} and id = ${id}
     `
     if (!row) throw authorizationDenied(`所选 Skill 不存在：${id}`)
-    if (row.visibleRoleIds && !intersects(roleIds, row.visibleRoleIds)) {
-      throw authorizationDenied('当前用户角色不可使用所选 Skill')
+    if (!await isVisibleToUser(this.database, 'skill', id, userId)) {
+      throw authorizationDenied('你不在所选 Skill 的可见范围内，不可使用')
     }
   }
 
@@ -1085,11 +1083,6 @@ function parseReference(reference: string, label: string) {
   return { id: reference.slice(0, separator), version: reference.slice(separator + 1) }
 }
 
-
-function intersects(left: string[], right: string[]) {
-  const rightSet = new Set(right)
-  return left.some(value => rightSet.has(value))
-}
 
 function unique(values: string[]) {
   return [...new Set(values.map(value => value.trim()).filter(Boolean))]

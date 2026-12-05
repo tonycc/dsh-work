@@ -6,7 +6,7 @@ const basePath = '/api/admin/v1/knowledge'
 type KnowledgeAdminStore = Pick<
   PostgresKnowledgeAdminService,
   'overview' | 'updateConnection' | 'testConnection' | 'verifyEmbeddingModel' | 'listBases' | 'departments'
-  | 'createBase' | 'updateOwner' | 'addGrant' | 'revokeGrant' | 'deleteBase' | 'restoreBase'
+  | 'createBase' | 'updateOwner' | 'addGrant' | 'setAudience' | 'revokeGrant' | 'deleteBase' | 'restoreBase'
 >
 
 /**
@@ -88,6 +88,16 @@ export function registerKnowledgeAdminRoutes(
     return ok(await knowledge.addGrant(actor(context), context.params['knowledgeBaseId'] ?? '', {
       departmentId: body.departmentId,
       ...(typeof body.includeDescendants === 'boolean' ? { includeDescendants: body.includeDescendants } : {}),
+    }))
+  })
+
+  // RO-S2（VIS-03）：全体员工与指定人员；部门授权仍走上面的 grants。
+  router.put(`${basePath}/bases/:knowledgeBaseId/audience`, async (request, context) => {
+    const body = await readJsonBody<Record<string, unknown>>(request)
+    if (typeof body.allEmployees !== 'boolean') throw routeValidationFailed('allEmployees 必须为布尔值')
+    if (!Array.isArray(body.userIds) || body.userIds.some(id => typeof id !== 'string')) throw routeValidationFailed('userIds 必须为字符串数组')
+    return ok(await knowledge.setAudience(actor(context), context.params['knowledgeBaseId'] ?? '', {
+      allEmployees: body.allEmployees, userIds: body.userIds as string[],
     }))
   })
 

@@ -29,6 +29,7 @@ import { createThrowawayDatabase, type ThrowawayDatabase } from './test-database
 import { testAttemptManifest } from './test-attempt-manifest.ts'
 import { createServer, type Server } from 'node:http'
 import { fixtureAgentSpec } from '../../testing/agent-spec-fixture.ts'
+import { grantRoleVisibility } from '../../testing/visibility-fixture.ts'
 
 const databaseUrl = process.env.DSH_WORK_TEST_DATABASE_URL
 if (!databaseUrl) throw new Error('DSH_WORK_TEST_DATABASE_URL 未配置')
@@ -1473,7 +1474,7 @@ async function seedAgent(workspacePrefix: string, versionId: string, suffix = ''
       ${versionId}, ${tenantId}, ${agentId}, '1.0.0', 'published', 'U00008', 'T5 测试版本', ${database.json(fixtureAgentSpec({ agentId: agentId, version: '1.0.0', name: 'T5 测试 Agent', description: 'T5 收权测试版本。', welcomeMessage: '', examplePrompts: [] as string[], systemPrompt: '你是 T5 集成测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [] as string[] }))}
     )
   `
-  await database`update agents set visible_role_ids = ${database.json(['role-employee'] as string[])} where tenant_id = ${tenantId} and id = ${agentId}`
+  await grantRoleVisibility(database, 'agent', agentId, ['role-employee'])
   await database`
     update agents set active_version_id = ${versionId}
      where tenant_id = ${tenantId} and id = ${agentId}
@@ -1521,7 +1522,7 @@ async function seedAgentWithVersions(agentId: string, versionIds: string[]) {
       )
     `
   }
-  await database`update agents set visible_role_ids = ${database.json(['role-employee'] as string[])} where tenant_id = ${tenantId} and id = ${agentId}`
+  await grantRoleVisibility(database, 'agent', agentId, ['role-employee'])
   await database`
     update agents set active_version_id = ${versionIds[versionIds.length - 1] ?? null}
      where tenant_id = ${tenantId} and id = ${agentId}

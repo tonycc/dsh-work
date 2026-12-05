@@ -88,9 +88,9 @@ export function registerAdminRoutes(router: Router, service: AdminQueryService) 
     { id: 'role-manager', code: 'manager', name: '经理', description: '', status: 'active', permissions: [], dataScopes: [], userCount: 2, system: false, updatedAt: '2026-08-27 17:42' },
   ]))
   router.put(`${basePath}/skills/:skillId/visibility`, async (request, context) => {
-    const input = await readJsonBody<{ roleIds: unknown; reason: unknown }>(request)
-    return envelope('admin', await service.setVisibleRoles({
-      skillId: context.params['skillId'] ?? '', roleIds: input.roleIds, reason: input.reason,
+    const input = await readJsonBody<{ visibility: unknown; reason: unknown }>(request)
+    return envelope('admin', await service.setVisibility({
+      skillId: context.params['skillId'] ?? '', visibility: input.visibility, reason: input.reason,
       actor: requireRequestIdentity(context, 'admin').userId,
     }))
   })

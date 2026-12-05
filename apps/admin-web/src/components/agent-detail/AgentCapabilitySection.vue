@@ -17,9 +17,9 @@ const mcpToolsDialogOpen = ref(false)
 
 const publishedSkills = computed(() => contentStore.skills.filter(skill =>
   Boolean(skill.activeVersion) && skill.status !== 'disabled'))
-/** 选中的 Skill 中限定了可见角色的：固定引用不受可见范围限制，提示管理员会扩大使用范围。 */
+/** 选中的 Skill 中不是全体员工可见的：固定引用不受可见范围限制，提示管理员会扩大使用范围。 */
 const restrictedSelectedSkills = computed(() => publishedSkills.value.filter(skill =>
-  skill.visibleRoleIds && form.skills.includes(`${skill.id}@${skill.activeVersion}`)).map(skill => skill.name))
+  skill.visibility && !skill.visibility.all && form.skills.includes(`${skill.id}@${skill.activeVersion}`)).map(skill => skill.name))
 const mcpConnectors = computed(() => contentStore.connectors.filter(connector => connector.protocol === 'mcp'))
 const selectedMcpConnectors = computed(() => form.mcpScope.connectorIds.map(id =>
   mcpConnectors.value.find(connector => connector.id === id)))

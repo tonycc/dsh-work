@@ -31,6 +31,7 @@ import { PostgresWorkspaceMemberService } from '../modules/workbench/application
 import { registerConversationRoutes } from './workbench/conversation-routes.ts'
 import { LocalObjectStorage } from '../infrastructure/storage/local-object-storage.ts'
 import { fixtureAgentSpec } from '../testing/agent-spec-fixture.ts'
+import { grantRoleVisibility } from '../testing/visibility-fixture.ts'
 
 const databaseUrl = process.env.DSH_WORK_TEST_DATABASE_URL
 if (!databaseUrl) throw new Error('DSH_WORK_TEST_DATABASE_URL 未配置')
@@ -856,13 +857,13 @@ test('HTTP：提交负责人不可见的 Agent 返回 403 而不是 500', async 
   assert.equal((result.body.error as { code: string } | undefined)?.code, 'permission_denied')
 })
 
-test('加入 Agent 时复核角色可见范围：提交负责人不可见的 Agent 被拒绝', async () => {
+test('加入 Agent 时复核可见范围：提交负责人不可见的 Agent 被拒绝', async () => {
   const workspaceId = 'ws-1a-ag-role-scope'
   const ownerId = 'user-1a-ag-role-scope-owner'
   await createDirectoryUser(ownerId, '可见范围负责人')
   await createTeamWorkspace(workspaceId, [{ userId: ownerId, role: 'owner' }])
   await createSkill({ id: 'skill-1a-role-scope' })
-  // 该 Agent 只对平台管理员角色可见，而负责人的会话角色是 role-employee。
+  // 该 Agent 只对平台管理员可见，负责人不在可见范围内。
   const hidden = await createPublishedAgent({
     id: 'agent-1a-role-scope',
     name: '不可见 Agent',
@@ -872,8 +873,8 @@ test('加入 Agent 时复核角色可见范围：提交负责人不可见的 Age
 
   await assert.rejects(
     agentMembers.addAgentMember(workspaceId, hidden.id, ownerId, ['role-employee']),
-    /当前用户角色不可使用所选 Agent/,
-    '候选列表只负责展示，写入前必须按添加人角色复核可见范围',
+    /你不在所选 Agent 的可见范围内/,
+    '候选列表只负责展示，写入前必须按添加人复核可见范围',
   )
   const members = await database<{ id: string }[]>`
     select id from workspace_agent_members
@@ -1575,7 +1576,7 @@ async function createAgentVersion(input: {
       ${versionId}, ${tenantId}, ${input.agentId}, ${input.version}, ${input.versionStatus ?? 'published'}, 'U00008', 'T4 测试版本', ${database.json(fixtureAgentSpec({ agentId: input.agentId, version: input.version, name: input.name ?? 'T4 测试 Agent', description: input.description ?? 'T4 Agent 成员集成测试。', welcomeMessage: '', examplePrompts: ['测试'] as string[], systemPrompt: '你是 T4 集成测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: input.skillRefs }))}
     )
   `
-  await database`update agents set visible_role_ids = ${database.json(input.roleIds)} where tenant_id = ${tenantId} and id = ${input.agentId}`
+  await grantRoleVisibility(database, 'agent', input.agentId, input.roleIds)
   if (input.activate ?? true) {
     await database`
       update agents set active_version_id = ${versionId}

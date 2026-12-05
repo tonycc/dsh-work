@@ -20,6 +20,7 @@ import { LocalObjectStorage } from '../storage/local-object-storage.ts'
 import type { AgentRuntimePort, RuntimeManifest } from '../../modules/runtime/runtime-types.ts'
 import type { DatabaseClient } from './database.ts'
 import { createThrowawayDatabase, type ThrowawayDatabase } from './test-database.ts'
+import { grantRoleVisibility } from '../../testing/visibility-fixture.ts'
 
 if (!process.env.DSH_WORK_TEST_DATABASE_URL) throw new Error('DSH_WORK_TEST_DATABASE_URL 未配置')
 
@@ -105,10 +106,10 @@ async function publishedAgent(skillCreationEnabled: boolean) {
   })
   await database`update agent_versions set status = 'published' where tenant_id = ${tenantId} and id = ${created.version.id}`
   await database`
-    update agents set status = 'published', active_version_id = ${created.version.id}, draft_version_id = null,
-                      visible_role_ids = ${database.json(['role-employee'])}
+    update agents set status = 'published', active_version_id = ${created.version.id}, draft_version_id = null
      where tenant_id = ${tenantId} and id = ${created.agent.id}
   `
+  await grantRoleVisibility(database, 'agent', created.agent.id, ['role-employee'])
   return created.version.id
 }
 

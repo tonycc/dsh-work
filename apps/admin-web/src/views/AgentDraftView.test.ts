@@ -61,7 +61,7 @@ const AccessPanelStub = defineComponent({
 function accessFixture(overrides: Partial<AgentAccess> = {}): AgentAccess {
   return {
     agentId: draftAgent.id, revision: 2, principalId: `principal-agent-${draftAgent.id}`, principalStatus: 'active',
-    visibleRoleIds: ['role-employee'], roleIds: ['role-employee'], dataScopes: [],
+    visibility: { all: true, departments: [], users: [] }, roleIds: ['role-employee'], dataScopes: [],
     roleOptions: [{ id: 'role-employee', name: '普通员工', status: 'active' }], scopeOptions: [],
     routines: [],
     ...overrides,
@@ -115,7 +115,7 @@ it('从未发布的 Agent 按四步编辑：职责与人格、能力、角色与
     expect(wrapper.get('[aria-current="step"]').text()).toContain('职责与人格')
     expect(wrapper.get('[data-testid="draft-version-label"]').text()).toBe('草稿 v0.1.0 · 尚未发布')
     expect(wrapper.get('[data-testid="draft-save-status"]').text()).toBe('草稿与服务端一致')
-    // 已选择可见角色与岗位角色时步骤显示已完成。
+    // 已选择可见范围与岗位角色时步骤显示已完成。
     expect(wrapper.get('[aria-label^="3. 角色与权限"]').attributes('aria-label')).toBe('3. 角色与权限，已完成')
   } finally {
     wrapper.unmount()

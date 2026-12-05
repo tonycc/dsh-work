@@ -235,6 +235,8 @@ const ROUTE_SEGMENT_RULES: Record<string, AdminRouteRule> = {
   'usage-analytics': { kind: 'module', module: 'ops' },
   // 系统健康（含知识库检索、执行容器等组件状态）供各模块页面提示可用性，任一模块管理员可读。
   health: { kind: 'any-admin-read' },
+  // 可见范围选择器的候选部门与员工（RO-S2）：Agent、Skill、知识库的表单共用，任一模块管理员可读。
+  'visibility-options': { kind: 'any-admin-read' },
   'platform-status': { kind: 'module', module: 'ops' },
   // 平台配置（运行参数配置方案 RP12）：查看与保存按“平台配置”模块；安全类参数由服务层在事务内逐项复核平台管理员（RP16）。
   'platform-config': { kind: 'module', module: 'config' },
