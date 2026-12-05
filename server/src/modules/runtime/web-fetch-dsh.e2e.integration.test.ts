@@ -209,7 +209,7 @@ describe('读取网页方案 P1：受控真实 DSH 下 web_fetch 的服务端复
     const id = `agent-web-fetch-${nonce}`
     const created = await agents.createAgent({
       id, name: '读取网页验收', description: '一次性核对读取网页的服务端复核。', owner: employee, department: '验收',
-      visibleRoleIds: ['role-employee'], executionRoleIds: ['role-employee'], executionDataScopes: ['workspace:authorized'],
+      visibility: { all: true }, executionRoleIds: ['role-employee'], executionDataScopes: ['workspace:authorized'],
       welcomeMessage: '', examplePrompts: ['读一下这个网页'],
       systemPrompt: '你是一次性验收助手。按用户要求联网搜索并读取网页，简短回答。', workInstructions: '', skills: [],
       mcpScope: { mode: 'none', connectorIds: [] }, webSearchEnabled: true, webFetchEnabled: true,

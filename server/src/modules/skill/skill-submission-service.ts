@@ -77,8 +77,8 @@ export class SkillSubmissionService {
   async listAvailableSkills(manifest: RuntimeManifest, input: Record<string, unknown>) {
     assertConversation(manifest)
     const query = typeof input['query'] === 'string' ? input['query'].trim().toLowerCase() : ''
-    const context = await this.authorization.authorizeWorkbench({ userId: manifest.user_context.user_id })
-    const installed = (await this.skills.listWorkbenchSkills(context.roleIds))
+    await this.authorization.authorizeWorkbench({ userId: manifest.user_context.user_id })
+    const installed = (await this.skills.listWorkbenchSkills(manifest.user_context.user_id))
       .map(skill => ({ name: skill.name, description: skill.description, source: 'skill-plaza' as const }))
     const builtin = (this.builtinSkills?.skills ?? [])
       .map(skill => ({ name: skill.name, description: skill.description, source: 'platform-builtin' as const }))

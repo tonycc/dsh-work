@@ -40,7 +40,7 @@ test('Agent lifecycle publishes, versions, rolls back and controls employee visi
     description: '用于验证 Agent 完整版本生命周期和员工端可见性。',
     owner: '不会采用客户端负责人',
     department: '不会采用客户端部门',
-    visibleRoleIds: ['role-employee'],
+    visibility: { all: true },
     welcomeMessage: '',
     examplePrompts: ['请介绍你的能力'],
     systemPrompt: '你是集成测试助手，只能根据当前授权数据回答，并且必须给出简洁、可验证的结论。',

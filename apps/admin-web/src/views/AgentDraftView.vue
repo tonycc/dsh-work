@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { hasVisibility } from '@/utils/visibility'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
@@ -28,7 +29,7 @@ const accessDrawerOpen = ref(false)
 const releasePanel = ref<InstanceType<typeof AgentReleasePanel>>()
 const audiencePanel = ref<InstanceType<typeof AgentAccessPanel>>()
 const stepSaving = ref(false)
-/** 从未发布的 Agent 的岗位权限快照，用于判断「角色与权限」是否已完成（可见角色与岗位角色必填）。 */
+/** 从未发布的 Agent 的岗位权限快照，用于判断「角色与权限」是否已完成（可见范围与岗位角色必填）。 */
 const accessSnapshot = ref<AgentAccess>()
 
 const agentId = computed(() => String(route.params.agentId ?? ''))
@@ -47,7 +48,7 @@ const draftErrors = computed(() => validateAgentDraft(editor.form))
 /** 最近一次离开时保存失败的编辑步骤（例如服务端拒绝所选 Skill）；保存成功后清除。 */
 const saveFailedStep = ref<AgentDraftStep>()
 watch(() => editor.state.value, state => { if (state === 'saved') saveFailedStep.value = undefined })
-const accessComplete = computed(() => Boolean(accessSnapshot.value?.visibleRoleIds.length && accessSnapshot.value.roleIds.length))
+const accessComplete = computed(() => Boolean(accessSnapshot.value && hasVisibility(accessSnapshot.value.visibility) && accessSnapshot.value.roleIds.length))
 
 /** 「角色与权限」只在从未发布时作为一步出现；已发布 Agent 在详情页岗位权限中修改。 */
 const steps = computed(() => {
@@ -123,7 +124,7 @@ async function refreshAgent() {
 
 /**
  * 「角色与权限」与其他步骤一样没有单独的保存按钮：离开这一步时保存，保存失败则停留在本步。
- * 向后前进时先检查必填（可见角色、岗位角色），返回上一步或退出时只保存、不拦截。
+ * 向后前进时先检查必填（可见范围、岗位角色），返回上一步或退出时只保存、不拦截。
  */
 async function saveAudience(forward: boolean): Promise<boolean> {
   const panel = audiencePanel.value
@@ -155,7 +156,7 @@ async function goToStep(step: AgentDraftStep) {
   if (step === 'release' && currentStep.value !== 'audience' && canManage.value && !activeVersion.value) {
     const loaded = await loadAccessSnapshot()
     if (loaded && !accessComplete.value) {
-      ElMessage.warning('请先在「角色与权限」中选择可见角色和岗位角色')
+      ElMessage.warning('请先在「角色与权限」中选择谁能用它和岗位角色')
       await router.replace({ query: { ...route.query, step: 'audience' } })
       return
     }

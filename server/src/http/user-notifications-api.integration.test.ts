@@ -37,6 +37,7 @@ import { registerWorkspaceActivityRoutes } from './workbench/workspace-activity-
 import { registerWorkspaceMemberRoutes } from './workbench/workspace-member-routes.ts'
 import { registerWorkspaceAgentMemberRoutes } from './workbench/workspace-agent-member-routes.ts'
 import { fixtureAgentSpec } from '../testing/agent-spec-fixture.ts'
+import { grantRoleVisibility } from '../testing/visibility-fixture.ts'
 
 // NC-01、NC-02（e2e/catalog/notifications.md，功能规则 3.7）：与本人相关的四类事件各产生一条通知，
 // 读取时按当前权限解析名称；未读、已读、静音与打开群组时 @ 通知一并已读。
@@ -425,9 +426,10 @@ async function insertAgent(agentId: string) {
     )
   `
   await database`
-    update agents set visible_role_ids = ${database.json(['role-employee'] as string[])}, active_version_id = ${versionId}
+    update agents set active_version_id = ${versionId}
      where tenant_id = ${tenantId} and id = ${agentId}
   `
+  await grantRoleVisibility(database, 'agent', agentId, ['role-employee'])
   await database`
     insert into agent_principal_role_grants (tenant_id, principal_id, role_id)
     values (${tenantId}, ${`principal-agent-${agentId}`}, 'role-employee')

@@ -285,16 +285,17 @@ export class AdminQueryService {
 
     const timestamp = prototypeTimestamp()
     const version = '0.1.0'
-    const { actor, changeSummary, visibleRoleIds, executionRoleIds: _roles, executionDataScopes: _scopes, ...configuration } = normalizedInput
+    const { actor, changeSummary, visibility: _visibility, executionRoleIds: _roles, executionDataScopes: _scopes, ...configuration } = normalizedInput
     void _roles
     void _scopes
+    void _visibility
     const { webSearchEnabled: _webSearch, projectTasksEnabled: _projectTasks, agentRecommendationEnabled: _recommendation,
       skillCreationEnabled: _skillCreation, webFetchEnabled: _webFetch, ...definition } = configuration
     const agent: AgentDefinition = {
       ...definition,
       capabilities: normalizeCapabilityFlags(configuration),
-      roleIds: visibleRoleIds ?? [],
-      visibility: visibleRoleIds?.length ? `指定 ${visibleRoleIds.length} 个角色` : '未设置',
+      roleIds: [],
+      visibility: _visibility ? '已设置' : '未设置',
       status: 'draft',
       version,
       updatedAt: timestamp,
@@ -454,15 +455,19 @@ export class AdminQueryService {
     return this.repository.updateSkill(input.skillId, { coveredBuiltinScenarios: scenarios })
   }
 
-  /** 冒烟只校验形状并保存，不复核角色是否存在（真实规则见 PostgresSkillService.setVisibleRoles）。 */
-  async setVisibleRoles(input: { skillId: string; roleIds: unknown; reason: unknown; actor: string }) {
+  /** 冒烟只校验形状并保存，不复核部门与人员是否存在（真实规则见 PostgresSkillService.setVisibility）。 */
+  async setVisibility(input: { skillId: string; visibility: unknown; reason: unknown; actor: string }) {
     if (!input.actor.trim()) throw stateConflict('操作人不能为空')
     if (typeof input.reason !== 'string' || !input.reason.trim()) throw invalidRequest('请填写 1～500 字的调整原因')
-    const roleIds = input.roleIds
-    if (roleIds !== null && (!Array.isArray(roleIds) || !roleIds.length || roleIds.some(role => typeof role !== 'string'))) {
-      throw invalidRequest('可见角色须为非空的角色 ID 列表；全员可见时传 null')
+    const value = input.visibility as { all?: boolean; departments?: Array<{ id: string; includeDescendants?: boolean }>; userIds?: string[] } | null
+    if (!value || typeof value !== 'object') throw invalidRequest('Skill 可见范围参数无效')
+    const visibility = {
+      all: value.all === true,
+      departments: value.all ? [] : (value.departments ?? []).map(item => ({ id: item.id, name: item.id, includeDescendants: item.includeDescendants ?? true, active: true })),
+      users: value.all ? [] : (value.userIds ?? []).map(id => ({ id, name: id, active: true })),
     }
-    return this.repository.updateSkill(input.skillId, { visibleRoleIds: roleIds as string[] | null })
+    if (!visibility.all && !visibility.departments.length && !visibility.users.length) throw invalidRequest('请选择全体员工，或至少一个部门或人员')
+    return this.repository.updateSkill(input.skillId, { visibility })
   }
 
   async getBuiltinToolStatus(): Promise<BuiltinToolStatus> {

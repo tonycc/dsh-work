@@ -3,11 +3,13 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { adminApi } from '@/api/client'
-import type { AgentAccess, AgentRoutineSchedule } from '@/types/domain'
+import type { AgentAccess, AgentRoutineSchedule, VisibilityInput } from '@/types/domain'
+import VisibilityPicker from '@/components/VisibilityPicker.vue'
+import { describeVisibility, emptyVisibilityInput, isEmptyVisibility, sameVisibility, toVisibilityInput, visibilityNarrowed } from '@/utils/visibility'
 
 /**
  * S2 岗位权限：Agent 作为 AI 员工，与人类员工一样由管理员授权。
- * 可见角色（谁可以向它请求工作）、岗位角色（以什么身份执行）
+ * 可见范围（谁能用它，按部门与人员）、岗位角色（以什么身份执行）
  * 都属于 Agent 而非版本，保存后立即生效，不需要重新验证。
  */
 const props = defineProps<{
@@ -26,7 +28,7 @@ const loading = ref(false)
 const saving = ref(false)
 const loadError = ref('')
 const form = reactive({
-  visibleRoleIds: [] as string[],
+  visibility: emptyVisibilityInput() as VisibilityInput,
   roleIds: [] as string[],
   principalStatus: 'active' as 'active' | 'disabled',
 })
@@ -58,20 +60,20 @@ function roleSelectable(id: string, selected: string[]) {
 }
 
 const dirty = computed(() => Boolean(access.value && (
-  !sameSet(form.visibleRoleIds, access.value.visibleRoleIds)
+  !sameVisibility(form.visibility, toVisibilityInput(access.value.visibility))
   || !sameSet(form.roleIds, access.value.roleIds)
   || form.principalStatus !== access.value.principalStatus
 )))
 
 /**
- * 草稿流程（embedded）：可见角色与岗位角色必填，全部由管理员手动选择，不预填、不自动授予。
+ * 草稿流程（embedded）：可见范围与岗位角色必填，全部由管理员手动选择，不预填、不自动授予。
  */
 const attempted = ref(false)
 const requiredErrors = computed(() => ({
-  visibleRoleIds: form.visibleRoleIds.length ? '' : '请选择可以使用它的员工角色',
+  visibility: isEmptyVisibility(form.visibility) ? '请选择谁能用它' : '',
   roleIds: form.roleIds.length ? '' : '请选择它持有的岗位角色',
 }))
-const complete = computed(() => !requiredErrors.value.visibleRoleIds && !requiredErrors.value.roleIds)
+const complete = computed(() => !requiredErrors.value.visibility && !requiredErrors.value.roleIds)
 
 /** 前进到下一步前调用：缺必填项时显示字段错误并返回 false。 */
 function validateRequired() {
@@ -94,9 +96,9 @@ const overview = computed(() => {
   const current = access.value
   if (!current) return []
   const lines: string[] = []
-  lines.push(current.visibleRoleIds.length
-    ? `${current.visibleRoleIds.map(roleName).join('、')}可以向它请求工作`
-    : '尚未设置可见角色，员工暂时无法使用')
+  lines.push(current.visibility.all || current.visibility.departments.length || current.visibility.users.length
+    ? `${describeVisibility(current.visibility)}可以使用它`
+    : '尚未设置谁能用它，员工暂时无法使用')
   lines.push(current.roleIds.length ? `持有岗位角色 ${current.roleIds.map(roleName).join('、')}` : '未持有岗位角色')
   for (const routine of current.routines) {
     lines.push(`${scheduleText(routine.schedule)}，向${routine.recipientName}交付「${routine.name}」${routine.status === 'active' ? '' : '（已暂停）'}`)
@@ -106,7 +108,7 @@ const overview = computed(() => {
 })
 
 function resetForm(value: AgentAccess) {
-  form.visibleRoleIds = sorted(value.visibleRoleIds)
+  form.visibility = toVisibilityInput(value.visibility)
   form.roleIds = sorted(value.roleIds)
   form.principalStatus = value.principalStatus
 }
@@ -138,9 +140,9 @@ async function save({ confirm = true }: { confirm?: boolean } = {}): Promise<boo
   const current = access.value
   if (!current) return !loadError.value
   if (!dirty.value) return true
-  if (saving.value) return false
+  if (saving.value || isEmptyVisibility(form.visibility)) return false
   const narrowing = current.roleIds.some(role => !form.roleIds.includes(role))
-    || current.visibleRoleIds.some(role => !form.visibleRoleIds.includes(role))
+    || visibilityNarrowed(toVisibilityInput(current.visibility), form.visibility)
     || (current.principalStatus === 'active' && form.principalStatus === 'disabled')
   if (confirm) {
     try {
@@ -159,7 +161,7 @@ async function save({ confirm = true }: { confirm?: boolean } = {}): Promise<boo
   try {
     const updated = await adminApi.updateAgentAccess(current.agentId, {
       expectedRevision: current.revision,
-      visibleRoleIds: form.visibleRoleIds,
+      visibility: form.visibility,
       roleIds: form.roleIds,
       principalStatus: form.principalStatus,
     })
@@ -192,13 +194,11 @@ defineExpose({ reload: load, access, dirty, save, complete, validateRequired })
       <el-button link type="primary" @click="load">重新读取</el-button>
     </el-alert>
 
-    <!-- 草稿流程「角色与权限」：可见角色、岗位角色必填；不预填，不自动授予，执行身份不在这里管理。 -->
+    <!-- 草稿流程「角色与权限」：可见范围、岗位角色必填；不预填，不自动授予，执行身份不在这里管理。 -->
     <template v-if="access && embedded">
       <el-form label-position="top" class="agent-access__form">
-        <el-form-item label="谁可以使用它" required :error="attempted ? requiredErrors.visibleRoleIds : ''">
-          <el-select v-model="form.visibleRoleIds" multiple filterable aria-label="可见角色" placeholder="选择可以使用该 Agent 的员工角色" :disabled="!canManage">
-            <el-option v-for="role in access.roleOptions" :key="role.id" :label="role.status === 'active' ? role.name : `${role.name}（已停用）`" :value="role.id" :disabled="!roleSelectable(role.id, form.visibleRoleIds)" />
-          </el-select>
+        <el-form-item label="谁能用它" required :error="attempted ? requiredErrors.visibility : ''">
+          <VisibilityPicker v-model="form.visibility" :saved="access.visibility" :disabled="!canManage" label="谁能用它" />
         </el-form-item>
         <el-form-item label="岗位角色" required :error="attempted ? requiredErrors.roleIds : ''">
           <el-select v-model="form.roleIds" multiple filterable aria-label="岗位角色" placeholder="选择它持有的岗位角色，决定它以什么身份执行" :disabled="!canManage">
@@ -222,11 +222,8 @@ defineExpose({ reload: load, access, dirty, save, complete, validateRequired })
       </div>
 
       <el-form label-position="top" class="agent-access__form">
-        <el-form-item label="谁可以向它请求工作（可见角色）">
-          <el-select v-model="form.visibleRoleIds" multiple filterable aria-label="可见角色" placeholder="选择可以使用该 Agent 的员工角色" :disabled="!canManage">
-            <el-option v-for="role in access.roleOptions" :key="role.id" :label="role.status === 'active' ? role.name : `${role.name}（已停用）`" :value="role.id" :disabled="!roleSelectable(role.id, form.visibleRoleIds)" />
-          </el-select>
-          <p class="field-help">只决定员工能否选择它，不授予它任何执行权限。</p>
+        <el-form-item label="谁能用它" :error="dirty ? requiredErrors.visibility : ''">
+          <VisibilityPicker v-model="form.visibility" :saved="access.visibility" :disabled="!canManage" label="谁能用它" />
         </el-form-item>
         <el-form-item label="它持有的岗位角色">
           <el-select v-model="form.roleIds" multiple filterable aria-label="岗位角色" placeholder="选择它持有的岗位角色" :disabled="!canManage">
@@ -247,7 +244,7 @@ defineExpose({ reload: load, access, dirty, save, complete, validateRequired })
 
       <div v-if="canManage" class="agent-access__actions">
         <el-button :disabled="!dirty || saving" @click="discard">放弃修改</el-button>
-        <el-button type="primary" :loading="saving" :disabled="!dirty" data-action="save-agent-access" @click="save()">保存岗位权限</el-button>
+        <el-button type="primary" :loading="saving" :disabled="!dirty || Boolean(requiredErrors.visibility)" data-action="save-agent-access" @click="save()">保存岗位权限</el-button>
       </div>
     </template>
   </section>

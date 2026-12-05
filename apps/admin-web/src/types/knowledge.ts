@@ -36,6 +36,10 @@ export interface KnowledgeAdminBase {
   ownerDepartmentName: string
   ownerDepartmentActive: boolean
   grants: KnowledgeAdminGrant[]
+  /** 授给全体员工（RO-S2）。部门授权在 grants 中。 */
+  allEmployees: boolean
+  /** 直接授给的人员（RO-S2）。 */
+  users: Array<{ id: string; name: string; active: boolean }>
   documentCount: number | null
   updatedAt: string | null
   embeddingModelId: string | null

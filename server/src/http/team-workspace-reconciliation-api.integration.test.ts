@@ -18,6 +18,7 @@ import { registerAgentRoutes } from './admin/agent-routes.ts'
 import { registerOperationsRoutes } from './admin/operations-routes.ts'
 import { registerWorkspaceAgentMemberRoutes } from './workbench/workspace-agent-member-routes.ts'
 import { fixtureAgentSpec } from '../testing/agent-spec-fixture.ts'
+import { grantRoleVisibility } from '../testing/visibility-fixture.ts'
 
 const databaseUrl = process.env.DSH_WORK_TEST_DATABASE_URL
 if (!databaseUrl) throw new Error('DSH_WORK_TEST_DATABASE_URL 未配置')
@@ -590,7 +591,7 @@ async function createPublishedAgent(input: {
       ${versionId}, ${tenantId}, ${input.id}, '1.0.0', 'published', ${input.ownerId}, 'T7 测试版本', ${database.json(fixtureAgentSpec({ agentId: input.id, version: '1.0.0', name: 'T7 测试 Agent', description: 'T7 对账与治理集成测试。', welcomeMessage: '', examplePrompts: ['测试'] as string[], systemPrompt: '你是 T7 集成测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: input.skillRefs ?? [] }))}
     )
   `
-  await database`update agents set visible_role_ids = ${database.json(['role-employee'])} where tenant_id = ${tenantId} and id = ${input.id}`
+  await grantRoleVisibility(database, 'agent', input.id, ['role-employee'])
   await database`
     update agents set active_version_id = ${versionId}
      where tenant_id = ${tenantId} and id = ${input.id}

@@ -6,6 +6,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import type { KnowledgeAdminBase, KnowledgeAdminBaseList, KnowledgeAdminDepartment, KnowledgeAdminOverview } from '@/types/knowledge'
+import type { VisibilityInput } from '@/types/domain'
+import VisibilityPicker from '@/components/VisibilityPicker.vue'
+import { sameVisibility } from '@/utils/visibility'
 
 /**
  * 管理端“企业知识库”（功能规则第 11 节，WK-S3）：连接配置与健康状态、全部知识库与跨部门授权、
@@ -42,13 +45,15 @@ const rerankDegraded = (outcome: string | null | undefined) => outcome === 'mode
 const modelIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const connection = computed(() => overview.value?.connection)
-const attentionOf = (base: KnowledgeAdminBase) => !base.ownerDepartmentActive || base.grants.length === 0 || base.needsRebuild
+/** 没有任何可见对象（部门、全体员工或人员）：员工都看不到。 */
+const noAudience = (base: KnowledgeAdminBase) => base.grants.length === 0 && !base.allEmployees && !base.users.length
+const attentionOf = (base: KnowledgeAdminBase) => !base.ownerDepartmentActive || noAudience(base) || base.needsRebuild
   || base.status === 'unavailable' || base.summaryModelConfigured === true
 const activeBases = computed(() => baseList.value.items.filter(base => base.status === 'active'))
 const activeBaseCount = computed(() => activeBases.value.length)
 // 分项只统计有效的知识库：“原连接已更换”的单列一项，不再重复计入其他分项（PR 116 评审）。
 const counts = computed(() => ({
-  noGrant: activeBases.value.filter(base => base.grants.length === 0).length,
+  noGrant: activeBases.value.filter(noAudience).length,
   ownerDeleted: activeBases.value.filter(base => !base.ownerDepartmentActive).length,
   rebuild: activeBases.value.filter(base => base.needsRebuild).length,
   moved: baseList.value.items.filter(base => base.status === 'unavailable').length,
@@ -124,11 +129,25 @@ async function run<T>(action: () => Promise<T>, success: string): Promise<T | un
   }
 }
 
-// —— 可见部门 ——
+// —— 可见范围：部门授权，加上全体员工与指定人员（RO-S2，VIS-03） ——
 const grantDialog = reactive({ open: false, baseId: '', departmentId: '', includeDescendants: true })
 const grantBase = computed(() => baseList.value.items.find(base => base.id === grantDialog.baseId))
+const audienceOf = (base: KnowledgeAdminBase | undefined): VisibilityInput =>
+  ({ all: Boolean(base?.allEmployees), departments: [], userIds: base?.users.map(user => user.id) ?? [] })
+const audienceDraft = ref<VisibilityInput>(audienceOf(undefined))
+const audienceChanged = computed(() => !sameVisibility(audienceDraft.value, audienceOf(grantBase.value)))
 function openGrants(base: KnowledgeAdminBase) {
   Object.assign(grantDialog, { open: true, baseId: base.id, departmentId: '', includeDescendants: true })
+  audienceDraft.value = audienceOf(base)
+}
+async function saveAudience() {
+  const result = await run(() => adminApi.setKnowledgeAudience(grantDialog.baseId, {
+    allEmployees: audienceDraft.value.all, userIds: audienceDraft.value.all ? [] : audienceDraft.value.userIds,
+  }), '可见范围已保存')
+  if (result) {
+    baseList.value = result
+    audienceDraft.value = audienceOf(grantBase.value)
+  }
 }
 async function addGrant() {
   if (!grantDialog.departmentId) return
@@ -348,7 +367,7 @@ onMounted(load)
         </div>
         <div class="overview-stat" :class="{ 'overview-stat--attention': counts.attention > 0 }">
           <dt>需要处理</dt>
-          <dd><strong class="overview-stat__value">{{ counts.attention }}</strong><small>无可见部门 {{ counts.noGrant }} · 归属部门已删除 {{ counts.ownerDeleted }} · 需重建 {{ counts.rebuild }}<template v-if="counts.moved"> · 原连接已更换 {{ counts.moved }}</template><template v-if="counts.summary"> · 已配置摘要模型 {{ counts.summary }}</template></small></dd>
+          <dd><strong class="overview-stat__value">{{ counts.attention }}</strong><small>无人可见 {{ counts.noGrant }} · 归属部门已删除 {{ counts.ownerDeleted }} · 需重建 {{ counts.rebuild }}<template v-if="counts.moved"> · 原连接已更换 {{ counts.moved }}</template><template v-if="counts.summary"> · 已配置摘要模型 {{ counts.summary }}</template></small></dd>
         </div>
         <div class="overview-stat">
           <dt>最近 24 小时检索</dt>
@@ -385,11 +404,13 @@ onMounted(load)
                 <el-tag v-if="!row.ownerDepartmentActive" type="danger" size="small">已删除</el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="可见部门" min-width="200">
+            <el-table-column label="可见范围" min-width="200">
               <template #default="{ row }">
                 <div class="knowledge-admin__tags">
+                  <el-tag v-if="row.allEmployees" type="primary" size="small" effect="plain">全体员工</el-tag>
                   <el-tag v-for="grant in row.grants" :key="grant.id" :type="grant.grantedVia === 'admin' ? 'primary' : 'info'" size="small" effect="plain">{{ grantLabel(grant) }}</el-tag>
-                  <el-tag v-if="!row.grants.length" type="warning" size="small">无可见部门</el-tag>
+                  <el-tag v-for="user in row.users" :key="user.id" type="primary" size="small" effect="plain">{{ user.name }}</el-tag>
+                  <el-tag v-if="noAudience(row)" type="warning" size="small">无人可见</el-tag>
                 </div>
               </template>
             </el-table-column>
@@ -408,7 +429,7 @@ onMounted(load)
             <el-table-column v-if="canManage" label="操作" width="300">
               <template #default="{ row }">
                 <el-button v-if="row.status === 'unavailable'" link type="primary" :disabled="!connection?.enabled || saving" @click="restoreBase(row)">恢复</el-button>
-                <el-button link type="primary" @click="openGrants(row)">可见部门</el-button>
+                <el-button link type="primary" @click="openGrants(row)">可见范围</el-button>
                 <el-button link type="primary" @click="openOwner(row)">归属部门</el-button>
                 <el-button link type="danger" :disabled="!connection?.enabled" @click="removeBase(row)">删除</el-button>
               </template>
@@ -489,7 +510,12 @@ onMounted(load)
       </el-tabs>
     </section>
 
-    <el-dialog v-model="grantDialog.open" :title="`可见部门 · ${grantBase?.name ?? ''}`" width="560px" append-to-body>
+    <el-dialog v-model="grantDialog.open" :title="`可见范围 · ${grantBase?.name ?? ''}`" width="560px" append-to-body>
+      <div class="knowledge-audience">
+        <VisibilityPicker v-model="audienceDraft" :saved="grantBase ? { all: grantBase.allEmployees, departments: [], users: grantBase.users } : null" :departments="false" :disabled="saving" label="全体员工或指定人员" />
+        <el-button v-if="audienceChanged" type="primary" size="small" :loading="saving" data-action="save-knowledge-audience" @click="saveAudience">保存</el-button>
+      </div>
+      <h4 class="knowledge-audience__title">可见部门</h4>
       <p class="knowledge-admin__hint">平台管理员可以授给任意部门（含全公司）并撤销任何授权，包括员工授予的。</p>
       <ul class="knowledge-grant-list">
         <li v-for="grant in grantBase?.grants ?? []" :key="grant.id">
@@ -498,7 +524,7 @@ onMounted(load)
           <el-button link type="danger" :disabled="saving" :aria-label="`撤销${grantLabel(grant)}`" @click="revokeGrant(grant.id)">撤销</el-button>
         </li>
       </ul>
-      <el-alert v-if="grantBase && !grantBase.grants.length" type="warning" :closable="false" show-icon title="没有任何可见部门：员工都看不到这个知识库。" />
+      <el-alert v-if="grantBase && noAudience(grantBase)" type="warning" :closable="false" show-icon title="员工都看不到这个知识库。" />
       <div class="knowledge-grant-add">
         <el-select v-model="grantDialog.departmentId" filterable placeholder="选择部门" aria-label="添加部门">
           <el-option v-for="department in departments" :key="department.id" :value="department.id" :label="department.root ? '全公司（根部门）' : department.label" />
@@ -512,7 +538,7 @@ onMounted(load)
     </el-dialog>
 
     <el-dialog v-model="ownerDialog.open" title="修改归属部门" width="480px" append-to-body>
-      <p class="knowledge-admin__hint">归属部门里具备文档管理或知识库管理权限的员工可以维护这个知识库。修改归属部门不改变可见部门。</p>
+      <p class="knowledge-admin__hint">归属部门里具备文档管理或知识库管理权限的员工可以维护这个知识库。修改归属部门不改变可见范围。</p>
       <el-select v-model="ownerDialog.departmentId" filterable placeholder="选择部门" aria-label="归属部门" style="width: 100%">
         <el-option v-for="department in ownerOptions" :key="department.id" :value="department.id" :label="department.label" />
       </el-select>
@@ -537,7 +563,7 @@ onMounted(load)
         </el-form-item>
       </el-form>
       <el-alert type="warning" :closable="false" show-icon
-        :title="`默认授给归属部门并包含下级，创建后可在“可见部门”中调整。嵌入模型使用当前配置（${connection?.embeddingModelId ?? '未配置'}）。管理端不上传文档，文档由归属部门的员工在员工端维护。`" />
+        :title="`默认授给归属部门并包含下级，创建后可在“可见范围”中调整。嵌入模型使用当前配置（${connection?.embeddingModelId ?? '未配置'}）。管理端不上传文档，文档由归属部门的员工在员工端维护。`" />
       <template #footer>
         <el-button @click="createDialog.open = false">取消</el-button>
         <el-button type="primary" :disabled="!createDialog.name.trim() || !createDialog.ownerDepartmentId" :loading="saving" @click="confirmCreate">创建</el-button>
@@ -572,6 +598,8 @@ onMounted(load)
 .knowledge-connection__health dl div { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--color-border); font-size: var(--font-size-caption); }
 .knowledge-connection__health dt { color: var(--color-text-secondary); }
 .knowledge-connection__health dd { margin: 0; }
+.knowledge-audience { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-bottom: 16px; }
+.knowledge-audience__title { margin: 0; color: var(--color-text-heading); font-size: var(--font-size-caption); }
 .knowledge-grant-list { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; padding: 0; list-style: none; }
 .knowledge-grant-list li { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 12px; border: 1px solid var(--color-border); border-radius: 8px; }
 .knowledge-grant-list__name { flex: 1; }

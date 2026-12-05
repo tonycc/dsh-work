@@ -16,6 +16,7 @@ import { unavailableSkillTools } from '../runtime/builtin-tools.ts'
 import { agentSpecFromConfiguration, assertAgentSpecContent, type AgentSpec } from './agent-spec.ts'
 import { normalizeAgentMcpScope } from '../tool/agent-mcp-scope.ts'
 import { RequestError, invalidRequest } from '../../domain/request-errors.ts'
+import { describeVisibility, readVisibility } from '../authorization/resource-visibility.ts'
 
 /**
  * Agent 与版本行的读取列、行映射和配置规范化：Agent 服务、验证服务与工作台查询共用。
@@ -47,6 +48,8 @@ export interface AgentRow extends AgentCapabilityFlags {
   systemPrompt: string
   /** Agent-level audience: roles that may ask this Agent for work. */
   roleIds: string[]
+  /** 可见范围摘要（RO-S2），由 readAgentRows 填入。 */
+  visibilityLabel?: string
   examplePrompts: string[]
   allowWorkspaceJoin: boolean
   maxOutputBytes: number
@@ -124,7 +127,15 @@ export async function readAgentRows(sql: Sql, filter: postgres.Fragment, tail: p
      where a.tenant_id = ${tenantId} ${filter}
      ${tail}
   `
-  return rows.map(withCapabilityFlags)
+  const labels = await visibilityLabels(sql, rows.map(row => row.id))
+  return rows.map(row => withCapabilityFlags({ ...row, visibilityLabel: labels.get(row.id) }))
+}
+
+/** Agent 可见范围的摘要文字（RO-S2）：全体员工、部门与人员；没有授权时为“未设置”。 */
+export async function visibilityLabels(sql: Sql, agentIds: string[]): Promise<Map<string, string>> {
+  const visibility = await readVisibility(sql, 'agent', agentIds)
+  return new Map([...visibility.entries()].map(([id, value]) => [id,
+    !value.all && !value.departments.length && !value.users.length ? '未设置' : describeVisibility(value)]))
 }
 
 /** 版本行：元数据 + 定义列。`filter` 以 `and …` 追加在租户条件之后。 */
@@ -224,7 +235,7 @@ export function toAgentDefinition(row: AgentRow): AgentDefinition {
     description: row.description,
     owner: row.owner,
     department: row.department,
-    visibility: audienceLabel(row.roleIds),
+    visibility: row.visibilityLabel ?? '未设置',
     roleIds: row.roleIds,
     allowWorkspaceJoin: row.allowWorkspaceJoin,
     // 管理状态优先于草稿外观：停用中的 Agent 即使有待发布草稿也显示「已停用」，
@@ -247,10 +258,6 @@ export function toAgentDefinition(row: AgentRow): AgentDefinition {
     updatedAt: row.updatedAt.toISOString(),
     revision: String(row.revision),
   }
-}
-
-export function audienceLabel(roleIds: string[]) {
-  return roleIds.length === 0 ? '未设置' : roleIds.includes('role-employee') ? '全体试点员工' : `指定 ${roleIds.length} 个角色`
 }
 
 export function toVersionRecord(row: VersionRow): AgentVersionRecord {

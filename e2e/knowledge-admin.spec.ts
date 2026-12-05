@@ -21,7 +21,7 @@ test('KB-ADM-P0: 企业知识库在独立分组中，列出全部知识库并标
   const rows = page.locator('.el-table__body tr')
   await expect(rows).toHaveCount(5)
   await expect(page.getByRole('row', { name: /旧版质量手册/ })).toContainText('已删除')
-  await expect(page.getByRole('row', { name: /旧版质量手册/ })).toContainText('无可见部门')
+  await expect(page.getByRole('row', { name: /旧版质量手册/ })).toContainText('无人可见')
   await expect(page.getByRole('row', { name: /销售话术库/ })).toContainText('需重建')
   // 功能规则第 11 节：WeKnora 中被配置了摘要模型的知识库标出。
   await expect(page.getByRole('row', { name: /销售话术库/ })).toContainText('已配置摘要模型')
@@ -31,18 +31,25 @@ test('KB-ADM-P0: 企业知识库在独立分组中，列出全部知识库并标
   await expect(rows).toHaveCount(2)
 })
 
-test('KB-ADM-P0: 可见部门授给全公司、撤销，修改归属部门，新建与删除', async ({ page }) => {
+test('KB-ADM-P0: 可见部门授给全公司、撤销，授给指定人员，修改归属部门，新建与删除', async ({ page }) => {
   await page.goto(`${adminUrl}/knowledge`)
-  await page.getByRole('row', { name: /计划组工作手册/ }).getByRole('button', { name: '可见部门' }).click()
-  const grants = page.getByRole('dialog', { name: /可见部门/ })
+  await page.getByRole('row', { name: /计划组工作手册/ }).getByRole('button', { name: '可见范围' }).click()
+  const grants = page.getByRole('dialog', { name: /可见范围/ })
   await grants.getByLabel('添加部门').click()
   await page.getByRole('option', { name: '全公司（根部门）' }).click()
   await grants.getByRole('button', { name: '添加' }).click()
   await expect(grants.getByText('全公司', { exact: true })).toBeVisible()
   await grants.getByRole('button', { name: '撤销计划组（含下级）' }).click()
   await expect(grants.getByText('计划组（含下级）')).toHaveCount(0)
+  // VIS-03：在部门之外授给指定人员。
+  await grants.getByTestId('visibility-some').click()
+  await grants.getByLabel('添加人员').click()
+  await page.getByRole('option', { name: /张伟/ }).click()
+  await grants.getByRole('button', { name: '保存' }).click()
+  await expect(grants.getByTestId('visibility-chosen-user')).toContainText('张伟')
   await grants.getByRole('button', { name: '完成' }).click()
   await expect(page.getByRole('row', { name: /计划组工作手册/ })).toContainText('全公司')
+  await expect(page.getByRole('row', { name: /计划组工作手册/ })).toContainText('张伟')
 
   await page.getByRole('row', { name: /旧版质量手册/ }).getByRole('button', { name: '归属部门' }).click()
   const owner = page.getByRole('dialog', { name: '修改归属部门' })

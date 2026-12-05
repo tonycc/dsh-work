@@ -24,6 +24,7 @@ import { PostgresWorkspaceAgentMemberService } from '../../modules/workbench/app
 import type { DatabaseClient } from './database.ts'
 import { createThrowawayDatabase, type ThrowawayDatabase } from './test-database.ts'
 import { fixtureAgentSpec } from '../../testing/agent-spec-fixture.ts'
+import { grantRoleVisibility } from '../../testing/visibility-fixture.ts'
 
 const databaseUrl = process.env.DSH_WORK_TEST_DATABASE_URL
 if (!databaseUrl) throw new Error('DSH_WORK_TEST_DATABASE_URL 未配置')
@@ -150,7 +151,7 @@ test('authorization is fail-closed and compiles the effective identity into Runt
       name: '越权创建验证',
       description: '普通员工不能通过管理服务创建 Agent。',
       owner: '', department: '', 
-      visibleRoleIds: ['role-employee'], 
+      visibility: { all: true }, 
       welcomeMessage: '', examplePrompts: ['测试权限'],
       systemPrompt: '这是一个不会被创建的越权测试 Agent 配置。',
       maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300,
@@ -231,7 +232,7 @@ test('personal Skill sessions use a compatible stable default Agent and reject a
         ${agentVersionId}, 'tenant-dsh-work', ${agentId}, '1.0.0', 'published', 'U00008', now(), ${transaction.json(fixtureAgentSpec({ agentId: agentId, version: '1.0.0', name: '未开启联网搜索的候选 Agent', description: '验证 Skill 与 Agent 的工具兼容选择。', welcomeMessage: '', examplePrompts: [], systemPrompt: '只处理不需要工具的文本任务。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [] }))}
       )
     `
-    await transaction`update agents set visible_role_ids = '["role-employee"]' where tenant_id = 'tenant-dsh-work' and id = ${agentId}`
+    await grantRoleVisibility(transaction, 'agent', agentId, ['role-employee'])
     await transaction`update agents set active_version_id = ${agentVersionId} where id = ${agentId}`
     await transaction`
       insert into skills (id, tenant_id, key, name, category, description, owner_user_id, created_by, status)
@@ -325,7 +326,7 @@ test('5-T4 管理操作人与会话拒绝类型化：HTTP 仍是 403 permission_
     name: '类型化越权验证',
     description: '普通员工不能通过 Agent 管理服务创建 Agent。',
     owner: '', department: '', 
-    visibleRoleIds: ['role-employee'], 
+    visibility: { all: true }, 
     welcomeMessage: '', examplePrompts: ['测试权限'],
     systemPrompt: '这是一个不会被创建的越权测试 Agent 配置。',
     maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300,

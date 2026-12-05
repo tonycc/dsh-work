@@ -435,7 +435,7 @@ export interface AgentDefinition {
   department: string
   /** 员工可见范围的摘要文字，由 roleIds 派生。 */
   visibility: string
-  /** Agent 级可见角色：哪些角色可以向它请求工作；在岗位权限中修改，立即生效。 */
+  /** Agent 可见范围的一句话描述（如“全体员工”“销售部（含下级）”）；在岗位权限中修改，立即生效。 */
   roleIds: string[]
   allowWorkspaceJoin: boolean
   status: PublishStatus
@@ -493,6 +493,26 @@ export interface AgentJoinedWorkspaceRecord {
   createdAt: string
 }
 
+/** 可见范围（RO-S2）：全体员工，或部门（可含下级）与人员。Agent、Skill、知识库共用。 */
+export interface ResourceVisibility {
+  all: boolean
+  departments: Array<{ id: string; name: string; includeDescendants: boolean; active: boolean }>
+  users: Array<{ id: string; name: string; active: boolean }>
+}
+
+/** 保存可见范围时提交的形状。 */
+export interface VisibilityInput {
+  all: boolean
+  departments: Array<{ id: string; includeDescendants: boolean }>
+  userIds: string[]
+}
+
+/** 可见范围选择器的候选部门与在职员工。 */
+export interface VisibilityOptions {
+  departments: Array<{ id: string; parentId: string | null; name: string }>
+  employees: Array<{ id: string; name: string; departmentName: string | null }>
+}
+
 /** S2 岗位权限：谁可以向 Agent 请求工作、它持有哪些岗位角色、能接触哪些数据。属于 Agent，修改立即生效。 */
 export interface AgentAccess {
   agentId: string
@@ -500,7 +520,7 @@ export interface AgentAccess {
   revision: number
   principalId: string
   principalStatus: 'active' | 'disabled'
-  visibleRoleIds: string[]
+  visibility: ResourceVisibility
   roleIds: string[]
   dataScopes: string[]
   roleOptions: AgentAccessRoleOption[]
@@ -513,7 +533,7 @@ export interface AgentAccess {
 
 export interface UpdateAgentAccessInput {
   expectedRevision: number
-  visibleRoleIds: string[]
+  visibility: VisibilityInput
   roleIds: string[]
   principalStatus?: 'active' | 'disabled'
 }
@@ -661,8 +681,8 @@ export interface SkillDefinition {
   testPrompt: string
   /** 管理员设置的“覆盖内置场景”：运行中有该 Skill 时去掉对应场景的平台内置 Skill。 */
   coveredBuiltinScenarios?: BuiltinSkillScenario[]
-  /** Skill 可见范围：null 为全员；否则只有这些角色的员工能在 Skill 广场选用（Agent 固定引用不受限）。 */
-  visibleRoleIds?: string[] | null
+  /** Skill 可见范围：谁能在 Skill 广场选用（Agent 固定引用不受限）。 */
+  visibility?: ResourceVisibility
   /** 待发布版本来自员工提交：只能在“待审核”中审核发布。 */
   submissionDraft?: boolean
   /** 当前执行镜像缺少的、活动版本需要的 Python 依赖；为空时不返回。 */
@@ -685,8 +705,8 @@ export interface SkillSubmissionReviewItem {
   versionNumber: number
   scriptCount: number
   publishedSkillId?: string
-  /** 修订的已发布 Skill 当前可见范围（null 为全员），通过时默认沿用。 */
-  publishedVisibleRoleIds?: string[] | null
+  /** 修订的已发布 Skill 当前可见范围，通过时默认沿用。 */
+  publishedVisibility?: ResourceVisibility
   trial: { status: SkillSubmissionTrialStatus; runId?: string; testedAt?: string }
   submittedAt: string
 }

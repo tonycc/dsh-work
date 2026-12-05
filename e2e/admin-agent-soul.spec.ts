@@ -18,7 +18,7 @@ test('administrator can create a Soul-only Agent draft with default platform cap
   await dialog.getByRole('textbox', { name: /SOUL\.md/ }).fill(
     '你是独立的文本整理 AI 员工。只处理用户当前提供的文字，明确列出摘要、依据和待确认事项；不猜测缺失信息。',
   )
-  // 创建只要求基础定义；可见角色、岗位角色、Skill 与 MCP 在草稿编辑流程中按步骤配置。
+  // 创建只要求基础定义；可见范围、岗位角色、Skill 与 MCP 在草稿编辑流程中按步骤配置。
   await expect(dialog.getByRole('combobox')).toHaveCount(0)
   await expect(dialog.getByRole('radiogroup')).toHaveCount(0)
   await dialog.getByRole('button', { name: '创建并继续配置' }).click()

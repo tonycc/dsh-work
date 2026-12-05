@@ -30,6 +30,7 @@ import { registerWorkspaceLifecycleRoutes } from './workbench/workspace-lifecycl
 import { registerWorkspaceMemberRoutes } from './workbench/workspace-member-routes.ts'
 import { LocalObjectStorage } from '../infrastructure/storage/local-object-storage.ts'
 import { fixtureAgentSpec } from '../testing/agent-spec-fixture.ts'
+import { grantRoleVisibility } from '../testing/visibility-fixture.ts'
 
 const tenantId = 'tenant-dsh-work'
 const suffix = randomUUID().replaceAll('-', '').slice(0, 8)
@@ -983,7 +984,7 @@ async function createPublishedAgent(agentId: string) {
       ${versionId}, ${tenantId}, ${agentId}, '1.0.0', 'published', 'U00008', '3-T7 测试版本', ${database.json(fixtureAgentSpec({ agentId: agentId, version: '1.0.0', name: '动态测试 Agent', description: '3-T7 Agent 成员动态。', welcomeMessage: '', examplePrompts: ['测试'] as string[], systemPrompt: '你是动态测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [] as string[] }))}
     )
   `
-  await database`update agents set visible_role_ids = ${database.json(['role-employee'] as string[])} where tenant_id = ${tenantId} and id = ${agentId}`
+  await grantRoleVisibility(database, 'agent', agentId, ['role-employee'])
   await database`
     update agents set active_version_id = ${versionId}
      where tenant_id = ${tenantId} and id = ${agentId}

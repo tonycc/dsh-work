@@ -36,6 +36,7 @@ import { registerWorkspaceAgentMemberRoutes } from './workbench/workspace-agent-
 import { registerWorkspaceTimelineRoutes } from './workbench/workspace-timeline-routes.ts'
 import { LocalObjectStorage } from '../infrastructure/storage/local-object-storage.ts'
 import { fixtureAgentSpec } from '../testing/agent-spec-fixture.ts'
+import { grantRoleVisibility } from '../testing/visibility-fixture.ts'
 
 // MODE-API-04（e2e/TEST-CATALOG.md，项目空间方案 D38）：群聊与共享讨论中 @ 同事的站内提醒——
 // 只为现任成员登记、按“消息 + 接收人”去重；读取时重查成员身份；打开群组或讨论即已读。
@@ -312,7 +313,7 @@ async function createPublishedAgent(input: {
       ${versionId}, ${tenantId}, ${input.id}, '1.0.0', 'published', 'U00008', 'TW-10 测试版本', ${database.json(fixtureAgentSpec({ agentId: input.id, version: '1.0.0', name: input.name ?? 'TW10 测试 Agent', description: 'TW-10 测试。', welcomeMessage: '', examplePrompts: ['测试'] as string[], systemPrompt: '你是 TW-10 集成测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: input.skillRefs ?? [] }))}
     )
   `
-  await database`update agents set visible_role_ids = ${database.json(['role-employee'] as string[])} where tenant_id = ${tenantId} and id = ${input.id}`
+  await grantRoleVisibility(database, 'agent', input.id, ['role-employee'])
   await database`
     update agents set active_version_id = ${versionId}
      where tenant_id = ${tenantId} and id = ${input.id}

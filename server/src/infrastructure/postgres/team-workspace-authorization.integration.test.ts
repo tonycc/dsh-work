@@ -10,6 +10,7 @@ import { classifyHttpError } from '../../http/router.ts'
 import { createDatabase, type DatabaseClient } from './database.ts'
 import { createThrowawayDatabase, type ThrowawayDatabase } from './test-database.ts'
 import { fixtureAgentSpec } from '../../testing/agent-spec-fixture.ts'
+import { grantRoleVisibility } from '../../testing/visibility-fixture.ts'
 
 const databaseUrl = process.env.DSH_WORK_TEST_DATABASE_URL
 if (!databaseUrl) throw new Error('DSH_WORK_TEST_DATABASE_URL 未配置')
@@ -587,7 +588,7 @@ test('listGrantSources groups active sources by capability and includes legacy s
 // 4. Agent candidate filtering for team spaces
 // ---------------------------------------------------------------------------
 
-test('listWorkspaceAgentCandidates filters by publish state, join allowance, visible roles and membership', async () => {
+test('listWorkspaceAgentCandidates filters by publish state, join allowance, visibility and membership', async () => {
   const workspaceId = `ws-t2-cand-${suffix}`
   await createTeamWorkspace(workspaceId, [{ userId: 'U00001', role: 'owner' }])
 
@@ -621,13 +622,9 @@ test('listWorkspaceAgentCandidates filters by publish state, join allowance, vis
     status: 'published',
   })
 
-  // Session-provided roles resolve the same way listWorkbenchAgents does:
-  // the platform-admin-visible candidate and the seeded assistant both match.
+  // 可见范围按人判定（RO-S2）：会话里带的角色不再影响候选。
   const sessionCandidates = await agents.listWorkspaceAgentCandidates(workspaceId, 'U00001', ['role-platform-admin'])
-  assert.deepEqual(
-    sessionCandidates.map(item => item.id).sort(),
-    [wrongRole.id, 'agent-dsh-work-assistant'].sort(),
-  )
+  assert.deepEqual(sessionCandidates.map(item => item.id).sort(), [...ids].sort())
 
   // The personal-space list path is untouched: every previously listed agent is still listed.
   const personalListAfter = (await agents.listWorkbenchAgents('U00001')).map(agent => agent.id)
@@ -816,7 +813,7 @@ async function createCandidateAgent(input: {
         ${versionId}, ${tenantId}, ${input.id}, '1.0.0', ${versionStatus}, 'U00001', '候选过滤测试', ${transaction.json(fixtureAgentSpec({ agentId: input.id, version: '1.0.0', name: '候选测试 Agent', description: '用于验证团队空间 Agent 候选过滤。', welcomeMessage: '', examplePrompts: ['测试'] as string[], systemPrompt: '你是候选测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [] as string[] }))}
       )
     `
-    await transaction`update agents set visible_role_ids = ${transaction.json(input.roleIds)} where tenant_id = ${tenantId} and id = ${input.id}`
+    await grantRoleVisibility(transaction, 'agent', input.id, input.roleIds)
     if (input.status !== 'draft') {
       await transaction`
         update agents set active_version_id = ${versionId}
@@ -882,7 +879,7 @@ async function seedAuthorizableAgent(workspaceId: string, versionId: string, vis
       ${versionId}, ${tenantId}, ${agentId}, '1.0.0', 'published', 'U00008', '5-T4 测试版本', ${database.json(fixtureAgentSpec({ agentId: agentId, version: '1.0.0', name: '5-T4 测试 Agent', description: '5-T4 用例版本。', welcomeMessage: '', examplePrompts: [] as string[], systemPrompt: '你是 5-T4 测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [] as string[] }))}
     )
   `
-  await database`update agents set visible_role_ids = ${database.json(visibleRoleIds)} where tenant_id = ${tenantId} and id = ${agentId}`
+  await grantRoleVisibility(database, 'agent', agentId, visibleRoleIds)
   await database`
     insert into workspace_capability_grants (tenant_id, workspace_id, capability_type, capability_version_id)
     values (${tenantId}, ${workspaceId}, 'agent', ${versionId})
@@ -899,8 +896,8 @@ test('5-T4 后续：三处原先落 500/409 的授权拒绝已类型化为 403�
   await createTeamWorkspace(roleScopeWorkspace, [{ userId: 'U00001', role: 'owner' }])
   await seedAuthorizableAgent(roleScopeWorkspace, roleScopeVersion, ['role-platform-admin'])
   await expectTypedDenial(
-    'authorizeRuntime 角色不在 Agent 可见范围',
-    '当前用户角色不可使用所选 Agent',
+    'authorizeRuntime 不在 Agent 可见范围',
+    '你不在所选 Agent 的可见范围内，不可使用',
     () => authorization.authorizeRuntime({
       userId: 'U00001',
       workspaceId: roleScopeWorkspace,
@@ -928,7 +925,7 @@ test('5-T4 后续：三处原先落 500/409 的授权拒绝已类型化为 403�
       ${noGrantVersion}, ${tenantId}, ${`${noGrantWorkspace}-agent`}, '1.0.0', 'published', 'U00008', '5-T4 测试版本', ${database.json(fixtureAgentSpec({ agentId: `${noGrantWorkspace}-agent`, version: '1.0.0', name: '5-T4 无授权 Agent', description: '5-T4 用例。', welcomeMessage: '', examplePrompts: [] as string[], systemPrompt: '你是 5-T4 测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [] as string[] }))}
     )
   `
-  await database`update agents set visible_role_ids = ${database.json(['role-employee'] as string[])} where tenant_id = ${tenantId} and id = ${`${noGrantWorkspace}-agent`}`
+  await grantRoleVisibility(database, 'agent', `${noGrantWorkspace}-agent`, ['role-employee'])
   await grantAgentExecution(`${noGrantWorkspace}-agent`)
   await expectTypedDenial(
     'requireWorkspaceCapabilities 未配置授权',

@@ -77,6 +77,7 @@ test('SKC-05: a fresh environment gets an unpublished draft; roles make it relea
     assert.equal(row.activeVersionId, null)
     assert.equal(row.versionStatus, 'draft')
     assert.deepEqual(row.visibleRoleIds, [])
+    assert.equal((await db<{ count: number }[]>`select count(*)::int as count from resource_visibility_grants where resource_type = 'agent' and resource_id = ${preset.id}`)[0]?.count, 0)
     assert.equal(row.ownerUserId, ADMIN)
     assert.equal(row.skillCreation, true)
     assert.equal(row.recommendation, false)
@@ -100,7 +101,7 @@ test('SKC-05: a fresh environment gets an unpublished draft; roles make it relea
     const current = await access.getAccess(preset.id)
     await access.updateAccess({
       agentId: preset.id, actor: ADMIN, expectedRevision: current.revision,
-      visibleRoleIds: ['role-employee', 'role-platform-admin'], roleIds: ['role-employee'], dataScopes: [],
+      visibility: { all: true }, roleIds: ['role-employee'], dataScopes: [],
     })
     assert.deepEqual((await validation.getOverview(preset.id)).checks.filter(check => !check.passed), [])
 

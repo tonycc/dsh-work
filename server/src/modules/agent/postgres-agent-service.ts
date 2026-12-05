@@ -24,7 +24,7 @@ import { agentVersionOrderDesc, nextAgentVersion } from './agent-version-number.
 import { accessDenied, dependencyUnavailable, invalidRequest, notFound, stateConflict } from '../../domain/request-errors.ts'
 import { appendAgentAudit } from './agent-audit.ts'
 import {
-  assertAgentMutationRevision, assertConfiguration, assertSkillToolsAvailable, audienceLabel, insertDraftVersion,
+  assertAgentMutationRevision, assertConfiguration, assertSkillToolsAvailable, visibilityLabels, insertDraftVersion,
   mergeSkillReferences, normalizeConfiguration, readAgentRows, readVersionRows, toAgentDefinition, toVersionRecord,
   unique, versionDefinitionValues, type AgentRow,
 } from './agent-rows.ts'
@@ -33,6 +33,7 @@ import {
   type WorkbenchAgentDefinition, type WorkspaceAgentCandidate,
 } from './agent-workbench-directory.ts'
 import { buildRuntimeSnapshot, type RuntimeAgentSnapshot } from './agent-runtime-snapshot.ts'
+import { normalizeVisibility, replaceVisibility } from '../authorization/resource-visibility.ts'
 
 export { AGENT_APPROVAL_MODE, type RuntimeAgentSnapshot } from './agent-runtime-snapshot.ts'
 export { DEFAULT_WORKBENCH_AGENT_ID, type WorkbenchAgentDefinition, type WorkspaceAgentCandidate } from './agent-workbench-directory.ts'
@@ -101,9 +102,10 @@ export class PostgresAgentService {
        where a.tenant_id = ${tenantId}
        order by a.updated_at desc
     `
+    const labels = await visibilityLabels(this.database, rows.map(row => row.id))
     return rows.map(({ persistedStatus, draftVersionId, versionStatus, updatedAt, revision, ...row }) => ({
       ...row,
-      visibility: audienceLabel(row.roleIds),
+      visibility: labels.get(row.id) ?? '未设置',
       status: persistedStatus === 'disabled' ? 'disabled' : draftVersionId ? 'draft' : persistedStatus,
       activeVersion: row.activeVersion ?? null,
       pendingVersionStatus: draftVersionId && (versionStatus === 'draft' || versionStatus === 'candidate') ? versionStatus : null,
@@ -172,15 +174,14 @@ export class PostgresAgentService {
       || (input.executionDataScopes ?? []).some(scope => typeof scope !== 'string' || !scope.trim() || scope.length > 128)) {
       throw invalidRequest('Agent 执行授权参数无效')
     }
-    if (!Array.isArray(input.visibleRoleIds ?? [])
-      || (input.visibleRoleIds ?? []).some(role => typeof role !== 'string' || !role.trim())) {
-      throw invalidRequest('Agent 可见角色参数无效')
-    }
-    const visibleRoleIds = unique(input.visibleRoleIds ?? [])
+    // 可见范围（RO-S2）：创建时选填，缺省为无人可见，之后在“岗位权限”中设置。
+    const visibility = input.visibility === undefined
+      ? { all: false, departments: [], userIds: [] }
+      : await normalizeVisibility(this.database, input.visibility, 'Agent 可见范围')
     const executionRoleIds = unique(input.executionRoleIds ?? [])
     // 数据范围已停用（RO-S1）：忽略旧客户端传入的执行数据范围。
     const executionDataScopes: string[] = []
-    await this.assertInitialAgentGrants(unique([...visibleRoleIds, ...executionRoleIds]))
+    await this.assertInitialAgentGrants(executionRoleIds)
     // 授出不超过自身（功能规则第 13 节）：创建时的执行授权同样受约束。
     await assertAgentAccessWithinActor(this.database, actor.id, {
       roleIds: executionRoleIds, dataScopes: executionDataScopes,
@@ -201,9 +202,10 @@ export class PostgresAgentService {
         ) values (
           ${configuration.id}, ${tenantId}, ${configuration.name}, ${configuration.description},
           ${configuration.welcomeMessage}, ${actor.id}, ${actor.id}, 'draft', null,
-          ${transaction.json(visibleRoleIds)}
+          ${transaction.json([])}
         )
       `
+      await replaceVisibility(transaction, 'agent', configuration.id, visibility, actor.id)
       await insertDraftVersion(transaction, {
         id: versionId, agentId: configuration.id, version, configuration, spec, createdBy: actor.id, sourceVersion: null,
       })

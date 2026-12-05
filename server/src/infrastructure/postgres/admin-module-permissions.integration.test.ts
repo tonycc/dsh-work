@@ -11,6 +11,7 @@ import { PostgresAuthorizationService } from '../../modules/authorization/postgr
 import { PostgresOrganizationService, type OrganizationSnapshot } from '../../modules/organization/postgres-organization-service.ts'
 import type { DatabaseClient } from './database.ts'
 import { createThrowawayDatabase, type ThrowawayDatabase } from './test-database.ts'
+import { toVisibilityInput, type VisibilityInput } from '../../modules/authorization/resource-visibility.ts'
 
 // 功能规则第 13 节 AMP-S1 的 P1 证据：
 // 服务层按模块复核、只认本地授予；授出不超过自身（组织架构与 Agent 岗位权限）；管理 Run 用途按模块判定。
@@ -189,16 +190,16 @@ test('Agent 岗位权限：非平台管理员授出不超过自身，管理类�
   const agentId = `agent-amp-${randomUUID().slice(0, 20)}`
   await new PostgresAgentService(database).createAgent({
     id: agentId, name: '模块权限测试 Agent', description: '验证 Agent 管理员授权上限。', owner: '平台管理员', department: '平台治理',
-    visibleRoleIds: ['role-employee'], welcomeMessage: '', examplePrompts: ['整理这段文字'],
+    visibility: { all: true }, welcomeMessage: '', examplePrompts: ['整理这段文字'],
     systemPrompt: '你是文本整理 Agent，只使用当前输入。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300,
     skills: [], changeSummary: '创建模块权限测试草稿', actor: ids.platformAdmin,
   })
   const access = new PostgresAgentAccessService(database)
-  const update = async (actor: string, change: { visibleRoleIds?: string[]; roleIds?: string[]; dataScopes?: string[] }) => {
+  const update = async (actor: string, change: { visibility?: VisibilityInput; roleIds?: string[]; dataScopes?: string[] }) => {
     const current = await access.getAccess(agentId)
     return access.updateAccess({
       agentId, actor, expectedRevision: current.revision,
-      visibleRoleIds: change.visibleRoleIds ?? current.visibleRoleIds,
+      visibility: change.visibility ?? toVisibilityInput(current.visibility),
       roleIds: change.roleIds ?? current.roleIds,
       dataScopes: change.dataScopes ?? current.dataScopes,
     })
@@ -216,13 +217,14 @@ test('Agent 岗位权限：非平台管理员授出不超过自身，管理类�
   // 平台管理员给 Agent 加了超出 Agent 管理员的角色后：Agent 管理员不能再把它开放给新的人，
   // 也不能把它设为主动任务的接收方；只收窄可以。
   await update(ids.platformAdmin, { roleIds: [roles.basic, roles.sales] })
-  await assert.rejects(update(ids.agentAdmin, { visibleRoleIds: ['role-employee', roles.basic] }), /超出了你自己的授权/)
   await assert.rejects(assertAgentCapabilityWithinActor(database, ids.agentAdmin, agentId), /超出了你自己的授权/)
-  // 只移除可见角色是收窄，不受限制（PR #126 评审第 3 条）。
-  await update(ids.agentAdmin, { visibleRoleIds: [] })
-  await update(ids.platformAdmin, { visibleRoleIds: ['role-employee'] })
+  // 只收窄可见范围不受限制（PR #126 评审第 3 条）；再扩大就超出了。
+  await update(ids.agentAdmin, { visibility: { all: false } })
+  await assert.rejects(update(ids.agentAdmin, { visibility: { all: true } }), /超出了你自己的授权/)
+  await update(ids.platformAdmin, { visibility: { all: true } })
   await update(ids.agentAdmin, { roleIds: [roles.basic] })
-  await update(ids.agentAdmin, { visibleRoleIds: ['role-employee', roles.basic] })
+  await update(ids.agentAdmin, { visibility: { all: false } })
+  await update(ids.agentAdmin, { visibility: { all: true } })
   await assertAgentCapabilityWithinActor(database, ids.agentAdmin, agentId)
 })
 
@@ -246,7 +248,7 @@ test('存量清单：列出由非平台管理员授出、超出其当前权限�
   const createdId = `agent-amp-r-${randomUUID().slice(0, 16)}`
   await new PostgresAgentService(database).createAgent({
     id: createdId, name: '存量清单测试', description: '验证存量清单按创建人判定授予人。', owner: 'Agent 管理员', department: '平台治理',
-    visibleRoleIds: ['role-employee'], welcomeMessage: '', examplePrompts: ['整理这段文字'],
+    visibility: { all: true }, welcomeMessage: '', examplePrompts: ['整理这段文字'],
     systemPrompt: '你是文本整理 Agent，只使用当前输入。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300,
     skills: [], changeSummary: '创建测试草稿', actor: ids.agentAdmin, executionRoleIds: [roles.basic],
   })
@@ -260,7 +262,7 @@ test('Agent 创建与重新启用：执行授权与开放能力同样不超过�
   const agents = new PostgresAgentService(database)
   const draft = (id: string, actor: string, executionRoleIds: string[]) => agents.createAgent({
     id, name: '创建授权测试', description: '验证创建时的执行授权上限。', owner: 'Agent 管理员', department: '平台治理',
-    visibleRoleIds: ['role-employee'], welcomeMessage: '', examplePrompts: ['整理这段文字'],
+    visibility: { all: true }, welcomeMessage: '', examplePrompts: ['整理这段文字'],
     systemPrompt: '你是文本整理 Agent，只使用当前输入。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300,
     skills: [], changeSummary: '创建测试草稿', actor, executionRoleIds,
   })
