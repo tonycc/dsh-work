@@ -80,7 +80,7 @@ test('AE-02 administrator governs an independent Agent executor without changing
   const unknown = await page.request.patch(accessPath(agentId), {
     data: { expectedRevision: latest.revision, visibility, approvedCapabilities: [...approvedCapabilities, 'skill:not-declared'] },
   })
-  expect(unknown.status()).toBe(400)
+  expect(unknown.status()).toBe(422)
 })
 
 test('AE-02 access panel reports a read failure and recovers on retry', async ({ page }) => {
