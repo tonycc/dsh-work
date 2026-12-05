@@ -202,7 +202,7 @@ const created = await agents.createAgent({  id: 'agent-ps-p1',
   mcpScope: { mode: 'none', connectorIds: [] },
   changeSummary: 'P1 项目空间夹具',
   actor: 'U00008',
-  visibleRoleIds: ['role-employee'],
+  visibility: { all: true },
   executionRoleIds: [],
   executionDataScopes: [],
 })
@@ -283,7 +283,7 @@ const scopedAgent = await agents.createAgent({
   mcpScope: { mode: 'none', connectorIds: [] },
   changeSummary: 'P1 数据范围夹具',
   actor: 'U00008',
-  visibleRoleIds: ['role-employee'],
+  visibility: { all: true },
   executionRoleIds: [],
   executionDataScopes: [],
 })

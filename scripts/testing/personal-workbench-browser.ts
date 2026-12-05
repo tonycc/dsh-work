@@ -8,6 +8,7 @@ import { minimalDocx, minimalPng, minimalPptx, minimalXlsx } from '../../server/
 import { personalWorkbenchFixture, testTenant } from '../../server/src/infrastructure/postgres/personal-workbench-test-fixture.ts'
 import { PersonalBrowserRuntime } from '../../server/src/infrastructure/postgres/personal-browser-runtime.ts'
 import { envelope } from '../../server/src/http/router.ts'
+import { grantRoleVisibility } from '../../server/src/testing/visibility-fixture.ts'
 const runtime = new PersonalBrowserRuntime()
 // EX-ARTIFACT-07：解析器测试替身，不启动容器；给出固定的合成解析文本，PDF 按无法读取处理。
 const syntheticTexts: Record<string, string> = {
@@ -104,8 +105,9 @@ async function publishColleague(id: string, name: string, visibleRoleIds: string
     executionRoleIds: ['role-employee'], executionDataScopes: ['workspace:authorized'],
   })
   await fixture.db.client`update agent_versions set status = 'published' where tenant_id = ${testTenant} and id = ${created.version.id}`
-  await fixture.db.client`update agents set status = 'published', active_version_id = ${created.version.id}, draft_version_id = null,
-    visible_role_ids = ${fixture.db.client.json(visibleRoleIds)} where tenant_id = ${testTenant} and id = ${id}`
+  await fixture.db.client`update agents set status = 'published', active_version_id = ${created.version.id}, draft_version_id = null
+    where tenant_id = ${testTenant} and id = ${id}`
+  await grantRoleVisibility(fixture.db.client, 'agent', id, visibleRoleIds)
 }
 await publishColleague('agent-p1-contract', '合同审查（P1）', ['role-employee'])
 await publishColleague('agent-p1-finance', '财务内控（P1）', ['role-platform-admin'])
@@ -127,8 +129,9 @@ runtime.hooks.recommendAgents = async manifest => {
     changeSummary: 'P1 Skill 创建夹具', actor: 'U00008', executionRoleIds: ['role-employee'], executionDataScopes: ['workspace:authorized'],
   })
   await fixture.db.client`update agent_versions set status = 'published' where tenant_id = ${testTenant} and id = ${created.version.id}`
-  await fixture.db.client`update agents set status = 'published', active_version_id = ${created.version.id}, draft_version_id = null,
-    visible_role_ids = ${fixture.db.client.json(['role-employee'])} where tenant_id = ${testTenant} and id = 'agent-p1-skill-creator'`
+  await fixture.db.client`update agents set status = 'published', active_version_id = ${created.version.id}, draft_version_id = null
+    where tenant_id = ${testTenant} and id = 'agent-p1-skill-creator'`
+  await grantRoleVisibility(fixture.db.client, 'agent', 'agent-p1-skill-creator', ['role-employee'])
 }
 runtime.hooks.saveSkillDraft = async manifest => {
   const workspace = join(fixture.root, 'draft-workspaces', manifest.attempt_id)
