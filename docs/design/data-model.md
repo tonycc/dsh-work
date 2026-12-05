@@ -49,6 +49,8 @@ flowchart LR
 | `org_departments` | 部门树（迁移 0113，ORG-S1，[功能规则第 10 节](../development/feature-rules.md#10-组织架构org-s1org-s2)） | 每租户一个根部门（迁移创建）；`path` 为根到本部门的 ID 路径，不能移到自己下级之下；同一上级下有效部门不重名；删除置为 `removed`；写操作按租户串行 |
 | `org_department_members` | 员工所属部门（迁移 0113） | 员工可属于多个部门、至多一个主部门；`users.department_id` 只作显示，等于主部门名称，没有主部门时为空；迁移 0113 清空了历史部门文本 |
 | `org_department_grants` | 部门授予的角色（迁移 0114，ORG-S2） | 同一部门同一角色至多一条有效授权；展开为 `user_roles`（`source_key = 'department:<grant_id>'`），随成员与部门变化重算；管理类角色（`admin:`、`audit:`、`data-protection:` 前缀）不能授予，非平台管理员授出的角色不能超过本人；部门删除后置为 `invalid` |
+| `resource_visibility_grants` | Agent、Skill、企业知识库的可见范围（迁移 0157，RO-S2） | `subject_type` 为 `all`（全体员工，`subject_id` 为空）、`department`（可选含下级）或 `user`；同一资源同一对象至多一条；读取时按员工当前部门与在职状态实时计算；知识库的部门授权仍在 `external_knowledge_base_grants`，本表只存全体员工与人员 |
+| `resource_visibility_migration_report` | 迁移 0157 的逐人差异报告 | 按角色可见换算为可见范围后，每名在职员工可用 Agent 与 Skill 的增减（`gained` / `lost`）；只写一次，供管理员复核 |
 | `roles`、`user_roles`、`data_scope_grants` | 本地角色、用户角色、数据范围授权 | 过期角色不生效；任何变更由触发器递增本地授权版本，请求按当前版本重新计算；`roles.permissions` 可含管理端模块权限码（`admin:<模块>:read|write`，[功能规则第 13 节](../development/feature-rules.md#13-管理端模块权限amp-s1amp-s2)），管理判定只认 `source_key = 'local'` |
 | `system_settings` | 早期的租户级设置 | 当前代码未读写 |
 | `user_preferences` | 员工端界面偏好（迁移 0094） | 每个账号一行；`ui_mode` 为 `work` 或 `collab`，无记录时为工作模式；只影响界面，不改变权限 |
@@ -256,7 +258,7 @@ Run 和 Attempt 的普通状态转换不能从终态回退。只有失败或取�
 - [知识引用来源](../../server/migrations/0128_knowledge_citation_source.sql)：引用快照增加 `source`，区分执行前检索与 Agent 检索工具（功能规则第 11 节，KO9）。
 - [补写 Skill 安装名称](../../server/migrations/0130_backfill_skill_installation_key.sql)：为经已删除的文本接口写入的 Skill 与种子 Skill 补写 `installation_key`（规则同 0035，审核中的员工提交、已被占用的名称除外，同名只补一行），使安装同名包生成其下一版本（功能规则 5.3）。
 - [MCP 发送员工身份](../../server/migrations/0131_mcp_employee_identity.sql)：Connector 的“发送员工身份”开关、每个 Attempt 下发的调用上下文与调用审计的 `call_context`（外部业务应用接入方案 EA-S1，功能规则第 14 节）。
-- [读取网页开关](../../server/migrations/0132_agent_web_fetch.sql)：`agent_versions.web_fetch_enabled`（默认关闭；迁移 `0154` 起改为 `agent_spec.capabilities.webFetch`），见[读取网页方案](web-fetch-plan.md)。
+- [读取网页开关](../../server/migrations/0132_agent_web_fetch.sql)：`agent_versions.web_fetch_enabled`（默认关闭；迁移 `0154` 起改为 `agent_spec.capabilities.webFetch`），见读取网页方案。
 
 新增变更使用新的顺序迁移，保留已应用迁移；迁移运行器以咨询锁串行执行并校验已执行迁移的 SHA-256，修改已执行迁移会拒绝启动。应用回滚不会自动降低 Schema，至少保持上一版本兼容；破坏性清理需独立安排。操作流程见 [部署手册](../release/mac-mini-deployment-runbook.md)。
 

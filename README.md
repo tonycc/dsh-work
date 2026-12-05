@@ -124,7 +124,6 @@ pnpm dev:admin
 | 文档导航与维护规则 | [docs/index/README.md](docs/index/README.md) |
 | 架构与未完成事项 | [架构总览](docs/development/overview.md) |
 | 产品与安全规则 | [功能规则](docs/development/feature-rules.md) |
-| Agent 设计与生命周期 | [设计规范](docs/development/agent-design-standard.md)、[生命周期模板](docs/development/agent-lifecycle-template.md) |
 | 本地开发与测试 | [开发与测试](docs/development/development.md) |
 | 数据模型 / 内部契约 | [数据模型](docs/design/data-model.md)、[内部端口](docs/development/internal-ports.md) |
 | 身份与部署 | [独立登录](docs/release/local-authentication.md)、[Mac mini 部署](docs/release/mac-mini-deployment-runbook.md)、[DSH Runtime](docs/release/dsh-runtime-delivery.md) |

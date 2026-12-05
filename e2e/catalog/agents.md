@@ -103,8 +103,7 @@ Agent 定义与能力、详情与发布、岗位权限、轻量自动任务、�
 
 **优先级：** P0（开关页面冒烟）/ P1（受控真实 DSH）/ P2（真实取页） · **角色：** 平台管理员、使用该 AI 同事的员工 · **运行层级：** P0 浏览器冒烟；P1 受控真实 DSH（一次性 PostgreSQL、执行容器中的真实 DSH、经平台模型网关的本地假上游）；P2 真实 DSH 与真实模型<br>
 **前置数据：** P0 隔离冒烟服务与唯一 Agent 名称；P1 一个开启联网搜索与读取网页的已发布 AI 同事，假上游按脚本先联网搜索、再依次读取网址；P2 一台能直连公网、不使用假 IP 代理的运行主机<br>
-**spec：** `e2e/admin-agent-capabilities.spec.ts`（P0）；`server/src/modules/runtime/web-fetch-dsh.e2e.integration.test.ts`（P1，`pnpm --filter @dsh-work/server test:web-fetch:e2e`）；P2 按[读取网页方案](../../docs/design/web-fetch-plan.md)第 9 节另行留证<br>
-**方案：** [读取网页方案](../../docs/design/web-fetch-plan.md)（精简版）
+**spec：** `e2e/admin-agent-capabilities.spec.ts`（P0）；`server/src/modules/runtime/web-fetch-dsh.e2e.integration.test.ts`（P1，`pnpm --filter @dsh-work/server test:web-fetch:e2e`）；P2 按读取网页方案第 9 节另行留证<br>
 
 1. 管理员在 AI 同事草稿流程「能力」步骤看到“读取网页”开关，默认关闭，说明只能打开员工在对话中给出的网址或联网搜索结果中的网址、只读公网页面；打开后自动保存，重新进入草稿仍为打开。
 2. 员工请开启该能力的 AI 同事先联网搜索、再读取自己在消息中给出的网址：搜索结果条目中的网址与员工给出的网址都交给取页功能处理。
@@ -136,7 +135,7 @@ Agent 定义与能力、详情与发布、岗位权限、轻量自动任务、�
 
 **优先级：** P1 · **角色：** 平台管理员 · **运行层级：** 专用可丢弃 PostgreSQL + 受控 Runtime；真实 DSH 试运行另记 P2<br>
 **前置数据：** 可登录的管理员、无 Skill/Tool/MCP 依赖的唯一 Agent 标识、发布时可选的员工角色<br>
-**spec：** `e2e/admin-agent-soul.integration.spec.ts`（页面预演后固化；服务端包/发布测试先覆盖契约）
+**spec：** `e2e/admin-agent-soul.integration.spec.ts`（待建，页面预演后固化；服务端包/发布测试先覆盖契约）
 
 1. 在 `/agents` 创建 Agent，填写名称、说明、Soul，保持 Skill、MCP 为空；创建时执行授权为空，进入草稿编辑流程，独立执行身份已建立。
 2. 在草稿编辑流程「角色与权限」步骤选择员工可见角色和岗位角色（必填）；未授予岗位角色时验证前检查“岗位角色”不通过；授予后验证前检查确认执行身份和空依赖，基础文本 Agent 可产生真实 Run/Attempt。选择需要平台业务授权的工具后，缺少对应角色应在开始验证前列明，不能用可见角色或创建者权限补足。
@@ -284,7 +283,7 @@ P1 每例准备独立任务、Session、测试用户与数据，结束后清理�
 **角色：** 两名真实员工、治理管理员
 **运行层级：** P2 真实验收
 **前置数据：** 目标 DSH Lock/Adapter、真实账号、获准测试空间与只读数据源、目标环境 Runtime/存储限制
-**spec：** `e2e/automation.acceptance.spec.ts`（计划，仅受控发布环境执行）
+**spec：** `e2e/automation.acceptance.spec.ts`（待建，仅受控发布环境执行）
 
 1. 经 Run/Attempt → Runtime Adapter → DSH 完成两次固定版本自动任务，读取隔离 Session 的消息与成果。
 2. 使用独立账号验证成果不可越权读取，分别执行真实目录停用和对象收权，核对排队/活动运行及后续工具调用。
