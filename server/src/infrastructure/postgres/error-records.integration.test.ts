@@ -413,6 +413,20 @@ test('run problems list each employee run once, in four exclusive classes, with 
   assert.equal(detail!.explanation!.health, true)
   assert.equal(detail!.sameCodeCount, sameCode.items.length)
   assert.equal(detail!.errorCount, 1)
+  // 上下文回执：从当前 Attempt 的 Manifest 投影；Skill 是否激活看本 Attempt 的激活记录。
+  await database`update run_attempts set manifest = ${database.json({
+    agent_version_id: 'agent-version-dsh-work-assistant-1',
+    agent_configuration: { system_prompt: '提示', skill_instructions: [
+      { id: 'skill-x', name: '报价', version: '1.0.0' }, { id: 'skill-y', name: '翻译', version: '2.0.0' }] },
+    input: { message: '员工问题正文' },
+  })} where tenant_id = ${tenantId} and id = ${failed.attemptId}`
+  await database`insert into skill_runtime_activations (id, tenant_id, run_id, attempt_id, skill_id, skill_version, content_sha256)
+    values (${`act-${randomUUID()}`}, ${tenantId}, ${failed.runId}, ${failed.attemptId}, 'skill-x', '1.0.0', ${'a'.repeat(64)})`
+  const receipt = (await records.getRunProblem(failed.runId, '7d'))!.contextReceipt!
+  assert.equal(receipt.attemptId, failed.attemptId)
+  assert.deepEqual(receipt.items.map(item => [item.kind, item.label, item.loaded]),
+    [['system_prompt', null, null], ['message', null, null], ['skill', '报价', true], ['skill', '翻译', false]])
+  assert.ok(!JSON.stringify(receipt).includes('员工问题正文'))
   assert.equal((await records.getRunProblem(cancelled.runId, '7d'))!.explanation!.name, '已取消')
   assert.equal(await records.getRunProblem('run-does-not-exist', '7d'), null)
 })

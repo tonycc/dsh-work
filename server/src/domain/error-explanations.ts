@@ -13,6 +13,21 @@ export interface ErrorExplanationLink {
   path: string
 }
 
+/**
+ * 失败分层（2026-12-04）：运行与工具失败码分三层，只用于说明与排查，不改变授权与执行。
+ * - `platform`：平台与执行环境（服务重启、DSH、执行容器、容量、网络），由运维处理；
+ * - `model_tool`：模型厂商与工具（额度、限流、密钥、连接器、工具执行），按模型治理或工具配置处理；
+ * - `policy`：权限、审批与人为操作（撤权、审批、取消），一般无需处理。
+ * 原因不确定的码（超时、无回答、未记录）与接口、浏览器类不分层。
+ */
+export type ErrorLayer = 'platform' | 'model_tool' | 'policy'
+
+export const ERROR_LAYER_LABELS: Record<ErrorLayer, string> = {
+  platform: '平台原因',
+  model_tool: '模型或工具原因',
+  policy: '权限、审批或人为操作',
+}
+
 export interface ErrorExplanation {
   /** 说明所对应的键（错误码、`failure:<类型>` 或 `kind:<类型>`）。 */
   key: string
@@ -22,6 +37,10 @@ export interface ErrorExplanation {
   links: ErrorExplanationLink[]
   /** 执行与运行时类：详情另显示当前系统健康摘要。 */
   health: boolean
+  /** 失败分层；不分层的为 null。 */
+  layer: ErrorLayer | null
+  /** 平台是否会自动重试：只有无人值守的定时执行被服务重启中断时重试一次（domain/restart-retry.ts）。 */
+  autoRetry: string | null
 }
 
 const HEALTH = { label: '系统健康', path: '/health' }
@@ -32,7 +51,9 @@ const CONNECTORS = { label: 'MCP 连接器', path: '/connectors' }
 const DATA_PROTECTION = { label: '数据防护', path: '/data-protection' }
 const SKILLS = { label: 'Skill 管理', path: '/skills' }
 
-type Entry = Omit<ErrorExplanation, 'key' | 'links' | 'health'> & { links?: ErrorExplanationLink[]; health?: boolean }
+type Entry = Omit<ErrorExplanation, 'key' | 'links' | 'health' | 'layer' | 'autoRetry'> & {
+  links?: ErrorExplanationLink[]; health?: boolean; layer?: ErrorLayer; autoRetry?: string
+}
 
 const ENTRIES: Record<string, Entry> = {
   // —— 运行失败码 ——
@@ -111,8 +132,9 @@ const ENTRIES: Record<string, Entry> = {
   SERVICE_RESTARTED: {
     name: '服务重启中断',
     cause: '运行进行中平台服务重启（升级或进程异常退出），运行无法从中断处继续。',
-    advice: '对照同一时间的服务进程异常；升级时选择空闲时段。',
+    advice: '对照同一时间的服务进程异常；升级时选择空闲时段。员工对话需员工自行重新发起。',
     links: [HEALTH],
+    autoRetry: '定时任务、Agent 主动任务与项目任务的定时执行会在重启后自动重试一次（从头执行）；原运行有过外部操作、或受理已超过 2 小时的不重试。',
   },
   SERVICE_SHUTDOWN: {
     name: '服务关闭中断',
@@ -436,6 +458,26 @@ const ENTRIES: Record<string, Entry> = {
   },
 }
 
+const LAYER_KEYS: Record<ErrorLayer, string[]> = {
+  platform: [
+    'RUNTIME_EXECUTION_FAILED', 'RUNTIME_WORKER_CRASH', 'RUNTIME_UNAVAILABLE', 'RUNTIME_DISPATCH_FAILED',
+    'RUNTIME_CANCELLED_UNEXPECTEDLY', 'EXECUTION_CONTAINER_UNAVAILABLE', 'EXECUTION_CONTAINER_UNRECOVERABLE',
+    'EXECUTION_WORKSPACE_LIMIT', 'EXECUTION_DISK_LOW', 'BACKGROUND_CAPACITY_EXHAUSTED', 'AUTOMATION_CAPACITY_EXHAUSTED',
+    'SERVICE_RESTARTED', 'SERVICE_SHUTDOWN', 'AUTHORIZATION_CHECK_UNAVAILABLE', 'NETWORK_UNAVAILABLE',
+  ],
+  model_tool: [
+    'MODEL_INVOCATION_FAILED', 'MODEL_UPSTREAM_UNAVAILABLE', 'MODEL_ROUTE_UNAVAILABLE', 'MODEL_CREDENTIAL_INVALID',
+    'MODEL_QUOTA_EXHAUSTED', 'MODEL_RATE_LIMITED', 'CONNECTOR_TIMEOUT', 'CONNECTOR_UNAVAILABLE',
+    'TOOL_TIMEOUT', 'TOOL_PERMISSION_DENIED', 'TOOL_EXECUTION_FAILED', 'TOOL_INPUT_INVALID', 'TOOL_UNAVAILABLE',
+    'TOOL_RESULT_UNKNOWN',
+  ],
+  policy: ['AUTHORIZATION_REVOKED', 'APPROVAL_EXPIRED', 'APPROVAL_REJECTED', 'APPROVAL_ORPHANED', 'CANCELLED'],
+}
+
+const LAYERS: Record<string, ErrorLayer> = Object.fromEntries(
+  (Object.entries(LAYER_KEYS) as Array<[ErrorLayer, string[]]>).flatMap(([layer, keys]) => keys.map(key => [key, layer])),
+)
+
 export const ERROR_EXPLANATION_KEYS: readonly string[] = Object.keys(ENTRIES)
 
 /** 查找说明；未登记的返回 null（页面显示原码与“暂无说明”）。 */
@@ -443,7 +485,10 @@ export function explainError(key: string | null | undefined): ErrorExplanation |
   if (!key) return null
   const entry = Object.hasOwn(ENTRIES, key) ? ENTRIES[key] : undefined
   if (!entry) return null
-  return { key, name: entry.name, cause: entry.cause, advice: entry.advice, links: entry.links ?? [], health: entry.health ?? false }
+  return {
+    key, name: entry.name, cause: entry.cause, advice: entry.advice, links: entry.links ?? [], health: entry.health ?? false,
+    layer: entry.layer ?? LAYERS[key] ?? null, autoRetry: entry.autoRetry ?? null,
+  }
 }
 
 /** 错误码的中文名；未登记的原样返回。 */

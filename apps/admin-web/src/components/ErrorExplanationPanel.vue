@@ -11,14 +11,18 @@ defineProps<{
   code: string | null
   health?: RuntimeHealthSummary
 }>()
+
+const layerLabels = { platform: '平台原因', model_tool: '模型或工具原因', policy: '权限、审批或人为操作' } as const
 </script>
 
 <template>
   <section class="explain" aria-label="可能原因与处理">
     <template v-if="explanation">
       <h3>可能原因与处理 · {{ explanation.name }}</h3>
+      <p v-if="explanation.layer"><strong>分类：</strong>{{ layerLabels[explanation.layer] }}</p>
       <p><strong>原因：</strong>{{ explanation.cause }}</p>
       <p><strong>处理：</strong>{{ explanation.advice }}</p>
+      <p v-if="explanation.autoRetry"><strong>自动重试：</strong>{{ explanation.autoRetry }}</p>
       <div v-if="explanation.links.length" class="explain__links">
         <router-link v-for="link in explanation.links" :key="link.path" :to="link.path">{{ link.label }}</router-link>
       </div>

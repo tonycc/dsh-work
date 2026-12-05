@@ -10,6 +10,8 @@ import type { AgentRoutineService } from './agent-routine-service.ts'
 /** 项目空间 S4：Agent 任务的定时执行，与自动任务共用调度所有者锁与扫描节奏。 */
 export interface ProjectTaskScheduleSource {
   processDueSchedules(now: Date): Promise<void>
+  /** 无人值守重试（domain/restart-retry.ts）：重启中断的定时执行重试一次。 */
+  retryAfterRestart?(): Promise<number>
 }
 
 const OWNER_LOCK_NAME = 'dsh-work-automation-trigger-sweep'
@@ -69,6 +71,18 @@ export class AutomationTriggerSweep {
         console.warn(`automation startup recovery: ${recovered} interrupted preparation(s) marked`)
       }
       if (recoveredRoutines > 0) console.warn(`agent routine startup recovery: ${recoveredRoutines} interrupted preparation(s) marked`)
+      // 无人值守重试：在收敛之后、首轮扫描之前，把重启中断的定时执行各重试一次（domain/restart-retry.ts）。
+      const retried = {
+        automations: await this.service.retryAfterRestart(),
+        routines: await this.agentRoutines?.retryAfterRestart() ?? 0,
+        projectTasks: await this.projectTasks?.retryAfterRestart?.().catch((error: unknown) => {
+          console.error('project task restart retry failed', error)
+          return 0
+        }) ?? 0,
+      }
+      if (retried.automations + retried.routines + retried.projectTasks > 0) {
+        console.warn('unattended restart retry completed', retried)
+      }
       await this.tick()
     } catch (error) {
       // 启动失败必须连同会话锁一起释放：否则锁挂在游离/归还的池化连接上，

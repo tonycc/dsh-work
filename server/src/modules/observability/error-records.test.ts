@@ -24,7 +24,7 @@ import { mkdtemp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { explainError } from '../../domain/error-explanations.ts'
+import { ERROR_EXPLANATION_KEYS, explainError } from '../../domain/error-explanations.ts'
 import { EMPLOYEE_RUN_ERRORS } from '../workbench/application/postgres-conversation-repository.ts'
 import { occurrenceExplanation } from './occurrence-explanation.ts'
 import { runtimeFailureRecord } from './runtime-failure-records.ts'
@@ -436,4 +436,20 @@ test('an error record is explained by the server code first, then the browser co
   assert.deepEqual(occurrenceExplanation({ kind: 'notice', failure: null }, [notice]), { key: 'forbidden', code: 'forbidden' })
   assert.deepEqual(occurrenceExplanation({ kind: 'notice', failure: null }, [scriptNotice]), { key: 'kind:script', code: null })
   assert.deepEqual(occurrenceExplanation({ kind: 'render', failure: null }, []), { key: 'kind:render', code: null })
+})
+
+test('失败分层：平台、模型或工具、权限审批三层，只有服务重启中断标明会自动重试', () => {
+  assert.equal(explainError('SERVICE_RESTARTED')?.layer, 'platform')
+  assert.match(explainError('SERVICE_RESTARTED')?.autoRetry ?? '', /自动重试一次/)
+  assert.equal(explainError('RUNTIME_WORKER_CRASH')?.layer, 'platform')
+  assert.equal(explainError('MODEL_QUOTA_EXHAUSTED')?.layer, 'model_tool')
+  assert.equal(explainError('TOOL_TIMEOUT')?.layer, 'model_tool')
+  assert.equal(explainError('APPROVAL_REJECTED')?.layer, 'policy')
+  // 原因不确定、接口与浏览器类不分层。
+  for (const key of ['RUN_TIMEOUT', 'EMPTY_ANSWER', 'UNKNOWN', 'internal_error', 'failure:network']) {
+    assert.equal(explainError(key)?.layer, null, key)
+  }
+  for (const key of ERROR_EXPLANATION_KEYS.filter(item => item !== 'SERVICE_RESTARTED')) {
+    assert.equal(explainError(key)?.autoRetry, null, key)
+  }
 })

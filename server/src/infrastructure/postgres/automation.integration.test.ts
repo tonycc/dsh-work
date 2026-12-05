@@ -801,3 +801,70 @@ test('NC-04 服务重启后丢失的定时任务执行记为失败并通知所�
   assert.ok(recovered.failed.some(item => item.runId === run.id))
   assert.deepEqual(await automationNotifications(userId), [{ outcome: 'failed', sessionId: session.id }])
 })
+
+test('无人值守重试：重启中断的定时执行自动重试一次；有外部操作、手动运行与重试本身不再重试', async () => {
+  const { userId, workspaceId, agentId } = await seedOwner('restart-retry')
+  const slotTime = new Date(Date.now() - 5 * 60_000)
+  const created = await service.create(userId, {
+    name: '重启重试任务',
+    agentId,
+    workspaceId,
+    schedule: { kind: 'daily', timezone: 'UTC', timeOfDay: slotTime.toISOString().slice(11, 16) },
+    inputTemplate: { prompt: '定时执行' },
+  })
+  await service.enable(userId, created.id)
+  const dueSlot = new Date(slotTime)
+  dueSlot.setUTCSeconds(0, 0)
+  await database`update agent_automations set next_slot_utc = ${dueSlot.toISOString()} where tenant_id = ${tenantId} and id = ${created.id}`
+  await sweep.tick()
+  const [scheduled] = await service.listExecutions(userId, created.id)
+  assert.equal(scheduled?.kind, 'scheduled')
+  assert.ok(scheduled?.runId)
+
+  /** 模拟重启恢复的结果：当前 Attempt 记为 SERVICE_RESTARTED，Run 失败。 */
+  const interrupt = async (runId: string) => {
+    const [run] = await database<{ attemptId: string }[]>`
+      select current_attempt_id as "attemptId" from runs where tenant_id = ${tenantId} and id = ${runId}`
+    await database`update run_attempts set status = 'failed', ended_at = now(), error_code = 'SERVICE_RESTARTED'
+      where tenant_id = ${tenantId} and id = ${run!.attemptId}`
+    await database`update runs set status = 'failed', updated_at = now() where tenant_id = ${tenantId} and id = ${runId}`
+    return run!.attemptId
+  }
+  await interrupt(scheduled.runId)
+
+  await service.retryAfterRestart()
+  const afterRetry = await service.listExecutions(userId, created.id)
+  const retry = afterRetry.find(execution => execution.kind === 'retry')
+  assert.equal(retry?.retryOfExecutionId, scheduled.id)
+  assert.equal(retry?.admissionStatus, 'accepted')
+  assert.ok(retry?.runId && retry.runId !== scheduled.runId)
+  assert.equal(retry?.plannedSlotUtc, scheduled.plannedSlotUtc)
+
+  // 本用例的执行数：其他用例留下的中断执行也会被重试，只看本任务。
+  const count = async () => (await service.listExecutions(userId, created.id)).length
+  // 同一执行不再重试；重试本身即使也被重启中断也不再重试。
+  await service.retryAfterRestart()
+  await interrupt(retry!.runId!)
+  await service.retryAfterRestart()
+  assert.equal(await count(), 2)
+
+  // 手动“立即运行”被中断：员工可在页面“再次运行”，不自动重试。
+  const manual = await service.runNow(userId, created.id, randomUUID())
+  await interrupt(manual.runId!)
+  await service.retryAfterRestart()
+  assert.equal(await count(), 3)
+
+  // 原运行登记过外部操作：不重试，避免重复写入。
+  await database`update agent_automations set next_slot_utc = ${dueSlot.toISOString()}, schedule_revision = schedule_revision + 1
+    where tenant_id = ${tenantId} and id = ${created.id}`
+  await sweep.tick()
+  const withEffect = (await service.listExecutions(userId, created.id)).find(execution => execution.kind === 'scheduled' && execution.id !== scheduled.id)
+  assert.ok(withEffect?.runId)
+  const attemptId = await interrupt(withEffect.runId)
+  const [task] = await database<{ taskId: string }[]>`select task_id as "taskId" from runs where tenant_id = ${tenantId} and id = ${withEffect.runId}`
+  await database`
+    insert into task_operations (id, tenant_id, task_id, run_id, attempt_id, operation_key, action_type, action_ref, parameter_digest, status)
+    values (${`op-${randomUUID()}`}, ${tenantId}, ${task!.taskId}, ${withEffect.runId}, ${attemptId}, 'op-1', 'write', 'test', ${'a'.repeat(64)}, 'completed')`
+  await service.retryAfterRestart()
+  assert.equal(await count(), 4)
+})

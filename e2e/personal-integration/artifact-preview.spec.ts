@@ -116,8 +116,11 @@ test('P1: the preview gives way to 对话详情 and becomes a drawer on narrow s
   await page.keyboard.press('Escape')
   await expect(drawer).toBeHidden()
 
-  // 手机宽度：全屏。
+  // 手机宽度：浏览器窄屏固定协作模式，对话页换到协作模式的单聊（#234）；等换页完成再点，
+  // 否则可能点在即将卸载的旧页上，预览随旧页一起消失。协作单聊里预览同样全屏。
   await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page).toHaveURL(/\/c\//)
+  await expect(page.getByRole('region', { name: /^与 .+ 的对话$/ })).toBeVisible()
   await answer.getByRole('button', { name: '预览成果 季度经营报告.docx' }).click()
   const sheet = page.getByRole('dialog', { name: '成果预览：季度经营报告.docx' })
   await expect(sheet.getByText('华东区收入同比增长 12%。')).toBeVisible()

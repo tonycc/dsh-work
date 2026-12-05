@@ -12,6 +12,7 @@ import {
 import { RequestError } from '../../../domain/request-errors.ts'
 import type { DatabaseClient, DatabaseTransaction } from '../../../infrastructure/postgres/database.ts'
 import { sha256 } from '../../runtime/canonical-json.ts'
+import { interruptedByRestartSql, noRecordedExternalEffectsSql, RESTART_RETRY_WINDOW_MS } from '../../../domain/restart-retry.ts'
 import type { RuntimeManifest } from '../../runtime/runtime-types.ts'
 import type { SessionAuthorizationContext } from '../../authorization/postgres-authorization-service.ts'
 import type { PostgresProjectArchiveService } from './postgres-project-archive-service.ts'
@@ -1028,6 +1029,63 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
         console.error(`project task ${id} schedule failed`, error)
       })
     }
+  }
+
+  /**
+   * 无人值守重试（domain/restart-retry.ts）：定时执行被服务重启中断、或还没开始就中断时，重启后
+   * 在同一任务对话里重新执行一次（新的 Run 与 Attempt，从头执行）。定时规则须仍在启用、任务未完成；
+   * 执行中或被拒绝时只记一条跳过，不再重试。每次定时执行最多重试一次（`retryOf` 登记在执行记录上）。
+   */
+  async retryAfterRestart(): Promise<number> {
+    if (!this.runs) return 0
+    const since = new Date(Date.now() - RESTART_RETRY_WINDOW_MS)
+    const candidates = await this.database<{
+      taskId: string; sessionId: string; agentMemberId: string; setBy: string; runId: string; slot: string | null
+    }[]>`
+      select t.id as "taskId", t.session_id as "sessionId", t.assignee_agent_member_id as "agentMemberId",
+             t.schedule_set_by as "setBy", r.id as "runId", e.metadata->>'slot' as slot
+        from project_task_events e
+        join project_tasks t on t.tenant_id = e.tenant_id and t.id = e.task_id
+        join runs r on r.tenant_id = e.tenant_id and r.id = e.metadata->>'runId'
+       where e.tenant_id = ${tenantId} and e.kind = 'scheduled_run' and e.metadata->>'retryOf' is null
+         and t.removed_at is null and t.assignee_type = 'agent' and t.status <> 'done'
+         and t.schedule_state = 'active' and t.schedule_set_by is not null
+         and t.session_id is not null and t.assignee_agent_member_id is not null
+         and r.session_id = t.session_id and r.created_at >= ${since}
+         and ${this.database.unsafe(interruptedByRestartSql('r'))}
+         and ${this.database.unsafe(noRecordedExternalEffectsSql('r'))}
+         and not exists (
+           select 1 from project_task_events x
+            where x.tenant_id = e.tenant_id and x.task_id = e.task_id
+              and x.kind in ('scheduled_run', 'execution_skipped') and x.metadata->>'retryOf' = r.id)
+       order by e.created_at asc
+    `
+    let retried = 0
+    for (const item of candidates) {
+      const metadata = { slot: item.slot, retryOf: item.runId }
+      const record = (kind: ProjectTaskEvent['kind'], extra: Record<string, unknown>) => this.database.begin(transaction =>
+        this.recordTaskEvent(transaction, {
+          taskId: item.taskId, sessionId: item.sessionId, kind, actorUserId: item.setBy, metadata: { ...metadata, ...extra },
+        }))
+      try {
+        const run = await this.runs.startRun({
+          userId: item.setBy,
+          sessionId: item.sessionId,
+          prompt: SCHEDULED_RUN_PROMPT,
+          idempotencyKey: `project-task-schedule-retry-${item.runId}`,
+          fileIds: await this.taskFileIds(item.taskId, 'input'),
+          workspaceAgentMemberId: item.agentMemberId,
+          scheduled: true,
+        })
+        await record('scheduled_run', { runId: run?.id ?? null })
+        retried += 1
+      } catch (error) {
+        const busy = (error as { status?: unknown }).status === 409
+        await record('execution_skipped', { reason: busy ? 'busy' : 'start_failed' }).catch(() => undefined)
+        if (!busy) console.error(`project task ${item.taskId} restart retry was not accepted`, error)
+      }
+    }
+    return retried
   }
 
   private async processScheduledSlot(taskId: string, now: Date): Promise<void> {

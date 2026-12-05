@@ -551,7 +551,7 @@ export interface AgentRoutineExecution {
   id: string
   routineId: string
   triggerId: string
-  kind: 'scheduled' | 'manual' | 'event' | 'missed'
+  kind: 'scheduled' | 'manual' | 'event' | 'missed' | 'retry'
   plannedSlotUtc: string | null
   missedFromUtc: string | null
   missedToUtc: string | null
@@ -1301,6 +1301,10 @@ export interface ErrorExplanation {
   advice: string
   links: Array<{ label: string; path: string }>
   health: boolean
+  /** 失败分层：平台原因、模型或工具原因、权限审批或人为操作；不分层的为 null。 */
+  layer: 'platform' | 'model_tool' | 'policy' | null
+  /** 平台会自动重试时的说明；不会自动重试的为 null。 */
+  autoRetry: string | null
 }
 
 /** 当前系统健康摘要（执行与运行时类错误的详情中附上；当前状态，不代表发生时）。 */
@@ -1379,6 +1383,26 @@ export interface RunProblemDetail extends RunProblem {
   diagnostic: RunDiagnostic | null
   ruleExplanation: ErrorExplanation | null
   health?: RuntimeHealthSummary
+  /** 上下文回执；还没有 Attempt 时为 null。 */
+  contextReceipt: ContextReceipt | null
+}
+
+/** 上下文回执（与服务端 domain/context-receipt.ts 同构）：只有元数据，不含正文。 */
+export interface ContextReceiptItem {
+  kind: 'system_prompt' | 'message' | 'history' | 'summary' | 'file' | 'knowledge' | 'memory'
+    | 'project_brief' | 'project_archive' | 'skill' | 'mcp' | 'resume'
+  label: string | null
+  detail: string | null
+  size: number | null
+  hash: string | null
+  delivery: 'prompt' | 'file' | 'on_demand' | 'tool'
+  loaded: boolean | null
+}
+
+export interface ContextReceipt {
+  attemptId: string
+  manifestHash: string | null
+  items: ContextReceiptItem[]
 }
 
 export interface ErrorLookupResult {

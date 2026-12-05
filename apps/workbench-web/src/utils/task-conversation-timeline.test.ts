@@ -36,5 +36,7 @@ describe('task conversation timeline', () => {
     expect(describeRunRecord(thread.runs[1]!, { scheduled: true, agentLabel: '助理' })).toBe('定时执行 · 执行完成')
     expect(describeTaskEvent(event({ metadata: { to: 'done' } }))).toBe('张三 将状态改为已完成')
     expect(describeTaskEvent(event({ kind: 'execution_missed', metadata: { count: 2 } }))).toBe('错过 2 次定时执行（服务未运行），不补跑')
+    expect(describeTaskEvent(event({ kind: 'execution_skipped', metadata: { reason: 'busy', retryOf: 'run-1' } })))
+      .toBe('服务重启中断的定时执行未能重试：上一次执行尚未结束')
   })
 })
