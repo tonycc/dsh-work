@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 
 /**
  * 原先只写在 AGENTS.md 里的规则，能机械判定的都放在这里，由 `pnpm verify` 在 CI 中拦截。
- * 判定不了的（是否需要新 E2E、界面是否多余说明等）才留在 AGENTS.md。
+ * AGENTS.md 只留经消融评估后仍保留的几条判断。
  */
 export function checkConventions(check) {
   checkDshOnlyExecution(check)

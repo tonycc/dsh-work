@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
 import { Router } from './router.ts'
-import { decideAdminRouteAccess } from '../domain/admin-permissions.ts'
+import { decideAdminRouteAccess, registeredAdminRouteSegments } from '../domain/admin-permissions.ts'
 
 // Route registration guards: main.ts registers routes only through register*Routes functions,
 // every route lives under /api/{admin,workbench}/v1 or /auth, and every admin route has a
@@ -50,4 +50,11 @@ test('every registered admin-audience route has a permission owner (功能规则
     .filter(({ method, path }) => !decideAdminRouteAccess(['admin:*'], path.replace(/:[A-Za-z_]\w*/g, 'x'), method).allowed)
     .map(({ method, path }) => `${method} ${path}`)
   assert.deepEqual(unowned, [])
+})
+
+test('every admin permission route segment still has a registered route (删除接口时一并删除权限条目)', async () => {
+  const used = new Set((await applicationRoutes())
+    .filter(({ path }) => path.startsWith('/api/admin/v1/'))
+    .map(({ path }) => path.slice('/api/admin/v1/'.length).split('/')[0]))
+  assert.deepEqual(registeredAdminRouteSegments().filter(segment => !used.has(segment)), [])
 })
