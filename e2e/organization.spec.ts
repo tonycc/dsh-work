@@ -102,15 +102,23 @@ test('administrator sets, replaces and clears the department managers', async ({
 
   await managers.getByRole('button', { name: '设置' }).click()
   const dialog = page.getByRole('dialog', { name: '“采购部”的负责人' })
-  await dialog.getByRole('combobox', { name: '负责人' }).click()
+  // 多选可搜索的输入框宽度随内容变化，点击等不到稳定；用输入打开候选。
+  await dialog.getByRole('combobox', { name: '负责人' }).fill('李娜')
   await page.getByRole('option', { name: '李娜' }).click()
+  // 收起候选列表，它会盖住对话框底部按钮。
+  await dialog.getByRole('heading', { name: '“采购部”的负责人' }).click()
+  await expect(page.getByRole('option', { name: '李娜' })).toBeHidden()
   await dialog.getByRole('button', { name: '保存' }).click()
   await expect(page.getByText('负责人已更新')).toBeVisible()
   await expect(managers).toContainText('负责人：李娜')
 
   await managers.getByRole('button', { name: '更换' }).click()
-  await dialog.getByRole('combobox', { name: '负责人' }).click()
+  // 多选可搜索的输入框宽度随内容变化，点击等不到稳定；用输入打开候选。
+  await dialog.getByRole('combobox', { name: '负责人' }).fill('李娜')
   await page.getByRole('option', { name: '李娜' }).click()
+  // 收起候选列表，它会盖住对话框底部按钮。
+  await dialog.getByRole('heading', { name: '“采购部”的负责人' }).click()
+  await expect(page.getByRole('option', { name: '李娜' })).toBeHidden()
   await dialog.getByRole('button', { name: '保存' }).click()
   await expect(managers).toContainText('负责人：未设置')
 })

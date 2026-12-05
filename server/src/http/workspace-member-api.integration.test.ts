@@ -1274,6 +1274,9 @@ async function createDirectoryUser(
       values (${tenantId}, ${id}, 'role-employee', 'local')
       on conflict do nothing
     `
+  } else {
+    // 业务员工由触发器自动持有“员工”；删掉它模拟没有工作台使用权限的存量账号。
+    await database`delete from user_roles where tenant_id = ${tenantId} and user_id = ${id} and role_id = 'role-employee'`
   }
 }
 

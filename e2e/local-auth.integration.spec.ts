@@ -40,10 +40,8 @@ test('LOCAL-AUTH-P1 administrator provisions an employee, changes revoke session
   const row = page.getByRole('tabpanel', { name: '员工授权' }).getByRole('row').filter({ hasText: username })
   await row.getByRole('button', { name: '配置', exact: true }).click()
   const drawer = page.getByRole('dialog', { name: '员工授权配置' })
-  await drawer.getByRole('combobox', { name: '选择要分配的角色' }).click()
-  await page.getByRole('option', { name: '普通员工', exact: true }).click()
-  await drawer.getByRole('button', { name: '分配角色', exact: true }).click()
-  await expect(drawer.getByText('普通员工', { exact: true })).toBeVisible()
+  // 新账号自动持有“员工”，不需要分配（RO-S4）。
+  await expect(drawer.locator('.assigned-role').getByText('员工', { exact: true })).toBeVisible()
   await drawer.getByRole('button', { name: 'Close this dialog' }).click()
 
   const employeeContext = await browser.newContext()
@@ -136,7 +134,7 @@ test('LOCAL-AUTH-P1 administrator provisions an employee, changes revoke session
     await drawer.getByRole('button', { name: 'Close this dialog' }).click()
     await page.reload()
     await expect(row).toBeVisible()
-    await expect(row.getByText('普通员工', { exact: true })).toBeVisible()
+    await expect(row.getByText('尚未授权', { exact: true })).toBeVisible()
     await expect(row.getByText('有效', { exact: true })).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath('local-account-management.png'), fullPage: true, animations: 'disabled' })
     expect(unexpectedRequests).toEqual([])

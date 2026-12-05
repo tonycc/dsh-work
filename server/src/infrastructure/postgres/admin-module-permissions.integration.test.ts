@@ -37,11 +37,11 @@ const roles = {
   modelReader: `role-amp-model-${randomUUID().slice(0, 8)}`,
 }
 
-async function createUser(name: string, roleIds: string[]) {
+async function createUser(name: string, roleIds: string[], business = true) {
   const id = `user-amp-${randomUUID()}`
   await database`
     insert into users (id, tenant_id, external_subject, display_name, status, identity_provider, business_user)
-    values (${id}, ${tenantId}, ${`directory:${id}`}, ${name}, 'active', 'local', true)
+    values (${id}, ${tenantId}, ${`directory:${id}`}, ${name}, 'active', 'local', ${business})
   `
   // 员工与权限列表只列出开通了登录账号的员工；测试不登录，凭据只占位。
   await database`
@@ -90,7 +90,8 @@ before(async () => {
   await createRole(roles.modelReader, ['admin:model:read'])
   ids.platformAdmin = await createUser('平台管理员', ['role-platform-admin', 'role-employee'])
   ids.orgAdmin = await createUser('组织管理员', [roles.orgAdmin])
-  ids.agentAdmin = await createUser('Agent 管理员', [roles.agentAdmin])
+  // 业务员工自动持有“员工”（含知识库查看）；用非业务管理账号验证“没有知识库查看级别”的上限。
+  ids.agentAdmin = await createUser('Agent 管理员', [roles.agentAdmin], false)
   ids.knowledgeAdmin = await createUser('知识库管理员', [roles.knowledgeAdmin])
   ids.employee = await createUser('普通员工', [roles.basic])
 })
