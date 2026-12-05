@@ -17,7 +17,7 @@ import type { AgentAccess } from '@/types/domain'
 import { activeVersionOf, pendingVersionOf, type AgentDraftStep } from '@/utils/agent-status'
 
 /**
- * 草稿编辑流程：按步骤完成版本内容（职责与人格、能力）、首次发布前的角色与权限，再验证与发布。
+ * 草稿编辑流程：按步骤完成版本内容（职责与人格、能力）、首次发布前的权限，再验证与发布。
  * 与只读详情页分开，草稿保存状态只在这里出现。
  */
 const route = useRoute()
@@ -29,7 +29,7 @@ const accessDrawerOpen = ref(false)
 const releasePanel = ref<InstanceType<typeof AgentReleasePanel>>()
 const audiencePanel = ref<InstanceType<typeof AgentAccessPanel>>()
 const stepSaving = ref(false)
-/** 从未发布的 Agent 的岗位权限快照，用于判断「角色与权限」是否已完成（可见范围与岗位角色必填）。 */
+/** 从未发布的 Agent 的权限快照，用于判断「权限」是否已设置（可见范围必填）。 */
 const accessSnapshot = ref<AgentAccess>()
 
 const agentId = computed(() => String(route.params.agentId ?? ''))
@@ -48,9 +48,10 @@ const draftErrors = computed(() => validateAgentDraft(editor.form))
 /** 最近一次离开时保存失败的编辑步骤（例如服务端拒绝所选 Skill）；保存成功后清除。 */
 const saveFailedStep = ref<AgentDraftStep>()
 watch(() => editor.state.value, state => { if (state === 'saved') saveFailedStep.value = undefined })
-const accessComplete = computed(() => Boolean(accessSnapshot.value && hasVisibility(accessSnapshot.value.visibility) && accessSnapshot.value.roleIds.length))
+const accessComplete = computed(() => Boolean(accessSnapshot.value && hasVisibility(accessSnapshot.value.visibility)))
+const capabilitiesPending = computed(() => Boolean(accessSnapshot.value?.capabilities.some(item => !item.approved && !item.platformDefault)))
 
-/** 「角色与权限」只在从未发布时作为一步出现；已发布 Agent 在详情页岗位权限中修改。 */
+/** 「权限」只在从未发布时作为一步出现；已发布 Agent 在详情页「权限」中修改。 */
 const steps = computed(() => {
   const list: Array<{ id: AgentDraftStep; label: string; hint: string; state: 'done' | 'todo' | 'error' | 'none' }> = [
     { id: 'profile', label: '职责与人格', hint: '名称、说明、SOUL.md 与示例问题',
@@ -59,7 +60,7 @@ const steps = computed(() => {
       state: capabilityFields.some(field => draftErrors.value[field]) || saveFailedStep.value === 'capabilities' ? 'error' : 'done' },
   ]
   if (!activeVersion.value) {
-    list.push({ id: 'audience', label: '角色与权限', hint: '谁能使用它、它持有的岗位角色', state: accessComplete.value ? 'done' : 'todo' })
+    list.push({ id: 'audience', label: '权限', hint: '谁能用它、它能用哪些能力', state: accessComplete.value && !capabilitiesPending.value ? 'done' : 'todo' })
   }
   list.push({ id: 'release', label: '验证与发布', hint: '运行案例、判定并发布', state: 'none' })
   return list
@@ -123,8 +124,8 @@ async function refreshAgent() {
 }
 
 /**
- * 「角色与权限」与其他步骤一样没有单独的保存按钮：离开这一步时保存，保存失败则停留在本步。
- * 向后前进时先检查必填（可见范围、岗位角色），返回上一步或退出时只保存、不拦截。
+ * 「权限」与其他步骤一样没有单独的保存按钮：离开这一步时保存，保存失败则停留在本步。
+ * 向后前进时先检查必填（可见范围），返回上一步或退出时只保存、不拦截。
  */
 async function saveAudience(forward: boolean): Promise<boolean> {
   const panel = audiencePanel.value
@@ -152,11 +153,11 @@ async function goToStep(step: AgentDraftStep) {
       return
     }
   }
-  // 从未发布的 Agent 必须先完成角色与权限，才能进入验证与发布。
+  // 从未发布的 Agent 必须先设置可见范围，才能进入验证与发布。
   if (step === 'release' && currentStep.value !== 'audience' && canManage.value && !activeVersion.value) {
     const loaded = await loadAccessSnapshot()
     if (loaded && !accessComplete.value) {
-      ElMessage.warning('请先在「角色与权限」中选择谁能用它和岗位角色')
+      ElMessage.warning('请先在「权限」中选择谁能用它')
       await router.replace({ query: { ...route.query, step: 'audience' } })
       return
     }
@@ -286,15 +287,15 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeUnloa
               </button>
             </li>
           </ol>
-          <p class="draft-steps__note">职责、能力属于版本，验证并发布后才对员工生效。岗位权限、主动任务属于 Agent，在详情页修改立即生效。</p>
+          <p class="draft-steps__note">职责、能力属于版本，验证并发布后才对员工生效。权限、主动任务属于 Agent，在详情页修改立即生效。</p>
         </nav>
 
         <main class="draft-main">
           <div v-show="currentStep === 'profile'" class="content-panel draft-card"><AgentProfileSection /></div>
           <div v-show="currentStep === 'capabilities'" class="content-panel draft-card"><AgentCapabilitySection /></div>
           <div v-if="currentStep === 'audience'" class="content-panel draft-card">
-            <section class="detail-section" aria-label="角色与权限">
-              <header class="detail-section__head"><div><h3>角色与权限</h3><p>选择谁能使用它和它持有的岗位角色，进入下一步时保存。发布后在详情页「岗位权限」调整。</p></div></header>
+            <section class="detail-section" aria-label="权限">
+              <header class="detail-section__head"><div><h3>权限</h3></div></header>
               <AgentAccessPanel ref="audiencePanel" :agent-id="agent.id" :can-manage="canManage" embedded @updated="onAccessUpdated" />
             </section>
           </div>
@@ -318,7 +319,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeUnloa
         </main>
       </div>
 
-      <el-drawer v-model="accessDrawerOpen" title="岗位权限" size="min(720px, 100vw)" append-to-body @closed="onAccessDrawerClosed">
+      <el-drawer v-model="accessDrawerOpen" title="权限" size="min(720px, 100vw)" append-to-body @closed="onAccessDrawerClosed">
         <p class="drawer-intro">属于 Agent 而非版本，保存后立即生效，不需要重新验证；关闭后验证前检查会重新读取。</p>
         <AgentAccessPanel v-if="accessDrawerOpen" :agent-id="agent.id" :can-manage="canManage" @updated="refreshAgent()" />
       </el-drawer>

@@ -76,7 +76,7 @@ it('详情页默认打开只读概览，页头显示当前版本、可用性与�
     expect(wrapper.text()).toContain('当前版本 v0.1.0')
     expect(wrapper.text()).toContain('已启用')
     const tabs = wrapper.findAll('[role="tab"]').map(tab => tab.text())
-    expect(tabs).toEqual(['概览', '岗位权限', '主动任务', '经验', '版本历史', '运行记录'])
+    expect(tabs).toEqual(['概览', '权限', '主动任务', '经验', '版本历史', '运行记录'])
     expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toBe('概览')
     // 概览只读：展示 SOUL.md，但没有任何可编辑的输入框，也没有草稿保存状态。
     expect(wrapper.text()).toContain('你是测试 Agent，只处理当前输入并说明依据。')

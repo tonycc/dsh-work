@@ -279,7 +279,7 @@ export const adminApi = {
     request<AgentRoutine>(`/agents/${encodeURIComponent(agentId)}/routines/${encodeURIComponent(routineId)}`, {
       method: 'PATCH', body: JSON.stringify(input),
     }),
-  enableAgentRoutine: (agentId: string, routineId: string, input: { expectedRevision: number; roleIds: string[] }) =>
+  enableAgentRoutine: (agentId: string, routineId: string, input: { expectedRevision: number }) =>
     request<AgentRoutine>(`/agents/${encodeURIComponent(agentId)}/routines/${encodeURIComponent(routineId)}/enable`, {
       method: 'POST', body: JSON.stringify(input),
     }),

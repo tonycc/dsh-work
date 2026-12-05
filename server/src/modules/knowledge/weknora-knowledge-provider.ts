@@ -6,6 +6,7 @@ import type { DatabaseClient } from '../../infrastructure/postgres/database.ts'
 import { toolPreconditionFailed, toolUnavailable } from '../runtime/platform-tool-contract.ts'
 import type { RuntimeKnowledgeDocument } from '../runtime/runtime-types.ts'
 import { knowledgeViewLevel, visibleBaseIdsSql } from './knowledge-access.ts'
+import { knowledgeApprovedSql } from '../authorization/agent-capability-approvals.ts'
 import type { KnowledgeCitation, KnowledgeProvider, KnowledgeResolution, KnowledgeToolResult } from './knowledge-provider.ts'
 import type { PostgresKnowledgeConnection } from './knowledge-connection.ts'
 import { WeKnoraRequestError, WeKnoraUnavailableError, type WeKnoraClient, type WeKnoraFailureReason } from './weknora-client.ts'
@@ -78,15 +79,13 @@ export class WeKnoraKnowledgeProvider implements KnowledgeProvider {
            where u.tenant_id = ${tenantId} and u.id = ${input.userId} and u.status = 'active'
              and r.permissions ?| ${knowledgeViewLevel}::text[]
         ) as employee,
-        exists (
+        -- Agent 须已批准“检索企业知识库”（RO-S3），且执行身份有效。
+        (${knowledgeApprovedSql(this.database, input.agentVersionId)} and exists (
           select 1 from agent_versions av
             join execution_principals ep on ep.tenant_id = av.tenant_id and ep.agent_id = av.agent_id
              and ep.kind = 'agent' and ep.status = 'active'
-            join agent_principal_role_grants g on g.tenant_id = ep.tenant_id and g.principal_id = ep.id
-            join roles r on r.tenant_id = g.tenant_id and r.id = g.role_id and r.status = 'active'
            where av.tenant_id = ${tenantId} and av.id = ${input.agentVersionId}
-             and r.permissions ?| ${knowledgeViewLevel}::text[]
-        ) as agent
+        )) as agent
     `
     const selected: SelectedBaseRow[] = await this.database<SelectedBaseRow[]>`
       select kb.id, kb.external_id as "externalId", kb.name,

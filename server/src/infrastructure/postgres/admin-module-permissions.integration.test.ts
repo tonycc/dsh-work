@@ -14,7 +14,7 @@ import { createThrowawayDatabase, type ThrowawayDatabase } from './test-database
 import { toVisibilityInput, type VisibilityInput } from '../../modules/authorization/resource-visibility.ts'
 
 // 功能规则第 13 节 AMP-S1 的 P1 证据：
-// 服务层按模块复核、只认本地授予；授出不超过自身（组织架构与 Agent 岗位权限）；管理 Run 用途按模块判定。
+// 服务层按模块复核、只认本地授予；授出不超过自身（组织架构与 Agent 能力批准）；管理 Run 用途按模块判定。
 
 if (!process.env.DSH_WORK_TEST_DATABASE_URL) throw new Error('DSH_WORK_TEST_DATABASE_URL 未配置')
 
@@ -186,7 +186,7 @@ test('部门授予的角色不构成管理权限：服务层只认本地授予',
   await assert.rejects(authorization.requireAdminAccess(ids.employee), { code: 'permission_denied' })
 })
 
-test('Agent 岗位权限：非平台管理员授出不超过自身，管理类角色只有平台管理员能授', async () => {
+test('Agent 能力授权：非平台管理员只能批准自己也能使用的能力（RO-S3）', async () => {
   const agentId = `agent-amp-${randomUUID().slice(0, 20)}`
   await new PostgresAgentService(database).createAgent({
     id: agentId, name: '模块权限测试 Agent', description: '验证 Agent 管理员授权上限。', owner: '平台管理员', department: '平台治理',
@@ -195,40 +195,37 @@ test('Agent 岗位权限：非平台管理员授出不超过自身，管理类�
     skills: [], changeSummary: '创建模块权限测试草稿', actor: ids.platformAdmin,
   })
   const access = new PostgresAgentAccessService(database)
-  const update = async (actor: string, change: { visibility?: VisibilityInput; roleIds?: string[]; dataScopes?: string[] }) => {
+  const update = async (actor: string, change: { visibility?: VisibilityInput; approved?: string[]; roleIds?: string[]; dataScopes?: string[] }) => {
     const current = await access.getAccess(agentId)
     return access.updateAccess({
       agentId, actor, expectedRevision: current.revision,
       visibility: change.visibility ?? toVisibilityInput(current.visibility),
-      roleIds: change.roleIds ?? current.roleIds,
-      dataScopes: change.dataScopes ?? current.dataScopes,
+      ...(change.approved ? { approvedCapabilities: change.approved } : {}),
+      roleIds: change.roleIds, dataScopes: change.dataScopes,
     })
   }
 
-  // 自身范围内：可以授予。
-  await update(ids.agentAdmin, { roleIds: [roles.basic], dataScopes: [SCOPE] })
-  // 超出自身的角色、管理类角色：拒绝。数据范围已停用（RO-S1），传入也被忽略。
-  await assert.rejects(update(ids.agentAdmin, { roleIds: [roles.basic, roles.sales] }), /缺少权限 knowledge:docs/)
-  assert.deepEqual((await update(ids.agentAdmin, { dataScopes: [SCOPE, OTHER_SCOPE] })).dataScopes, [])
-  await assert.rejects(update(ids.agentAdmin, { roleIds: [roles.basic, roles.modelReader] }), /只有平台管理员/)
+  // 旧字段岗位角色、数据范围传入也被忽略。
+  assert.deepEqual((await update(ids.agentAdmin, { roleIds: [roles.modelReader], dataScopes: [SCOPE, OTHER_SCOPE] })).dataScopes, [])
+  // Agent 管理员没有知识库查看级别：不能批准“检索企业知识库”。
+  await assert.rejects(update(ids.agentAdmin, { approved: ['knowledge'] }), /不能批准自己不可用的企业知识库检索/)
   // 知识库管理员不能改 Agent。
-  await assert.rejects(update(ids.knowledgeAdmin, { roleIds: [] }), /没有Agent的修改权限/)
+  await assert.rejects(update(ids.knowledgeAdmin, { approved: [] }), /没有Agent的修改权限/)
 
-  // 平台管理员给 Agent 加了超出 Agent 管理员的角色后：Agent 管理员不能再把它开放给新的人，
-  // 也不能把它设为主动任务的接收方；只收窄可以。
-  await update(ids.platformAdmin, { roleIds: [roles.basic, roles.sales] })
-  await assert.rejects(assertAgentCapabilityWithinActor(database, ids.agentAdmin, agentId), /超出了你自己的授权/)
-  // 只收窄可见范围不受限制（PR #126 评审第 3 条）；再扩大就超出了。
+  // 平台管理员批准后：Agent 管理员不能再把它开放给新的人，也不能把它设为主动任务的接收方；只收窄可以。
+  await update(ids.platformAdmin, { approved: ['knowledge'] })
+  await assert.rejects(assertAgentCapabilityWithinActor(database, ids.agentAdmin, agentId), /不能批准自己不可用的企业知识库检索/)
   await update(ids.agentAdmin, { visibility: { all: false } })
-  await assert.rejects(update(ids.agentAdmin, { visibility: { all: true } }), /超出了你自己的授权/)
+  await assert.rejects(update(ids.agentAdmin, { visibility: { all: true } }), /不能批准自己不可用/)
   await update(ids.platformAdmin, { visibility: { all: true } })
-  await update(ids.agentAdmin, { roleIds: [roles.basic] })
+  // 撤销批准不受限制；之后可以再扩大可见范围。
+  await update(ids.agentAdmin, { approved: [] })
   await update(ids.agentAdmin, { visibility: { all: false } })
   await update(ids.agentAdmin, { visibility: { all: true } })
   await assertAgentCapabilityWithinActor(database, ids.agentAdmin, agentId)
 })
 
-test('存量清单：列出由非平台管理员授出、超出其当前权限的部门授权与 Agent 岗位权限', async () => {
+test('存量清单：列出由非平台管理员授出、超出其当前权限的部门授权', async () => {
   // 模拟规则上线前留下的授权：组织管理员给部门授了自己没有的角色。
   const view = await organization.snapshot()
   const legacyDepartment = await createDepartment(ids.platformAdmin, `历史部门-${randomUUID().slice(0, 6)}`, rootOf(view))
@@ -244,39 +241,33 @@ test('存量清单：列出由非平台管理员授出、超出其当前权限�
   assert.equal(legacy.grantedBy, ids.orgAdmin)
   assert.ok(!report.some(item => item.grantedBy === ids.platformAdmin), '平台管理员授出的不列入')
 
-  // 从未修改过岗位权限的 Agent，按创建人判定（创建时可带执行授权）。
-  const createdId = `agent-amp-r-${randomUUID().slice(0, 16)}`
-  await new PostgresAgentService(database).createAgent({
-    id: createdId, name: '存量清单测试', description: '验证存量清单按创建人判定授予人。', owner: 'Agent 管理员', department: '平台治理',
-    visibility: { all: true }, welcomeMessage: '', examplePrompts: ['整理这段文字'],
-    systemPrompt: '你是文本整理 Agent，只使用当前输入。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300,
-    skills: [], changeSummary: '创建测试草稿', actor: ids.agentAdmin, executionRoleIds: [roles.basic],
-  })
-  await database`insert into agent_principal_role_grants (tenant_id, principal_id, role_id) values (${tenantId}, ${`principal-agent-${createdId}`}, ${roles.sales})`
-  const byCreator = (await listGrantCeilingExceptions(database)).find(item => item.objectId === createdId)
-  assert.equal(byCreator?.grantedBy, ids.agentAdmin)
-  assert.deepEqual(byCreator?.missingPermissions, ['knowledge:docs'])
+  // Agent 不再持有岗位角色（RO-S3），不进入清单。
+  assert.ok(!report.some(item => item.objectId.startsWith('agent-')))
 })
 
-test('Agent 创建与重新启用：执行授权与开放能力同样不超过操作人', async () => {
+test('Agent 创建与重新启用：创建不带执行授权，重新启用时已批准的能力不超过操作人', async () => {
   const agents = new PostgresAgentService(database)
-  const draft = (id: string, actor: string, executionRoleIds: string[]) => agents.createAgent({
-    id, name: '创建授权测试', description: '验证创建时的执行授权上限。', owner: 'Agent 管理员', department: '平台治理',
+  const allowedId = `agent-amp-c-${randomUUID().slice(0, 16)}`
+  // 旧客户端传入的执行角色被忽略，不再因此拒绝；创建后没有任何批准。
+  await agents.createAgent({
+    id: allowedId, name: '创建授权测试', description: '验证创建与重新启用时的授权上限。', owner: 'Agent 管理员', department: '平台治理',
     visibility: { all: true }, welcomeMessage: '', examplePrompts: ['整理这段文字'],
     systemPrompt: '你是文本整理 Agent，只使用当前输入。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300,
-    skills: [], changeSummary: '创建测试草稿', actor, executionRoleIds,
+    skills: [], changeSummary: '创建测试草稿', actor: ids.agentAdmin, executionRoleIds: [roles.sales],
   })
-  await assert.rejects(draft(`agent-amp-c-${randomUUID().slice(0, 16)}`, ids.agentAdmin, [roles.sales]), /缺少权限 knowledge:docs/)
-  const allowedId = `agent-amp-c-${randomUUID().slice(0, 16)}`
-  await draft(allowedId, ids.agentAdmin, [roles.basic])
-  await database`insert into agent_principal_role_grants (tenant_id, principal_id, role_id) values (${tenantId}, ${`principal-agent-${allowedId}`}, ${roles.sales})`
+  const [{ count }] = await database<{ count: number }[]>`
+    select count(*)::int as count from agent_capability_approvals where tenant_id = ${tenantId} and agent_id = ${allowedId}
+  `
+  assert.equal(count, 0)
+  await database`insert into agent_capability_approvals (tenant_id, agent_id, capability_key, approved_by) values (${tenantId}, ${allowedId}, 'knowledge', ${ids.platformAdmin})`
   // 重新启用只适用于已发布后停用的 Agent：直接把草稿置为已发布并停用，再验证重新启用时的授权上限。
   await database`update agent_versions set status = 'published', published_at = now() where tenant_id = ${tenantId} and agent_id = ${allowedId}`
   await database`
     update agents set active_version_id = draft_version_id, draft_version_id = null, status = 'disabled'
      where tenant_id = ${tenantId} and id = ${allowedId}
   `
-  await assert.rejects(agents.setStatus({ agentId: allowedId, status: 'published', actor: ids.agentAdmin }), /超出了你自己的授权/)
+  await assert.rejects(agents.setStatus({ agentId: allowedId, status: 'published', actor: ids.agentAdmin }), /不能批准自己不可用的企业知识库检索/)
+  await agents.setStatus({ agentId: allowedId, status: 'published', actor: ids.platformAdmin })
 })
 
 test('AMP-01 员工与权限模块：授出不超过自身、只读超出自身的角色、不能操作自己与权限更高的账号、编码系统生成', async () => {

@@ -16,6 +16,7 @@ import type { AgentRuntimePort, RuntimeManifest } from '../../modules/runtime/ru
 import type { DatabaseClient } from './database.ts'
 import { createThrowawayDatabase, type ThrowawayDatabase } from './test-database.ts'
 import { grantAllVisibility, grantRoleVisibility } from '../../testing/visibility-fixture.ts'
+import { approveAgentCapabilities } from '../../testing/capability-fixture.ts'
 
 if (!process.env.DSH_WORK_TEST_DATABASE_URL) throw new Error('DSH_WORK_TEST_DATABASE_URL 未配置')
 
@@ -132,6 +133,7 @@ async function publishedAgent(agentSkills: string[] = []) {
     update agents set status = 'published', active_version_id = ${created.version.id}, draft_version_id = null
      where tenant_id = ${tenantId} and id = ${created.agent.id}
   `
+  await approveAgentCapabilities(database, created.agent.id)
   await grantRoleVisibility(database, 'agent', created.agent.id, ['role-employee'])
   return created.version.id
 }

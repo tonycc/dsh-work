@@ -109,14 +109,6 @@ export interface IdentityRoleSummary {
   updatedAt: string
 }
 
-export interface AgentAccessRoleOption {
-  id: string
-  name: string
-  status: 'active' | 'disabled'
-  /** 角色带有管理端或审计权限；授予 Agent 时提示风险。旧服务端未返回时视为 false。 */
-  privileged?: boolean
-}
-
 /** 组织架构 ORG-S1：部门树、成员与员工清单；写操作返回同一结构。 */
 export interface OrganizationDepartment {
   id: string
@@ -513,7 +505,17 @@ export interface VisibilityOptions {
   employees: Array<{ id: string; name: string; departmentName: string | null }>
 }
 
-/** S2 岗位权限：谁可以向 Agent 请求工作、它持有哪些岗位角色、能接触哪些数据。属于 Agent，修改立即生效。 */
+/** 权限分区中的一项能力（RO-S3）：版本声明的 Skill、MCP、开关，或平台默认的知识库检索。 */
+export interface AgentCapabilityItem {
+  key: string
+  kind: 'skill' | 'mcp' | 'switch' | 'knowledge'
+  label: string
+  approved: boolean
+  /** 平台默认能力：未批准只是不装配，不阻断验证与执行。 */
+  platformDefault: boolean
+}
+
+/** Agent 的权限：谁能用它（可见范围）、它能用哪些能力（逐项批准）。属于 Agent，修改立即生效。 */
 export interface AgentAccess {
   agentId: string
   /** 乐观并发修订号，保存时回传为 expectedRevision。 */
@@ -521,9 +523,8 @@ export interface AgentAccess {
   principalId: string
   principalStatus: 'active' | 'disabled'
   visibility: ResourceVisibility
-  roleIds: string[]
+  capabilities: AgentCapabilityItem[]
   dataScopes: string[]
-  roleOptions: AgentAccessRoleOption[]
   scopeOptions: string[]
   routines: Array<{
     id: string; name: string; status: string; schedule: Partial<AgentRoutineSchedule>
@@ -534,7 +535,8 @@ export interface AgentAccess {
 export interface UpdateAgentAccessInput {
   expectedRevision: number
   visibility: VisibilityInput
-  roleIds: string[]
+  /** 批准的能力键；只覆盖清单中列出的能力。 */
+  approvedCapabilities?: string[]
   principalStatus?: 'active' | 'disabled'
 }
 

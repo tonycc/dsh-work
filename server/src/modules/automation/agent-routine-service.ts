@@ -253,7 +253,7 @@ export class AgentRoutineService {
   }
 
   async enable(actorUserId: string, agentId: string, id: string,
-    approved: { roleIds: string[]; dataScopes?: string[]; expectedRevision: number }): Promise<AgentRoutine> {
+    approved: { roleIds?: string[]; dataScopes?: string[]; expectedRevision: number }): Promise<AgentRoutine> {
     await this.authorization.requireAdminModule(actorUserId, 'agent', 'write')
     const routine = await this.get(id)
     if (routine.agentId !== agentId) throw missing()
@@ -262,19 +262,14 @@ export class AgentRoutineService {
     if (!['draft', 'paused'].includes(routine.status) || routine.revision !== approved.expectedRevision) {
       throw conflict('任务修订或状态已变化')
     }
-    if (!Array.isArray(approved.roleIds) || !approved.roleIds.length) {
-      throw requestInvalid('启用时必须明确批准角色上限')
-    }
-    const roleIds = [...new Set(approved.roleIds)].sort()
+    // 岗位角色已删除（RO-S3）：启用时不再批准角色上限，执行按 Agent 当前已批准的能力复核。
+    const roleIds: string[] = []
     // 数据范围已停用（RO-S1）：忽略旧客户端传入的数据范围上限。
     const dataScopes: string[] = []
-    const decision = await this.authorization.authorizeAgentRoutine({
+    await this.authorization.authorizeAgentRoutine({
       agentVersionId: routine.agentVersionId, workspaceId: routine.workspaceId,
       recipientUserId: routine.recipientUserId, scopeCeiling: { roleIds, dataScopes },
     })
-    if (decision.roleIds.length !== roleIds.length) {
-      throw authorizationDenied('批准上限包含 Agent 当前未获授权的角色')
-    }
     const configRevision = digest(JSON.stringify({ agentVersionId: routine.agentVersionId,
       workspaceId: routine.workspaceId, recipientUserId: routine.recipientUserId,
       inputTemplate: routine.inputTemplate, schedule: routine.schedule, roleIds, dataScopes }))

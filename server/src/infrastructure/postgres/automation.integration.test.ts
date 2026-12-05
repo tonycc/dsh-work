@@ -181,7 +181,8 @@ test('创建为草稿并携带 Agent 展示字段；启用后算出下一槽位'
   const enabled = await service.enable(userId, created.id)
   assert.equal(enabled.status, 'enabled')
   assert.ok(enabled.nextSlotUtc)
-  assert.ok(enabled.scopeCeiling.roleIds?.includes('role-employee'))
+  // Agent 不再持有岗位角色（RO-S3）：角色上限恒为空。
+  assert.deepEqual(enabled.scopeCeiling.roleIds, [])
 
   const list = await service.listMine(userId)
   assert.equal(list.length, 1)

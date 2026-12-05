@@ -1042,21 +1042,17 @@ export class PostgresControlledMemoryService {
 
   private async currentAgentRoles(agentVersionId: string | null, candidateRoles: string[]): Promise<string[]> {
     if (!agentVersionId || !candidateRoles.length) return []
-    const [target] = await this.database<{ agentId: string; grantedRoles: string[] }[]>`
-      select av.agent_id as "agentId",
-             coalesce(jsonb_agg(g.role_id) filter (where g.role_id is not null), '[]'::jsonb) as "grantedRoles"
+    const [target] = await this.database<{ agentId: string }[]>`
+      select av.agent_id as "agentId"
         from agent_versions av
         join execution_principals ep on ep.tenant_id = av.tenant_id and ep.agent_id = av.agent_id
           and ep.kind = 'agent' and ep.status = 'active'
-        left join agent_principal_role_grants g on g.tenant_id = ep.tenant_id and g.principal_id = ep.id
        where av.tenant_id = ${tenantId} and av.id = ${agentVersionId} and av.status <> 'disabled'
-       group by av.id, av.agent_id
     `
     if (!target) return []
-    // 可见范围（RO-S2）内在职员工持有的角色，取代原来的“可见角色”。
+    // 可见范围（RO-S2）内在职员工持有的角色；Agent 不再持有岗位角色（RO-S3），受控记忆的规则在 RO-S5 重新设计。
     const declared = new Set(await audienceRoleIds(this.database, 'agent', target.agentId))
-    const granted = new Set(target.grantedRoles)
-    return candidateRoles.filter(roleId => declared.has(roleId) && granted.has(roleId))
+    return candidateRoles.filter(roleId => declared.has(roleId))
   }
 
   private async resolveSourceAccess<T extends { sourceUserId: string; sourceWorkspaceId: string }>(

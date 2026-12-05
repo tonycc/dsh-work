@@ -77,11 +77,9 @@ test('AE-05 Agent routine pins Agent initiator, recipient, version and budget wi
   assert.equal(routine.status, 'draft')
   await assert.rejects(service.runNow('U00008', agentId, routine.id, 'before-enable'),
     (error: unknown) => typeof error === 'object' && error !== null && 'code' in error && error.code === 'state_conflict')
-  await assert.rejects(service.enable('U00008', agentId, routine.id, {
-    expectedRevision: routine.revision, roleIds: ['role-not-granted'], dataScopes: ['enterprise:authorized', 'workspace:authorized'],
-  }))
+  // 岗位角色已删除（RO-S3）：启用不再批准角色上限，旧客户端传入的角色与数据范围被忽略。
   const enabled = await service.enable('U00008', agentId, routine.id, {
-    expectedRevision: routine.revision, roleIds: ['role-employee'], dataScopes: ['enterprise:authorized', 'workspace:authorized'],
+    expectedRevision: routine.revision, roleIds: ['role-not-granted'], dataScopes: ['enterprise:authorized', 'workspace:authorized'],
   })
   assert.equal(enabled.status, 'enabled')
   const first = await service.runNow('U00008', agentId, routine.id, 'trigger-1')

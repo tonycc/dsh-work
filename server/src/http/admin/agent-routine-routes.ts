@@ -41,8 +41,8 @@ export function registerAgentRoutineRoutes(router: Router, service: AgentRoutine
   })
   router.post(`${root}/:routineId/enable`, async (request, context) => {
     const body = await readJsonBody<{ expectedRevision?: number; roleIds?: string[]; dataScopes?: string[] }>(request)
-    if (!body || !Number.isInteger(body.expectedRevision) || !Array.isArray(body.roleIds)) {
-      throw routeValidationFailed('启用必须提供修订及明确的角色上限')
+    if (!body || !Number.isInteger(body.expectedRevision)) {
+      throw routeValidationFailed('启用必须提供修订号')
     }
     return envelope('admin', await service.enable(actor(context), pathAgent(context), pathRoutine(context), {
       expectedRevision: body.expectedRevision!, roleIds: body.roleIds,

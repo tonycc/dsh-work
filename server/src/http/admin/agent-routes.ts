@@ -73,13 +73,13 @@ export function registerAgentRoutes(router: Router, service: PostgresAgentServic
     envelope('admin', {
       items: await service.listAgentJoinedWorkspaces(context.params.agentId ?? ''),
     }, 'postgres'))
-  // S2 岗位权限：可见角色、岗位角色、数据范围属于 Agent，修改立即生效并记审计。
+  // 权限（RO-S2、RO-S3）：可见范围与能力批准属于 Agent，修改立即生效并记审计。
   router.get(`${basePath}/agents/:agentId/access`, async (_request, context) =>
     envelope('admin', await access.getAccess(context.params.agentId ?? ''), 'postgres'))
   router.patch(`${basePath}/agents/:agentId/access`, async (request, context) => {
     const input = await readJsonBody<Omit<UpdateAgentAccessInput, 'agentId' | 'actor'>>(request)
     if (typeof input?.expectedRevision !== 'number') {
-      throw routeValidationFailed('缺少岗位权限修订号，请刷新后重试')
+      throw routeValidationFailed('缺少权限修订号，请刷新后重试')
     }
     return envelope('admin', await access.updateAccess({
       ...input,

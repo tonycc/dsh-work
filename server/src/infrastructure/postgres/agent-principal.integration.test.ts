@@ -111,47 +111,47 @@ test('new Agent has a stable principal distinct from its governance owner, and d
   `
   const access = new PostgresAgentAccessService(database)
   const ungranted = await access.getAccess(agentId)
-  assert.deepEqual({ visible: ungranted.visibility, roles: ungranted.roleIds, scopes: ungranted.dataScopes },
-    { visible: { all: true, departments: [], users: [] }, roles: [], scopes: [] })
-  // 角色选项标出含管理/审计权限的角色，页面据此提示风险。
-  assert.equal(ungranted.roleOptions.find(role => role.id === 'role-platform-admin')?.privileged, true)
-  assert.equal(ungranted.roleOptions.find(role => role.id === 'role-employee')?.privileged, false)
+  assert.deepEqual({ visible: ungranted.visibility, scopes: ungranted.dataScopes },
+    { visible: { all: true, departments: [], users: [] }, scopes: [] })
+  // 没有声明能力时只列出平台默认的知识库检索，创建时不自动批准（RO-S3）。
+  assert.deepEqual(ungranted.capabilities.map(item => [item.key, item.approved, item.platformDefault]), [['knowledge', false, true]])
   const basicDecision = await authorization.authorizeRuntime({ userId: actor, agentVersionId: versionId })
   assert.deepEqual(basicDecision.roleIds, [])
+  assert.deepEqual(basicDecision.permissions, [])
   assert.deepEqual(basicDecision.dataScopes, [])
-  // S2: no version ceiling — the Agent's own grant is enough.
+  // 旧客户端传入的岗位角色与数据范围都被忽略。
   const granted = await access.updateAccess({ agentId, actor, expectedRevision: ungranted.revision,
-    visibility: { all: true }, roleIds: ['role-employee'], dataScopes: ['workspace:authorized'],
+    visibility: { all: true }, roleIds: ['role-employee'], dataScopes: ['workspace:authorized'], approvedCapabilities: ['knowledge'],
   })
   assert.equal(granted.revision, ungranted.revision + 1)
+  assert.equal(granted.capabilities.find(item => item.key === 'knowledge')?.approved, true)
   const initialDecision = await authorization.authorizeRuntime({ userId: actor, agentVersionId: versionId })
   assert.equal(initialDecision.executorPrincipalId, principal.id)
-  // 数据范围已停用（RO-S1）：传入的数据范围被忽略，决策不再携带。
+  assert.deepEqual(initialDecision.roleIds, [])
   assert.deepEqual(granted.dataScopes, [])
   assert.deepEqual(initialDecision.dataScopes, [])
-  assert.deepEqual(await authorization.resolveAgentPrincipalTrialScope(versionId),
-    { roleIds: ['role-employee'], dataScopes: [] })
+  assert.deepEqual(await authorization.resolveAgentPrincipalTrialScope(versionId), { roleIds: [], dataScopes: [] })
   const revoked = await access.updateAccess({ agentId, actor, expectedRevision: granted.revision,
-    visibility: { all: true }, roleIds: ['role-employee'], dataScopes: [],
+    visibility: { all: true }, approvedCapabilities: [],
   })
-  assert.equal(revoked.dataScopes.length, 0)
-  assert.deepEqual((await authorization.authorizeRuntime({ userId: actor, agentVersionId: versionId })).dataScopes, [])
-  assert.deepEqual(await authorization.resolveAgentPrincipalTrialScope(versionId),
-    { roleIds: ['role-employee'], dataScopes: [] })
+  assert.equal(revoked.capabilities.find(item => item.key === 'knowledge')?.approved, false)
   await assert.rejects(access.updateAccess({ agentId, actor, expectedRevision: granted.revision,
-    visibility: { all: true }, roleIds: ['role-employee'], dataScopes: ['workspace:authorized'],
-  }), /岗位权限已被修改/)
+    visibility: { all: true },
+  }), /权限已被修改/)
   await assert.rejects(access.updateAccess({ agentId, actor, expectedRevision: revoked.revision,
-    visibility: { userIds: [actor, 'user-does-not-exist'] }, roleIds: [], dataScopes: [],
+    visibility: { all: true }, approvedCapabilities: ['skill:not-declared'],
+  }), /未声明的能力/)
+  await assert.rejects(access.updateAccess({ agentId, actor, expectedRevision: revoked.revision,
+    visibility: { userIds: [actor, 'user-does-not-exist'] },
   }), /不存在或已停用的人员/)
   // Removing the audience takes effect immediately for the published version.
   const hidden = await access.updateAccess({ agentId, actor, expectedRevision: revoked.revision,
-    visibility: { all: false }, roleIds: ['role-employee'], dataScopes: [],
+    visibility: { all: false },
   })
   assert.equal((await agents.listWorkbenchAgents(actor)).some(agent => agent.id === agentId), false)
   await assert.rejects(authorization.authorizeRuntime({ userId: actor, agentVersionId: versionId }), /不在所选 Agent 的可见范围内/)
   const restored = await access.updateAccess({ agentId, actor, expectedRevision: hidden.revision,
-    visibility: { all: true }, roleIds: ['role-employee'], dataScopes: ['workspace:authorized'],
+    visibility: { all: true },
   })
   assert.equal((await agents.listWorkbenchAgents(actor)).some(agent => agent.id === agentId), true)
   const [audit] = await database<{ context: { visibility: { all?: { from: boolean; to: boolean } } } }[]>`

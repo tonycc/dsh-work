@@ -29,6 +29,7 @@ import { SkillSubmissionReviewService } from '../../modules/skill/skill-submissi
 import { AdminSkillInstallationService } from '../../modules/skill/admin-skill-installation-service.ts'
 import type { RuntimeSkillConfiguration } from '../../modules/skill/postgres-skill-service.ts'
 import { PostgresRunRepository as RunEvents } from '../../modules/run/postgres-run-repository.ts'
+import { approveAgentCapabilities } from '../../testing/capability-fixture.ts'
 import { grantRoleVisibility } from '../../testing/visibility-fixture.ts'
 
 if (!process.env.DSH_WORK_TEST_DATABASE_URL) throw new Error('DSH_WORK_TEST_DATABASE_URL 未配置')
@@ -129,6 +130,7 @@ async function publishedAgent(skillCreationEnabled: boolean) {
      where tenant_id = ${tenantId} and id = ${created.agent.id}
   `
   await grantRoleVisibility(database, 'agent', created.agent.id, ['role-employee'])
+  await approveAgentCapabilities(database, created.agent.id)
   return created.version.id
 }
 

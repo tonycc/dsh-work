@@ -68,7 +68,7 @@ test('Agent：部门含下级覆盖子部门，不含下级只覆盖本部门；
   }
 })
 
-test('验证上限按可见员工持有的非管理类角色计算（VIS-05）', async () => {
+test('可见员工持有的非管理类角色（受控记忆按此过滤，RO-S5 重新设计）', async () => {
   await save('agent', 'agent-vis-ceiling', { userIds: [EMPLOYEE, ADMIN] })
   const roles = await audienceRoleIds(database, 'agent', 'agent-vis-ceiling')
   assert.ok(roles.includes('role-employee'))

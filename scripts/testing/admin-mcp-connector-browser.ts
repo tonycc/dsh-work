@@ -127,13 +127,18 @@ router.get(`${base}/assistant/sessions`, () => envelope('admin', [], 'postgres')
 registerToolRoutes(router, mcpService, async () => ({ tools: builtinTools, disabledTools: [], catalog: null, executionContainer: { status: 'available' } }))
 
 router.get(`${base}/test/agent-principal/evidence`, async (_request, context) => {
-  const agentVersionId = context.url.searchParams.get('agent_version_id') ?? ''
+  const agentId = context.url.searchParams.get('agent_id')
+  // 按 Agent 读取当前版本，能力批准（RO-S3）按该版本声明的能力复核。
+  const [active] = agentId ? await database.client<{ id: string }[]>`
+    select active_version_id as id from agents where id = ${agentId}
+  ` : []
+  const agentVersionId = active?.id ?? context.url.searchParams.get('agent_version_id') ?? ''
   try {
     const decision = await authorization.authorizeRuntime({
       userId: 'U00001', agentVersionId,
     })
     return envelope('admin', { allowed: true, executorPrincipalId: decision.executorPrincipalId,
-      dataScopes: decision.dataScopes }, 'postgres')
+      dataScopes: decision.dataScopes, roleIds: decision.roleIds }, 'postgres')
   } catch {
     return envelope('admin', { allowed: false }, 'postgres')
   }

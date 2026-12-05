@@ -1,27 +1,23 @@
 import { tenantId } from '../../domain/tenant.ts'
 
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
-import { assertWithinGrantCeiling, loadGrantCeiling, loadRoleGrants, requireAdminModuleActor } from '../authorization/admin-actor.ts'
-import { isManagementPermission } from '../../domain/admin-permissions.ts'
+import { loadGrantCeiling, requireAdminModuleActor } from '../authorization/admin-actor.ts'
 import { authorizationDenied } from '../../domain/authorization-errors.ts'
 import { RequestError, invalidRequest, notFound } from '../../domain/request-errors.ts'
 import { appendAgentAudit } from './agent-audit.ts'
 import type { ResourceVisibility } from '../../domain/types.ts'
-import { normalizeVisibility, readNormalizedVisibility, readOneVisibility, replaceVisibility, visibilityDiff, visibilityWidened } from '../authorization/resource-visibility.ts'
+import { isVisibleToUser, normalizeVisibility, readNormalizedVisibility, readOneVisibility, replaceVisibility, visibilityDiff, visibilityWidened } from '../authorization/resource-visibility.ts'
+import {
+  KNOWLEDGE_CAPABILITY, approvedCapabilityKeys, capabilityRef, listAgentCapabilities, replaceCapabilityApprovals,
+  type AgentCapabilityItem,
+} from '../authorization/agent-capability-approvals.ts'
+import { knowledgeViewLevel } from '../knowledge/knowledge-access.ts'
 
 const MAX_ENTRIES = 100
 
-export interface AgentAccessRoleOption {
-  id: string
-  name: string
-  status: 'active' | 'disabled'
-  /** 角色带有管理类权限（`admin:`、`audit:`、`data-protection:` 前缀）；只有平台管理员能授给 Agent。 */
-  privileged: boolean
-}
-
 /**
- * S2 岗位权限：谁可以向 Agent 请求工作、它持有哪些岗位角色、能接触哪些数据。
- * 三者都属于 Agent 而非版本，修改立即生效，不触发重新验证。
+ * Agent 的权限（RO-S2、RO-S3）：谁能用它（可见范围）、它能用哪些能力（能力批准）。
+ * 都属于 Agent 而非版本，修改立即生效，不触发重新验证。
  */
 export interface AgentAccess {
   agentId: string
@@ -31,9 +27,10 @@ export interface AgentAccess {
   principalStatus: 'active' | 'disabled'
   /** 谁能用它（RO-S2）：全体员工，或部门与人员。 */
   visibility: ResourceVisibility
-  roleIds: string[]
+  /** 它能用哪些能力（RO-S3）：当前版本与工作草稿声明的能力，加上平台默认能力。 */
+  capabilities: AgentCapabilityItem[]
+  /** 数据范围已停用（RO-S1），恒为空。 */
   dataScopes: string[]
-  roleOptions: AgentAccessRoleOption[]
   scopeOptions: string[]
   routines: Array<{
     id: string; name: string; status: string; schedule: Record<string, unknown>
@@ -46,7 +43,10 @@ export interface UpdateAgentAccessInput {
   actor: string
   expectedRevision: number
   visibility: unknown
-  roleIds: string[]
+  /** 批准的能力键；只覆盖清单中列出的能力，不传时保留现有批准。 */
+  approvedCapabilities?: unknown
+  /** 岗位角色已删除（RO-S3）：旧客户端传入时忽略。 */
+  roleIds?: unknown
   dataScopes?: string[]
   principalStatus?: 'active' | 'disabled'
 }
@@ -60,27 +60,15 @@ export class PostgresAgentAccessService {
 
   async getAccess(agentId: string): Promise<AgentAccess> {
     const [row] = await this.database<{
-      agentId: string; principalId: string; principalStatus: 'active' | 'disabled'
-      revision: number; roleIds: string[]; dataScopes: string[]
+      agentId: string; principalId: string; principalStatus: 'active' | 'disabled'; revision: number
     }[]>`
       select a.id as "agentId",
-             ep.id as "principalId", ep.status as "principalStatus", a.access_revision as revision,
-             coalesce((select jsonb_agg(g.role_id order by g.role_id) from agent_principal_role_grants g
-                       where g.tenant_id = ep.tenant_id and g.principal_id = ep.id), '[]'::jsonb) as "roleIds",
-             '[]'::jsonb as "dataScopes" /* 数据范围已停用（RO-S1） */
+             ep.id as "principalId", ep.status as "principalStatus", a.access_revision as revision
         from agents a
         join execution_principals ep on ep.tenant_id = a.tenant_id and ep.kind = 'agent' and ep.agent_id = a.id
        where a.tenant_id = ${tenantId} and a.id = ${agentId}
     `
     if (!row) throw notFound(`Agent 不存在：${agentId}`)
-    const roleOptions = await this.database<AgentAccessRoleOption[]>`
-      select id, name, status,
-             exists (
-               select 1 from jsonb_array_elements_text(coalesce(permissions, '[]'::jsonb)) as permission(code)
-                where permission.code like 'admin:%' or permission.code like 'audit:%' or permission.code like 'data-protection:%'
-             ) as privileged
-        from roles where tenant_id = ${tenantId} order by name, id
-    `
     const routines = await this.database<AgentAccess['routines']>`
       select r.id, r.name, r.status, r.schedule, r.recipient_user_id as "recipientUserId",
              u.display_name as "recipientName"
@@ -89,17 +77,15 @@ export class PostgresAgentAccessService {
        where r.tenant_id = ${tenantId} and r.agent_id = ${agentId} and r.status <> 'disabled'
        order by r.created_at
     `
-    const scopeOptions: string[] = []
     return {
       agentId: row.agentId,
       revision: row.revision,
       principalId: row.principalId,
       principalStatus: row.principalStatus,
       visibility: await readOneVisibility(this.database, 'agent', row.agentId),
-      roleIds: row.roleIds,
-      dataScopes: row.dataScopes,
-      roleOptions,
-      scopeOptions,
+      capabilities: await listAgentCapabilities(this.database, row.agentId),
+      dataScopes: [],
+      scopeOptions: [],
       routines,
     }
   }
@@ -107,11 +93,9 @@ export class PostgresAgentAccessService {
   async updateAccess(input: UpdateAgentAccessInput): Promise<AgentAccess> {
     const actor = await requireAdminModuleActor(this.database, input.actor, 'agent', 'write')
     const visibility = await normalizeVisibility(this.database, input.visibility, 'Agent 可见范围')
-    const roleIds = readList(input.roleIds, '岗位角色')
-    // 数据范围已停用（RO-S1）：忽略旧客户端传入的字段。
-    const dataScopes: string[] = []
+    const requested = input.approvedCapabilities === undefined ? undefined : readList(input.approvedCapabilities, '能力批准')
     if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1) {
-      throw invalidRequest('缺少岗位权限修订号，请刷新后重试')
+      throw invalidRequest('缺少权限修订号，请刷新后重试')
     }
     if (input.principalStatus !== undefined && !['active', 'disabled'].includes(input.principalStatus)) {
       throw invalidRequest('执行身份状态无效')
@@ -126,42 +110,31 @@ export class PostgresAgentAccessService {
       `
       if (!principal) throw notFound(`Agent 不存在：${input.agentId}`)
       if (principal.revision !== input.expectedRevision) {
-        throw new RequestError(409, 'AGENT_ACCESS_REVISION_CONFLICT', 'Agent 岗位权限已被修改，请刷新后重试')
+        throw new RequestError(409, 'AGENT_ACCESS_REVISION_CONFLICT', 'Agent 权限已被修改，请刷新后重试')
       }
-      const [current] = await transaction<{ roleIds: string[]; dataScopes: string[] }[]>`
-        select coalesce((select jsonb_agg(g.role_id) from agent_principal_role_grants g
-                         where g.tenant_id = a.tenant_id and g.principal_id = ${principal.id}), '[]'::jsonb) as "roleIds",
-               '[]'::jsonb as "dataScopes"
-          from agents a where a.tenant_id = ${tenantId} and a.id = ${input.agentId}
-      `
-      // Keeping an already-granted role that has since been disabled is allowed (it grants
-      // nothing at runtime); adding a role requires it to be active.
-      const added = roleIds.filter(role => !current!.roleIds.includes(role))
+      const current = await approvedCapabilityKeys(transaction, input.agentId)
+      let approved = current
+      if (requested) {
+        const listed = (await listAgentCapabilities(transaction, input.agentId)).map(item => item.key)
+        const unknown = requested.filter(key => !listed.includes(key))
+        if (unknown.length) throw invalidRequest(`能力批准包含当前版本未声明的能力：${unknown.join('、')}`)
+        // 只覆盖清单中列出的能力；旧版本声明过的批准保留，回滚后仍然有效。
+        approved = [...new Set([...current.filter(key => !listed.includes(key)), ...requested])].sort()
+      }
       const currentVisibility = await readNormalizedVisibility(transaction, 'agent', input.agentId)
-      if (added.length) {
-        const known = await transaction<{ id: string }[]>`
-          select id from roles where tenant_id = ${tenantId} and status = 'active' and id = any(${[...new Set(added)]})
-        `
-        if (known.length !== new Set(added).size) throw invalidRequest('岗位权限包含无效或已停用的角色')
-      }
       const status = input.principalStatus ?? principal.status
-      await assertAgentAccessWithinActor(transaction, actor.id, {
-        roleIds,
-        dataScopes,
-        // 放宽（新增岗位角色、扩大可见范围或重新启用执行身份）时才复核；只收窄不受影响。
-        widened: roleIds.some(role => !current!.roleIds.includes(role))
-          || visibilityWidened(currentVisibility, visibility)
-          || (principal.status === 'disabled' && status === 'active'),
-      })
+      const added = approved.filter(key => !current.includes(key))
+      // 授出不超过自身：新增的批准逐项复核；扩大可见范围或重新启用执行身份时复核全部批准。只收窄不受限制。
+      const reopened = visibilityWidened(currentVisibility, visibility) || (principal.status === 'disabled' && status === 'active')
+      await assertCapabilitiesWithinActor(transaction, actor.id, reopened ? approved : added)
       await transaction`
         update agents set access_revision = access_revision + 1, updated_at = now()
          where tenant_id = ${tenantId} and id = ${input.agentId}
       `
       await replaceVisibility(transaction, 'agent', input.agentId, visibility, actor.id)
-      await replaceGrants(transaction, 'agent_principal_role_grants', 'role_id', principal.id, roleIds)
-      // Grant changes bump the principal's authorization_version through triggers;
-      // a status change bumps it here. An audience-only change leaves it untouched.
-      if (status !== principal.status) {
+      const capabilities = await replaceCapabilityApprovals(transaction, input.agentId, approved, actor.id)
+      // 撤销批准或改变执行身份状态时推进授权版本，排队与执行中的 Attempt 在执行前复核。
+      if (status !== principal.status || capabilities.removed.length) {
         await transaction`
           update execution_principals
              set status = ${status}, authorization_version = authorization_version + 1, updated_at = now()
@@ -170,12 +143,12 @@ export class PostgresAgentAccessService {
       }
       const changes = {
         visibility: visibilityDiff(currentVisibility, visibility),
-        roleIds: diff(current!.roleIds, roleIds),
+        capabilities,
         ...(status !== principal.status ? { principalStatus: { from: principal.status, to: status } } : {}),
       }
       await appendAgentAudit(transaction, {
         actorId: actor.id, action: 'agent.access.update', agentId: input.agentId,
-        detail: '更新岗位权限', context: changes,
+        detail: '更新权限', context: changes,
       })
     })
     return this.getAccess(input.agentId)
@@ -183,36 +156,34 @@ export class PostgresAgentAccessService {
 }
 
 /**
- * 授出不超过自身（功能规则第 13 节）：非平台管理员不能给 Agent 授予管理类角色；
- * Agent 的全部岗位角色权限须是操作人自身的子集。改变可见角色等于把 Agent 的能力
- * 开放给新的人，同样要求 Agent 当前能力不超过操作人。平台管理员不受约束。
+ * 授出不超过自身（功能规则第 8、13 节）：非平台管理员只能批准自己也能使用的能力。
+ * Skill 须在操作人的可见范围内；“检索企业知识库”须操作人持有知识库查看级别。平台管理员不受约束。
  */
-export async function assertAgentAccessWithinActor(
+export async function assertCapabilitiesWithinActor(
   sql: DatabaseClient | DatabaseTransaction,
   actorId: string,
-  input: { roleIds: string[]; dataScopes: string[]; widened: boolean },
+  keys: string[],
 ) {
-  if (!input.widened) return
+  if (!keys.length) return
   const ceiling = await loadGrantCeiling(sql, actorId)
   if (ceiling.platformAdmin) return
-  const roles = await loadRoleGrants(sql, input.roleIds)
-  if (roles.permissions.some(isManagementPermission)) {
-    throw authorizationDenied('含管理类权限的角色只有平台管理员可以授给 Agent')
+  for (const key of keys) {
+    if (key.startsWith('skill:') && !await isVisibleToUser(sql, 'skill', capabilityRef(key), actorId)) {
+      throw authorizationDenied('不能批准自己不可用的 Skill')
+    }
+    if (key === KNOWLEDGE_CAPABILITY && !ceiling.permissions.some(code => knowledgeViewLevel.includes(code))) {
+      throw authorizationDenied('不能批准自己不可用的企业知识库检索')
+    }
   }
-  assertWithinGrantCeiling(ceiling, { permissions: roles.permissions, dataScopes: input.dataScopes }, 'Agent 的岗位权限')
 }
 
-/** Agent 当前岗位角色（用于主动任务接收人等开放 Agent 能力的操作复核）。 */
+/** Agent 已批准的全部能力（用于主动任务接收人、发布与启用等开放 Agent 能力的操作复核）。 */
 export async function assertAgentCapabilityWithinActor(sql: DatabaseClient | DatabaseTransaction, actorId: string, agentId: string) {
-  const [row] = await sql<{ roleIds: string[]; dataScopes: string[] }[]>`
-    select coalesce((select jsonb_agg(g.role_id) from agent_principal_role_grants g
-                      where g.tenant_id = ep.tenant_id and g.principal_id = ep.id), '[]'::jsonb) as "roleIds",
-           '[]'::jsonb as "dataScopes"
-      from execution_principals ep
-     where ep.tenant_id = ${tenantId} and ep.kind = 'agent' and ep.agent_id = ${agentId}
+  const [row] = await sql<{ id: string }[]>`
+    select id from agents where tenant_id = ${tenantId} and id = ${agentId}
   `
   if (!row) throw notFound(`Agent 不存在：${agentId}`)
-  await assertAgentAccessWithinActor(sql, actorId, { roleIds: row.roleIds, dataScopes: row.dataScopes, widened: true })
+  await assertCapabilitiesWithinActor(sql, actorId, await approvedCapabilityKeys(sql, agentId))
 }
 
 function readList(value: unknown, label: string): string[] {
@@ -221,30 +192,4 @@ function readList(value: unknown, label: string): string[] {
     throw invalidRequest(`${label}参数无效`)
   }
   return [...new Set(value.map(item => (item as string).trim()))].sort()
-}
-
-function diff(before: string[], after: string[]) {
-  return {
-    added: after.filter(item => !before.includes(item)),
-    removed: before.filter(item => !after.includes(item)),
-  }
-}
-
-async function replaceGrants(
-  transaction: DatabaseTransaction,
-  table: 'agent_principal_role_grants' | 'agent_principal_scope_grants',
-  column: 'role_id' | 'scope_value',
-  principalId: string,
-  values: string[],
-) {
-  await transaction`
-    delete from ${transaction(table)} where tenant_id = ${tenantId} and principal_id = ${principalId}
-      and not (${transaction(column)} = any(${values}))
-  `
-  if (!values.length) return
-  // 已有的授予 on conflict 跳过，不触发授权版本递增；只有实际新增的行才递增。
-  await transaction`
-    insert into ${transaction(table)} ${transaction(values.map(value => ({ tenant_id: tenantId, principal_id: principalId, [column]: value })))}
-    on conflict do nothing
-  `
 }

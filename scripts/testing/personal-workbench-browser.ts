@@ -9,6 +9,7 @@ import { personalWorkbenchFixture, testTenant } from '../../server/src/infrastru
 import { PersonalBrowserRuntime } from '../../server/src/infrastructure/postgres/personal-browser-runtime.ts'
 import { envelope } from '../../server/src/http/router.ts'
 import { grantRoleVisibility } from '../../server/src/testing/visibility-fixture.ts'
+import { approveAgentCapabilities } from '../../server/src/testing/capability-fixture.ts'
 const runtime = new PersonalBrowserRuntime()
 // EX-ARTIFACT-07：解析器测试替身，不启动容器；给出固定的合成解析文本，PDF 按无法读取处理。
 const syntheticTexts: Record<string, string> = {
@@ -108,6 +109,7 @@ async function publishColleague(id: string, name: string, visibleRoleIds: string
   await fixture.db.client`update agents set status = 'published', active_version_id = ${created.version.id}, draft_version_id = null
     where tenant_id = ${testTenant} and id = ${id}`
   await grantRoleVisibility(fixture.db.client, 'agent', id, visibleRoleIds)
+  await approveAgentCapabilities(fixture.db.client, id)
 }
 await publishColleague('agent-p1-contract', '合同审查（P1）', ['role-employee'])
 await publishColleague('agent-p1-finance', '财务内控（P1）', ['role-platform-admin'])
@@ -132,6 +134,7 @@ runtime.hooks.recommendAgents = async manifest => {
   await fixture.db.client`update agents set status = 'published', active_version_id = ${created.version.id}, draft_version_id = null
     where tenant_id = ${testTenant} and id = 'agent-p1-skill-creator'`
   await grantRoleVisibility(fixture.db.client, 'agent', 'agent-p1-skill-creator', ['role-employee'])
+  await approveAgentCapabilities(fixture.db.client, 'agent-p1-skill-creator')
 }
 runtime.hooks.saveSkillDraft = async manifest => {
   const workspace = join(fixture.root, 'draft-workspaces', manifest.attempt_id)

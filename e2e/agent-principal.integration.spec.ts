@@ -6,7 +6,7 @@ type Access = {
   principalId: string
   principalStatus: 'active' | 'disabled'
   visibility: { all: boolean; departments: Array<{ id: string; includeDescendants: boolean }>; users: Array<{ id: string }> }
-  roleIds: string[]
+  capabilities: Array<{ key: string; label: string; approved: boolean; platformDefault: boolean }>
   dataScopes: string[]
 }
 
@@ -14,63 +14,73 @@ const accessPath = (agentId: string) => `/api/admin/v1/agents/${agentId}/access`
 
 test('AE-02 administrator governs an independent Agent executor without changing the human requester', async ({ page }) => {
   const agentId = 'agent-dsh-work-assistant'
-  const versionId = 'agent-version-dsh-work-assistant-1'
   await page.goto('/agents')
   await page.getByRole('row').filter({ hasText: 'dsh-work' }).first().click()
-  await page.getByRole('tab', { name: '岗位权限' }).click()
+  await page.getByRole('tab', { name: '权限' }).click()
   await expect(page).toHaveURL(/section=access/)
-  const access = page.getByRole('tabpanel', { name: '岗位权限' }).getByRole('region', { name: '岗位权限' })
+  const access = page.getByRole('tabpanel', { name: '权限' }).getByRole('region', { name: '权限' })
   await expect(access.getByTestId('agent-access-overview')).toContainText('全体员工可以使用它')
-  await expect(access).not.toContainText('可见角色')
+  await expect(access).not.toContainText('岗位角色')
 
   const evidence = async () => {
-    const response = await page.request.get(`/api/admin/v1/test/agent-principal/evidence?agent_version_id=${versionId}`)
+    const response = await page.request.get(`/api/admin/v1/test/agent-principal/evidence?agent_id=${agentId}`)
     expect(response.ok()).toBeTruthy()
-    return (await response.json()).data as { allowed: boolean; executorPrincipalId?: string; dataScopes?: string[] }
+    return (await response.json()).data as { allowed: boolean; executorPrincipalId?: string; dataScopes?: string[]; roleIds?: string[] }
   }
-  expect(await evidence()).toMatchObject({ allowed: true, executorPrincipalId: `principal-agent-${agentId}` })
+  // 升级迁移批准了既有声明的能力；执行授权不再携带岗位角色。
+  expect(await evidence()).toMatchObject({ allowed: true, executorPrincipalId: `principal-agent-${agentId}`, roleIds: [] })
 
   await access.locator('.el-switch').click()
-  await access.getByRole('button', { name: '保存岗位权限' }).click()
+  await access.getByRole('button', { name: '保存', exact: true }).click()
   await page.getByRole('button', { name: '确认更新' }).click()
   await expect.poll(async () => (await evidence()).allowed).toBe(false)
   await expect(access.getByTestId('agent-access-overview')).toContainText('执行身份已停用')
 
   await access.locator('.el-switch').click()
-  await access.getByRole('button', { name: '保存岗位权限' }).click()
+  await access.getByRole('button', { name: '保存', exact: true }).click()
+  await page.getByRole('button', { name: '确认更新' }).click()
+  await expect.poll(async () => (await evidence()).allowed).toBe(true)
+
+  // 撤销一项声明的能力：员工执行被拒绝；「全部批准」后恢复。
+  const recommendation = access.getByTestId('agent-capability').filter({ hasText: '推荐其他 AI 同事' })
+  await expect(recommendation).toContainText('已批准')
+  await recommendation.locator('.el-checkbox').click()
+  await expect(recommendation).toContainText('待批准，暂不可用')
+  await access.getByRole('button', { name: '保存', exact: true }).click()
+  await page.getByRole('button', { name: '确认更新' }).click()
+  await expect.poll(async () => (await evidence()).allowed).toBe(false)
+  await expect(access.getByTestId('agent-access-overview')).toContainText('1 项能力待批准')
+  await access.getByRole('button', { name: '全部批准' }).click()
+  await access.getByRole('button', { name: '保存', exact: true }).click()
   await page.getByRole('button', { name: '确认更新' }).click()
   await expect.poll(async () => (await evidence()).allowed).toBe(true)
 
   const currentResponse = await page.request.get(accessPath(agentId))
   expect(currentResponse.ok()).toBeTruthy()
   const current = (await currentResponse.json()).data as Access
+  expect(current.capabilities.every(item => item.approved)).toBe(true)
   const visibility = {
     all: current.visibility.all,
     departments: current.visibility.departments.map(item => ({ id: item.id, includeDescendants: item.includeDescendants })),
     userIds: current.visibility.users.map(item => item.id),
   }
-  const revoked = await page.request.patch(accessPath(agentId), {
-    data: { expectedRevision: current.revision, visibility,
-      roleIds: current.roleIds, dataScopes: [] },
+  const approvedCapabilities = current.capabilities.map(item => item.key)
+  // 旧客户端仍传 roleIds 与 dataScopes：服务端忽略。
+  const legacy = await page.request.patch(accessPath(agentId), {
+    data: { expectedRevision: current.revision, visibility, roleIds: ['role-employee'], dataScopes: ['region:east'] },
   })
-  expect(revoked.ok(), await revoked.text()).toBeTruthy()
-  // 数据范围已停用（RO-S1）：提交的 dataScopes 被忽略，授权决策不再携带。
-  await expect.poll(evidence).toMatchObject({
-    allowed: true, executorPrincipalId: `principal-agent-${agentId}`, dataScopes: [],
-  })
-  const latest = (await revoked.json()).data as Access
+  expect(legacy.ok(), await legacy.text()).toBeTruthy()
+  await expect.poll(evidence).toMatchObject({ allowed: true, roleIds: [], dataScopes: [] })
+  const latest = (await legacy.json()).data as Access
   expect(latest.dataScopes).toEqual([])
   const stale = await page.request.patch(accessPath(agentId), {
-    data: { expectedRevision: current.revision, visibility,
-      roleIds: current.roleIds, dataScopes: current.dataScopes },
+    data: { expectedRevision: current.revision, visibility, approvedCapabilities },
   })
   expect(stale.status()).toBe(409)
-  const restored = await page.request.patch(accessPath(agentId), {
-    data: { expectedRevision: latest.revision, visibility,
-      roleIds: current.roleIds, dataScopes: current.dataScopes },
+  const unknown = await page.request.patch(accessPath(agentId), {
+    data: { expectedRevision: latest.revision, visibility, approvedCapabilities: [...approvedCapabilities, 'skill:not-declared'] },
   })
-  expect(restored.ok(), await restored.text()).toBeTruthy()
-  await expect.poll(async () => (await evidence()).allowed).toBe(true)
+  expect(unknown.status()).toBe(422)
 })
 
 test('AE-02 access panel reports a read failure and recovers on retry', async ({ page }) => {
@@ -78,14 +88,14 @@ test('AE-02 access panel reports a read failure and recovers on retry', async ({
   await page.route('**/api/admin/v1/agents/agent-dsh-work-assistant/access', async route => {
     if (failing && route.request().method() === 'GET') {
       await route.fulfill({ status: 503, contentType: 'application/json',
-        body: JSON.stringify({ error: { code: 'unavailable', message: '岗位权限暂不可用' } }) })
+        body: JSON.stringify({ error: { code: 'unavailable', message: '权限暂不可用' } }) })
       return
     }
     await route.continue()
   })
   await page.goto('/agents/agent-dsh-work-assistant?section=access')
-  const access = page.getByRole('tabpanel', { name: '岗位权限' }).getByRole('region', { name: '岗位权限' })
-  await expect(access).toContainText('岗位权限暂不可用')
+  const access = page.getByRole('tabpanel', { name: '权限' }).getByRole('region', { name: '权限' })
+  await expect(access).toContainText('权限暂不可用')
   failing = false
   await access.getByRole('button', { name: '重新读取' }).click()
   await expect(access.getByTestId('agent-access-overview')).toContainText('全体员工可以使用它')
@@ -112,63 +122,56 @@ test('AE-02 a basic Agent gets an independent executor without inheriting creato
   const response = await page.request.get(accessPath(created!.id))
   expect(response.ok()).toBeTruthy()
   expect((await response.json()).data).toMatchObject({
-    principalStatus: 'active', visibility: { all: false, departments: [], users: [] }, roleIds: [], dataScopes: [],
+    principalStatus: 'active', visibility: { all: false, departments: [], users: [] }, dataScopes: [],
+    capabilities: [{ key: 'knowledge', approved: false, platformDefault: true }],
   })
 
-  // 角色由管理员手动选择，不预填、不自动授予；未完成「角色与权限」不能进入验证与发布。
-  await expect(steps.getByRole('button', { name: /角色与权限/ })).toHaveAccessibleName('3. 角色与权限，待设置')
+  // 可见范围由管理员手动选择，不预填、不自动批准；未设置可见范围不能进入验证与发布。
+  await expect(steps.getByRole('button', { name: /权限/ })).toHaveAccessibleName('3. 权限，待设置')
   await steps.getByRole('button', { name: /验证与发布/ }).click()
-  await expect(page.getByText('请先在「角色与权限」中选择谁能用它和岗位角色')).toBeVisible()
+  await expect(page.getByText('请先在「权限」中选择谁能用它')).toBeVisible()
   await expect(page).toHaveURL(/\/draft\?step=audience$/)
   const untouched = await page.request.get(accessPath(created!.id))
-  expect((await untouched.json()).data).toMatchObject({ visibility: { all: false, departments: [], users: [] }, roleIds: [], dataScopes: [] })
+  expect((await untouched.json()).data).toMatchObject({
+    visibility: { all: false, departments: [], users: [] }, dataScopes: [],
+    capabilities: [{ key: 'knowledge', approved: false }],
+  })
 })
 
-test('AE-02 the draft flow requires visibility and job roles chosen by hand and saves them when leaving the step', async ({ page }) => {
+test('AE-02 the draft flow requires visibility, approves capabilities by hand and saves them when leaving the step', async ({ page }) => {
   await page.goto('/agents')
   await page.getByRole('button', { name: '创建 Agent' }).click()
   const dialog = page.getByRole('dialog', { name: '创建 Agent' })
-  await dialog.getByLabel('Agent 名称').fill('角色与权限步骤测试')
-  await dialog.getByLabel('Agent 说明').fill('验证草稿流程中角色必填、手动选择，并随下一步保存。')
+  await dialog.getByLabel('Agent 名称').fill('权限步骤测试')
+  await dialog.getByLabel('Agent 说明').fill('验证草稿流程中可见范围必填、能力手动批准，并随下一步保存。')
   await dialog.getByLabel('SOUL.md（人格与工作原则）').fill('你是测试 Agent，只处理本次明确提供的输入；需要业务系统数据时先要求授权。')
   await dialog.getByRole('button', { name: '创建并继续配置' }).click()
   await expect(page).toHaveURL(/\/draft\?step=profile$/)
   const created = ((await (await page.request.get('/api/admin/v1/agents')).json()).data as Array<{ id: string; name: string }>)
-    .find(item => item.name === '角色与权限步骤测试')
+    .find(item => item.name === '权限步骤测试')
 
   const steps = page.getByRole('navigation', { name: '编辑步骤' })
-  await steps.getByRole('button', { name: /角色与权限/ }).click()
-  const section = page.getByRole('region', { name: '角色与权限' })
-  await expect(section.getByRole('button', { name: '保存岗位权限' })).toHaveCount(0)
+  await steps.getByRole('button', { name: /权限/ }).click()
+  const section = page.getByRole('region', { name: '权限' }).first()
+  await expect(section.getByRole('button', { name: '保存', exact: true })).toHaveCount(0)
+  await expect(section).not.toContainText('岗位角色')
 
   // 必填未完成时停留在本步并标出字段。
   await page.getByRole('button', { name: '下一步：验证与发布' }).click()
   await expect(section.getByText('请选择谁能用它')).toBeVisible()
-  await expect(section.getByText('请选择它持有的岗位角色')).toBeVisible()
   await expect(page).toHaveURL(/\/draft\?step=audience$/)
 
-  // 多选下拉选择后点标题收起，避免两个下拉中同名选项冲突。
-  const closeDropdown = async () => {
-    await section.getByRole('heading', { name: '角色与权限' }).click()
-    await expect(page.getByRole('listbox')).toHaveCount(0)
-  }
-  await expect(section).not.toContainText('可见角色')
   await section.getByTestId('visibility-all').click()
-  await section.getByText('选择它持有的岗位角色，决定它以什么身份执行').click()
-  // 只做标记、不预选：含管理权限的角色标出风险；选择业务角色不提示改选。
-  await expect(page.getByRole('option', { name: /平台管理员/ })).toContainText('含管理权限')
-  await page.getByRole('option', { name: /普通员工/ }).click()
-  await closeDropdown()
-  await expect(section.getByTestId('role-privileged-warning')).toHaveCount(0)
+  const knowledge = section.getByTestId('agent-capability').filter({ hasText: '检索企业知识库' })
+  await expect(knowledge).toContainText('未批准')
+  await knowledge.locator('.el-checkbox').click()
   await expect(section.getByText('数据范围')).toHaveCount(0)
 
   await page.getByRole('button', { name: '下一步：验证与发布' }).click()
   await expect(page).toHaveURL(/\/draft\?step=release$/)
-  await expect(page.getByRole('region', { name: '岗位权限摘要' })).toContainText('全体员工 · 1 个岗位角色')
-  // 服务端验证前检查同样要求岗位角色。
-  await expect(page.getByRole('region', { name: '验证前检查' })).toContainText('岗位角色')
-  await expect(page.getByRole('region', { name: '验证前检查' })).toContainText('持有 1 个当前有效岗位角色')
-  await expect(steps.getByRole('button', { name: /角色与权限/ })).toHaveAccessibleName('3. 角色与权限，已完成')
+  await expect(page.getByRole('region', { name: '权限摘要' })).toContainText('全体员工 · 1 项能力已批准')
+  await expect(page.getByRole('region', { name: '验证前检查' })).toContainText('声明的能力都已批准')
+  await expect(steps.getByRole('button', { name: /权限/ })).toHaveAccessibleName('3. 权限，已完成')
   const saved = (await (await page.request.get(accessPath(created!.id))).json()).data as Access
-  expect(saved).toMatchObject({ visibility: { all: true }, roleIds: ['role-employee'], dataScopes: [] })
+  expect(saved).toMatchObject({ visibility: { all: true }, dataScopes: [], capabilities: [{ key: 'knowledge', approved: true }] })
 })

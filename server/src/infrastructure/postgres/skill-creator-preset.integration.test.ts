@@ -55,7 +55,7 @@ test('SKC-05: preset definition matches plan 5.1 and 5.2', () => {
   assert.equal(preset.testPrompts.length, 5)
 })
 
-test('SKC-05: a fresh environment gets an unpublished draft; roles make it releasable; restart does not seed again', async () => {
+test('SKC-05: a fresh environment gets an unpublished draft; visibility and approvals make it releasable; restart does not seed again', async () => {
   await withEnvironment(async ({ db, agents, validation, seed }) => {
     assert.deepEqual(await seed(), { status: 'created', agentId: preset.id })
 
@@ -93,7 +93,7 @@ test('SKC-05: a fresh environment gets an unpublished draft; roles make it relea
 
     const before = await validation.getOverview(preset.id)
     assert.deepEqual(before.testCases.map(item => item.prompt), preset.testPrompts)
-    assert.deepEqual(before.checks.filter(check => !check.passed).map(check => check.id).sort(), ['audience', 'roles'])
+    assert.deepEqual(before.checks.filter(check => !check.passed).map(check => check.id).sort(), ['audience', 'capabilities'])
     // 未发布：员工的 AI 同事列表看不到它；Skill 广场“创建 Skill”入口与推荐都取自这一列表（SKC-04、REC）。
     assert.ok(!(await agents.listWorkbenchAgents(EMPLOYEE)).some(agent => agent.id === preset.id))
 
@@ -101,7 +101,7 @@ test('SKC-05: a fresh environment gets an unpublished draft; roles make it relea
     const current = await access.getAccess(preset.id)
     await access.updateAccess({
       agentId: preset.id, actor: ADMIN, expectedRevision: current.revision,
-      visibility: { all: true }, roleIds: ['role-employee'], dataScopes: [],
+      visibility: { all: true }, approvedCapabilities: current.capabilities.map(item => item.key),
     })
     assert.deepEqual((await validation.getOverview(preset.id)).checks.filter(check => !check.passed), [])
 
