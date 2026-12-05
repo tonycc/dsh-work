@@ -54,8 +54,7 @@ export async function listGrantCeilingExceptions(sql: DatabaseClient | DatabaseT
     select a.id as "agentId", a.name, last.actor_id as "actorId", u.display_name as "actorName",
            coalesce((select jsonb_agg(g.role_id) from agent_principal_role_grants g
                       where g.tenant_id = ep.tenant_id and g.principal_id = ep.id), '[]'::jsonb) as "roleIds",
-           coalesce((select jsonb_agg(g.scope_value) from agent_principal_scope_grants g
-                      where g.tenant_id = ep.tenant_id and g.principal_id = ep.id), '[]'::jsonb) as "dataScopes"
+           '[]'::jsonb as "dataScopes" /* 数据范围已停用（RO-S1） */
       from agents a
       join execution_principals ep on ep.tenant_id = a.tenant_id and ep.kind = 'agent' and ep.agent_id = a.id
       join lateral (

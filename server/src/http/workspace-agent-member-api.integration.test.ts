@@ -447,7 +447,7 @@ test('成员列表仅返回非移除成员，并按当前角色给出允许动�
   assert.deepEqual((afterRemove.body.data as Array<{ agentId: string }>).map(item => item.agentId), ['agent-s5d-anchor'])
 })
 
-test('项目空间 S0：名册返回可交付数据范围，添加成员前可预览收紧影响', async () => {
+test('数据范围已停用（RO-S1）：名册不再给出可交付数据范围，加人预览没有收紧影响', async () => {
   const workspaceId = 'ws-s0-impact'
   const ownerId = 'user-s0-impact-owner'
   const memberId = 'user-s0-impact-member'
@@ -481,18 +481,14 @@ test('项目空间 S0：名册返回可交付数据范围，添加成员前可�
   const wamId = (joined.body.data as { id: string }).id
 
   const listed = await api('GET', `/api/workbench/v1/workspaces/${workspaceId}/agent-members`, { as: ownerId })
-  const [item] = listed.body.data as Array<{ deliverableDataScopes: string[] }>
-  assert.ok(item?.deliverableDataScopes.includes(scopeA) && item.deliverableDataScopes.includes(scopeB))
+  const [item] = listed.body.data as Array<{ id: string; deliverableDataScopes?: string[] }>
+  assert.equal(item?.id, wamId)
+  assert.deepEqual(item?.deliverableDataScopes ?? [], [])
 
+  // 旧授权行仍在库中，但加入范围更小的员工不再产生任何收紧影响。
   const impact = await api('GET', `/api/workbench/v1/workspaces/${workspaceId}/agent-members/disclosure-impact?userId=${narrowId}`, { as: ownerId })
   assert.equal(impact.status, 200)
-  assert.deepEqual(impact.body.data, [{ agentMemberId: wamId, name: '范围Agent', lostDataScopes: [scopeB] }])
-  // 预览不改变状态。
-  const unchanged = await api('GET', `/api/workbench/v1/workspaces/${workspaceId}/agent-members`, { as: ownerId })
-  assert.ok((unchanged.body.data as Array<{ deliverableDataScopes: string[] }>)[0]?.deliverableDataScopes.includes(scopeB))
-  // 已具备全部范围的候选人不产生影响。
-  const none = await api('GET', `/api/workbench/v1/workspaces/${workspaceId}/agent-members/disclosure-impact?userId=${memberId}`, { as: ownerId })
-  assert.deepEqual(none.body.data, [])
+  assert.deepEqual(impact.body.data, [])
   // 普通成员不能预览。
   const denied = await api('GET', `/api/workbench/v1/workspaces/${workspaceId}/agent-members/disclosure-impact?userId=${narrowId}`, { as: memberId })
   assert.equal(denied.status, 403)
@@ -1319,7 +1315,7 @@ test('新建项目空间加入所选 Agent；未选择或不可加入的 Agent �
   assert.match(errorMessage(last), /至少需要保留一个 Agent 成员/)
 })
 
-test('新建项目空间时一并加入同事：候选不含本人、创建前预览数据范围影响、同事与 Agent 同一事务', async () => {
+test('新建项目空间时一并加入同事：候选不含本人、数据范围停用后预览无影响、同事与 Agent 同一事务', async () => {
   const ownerId = 'user-create-people-owner'
   const wideId = 'user-create-people-wide'
   const narrowId = 'user-create-people-narrow'
@@ -1355,12 +1351,12 @@ test('新建项目空间时一并加入同事：候选不含本人、创建前�
     [narrowId, wideId].sort(),
   )
 
-  // 预览：窄范围同事会让 Agent 失去 scopeB；宽范围同事没有影响；不改变状态。
+  // 数据范围已停用（RO-S1）：窄范围同事也不再让 Agent 失去什么。
   const impact = await api('POST', '/api/workbench/v1/workspaces/disclosure-impact', {
     as: ownerId, body: { agentIds: [agent.id], memberUserIds: [wideId, narrowId] },
   })
   assert.equal(impact.status, 200)
-  assert.deepEqual(impact.body.data, [{ agentId: agent.id, name: '建群范围Agent', lostDataScopes: [scopeB] }])
+  assert.deepEqual(impact.body.data, [])
   const noImpact = await api('POST', '/api/workbench/v1/workspaces/disclosure-impact', {
     as: ownerId, body: { agentIds: [agent.id], memberUserIds: [wideId] },
   })

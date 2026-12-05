@@ -49,6 +49,19 @@
 
 **验收：** 弹窗表单控件都有可访问名称；保存后列表即时更新。
 
+### AMP-RO-01 停用数据范围后，管理端与员工端不再出现数据范围（RO-S1）
+
+**优先级：** P0 · **角色：** 平台管理员、普通员工（冒烟测试身份） · **运行层级：** P0 冒烟服务、内存数据；服务端行为另由集成测试覆盖<br>
+**前置数据：** 冒烟服务的员工、角色、一个已发布 Agent 与一个项目空间<br>
+**spec：** `apps/admin-web/src/views/IdentityAccessView.test.ts`、`apps/admin-web/src/components/AgentAccessPanel.test.ts`、`apps/workbench-web/src/views/SettingsView.test.ts`、`apps/workbench-web/src/components/WorkspaceInfoPanel.team.test.ts`、`e2e/project-space.integration.spec.ts`、服务端集成测试（`agent-principal`、`m4-authorization`、`m5-revocation-pipeline`、`workspace-agent-member-api`）
+
+1. “员工与权限”员工列表没有“数据范围”列；员工详情抽屉没有“用户数据范围”区块与“保存数据范围”按钮；新建或编辑角色时没有“角色数据范围”。
+2. Agent 详情「岗位权限」、草稿流程「角色与权限」与主动任务批准中都没有数据范围选择。
+3. 员工端“设置”的身份信息没有“数据范围”；项目空间信息面板没有“企业数据范围”。
+4. 服务端：员工、角色、Agent、主动任务接口返回的 `dataScopes` 恒为空（字段在 RO-S2 删除），提交的 `dataScopes` 被忽略；项目空间加人预览恒为空；新执行快照的 `data_scopes` 为空；上线前已有、快照中带范围的排队任务照常复核，不因范围报错。
+
+**验收：** 页面上没有任何“数据范围”字样或控件；权限与收权的其余规则不变。
+
 ### AMP-01 员工与权限、钉钉模块的防提权规则
 
 **优先级：** P1 · **角色：** 平台管理员、员工与权限模块管理员、钉钉模块管理员 · **运行层级：** 专用可丢弃 PostgreSQL、受控测试身份<br>
@@ -56,8 +69,8 @@
 **spec：** `server/src/infrastructure/postgres/admin-module-permissions.integration.test.ts`、`server/src/modules/identity/dingtalk-admin.integration.test.ts`
 
 1. 员工与权限管理员新建或修改角色时，授出超出本人的权限或 `admin:*` 被拒绝；修改含本人没有权限的角色被拒绝；修改“平台管理员”角色被拒绝；角色被平台管理员或权限更高的员工持有时，减少权限或停用被拒绝，增加权限、改名称成功；没有这类持有人后可以减权。
-2. 给员工分配超出本人权限的角色、设置超出本人的数据范围被拒绝。
-3. 操作自己的账号（分配角色、数据范围、停用、重置密码、撤销会话）被拒绝；操作平台管理员或权限比自己高的员工被拒绝；操作普通员工成功。
+2. 给员工分配超出本人权限的角色被拒绝；员工与角色上不再有数据范围设置（RO-S1）。
+3. 操作自己的账号（分配角色、停用、重置密码、撤销会话）被拒绝；操作平台管理员或权限比自己高的员工被拒绝；操作普通员工成功。
 4. 新建角色不需要编码，系统生成 `role_` 开头的编码。
 5. 钉钉模块管理员可以查看钉钉概览、在已绑定名单中找到普通员工并解绑；保存或清除钉钉应用配置被拒绝；给权限比自己高的员工代绑或解绑被拒绝。
 6. 跨模块选择员工时只按姓名搜索：按账号标识搜不到人，按姓名可以。

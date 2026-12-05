@@ -64,8 +64,7 @@ export class PostgresAgentAccessService {
              ep.id as "principalId", ep.status as "principalStatus", a.access_revision as revision,
              coalesce((select jsonb_agg(g.role_id order by g.role_id) from agent_principal_role_grants g
                        where g.tenant_id = ep.tenant_id and g.principal_id = ep.id), '[]'::jsonb) as "roleIds",
-             coalesce((select jsonb_agg(g.scope_value order by g.scope_value) from agent_principal_scope_grants g
-                       where g.tenant_id = ep.tenant_id and g.principal_id = ep.id), '[]'::jsonb) as "dataScopes"
+             '[]'::jsonb as "dataScopes" /* 数据范围已停用（RO-S1） */
         from agents a
         join execution_principals ep on ep.tenant_id = a.tenant_id and ep.kind = 'agent' and ep.agent_id = a.id
        where a.tenant_id = ${tenantId} and a.id = ${agentId}
@@ -87,12 +86,7 @@ export class PostgresAgentAccessService {
        where r.tenant_id = ${tenantId} and r.agent_id = ${agentId} and r.status <> 'disabled'
        order by r.created_at
     `
-    const knownScopes = await this.database<{ scope: string }[]>`
-      select distinct scope_value as scope from data_scope_grants where tenant_id = ${tenantId}
-    `
-    const scopeOptions = [...new Set([
-      ...knownScopes.map(item => item.scope), ...row.dataScopes,
-    ])].filter(Boolean).sort()
+    const scopeOptions: string[] = []
     return {
       agentId: row.agentId,
       revision: row.revision,
@@ -111,7 +105,8 @@ export class PostgresAgentAccessService {
     const actor = await requireAdminModuleActor(this.database, input.actor, 'agent', 'write')
     const visibleRoleIds = readList(input.visibleRoleIds, '可见角色')
     const roleIds = readList(input.roleIds, '岗位角色')
-    const dataScopes = readList(input.dataScopes, '数据范围')
+    // 数据范围已停用（RO-S1）：忽略旧客户端传入的字段。
+    const dataScopes: string[] = []
     if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1) {
       throw invalidRequest('缺少岗位权限修订号，请刷新后重试')
     }
@@ -134,8 +129,7 @@ export class PostgresAgentAccessService {
         select a.visible_role_ids as "visibleRoleIds",
                coalesce((select jsonb_agg(g.role_id) from agent_principal_role_grants g
                          where g.tenant_id = a.tenant_id and g.principal_id = ${principal.id}), '[]'::jsonb) as "roleIds",
-               coalesce((select jsonb_agg(g.scope_value) from agent_principal_scope_grants g
-                         where g.tenant_id = a.tenant_id and g.principal_id = ${principal.id}), '[]'::jsonb) as "dataScopes"
+               '[]'::jsonb as "dataScopes"
           from agents a where a.tenant_id = ${tenantId} and a.id = ${input.agentId}
       `
       // Keeping an already-granted role that has since been disabled is allowed (it grants
@@ -155,9 +149,8 @@ export class PostgresAgentAccessService {
       await assertAgentAccessWithinActor(transaction, actor.id, {
         roleIds,
         dataScopes,
-        // 放宽（新增岗位角色、数据范围、新增可见角色或重新启用执行身份）时才复核；只移除不受影响。
+        // 放宽（新增岗位角色、新增可见角色或重新启用执行身份）时才复核；只移除不受影响。
         widened: roleIds.some(role => !current!.roleIds.includes(role))
-          || dataScopes.some(scope => !current!.dataScopes.includes(scope))
           || visibleChange.added.length > 0
           || (principal.status === 'disabled' && status === 'active'),
       })
@@ -167,7 +160,6 @@ export class PostgresAgentAccessService {
          where tenant_id = ${tenantId} and id = ${input.agentId}
       `
       await replaceGrants(transaction, 'agent_principal_role_grants', 'role_id', principal.id, roleIds)
-      await replaceGrants(transaction, 'agent_principal_scope_grants', 'scope_value', principal.id, dataScopes)
       // Grant changes bump the principal's authorization_version through triggers;
       // a status change bumps it here. An audience-only change leaves it untouched.
       if (status !== principal.status) {
@@ -180,7 +172,6 @@ export class PostgresAgentAccessService {
       const changes = {
         visibleRoleIds: visibleChange,
         roleIds: diff(current!.roleIds, roleIds),
-        dataScopes: diff(current!.dataScopes, dataScopes),
         ...(status !== principal.status ? { principalStatus: { from: principal.status, to: status } } : {}),
       }
       await appendAgentAudit(transaction, {
@@ -194,7 +185,7 @@ export class PostgresAgentAccessService {
 
 /**
  * 授出不超过自身（功能规则第 13 节）：非平台管理员不能给 Agent 授予管理类角色；
- * Agent 的全部岗位角色权限与数据范围须是操作人自身的子集。改变可见角色等于把 Agent 的能力
+ * Agent 的全部岗位角色权限须是操作人自身的子集。改变可见角色等于把 Agent 的能力
  * 开放给新的人，同样要求 Agent 当前能力不超过操作人。平台管理员不受约束。
  */
 export async function assertAgentAccessWithinActor(
@@ -212,13 +203,12 @@ export async function assertAgentAccessWithinActor(
   assertWithinGrantCeiling(ceiling, { permissions: roles.permissions, dataScopes: input.dataScopes }, 'Agent 的岗位权限')
 }
 
-/** Agent 当前岗位角色与数据范围（用于主动任务接收人等开放 Agent 能力的操作复核）。 */
+/** Agent 当前岗位角色（用于主动任务接收人等开放 Agent 能力的操作复核）。 */
 export async function assertAgentCapabilityWithinActor(sql: DatabaseClient | DatabaseTransaction, actorId: string, agentId: string) {
   const [row] = await sql<{ roleIds: string[]; dataScopes: string[] }[]>`
     select coalesce((select jsonb_agg(g.role_id) from agent_principal_role_grants g
                       where g.tenant_id = ep.tenant_id and g.principal_id = ep.id), '[]'::jsonb) as "roleIds",
-           coalesce((select jsonb_agg(g.scope_value) from agent_principal_scope_grants g
-                      where g.tenant_id = ep.tenant_id and g.principal_id = ep.id), '[]'::jsonb) as "dataScopes"
+           '[]'::jsonb as "dataScopes"
       from execution_principals ep
      where ep.tenant_id = ${tenantId} and ep.kind = 'agent' and ep.agent_id = ${agentId}
   `

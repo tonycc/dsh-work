@@ -351,7 +351,7 @@ defineExpose({ reload: loadAll })
 
         <section class="content-panel validation-card" aria-label="岗位权限摘要">
           <div class="card-head">
-            <div class="card-head__title"><h3>岗位权限</h3><span>{{ access ? `${access.visibleRoleIds.length} 个可见角色 · ${access.roleIds.length} 个岗位角色 · ${access.dataScopes.length} 个数据范围` : '读取中' }}</span></div>
+            <div class="card-head__title"><h3>岗位权限</h3><span>{{ access ? `${access.visibleRoleIds.length} 个可见角色 · ${access.roleIds.length} 个岗位角色` : '读取中' }}</span></div>
             <el-button v-if="canEdit && access" size="small" data-action="edit-agent-access" @click="emit('open-access')">调整</el-button>
           </div>
           <p class="hint">岗位权限属于 Agent，修改立即生效，不需要重新验证；发布时会按最新权限复核。</p>

@@ -380,7 +380,7 @@ test('S3 岗位角色必填：未授予时验证前检查不通过，撤掉全�
   await assert.rejects(validation.publish(agentId, ADMIN, { validationId: done.id }), /岗位角色/)
 })
 
-test('验证以可见角色可及的权限为上限：Agent 多出的角色与数据范围不进入试运行', async () => {
+test('验证以可见角色可及的权限为上限：Agent 多出的角色不进入试运行，数据范围已停用（RO-S1）', async () => {
   const agentId = `agent-ceiling-${randomUUID().slice(0, 8)}`
   await createDraftAgent(agentId, { skills: [] })
   // domain:operations 只授予工作空间，可见角色的员工都拿不到；role-platform-admin 不是可见角色。
@@ -390,13 +390,13 @@ test('验证以可见角色可及的权限为上限：Agent 多出的角色与�
   })
   const check = (await validation.getOverview(agentId)).checks.find(item => item.id === 'authorization')
   assert.equal(check?.passed, true)
-  assert.match(check?.detail ?? '', /1 个角色、1 个数据范围/)
+  assert.match(check?.detail ?? '', /（1 个角色）/)
   // 项目空间按 Agent 全部岗位角色执行：可见角色以外的角色要提示未经验证，但不阻断。
   assert.match(check?.warning ?? '', /不在可见角色内，验证不会覆盖/)
   const done = await runValidation(agentId)
   const manifest = trialRuntime.manifest(done.cases[0]!.runId!)
   assert.deepEqual(manifest?.user_context.role_ids, ['role-employee'])
-  assert.deepEqual(manifest?.data_scopes, ['workspace:authorized'])
+  assert.deepEqual(manifest?.data_scopes, [])
 })
 
 test('S3 调整岗位权限不作废验证，发布时复核当前授权', async () => {

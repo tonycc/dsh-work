@@ -7,7 +7,7 @@ import type { AgentAccess, AgentRoutineSchedule } from '@/types/domain'
 
 /**
  * S2 岗位权限：Agent 作为 AI 员工，与人类员工一样由管理员授权。
- * 可见角色（谁可以向它请求工作）、岗位角色（以什么身份执行）、数据范围（能接触哪些数据）
+ * 可见角色（谁可以向它请求工作）、岗位角色（以什么身份执行）
  * 都属于 Agent 而非版本，保存后立即生效，不需要重新验证。
  */
 const props = defineProps<{
@@ -28,7 +28,6 @@ const loadError = ref('')
 const form = reactive({
   visibleRoleIds: [] as string[],
   roleIds: [] as string[],
-  dataScopes: [] as string[],
   principalStatus: 'active' as 'active' | 'disabled',
 })
 
@@ -61,12 +60,11 @@ function roleSelectable(id: string, selected: string[]) {
 const dirty = computed(() => Boolean(access.value && (
   !sameSet(form.visibleRoleIds, access.value.visibleRoleIds)
   || !sameSet(form.roleIds, access.value.roleIds)
-  || !sameSet(form.dataScopes, access.value.dataScopes)
   || form.principalStatus !== access.value.principalStatus
 )))
 
 /**
- * 草稿流程（embedded）：可见角色与岗位角色必填，数据范围选填，全部由管理员手动选择，不预填、不自动授予。
+ * 草稿流程（embedded）：可见角色与岗位角色必填，全部由管理员手动选择，不预填、不自动授予。
  */
 const attempted = ref(false)
 const requiredErrors = computed(() => ({
@@ -81,8 +79,6 @@ function validateRequired() {
   return complete.value
 }
 
-const scopeOptions = computed(() => [...new Set([...(access.value?.scopeOptions ?? []), ...form.dataScopes])].sort())
-
 function scheduleText(schedule: Partial<AgentRoutineSchedule>) {
   if (schedule.kind === 'daily') return `每天 ${schedule.timeOfDay ?? ''}`.trim()
   if (schedule.kind === 'weekly') {
@@ -93,7 +89,7 @@ function scheduleText(schedule: Partial<AgentRoutineSchedule>) {
   return '手动触发时'
 }
 
-/** 权限总览：用一句话回答“谁可以请求、它能做什么、能接触哪些数据、会主动做什么”。 */
+/** 权限总览：用一句话回答“谁可以请求、它能做什么、会主动做什么”。 */
 const overview = computed(() => {
   const current = access.value
   if (!current) return []
@@ -102,7 +98,6 @@ const overview = computed(() => {
     ? `${current.visibleRoleIds.map(roleName).join('、')}可以向它请求工作`
     : '尚未设置可见角色，员工暂时无法使用')
   lines.push(current.roleIds.length ? `持有岗位角色 ${current.roleIds.map(roleName).join('、')}` : '未持有岗位角色')
-  lines.push(current.dataScopes.length ? `可访问数据范围 ${current.dataScopes.join('、')}` : '未授予平台数据范围')
   for (const routine of current.routines) {
     lines.push(`${scheduleText(routine.schedule)}，向${routine.recipientName}交付「${routine.name}」${routine.status === 'active' ? '' : '（已暂停）'}`)
   }
@@ -113,7 +108,6 @@ const overview = computed(() => {
 function resetForm(value: AgentAccess) {
   form.visibleRoleIds = sorted(value.visibleRoleIds)
   form.roleIds = sorted(value.roleIds)
-  form.dataScopes = sorted(value.dataScopes)
   form.principalStatus = value.principalStatus
 }
 
@@ -146,14 +140,13 @@ async function save({ confirm = true }: { confirm?: boolean } = {}): Promise<boo
   if (!dirty.value) return true
   if (saving.value) return false
   const narrowing = current.roleIds.some(role => !form.roleIds.includes(role))
-    || current.dataScopes.some(scope => !form.dataScopes.includes(scope))
     || current.visibleRoleIds.some(role => !form.visibleRoleIds.includes(role))
     || (current.principalStatus === 'active' && form.principalStatus === 'disabled')
   if (confirm) {
     try {
       await ElMessageBox.confirm(
         narrowing
-          ? '保存后立即生效：被撤销的角色、数据范围或可见范围会阻止排队中和后续的执行。'
+          ? '保存后立即生效：被撤销的角色或可见范围会阻止排队中和后续的执行。'
           : '保存后立即生效，不需要重新验证。',
         '确认更新岗位权限？',
         { confirmButtonText: '确认更新', cancelButtonText: '取消', type: narrowing ? 'warning' : 'info' },
@@ -168,7 +161,6 @@ async function save({ confirm = true }: { confirm?: boolean } = {}): Promise<boo
       expectedRevision: current.revision,
       visibleRoleIds: form.visibleRoleIds,
       roleIds: form.roleIds,
-      dataScopes: form.dataScopes,
       principalStatus: form.principalStatus,
     })
     access.value = updated
@@ -200,7 +192,7 @@ defineExpose({ reload: load, access, dirty, save, complete, validateRequired })
       <el-button link type="primary" @click="load">重新读取</el-button>
     </el-alert>
 
-    <!-- 草稿流程「角色与权限」：可见角色、岗位角色必填，数据范围选填；不预填，不自动授予，执行身份不在这里管理。 -->
+    <!-- 草稿流程「角色与权限」：可见角色、岗位角色必填；不预填，不自动授予，执行身份不在这里管理。 -->
     <template v-if="access && embedded">
       <el-form label-position="top" class="agent-access__form">
         <el-form-item label="谁可以使用它" required :error="attempted ? requiredErrors.visibleRoleIds : ''">
@@ -218,11 +210,6 @@ defineExpose({ reload: load, access, dirty, save, complete, validateRequired })
             </el-option>
           </el-select>
           <p v-if="privilegedSelected.length" class="agent-access__risk" data-testid="role-privileged-warning">{{ privilegedSelected.join('、') }} 含管理权限。Agent 通常只需要业务角色，非必要请改选不含管理权限的角色。</p>
-        </el-form-item>
-        <el-form-item label="数据范围（选填）">
-          <el-select v-model="form.dataScopes" multiple filterable allow-create default-first-option aria-label="数据范围" placeholder="不需要企业数据时可留空" :disabled="!canManage">
-            <el-option v-for="scope in scopeOptions" :key="scope" :label="scope" :value="scope" />
-          </el-select>
         </el-form-item>
       </el-form>
 
@@ -251,12 +238,6 @@ defineExpose({ reload: load, access, dirty, save, complete, validateRequired })
             </el-option>
           </el-select>
           <p v-if="privilegedSelected.length" class="agent-access__risk" data-testid="role-privileged-warning">{{ privilegedSelected.join('、') }} 含管理权限。Agent 通常只需要业务角色，非必要请改选不含管理权限的角色。</p>
-        </el-form-item>
-        <el-form-item label="它能接触的数据范围">
-          <el-select v-model="form.dataScopes" multiple filterable allow-create default-first-option aria-label="数据范围" placeholder="不需要企业数据时可留空" :disabled="!canManage">
-            <el-option v-for="scope in scopeOptions" :key="scope" :label="scope" :value="scope" />
-          </el-select>
-          <p class="field-help">员工请求时，交给该员工的结果不超过员工本人可见的数据范围。</p>
         </el-form-item>
         <el-form-item label="执行身份">
           <el-switch v-model="form.principalStatus" active-value="active" inactive-value="disabled" active-text="启用" inactive-text="停用" :disabled="!canManage" />

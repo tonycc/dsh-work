@@ -9,7 +9,6 @@ import { assertRoleDepartmentGrantable } from '../organization/postgres-organiza
 import { assertCanGrant, assertCanManageUser, assertCanReduceRole, isPlatformAdminActor, loadRoleGrants, requireAdminModuleActor } from '../authorization/admin-actor.ts'
 import { authorizationDenied } from '../../domain/authorization-errors.ts'
 
-const managedScopeCode = 'application'
 
 export const permissionCatalog = [
   { code: LOCAL_PERMISSIONS.workbenchUse, name: '使用员工工作台', category: '员工端', description: '登录并使用员工工作台。' },
@@ -153,12 +152,7 @@ export class IdentityAdministrationService {
                    join org_departments d on d.tenant_id = g.tenant_id and d.id = g.department_id
                   where ur.tenant_id = u.tenant_id and ur.user_id = u.id and ur.source_key like 'department:%'
                ), '[]'::jsonb) as "departmentRoles",
-               coalesce((
-                 select jsonb_agg(dsg.scope_value order by dsg.scope_value)
-                  from data_scope_grants dsg
-                  where dsg.tenant_id = u.tenant_id and dsg.subject_type = 'user'
-                    and dsg.subject_id = u.id
-               ), '[]'::jsonb) as "dataScopes",
+               '[]'::jsonb as "dataScopes" /* 数据范围已停用（RO-S1） */,
                (select count(*)::integer from authentication_sessions s
                  where s.tenant_id = u.tenant_id and s.user_id = u.id
                    and s.revoked_at is null and s.expires_at > now()) as "activeSessionCount",
@@ -220,12 +214,7 @@ export class IdentityAdministrationService {
       updatedAt: Date
     }[]>`
       select r.id, r.code, r.name, r.description, r.status, r.permissions,
-             coalesce((
-               select jsonb_agg(dsg.scope_value order by dsg.scope_value)
-                from data_scope_grants dsg
-                where dsg.tenant_id = r.tenant_id and dsg.subject_type = 'role'
-                  and dsg.subject_id = r.id
-             ), '[]'::jsonb) as "dataScopes",
+             '[]'::jsonb as "dataScopes" /* 数据范围已停用（RO-S1） */,
              (select count(distinct ur.user_id)::integer from user_roles ur
                join users u on u.tenant_id = ur.tenant_id and u.id = ur.user_id
               where ur.tenant_id = r.tenant_id and ur.role_id = r.id
@@ -447,15 +436,8 @@ export class IdentityAdministrationService {
       if (!user) throw notFound(`用户不存在：${input.userId}`)
       await requireAdminModuleActor(transaction, input.actorId, 'identity', 'write')
       await assertCanManageUser(transaction, input.actorId, input.userId)
-      await assertCanGrant(transaction, input.actorId, { dataScopes: scopes }, '员工的数据范围')
-      await replaceScopes(transaction, 'user', input.userId, scopes, input.actorId)
-      await appendAdministrationAudit(transaction, {
-        actorId: input.actorId,
-        action: 'authorization.user_scope.replace',
-        objectType: 'user',
-        objectId: input.userId,
-        context: { scopeCount: scopes.length },
-      })
+      // 数据范围已停用（RO-S1）：保留接口与权限检查，不再写入或记审计。
+      void scopes
     })
     return this.requireUser(input.userId)
   }
@@ -513,10 +495,7 @@ export class IdentityAdministrationService {
                    join org_departments d on d.tenant_id = g.tenant_id and d.id = g.department_id
                   where ur.tenant_id = u.tenant_id and ur.user_id = u.id and ur.source_key like 'department:%'
                ), '[]'::jsonb) as "departmentRoles",
-             coalesce((select jsonb_agg(dsg.scope_value order by dsg.scope_value)
-               from data_scope_grants dsg where dsg.tenant_id = u.tenant_id
-                and dsg.subject_type = 'user' and dsg.subject_id = u.id
-              ), '[]'::jsonb) as "dataScopes",
+             '[]'::jsonb as "dataScopes" /* 数据范围已停用（RO-S1） */,
              (select count(*)::integer from authentication_sessions s where s.tenant_id = u.tenant_id
                 and s.user_id = u.id and s.revoked_at is null and s.expires_at > now()) as "activeSessionCount",
              (select max(s.last_seen_at) from authentication_sessions s where s.tenant_id = u.tenant_id
@@ -565,21 +544,12 @@ async function replaceScopes(
   scopes: string[],
   actorId: string,
 ) {
-  await transaction`
-    delete from data_scope_grants
-     where tenant_id = ${tenantId} and subject_type = ${subjectType}
-       and subject_id = ${subjectId}
-  `
-  for (const scope of scopes) {
-    await transaction`
-      insert into data_scope_grants (
-        id, tenant_id, subject_type, subject_id, scope_code, scope_value, granted_by
-      ) values (
-        ${`grant-${randomUUID()}`}, ${tenantId}, ${subjectType}, ${subjectId},
-        ${managedScopeCode}, ${scope}, ${actorId}
-      )
-    `
-  }
+  // 数据范围已停用（角色与组织架构权限方案 RO1，RO-S1）：不再写入，也不删除已有记录（RO-S6 统一清理）。
+  void transaction
+  void subjectType
+  void subjectId
+  void scopes
+  void actorId
 }
 
 export async function requireAnotherPlatformAdmin(transaction: DatabaseTransaction, excludedUserId: string) {
@@ -632,16 +602,10 @@ function normalizePermissions(values: string[]) {
   return normalized.sort()
 }
 
-function normalizeScopes(values: string[]) {
-  if (!Array.isArray(values)) throw invalidRequest('数据范围必须是数组')
-  const scopes = unique(values.map(item => String(item).trim()).filter(Boolean))
-  if (scopes.length > 100) throw invalidRequest('数据范围最多配置 100 项')
-  for (const scope of scopes) {
-    if (scope.length > 160 || !/^[a-z][a-z0-9_-]*:[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(scope)) {
-      throw invalidRequest(`数据范围格式无效：${scope}`)
-    }
-  }
-  return scopes.sort()
+function normalizeScopes(values: string[]): string[] {
+  // 数据范围已停用（RO-S1）：忽略请求中的数据范围。
+  void values
+  return []
 }
 
 function requiredText(value: string, label: string, maxLength: number) {

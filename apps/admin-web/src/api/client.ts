@@ -275,7 +275,7 @@ export const adminApi = {
     request<AgentRoutine>(`/agents/${encodeURIComponent(agentId)}/routines/${encodeURIComponent(routineId)}`, {
       method: 'PATCH', body: JSON.stringify(input),
     }),
-  enableAgentRoutine: (agentId: string, routineId: string, input: { expectedRevision: number; roleIds: string[]; dataScopes: string[] }) =>
+  enableAgentRoutine: (agentId: string, routineId: string, input: { expectedRevision: number; roleIds: string[] }) =>
     request<AgentRoutine>(`/agents/${encodeURIComponent(agentId)}/routines/${encodeURIComponent(routineId)}/enable`, {
       method: 'POST', body: JSON.stringify(input),
     }),
@@ -521,7 +521,6 @@ export const adminApi = {
     name: string
     description: string
     permissions: string[]
-    dataScopes: string[]
   }) => request<IdentityRoleSummary>('/identity/roles', {
     method: 'POST',
     body: JSON.stringify(input),
@@ -531,7 +530,6 @@ export const adminApi = {
     description: string
     status: IdentityRoleSummary['status']
     permissions: string[]
-    dataScopes: string[]
   }) => request<IdentityRoleSummary>(`/identity/roles/${encodeURIComponent(roleId)}`, {
     method: 'PATCH',
     body: JSON.stringify(input),
@@ -546,11 +544,6 @@ export const adminApi = {
       `/identity/users/${encodeURIComponent(userId)}/roles/${encodeURIComponent(roleId)}`,
       { method: 'DELETE' },
     ),
-  replaceIdentityUserScopes: (userId: string, dataScopes: string[]) =>
-    request<IdentityUserSummary>(`/identity/users/${encodeURIComponent(userId)}/scopes`, {
-      method: 'PATCH',
-      body: JSON.stringify({ dataScopes }),
-    }),
   revokeIdentityUserSessions: (userId: string) =>
     request<{ userId: string; revokedSessions: number }>(
       `/identity/users/${encodeURIComponent(userId)}/sessions/revoke`,

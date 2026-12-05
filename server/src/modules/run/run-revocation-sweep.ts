@@ -1,5 +1,5 @@
 import { tenantId } from '../../domain/tenant.ts'
-import { authorizationDenied, isAuthorizationDenial } from '../../domain/authorization-errors.ts'
+import { isAuthorizationDenial } from '../../domain/authorization-errors.ts'
 import type { DatabaseClient } from '../../infrastructure/postgres/database.ts'
 import type { PostgresAuthorizationService } from '../authorization/postgres-authorization-service.ts'
 import type { RunOrchestrationService } from './run-orchestration-service.ts'
@@ -346,17 +346,13 @@ export class RunRevocationSweep {
     const activeRuns = await this.runs.listActiveRunsInWorkspace(tenantId, workspaceId)
     for (const run of activeRuns) {
       try {
-        const current = await this.authorization.authorizeTeamRunExecution({
+        await this.authorization.authorizeTeamRunExecution({
           userId: run.requestedBy,
           workspaceId,
           agentVersionId: run.agentVersionId,
         })
-        // 项目空间 S0：交付边界是全体现任成员，加入数据范围更小的成员也会收紧授权。
-        // 快照里超出当前共同范围的数据范围按撤权处理。
-        const scopes = new Set(current.dataScopes)
-        if (run.dataScopes.some(scope => !scopes.has(scope))) {
-          throw authorizationDenied('空间成员变化后，任务快照超出当前可交付的数据范围')
-        }
+        // 数据范围已停用（RO-S1）：成员变化不再因快照中的旧范围撤销在途任务；
+        // 成员与角色本身的收权仍由上面的授权复核处理。
       } catch (error) {
         // Only a *classified authorization denial* may cancel a run. Any other
         // throw is an infrastructure failure (DB outage/timeout, identity

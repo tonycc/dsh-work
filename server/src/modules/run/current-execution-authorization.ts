@@ -93,10 +93,7 @@ export async function assertCurrentExecutionAuthorization(
     )) {
       throw authorizationDenied('任务快照的执行身份或披露用户已变化')
     }
-    const scopes = new Set(current.dataScopes)
-    if ((manifest.data_scopes ?? []).some(scope => !scopes.has(scope))) {
-      throw authorizationDenied('任务快照包含当前已撤销的数据范围')
-    }
+    // 数据范围已停用（角色与组织架构权限方案 RO1，RO-S1）：旧快照中的 data_scopes 不参与复核。
     const roles = new Set(current.roleIds)
     if ((manifest.user_context.role_ids ?? []).some(role => !roles.has(role))) {
       throw authorizationDenied('任务快照包含当前已撤销的角色')

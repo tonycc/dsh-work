@@ -16,7 +16,7 @@ describe('SettingsView', () => {
     })
     vi.spyOn(workbenchApi, 'getDingTalkBinding').mockResolvedValue({ enabled: false, status: 'unbound', binding: null, invalid: null, selfRebindLocked: false })
     vi.spyOn(workbenchApi, 'getSession').mockResolvedValue({
-      user: { id: 'U00001', name: '林岚', title: '', department: '', avatarText: '林', role: 'employee', dataScopes: [] },
+      user: { id: 'U00001', name: '林岚', title: '', department: '', avatarText: '林', role: 'employee', dataScopes: ['华东仓'] },
       identityProvider: 'prototype-sso',
       apiAudience: 'workbench',
     })
@@ -30,5 +30,8 @@ describe('SettingsView', () => {
     expect(wrapper.text()).toContain('内容保留与账号停用')
     expect(wrapper.text()).toContain('保留规则')
     expect(wrapper.text()).not.toContain('受控记忆')
+    // 数据范围已停用（AMP-RO-01）：即使会话仍带旧值也不展示。
+    expect(wrapper.text()).not.toContain('数据范围')
+    expect(wrapper.text()).not.toContain('华东仓')
   })
 })

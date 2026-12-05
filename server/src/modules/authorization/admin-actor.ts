@@ -118,7 +118,7 @@ export interface GrantCeiling {
 export async function loadGrantCeiling(sql: Sql, userId: string): Promise<GrantCeiling> {
   const [row] = await sql<{ permissions: string[]; dataScopes: string[] }[]>`
     select coalesce(array_agg(distinct permission.value) filter (where permission.value is not null), '{}') as permissions,
-           coalesce(array_agg(distinct dsg.scope_value) filter (where dsg.scope_value is not null), '{}') as "dataScopes"
+           '{}'::text[] as "dataScopes" /* 数据范围已停用（RO-S1） */
       from users u
       left join user_roles ur on ur.tenant_id = u.tenant_id and ur.user_id = u.id
         and (ur.source_key = 'local' or ur.source_key like 'department:%')
@@ -147,9 +147,7 @@ export async function loadRoleGrants(sql: Sql, roleIds: string[], options: { inc
     select coalesce((select array_agg(distinct permission.value)
                        from roles r, jsonb_array_elements_text(coalesce(r.permissions, '[]')) permission(value)
                       where r.tenant_id = ${tenantId} and r.id = any(${roleIds}::text[]) and (${includeDisabled}::boolean or r.status = 'active')), '{}') as permissions,
-           coalesce((select array_agg(distinct dsg.scope_value)
-                       from data_scope_grants dsg
-                      where dsg.tenant_id = ${tenantId} and dsg.subject_type = 'role' and dsg.subject_id = any(${roleIds}::text[])), '{}') as "dataScopes"
+           '{}'::text[] as "dataScopes" /* 数据范围已停用（RO-S1） */
   `
   return { permissions: row?.permissions ?? [], dataScopes: row?.dataScopes ?? [] }
 }
@@ -189,7 +187,7 @@ async function loadHeldGrantsForUsers(sql: Sql, userIds: string[]): Promise<Map<
   const rows = await sql<{ userId: string; permissions: string[]; dataScopes: string[]; platformAdmin: boolean }[]>`
     select u.id as "userId",
            coalesce(array_agg(distinct permission.value) filter (where permission.value is not null), '{}') as permissions,
-           coalesce(array_agg(distinct dsg.scope_value) filter (where dsg.scope_value is not null), '{}') as "dataScopes",
+           '{}'::text[] as "dataScopes" /* 数据范围已停用（RO-S1） */,
            coalesce(bool_or(ur.source_key = 'local' and r.permissions ? ${PLATFORM_ADMIN_PERMISSION}), false) as "platformAdmin"
       from users u
       left join user_roles ur on ur.tenant_id = u.tenant_id and ur.user_id = u.id

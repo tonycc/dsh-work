@@ -119,16 +119,18 @@ test('new Agent has a stable principal distinct from its governance owner, and d
   const basicDecision = await authorization.authorizeRuntime({ userId: actor, agentVersionId: versionId })
   assert.deepEqual(basicDecision.roleIds, [])
   assert.deepEqual(basicDecision.dataScopes, [])
-  // S2: no version ceiling — the Agent's own grant is enough, bounded by the employee's scopes.
+  // S2: no version ceiling — the Agent's own grant is enough.
   const granted = await access.updateAccess({ agentId, actor, expectedRevision: ungranted.revision,
     visibleRoleIds: ['role-employee'], roleIds: ['role-employee'], dataScopes: ['workspace:authorized'],
   })
   assert.equal(granted.revision, ungranted.revision + 1)
   const initialDecision = await authorization.authorizeRuntime({ userId: actor, agentVersionId: versionId })
   assert.equal(initialDecision.executorPrincipalId, principal.id)
-  assert.deepEqual(initialDecision.dataScopes, ['workspace:authorized'])
+  // 数据范围已停用（RO-S1）：传入的数据范围被忽略，决策不再携带。
+  assert.deepEqual(granted.dataScopes, [])
+  assert.deepEqual(initialDecision.dataScopes, [])
   assert.deepEqual(await authorization.resolveAgentPrincipalTrialScope(versionId),
-    { roleIds: ['role-employee'], dataScopes: ['workspace:authorized'] })
+    { roleIds: ['role-employee'], dataScopes: [] })
   const revoked = await access.updateAccess({ agentId, actor, expectedRevision: granted.revision,
     visibleRoleIds: ['role-employee'], roleIds: ['role-employee'], dataScopes: [],
   })

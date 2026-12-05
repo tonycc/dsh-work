@@ -119,7 +119,7 @@ describe('WorkspaceMemberDialog', () => {
     expect(wrapper.emitted('refresh')).toBeTruthy()
   })
 
-  it('warns before adding an employee who would narrow Agent data scopes (项目空间 S0)', async () => {
+  it('数据范围已停用（RO-S1）：添加员工不再预览收紧影响，也不弹确认', async () => {
     vi.mocked(workbenchApi.listMemberCandidates).mockResolvedValue({
       items: [{ id: 'u-narrow', displayName: '许宁', department: '财务部' }],
       nextCursor: null,
@@ -127,7 +127,7 @@ describe('WorkspaceMemberDialog', () => {
     vi.mocked(workbenchApi.previewMemberDisclosureImpact).mockResolvedValue([
       { agentMemberId: 'wam-1', name: '经营分析助手', lostDataScopes: ['scope:finance'] },
     ])
-    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel')
+    const confirm = vi.spyOn(ElMessageBox, 'confirm')
     const addMember = vi.spyOn(workbenchApi, 'addWorkspaceMember')
     const wrapper = mountDialog()
     await flushPromises()
@@ -142,10 +142,9 @@ describe('WorkspaceMemberDialog', () => {
     await panelOf(wrapper).find('[data-testid="member-candidate-row"] button').trigger('click')
     await flushPromises()
 
-    expect(workbenchApi.previewMemberDisclosureImpact).toHaveBeenCalledWith('ws-team', 'u-narrow')
-    expect(String(confirm.mock.calls[0]?.[0])).toContain('“经营分析助手”将不能再使用：scope:finance')
-    // 取消确认不添加成员。
-    expect(addMember).not.toHaveBeenCalled()
+    expect(workbenchApi.previewMemberDisclosureImpact).not.toHaveBeenCalled()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(addMember).toHaveBeenCalledWith('ws-team', { userId: 'u-narrow', role: 'member' })
   })
 
   it('keeps a trailing cursor to load more employee candidates', async () => {
