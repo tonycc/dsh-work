@@ -19,6 +19,7 @@ import { registerOperationsRoutes } from './admin/operations-routes.ts'
 import { registerWorkspaceAgentMemberRoutes } from './workbench/workspace-agent-member-routes.ts'
 import { fixtureAgentSpec } from '../testing/agent-spec-fixture.ts'
 import { grantRoleVisibility } from '../testing/visibility-fixture.ts'
+import { approveAgentCapabilities } from '../testing/capability-fixture.ts'
 
 const databaseUrl = process.env.DSH_WORK_TEST_DATABASE_URL
 if (!databaseUrl) throw new Error('DSH_WORK_TEST_DATABASE_URL 未配置')
@@ -596,6 +597,7 @@ async function createPublishedAgent(input: {
     update agents set active_version_id = ${versionId}
      where tenant_id = ${tenantId} and id = ${input.id}
   `
+  await approveAgentCapabilities(database, input.id)
   return { id: input.id, versionId }
 }
 

@@ -22,7 +22,7 @@ test('AE-05 administrator approves and pauses an Agent-owned routine, preserving
   const row = routines.getByRole('row').filter({ hasText: 'P1 主动巡检' })
   await expect(row).toContainText('草稿')
   await row.getByRole('button', { name: '确认并启用' }).click()
-  const approval = page.getByRole('dialog', { name: '确认 Agent 主动任务授权上限' })
+  const approval = page.getByRole('dialog', { name: '启用主动任务' })
   await expect(approval).toBeVisible()
   await approval.getByRole('button', { name: '确认并启用' }).click()
   await expect(row).toContainText('已启用')

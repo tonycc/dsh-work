@@ -131,7 +131,7 @@ async function save() {
     })
     else await adminApi.createAgentRoutine(props.agentId, input)
     editorOpen.value = false
-    ElMessage.success('主动任务草稿已保存；启用前仍需确认授权上限')
+    ElMessage.success('主动任务草稿已保存')
     await load()
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '保存失败')
