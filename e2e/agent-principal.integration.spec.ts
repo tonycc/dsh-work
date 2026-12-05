@@ -88,7 +88,7 @@ test('AE-02 access panel reports a read failure and recovers on retry', async ({
   await expect(access).toContainText('岗位权限暂不可用')
   failing = false
   await access.getByRole('button', { name: '重新读取' }).click()
-  await expect(access.getByTestId('agent-access-overview')).toContainText('可以向它请求工作')
+  await expect(access.getByTestId('agent-access-overview')).toContainText('全体员工可以使用它')
 })
 
 test('AE-02 a basic Agent gets an independent executor without inheriting creator permissions', async ({ page }) => {
