@@ -23,7 +23,7 @@ export function registerIdentityAdministrationRoutes(
       total: page.total,
       page: page.page,
       pageSize: page.pageSize,
-      items: page.items.map(({ id, name, department, status }) => ({ id, name, department, status, roles: [], departmentRoles: [] })),
+      items: page.items.map(({ id, name, department, status }) => ({ id, name, department, status, roles: [] })),
     }, 'postgres')
   })
 

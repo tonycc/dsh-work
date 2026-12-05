@@ -951,6 +951,10 @@ export class PostgresControlledMemoryService {
          and (jsonb_array_length(mv.allowed_role_ids) = 0 or exists (
            select 1 from jsonb_array_elements_text(mv.allowed_role_ids) role_id
             where role_id in ${this.database(roleIds)}
+               -- 迁移 0159 删除的业务角色按“员工”处理（RO-S4；版本不可改写，RO-S5 重新设计）。
+               or (${roleIds.includes('role-employee')} and not exists (
+                 select 1 from roles r where r.tenant_id = mv.tenant_id and r.id = role_id
+               ))
          ))
     `
     const sourceAccess = await this.resolveSourceAccess(rows)
@@ -1016,6 +1020,10 @@ export class PostgresControlledMemoryService {
          and (jsonb_array_length(mv.allowed_role_ids) = 0 or exists (
            select 1 from jsonb_array_elements_text(mv.allowed_role_ids) role_id
             where role_id in ${this.database(roleIds)}
+               -- 迁移 0159 删除的业务角色按“员工”处理（RO-S4；版本不可改写，RO-S5 重新设计）。
+               or (${roleIds.includes('role-employee')} and not exists (
+                 select 1 from roles r where r.tenant_id = mv.tenant_id and r.id = role_id
+               ))
          ))
     `
     const sourceAccess = await this.resolveSourceAccess(rows)

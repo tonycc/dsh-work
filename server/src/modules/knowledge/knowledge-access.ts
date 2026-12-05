@@ -40,7 +40,7 @@ export async function knowledgeLevelOf(database: DatabaseClient, userId: string)
       from users u
       join user_roles ur on ur.tenant_id = u.tenant_id and ur.user_id = u.id
        and (ur.valid_until is null or ur.valid_until > now())
-       and (ur.source_key = 'local' or ur.source_key like 'department:%')
+       and ur.source_key = 'local'
       join roles r on r.tenant_id = ur.tenant_id and r.id = ur.role_id and r.status = 'active'
       cross join lateral jsonb_array_elements_text(coalesce(r.permissions, '[]')) permission(value)
      where u.tenant_id = ${tenantId} and u.id = ${userId} and u.status = 'active'

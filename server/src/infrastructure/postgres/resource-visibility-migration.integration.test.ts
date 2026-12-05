@@ -47,7 +47,7 @@ test('0157 把按角色可见换算为全体员工、部门与人员，并逐人
       insert into users (id, tenant_id, external_subject, display_name, department_id, status)
       values (${id}, ${tenantId}, ${`test:${id}`}, ${id}, 'test', ${id === 'U-mig-off' ? 'disabled' : 'active'})
     `
-    await sql`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, ${id}, 'role-employee', 'local')`
+    await sql`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, ${id}, 'role-employee', 'local') on conflict do nothing`
   }
   await sql`
     insert into org_department_members (tenant_id, department_id, user_id, is_primary) values
@@ -57,7 +57,7 @@ test('0157 把按角色可见换算为全体员工、部门与人员，并逐人
     insert into user_roles (tenant_id, user_id, role_id, source_key) values
       (${tenantId}, 'U-mig-a', 'role-mig-sales', 'department:grant-mig-sales'),
       (${tenantId}, 'U-mig-b', 'role-mig-direct', 'local'),
-      (${tenantId}, 'U-mig-off', 'role-mig-direct', 'local')
+      (${tenantId}, 'U-mig-off', 'role-mig-direct', 'local') on conflict do nothing
   `
   const agent = async (id: string, roles: string[]) => sql`
     insert into agents (id, tenant_id, name, description, welcome_message, owner_user_id, created_by, status, visible_role_ids)

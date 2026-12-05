@@ -187,7 +187,7 @@ describe('读取网页方案 P1：受控真实 DSH 下 web_fetch 的服务端复
       insert into users (id, tenant_id, external_subject, display_name, department_id, status, identity_provider, business_user)
       values (${employee}, ${tenantId}, ${`directory:${employee}`}, '读取网页员工', null, 'active', 'local', true)
     `
-    await database`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, ${employee}, 'role-employee', 'local')`
+    await database`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, ${employee}, 'role-employee', 'local') on conflict do nothing`
     const [personal] = await database<{ id: string }[]>`
       select id from workspaces where tenant_id = ${tenantId} and workspace_type = 'personal' and created_by = ${employee}
     `

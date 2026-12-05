@@ -121,7 +121,7 @@ export async function loadGrantCeiling(sql: Sql, userId: string): Promise<GrantC
            '{}'::text[] as "dataScopes" /* 数据范围已停用（RO-S1） */
       from users u
       left join user_roles ur on ur.tenant_id = u.tenant_id and ur.user_id = u.id
-        and (ur.source_key = 'local' or ur.source_key like 'department:%')
+        and ur.source_key = 'local'
         and (ur.valid_until is null or ur.valid_until > now())
       left join roles r on r.tenant_id = ur.tenant_id and r.id = ur.role_id and r.status = 'active'
       left join lateral jsonb_array_elements_text(coalesce(r.permissions, '[]')) permission(value) on true
@@ -191,7 +191,7 @@ async function loadHeldGrantsForUsers(sql: Sql, userIds: string[]): Promise<Map<
            coalesce(bool_or(ur.source_key = 'local' and r.permissions ? ${PLATFORM_ADMIN_PERMISSION}), false) as "platformAdmin"
       from users u
       left join user_roles ur on ur.tenant_id = u.tenant_id and ur.user_id = u.id
-        and (ur.source_key = 'local' or ur.source_key like 'department:%')
+        and ur.source_key = 'local'
         and (ur.valid_until is null or ur.valid_until > now())
       left join roles r on r.tenant_id = ur.tenant_id and r.id = ur.role_id and r.status = 'active'
       left join lateral jsonb_array_elements_text(coalesce(r.permissions, '[]')) permission(value) on true
@@ -232,7 +232,7 @@ export async function assertCanReduceRole(sql: Sql, actorId: string, roleId: str
   const holders = await sql<{ userId: string }[]>`
     select distinct user_id as "userId" from user_roles
      where tenant_id = ${tenantId} and role_id = ${roleId}
-       and (source_key = 'local' or source_key like 'department:%')
+       and source_key = 'local'
        and (valid_until is null or valid_until > now())
   `
   const denied = '这个角色有你不能操作的持有人（你自己、平台管理员或权限比你高的员工），只能增加权限或修改名称说明；减少权限或停用请联系平台管理员'

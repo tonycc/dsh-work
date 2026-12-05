@@ -24,7 +24,7 @@ export class IdentityAccessError extends Error {
 export function assertAudienceAccess(audience: ApiAudience, permissions: string[], unsafe: boolean) {
   const granted = new Set(permissions)
   if (audience === 'workbench') {
-    if (!granted.has(LOCAL_PERMISSIONS.workbenchUse) && !granted.has(LOCAL_PERMISSIONS.workbenchManage)) {
+    if (!granted.has(LOCAL_PERMISSIONS.workbenchUse)) {
       throw new IdentityAccessError(403, 'permission_denied', '当前用户没有员工工作台访问权限')
     }
     return

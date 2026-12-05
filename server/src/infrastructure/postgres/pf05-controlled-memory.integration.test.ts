@@ -687,7 +687,7 @@ test('PF-05 intersects current roles with the roles pinned by the source Attempt
   `
   await database`
     insert into user_roles (tenant_id, user_id, role_id)
-    values (${tenantId}, 'U00001', ${replacementRoleId})
+    values (${tenantId}, 'U00001', ${replacementRoleId}) on conflict do nothing
   `
   await database`
     delete from user_roles where tenant_id = ${tenantId} and user_id = 'U00001' and role_id = 'role-employee'

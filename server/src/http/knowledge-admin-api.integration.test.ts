@@ -89,7 +89,7 @@ before(async () => {
 
   for (const [id, role] of [[READER, 'role-employee'], [EMPLOYEE, 'role-employee']] as const) {
     await database`insert into users (id, tenant_id, external_subject, display_name, status) values (${id}, ${tenantId}, ${`test:${id}`}, ${id}, 'active')`
-    await database`insert into user_roles (tenant_id, user_id, role_id) values (${tenantId}, ${id}, ${role})`
+    await database`insert into user_roles (tenant_id, user_id, role_id) values (${tenantId}, ${id}, ${role}) on conflict do nothing`
   }
   await database`
     insert into org_departments (id, tenant_id, parent_id, name, path, status) values

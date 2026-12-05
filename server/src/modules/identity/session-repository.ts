@@ -43,6 +43,7 @@ export class IdentitySessionRepository {
       roleCodes: string[]
       permissions: string[]
       dataScopes: string[]
+      departmentManager: boolean
     }[]>`
       select u.id, u.display_name as name,
              coalesce(u.department_id, '未分配部门') as department,
@@ -50,11 +51,15 @@ export class IdentitySessionRepository {
              coalesce(array_agg(distinct r.id) filter (where r.id is not null), '{}') as "roleIds",
              coalesce(array_agg(distinct r.code) filter (where r.code is not null), '{}') as "roleCodes",
              coalesce(array_agg(distinct permission.value) filter (where permission.value is not null), '{}') as permissions,
-             '{}'::text[] as "dataScopes" /* 数据范围已停用（RO-S1） */
+             '{}'::text[] as "dataScopes" /* 数据范围已停用（RO-S1） */,
+             exists (
+               select 1 from org_department_managers dm
+                 join org_departments d on d.tenant_id = dm.tenant_id and d.id = dm.department_id and d.status = 'active'
+                where dm.tenant_id = u.tenant_id and dm.user_id = u.id
+             ) as "departmentManager"
         from users u
         join tenants t on t.id = u.tenant_id and t.status = 'active'
         left join user_roles ur on ur.tenant_id = u.tenant_id and ur.user_id = u.id
-          and (ur.source_key = 'local' or ur.source_key like 'department:%')
           and (ur.valid_until is null or ur.valid_until > now())
         left join roles r on r.tenant_id = ur.tenant_id and r.id = ur.role_id
           and r.status = 'active'
@@ -69,7 +74,7 @@ export class IdentitySessionRepository {
        group by u.id
     `
     if (!user) throw authorizationDenied('当前用户不存在、已停用或所属企业不可用')
-    const role = primaryRole(user.roleCodes, user.permissions)
+    const role = primaryRole(user.roleCodes, user.permissions, user.departmentManager)
     return {
       profile: {
         id: user.id,
@@ -152,7 +157,7 @@ async function appendIdentityAudit(
   `
 }
 
-function primaryRole(roleCodes: string[], permissions: string[]): UserRole {
+function primaryRole(roleCodes: string[], permissions: string[], departmentManager: boolean): UserRole {
   const roles = new Set(roleCodes)
   const granted = new Set(permissions)
   if (roles.has('platform_admin') || granted.has('admin:*')) {
@@ -165,9 +170,8 @@ function primaryRole(roleCodes: string[], permissions: string[]): UserRole {
   // 只持有模块权限码（功能规则第 13 节）的管理员同样归入业务管理员，标题显示“模块管理员”。
   if (hasModuleAdministrationAccess(granted)) return 'business_admin'
   if (granted.has('audit:read')) return 'auditor'
-  if (roles.has('department_manager') || granted.has('workbench:manage')) {
-    return 'department_manager'
-  }
+  // 部门负责人来自部门树（RO-S4、RO9），不是角色。
+  if (departmentManager) return 'department_manager'
   return 'employee'
 }
 

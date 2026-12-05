@@ -51,7 +51,7 @@ before(async () => {
   `
   await database`
     insert into user_roles (tenant_id, user_id, role_id, source_key)
-    values (${tenantId}, 'U00002', 'role-employee', 'local')
+    values (${tenantId}, 'U00002', 'role-employee', 'local') on conflict do nothing
   `
   authorization = new PostgresAuthorizationService(database)
   runs = new PostgresRunRepository(database)

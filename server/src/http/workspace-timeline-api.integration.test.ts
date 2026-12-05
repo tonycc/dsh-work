@@ -173,7 +173,7 @@ async function seed() {
       insert into users (id, tenant_id, external_subject, display_name, status, identity_provider, business_user)
       values (${id}, ${tenantId}, ${`local:${id}`}, ${name}, 'active', 'local', true)
     `
-    await database`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, ${id}, 'role-employee', 'local')`
+    await database`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, ${id}, 'role-employee', 'local') on conflict do nothing`
   }
   await database`
     insert into workspaces (id, tenant_id, name, description, workspace_type, created_by, status, created_at)
