@@ -1,5 +1,5 @@
 /**
- * 错误记录（docs/design/error-tracking-usage-plan.md，OBS-S1；逐条展示见 error-records-locating-plan.md，EL-S1）的领域类型与管理端查询端口。
+ * 错误记录（OBS-S1；逐条展示 EL-S1，规则见功能规则“错误记录”）的领域类型与管理端查询端口。
  * 纯类型与常量，不访问数据库；PostgreSQL 实现在 modules/observability，P0 冒烟实现在 testing/p0-smoke。
  */
 

@@ -91,6 +91,10 @@ test('catalog: unregistered volume, duplicate id, missing field and dangling spe
   assert.match(result, /B-03 缺少「优先级」/)
 })
 
+test('catalog: retired entries keep their id without the required fields', t => {
+  assert.equal(failures(repo(t, { 'e2e/catalog/a.md': `# 甲\n\n${entry('A-01')}\n### A-02 （已移除）旧旅程\n\n已由其他条目覆盖。\n` })), '')
+})
+
 test('catalog: specs marked 待建 may not exist yet', t => {
   assert.equal(failures(repo(t, {
     'e2e/catalog/a.md': `# 甲\n\n${entry('A-01', 'e2e/later.spec.ts').replace('`e2e/later.spec.ts`', '`e2e/later.spec.ts`（待建）')}`,

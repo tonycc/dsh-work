@@ -103,8 +103,7 @@ Agent 定义与能力、详情与发布、岗位权限、轻量自动任务、�
 
 **优先级：** P0（开关页面冒烟）/ P1（受控真实 DSH）/ P2（真实取页） · **角色：** 平台管理员、使用该 AI 同事的员工 · **运行层级：** P0 浏览器冒烟；P1 受控真实 DSH（一次性 PostgreSQL、执行容器中的真实 DSH、经平台模型网关的本地假上游）；P2 真实 DSH 与真实模型<br>
 **前置数据：** P0 隔离冒烟服务与唯一 Agent 名称；P1 一个开启联网搜索与读取网页的已发布 AI 同事，假上游按脚本先联网搜索、再依次读取网址；P2 一台能直连公网、不使用假 IP 代理的运行主机<br>
-**spec：** `e2e/admin-agent-capabilities.spec.ts`（P0）；`server/src/modules/runtime/web-fetch-dsh.e2e.integration.test.ts`（P1，`pnpm --filter @dsh-work/server test:web-fetch:e2e`）；P2 按[读取网页方案](../../docs/design/web-fetch-plan.md)第 9 节另行留证<br>
-**方案：** [读取网页方案](../../docs/design/web-fetch-plan.md)（精简版）
+**spec：** `e2e/admin-agent-capabilities.spec.ts`（P0）；`server/src/modules/runtime/web-fetch-dsh.e2e.integration.test.ts`（P1，`pnpm --filter @dsh-work/server test:web-fetch:e2e`）；P2 按读取网页方案第 9 节另行留证<br>
 
 1. 管理员在 AI 同事草稿流程「能力」步骤看到“读取网页”开关，默认关闭，说明只能打开员工在对话中给出的网址或联网搜索结果中的网址、只读公网页面；打开后自动保存，重新进入草稿仍为打开。
 2. 员工请开启该能力的 AI 同事先联网搜索、再读取自己在消息中给出的网址：搜索结果条目中的网址与员工给出的网址都交给取页功能处理。

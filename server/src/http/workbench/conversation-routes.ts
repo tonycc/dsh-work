@@ -754,8 +754,7 @@ interface WorkspaceSessionActivitySource {
 
 /**
  * 空间会话活动流的轮询间隔。没有任何变化时每个被打开的团队空间也按此频率
- * 查活动集，常驻成本≈被打开的空间数 × 活动查询单价（实测见
- * docs/design/architecture-audit-baseline-2026-11-28.md「团队空间会话流」）。
+ * 查活动集，常驻成本≈被打开的空间数 × 活动查询单价（2026-11-28 架构审核基线实测，文档已删除，见 Git 历史）。
  * 2s 下单人订阅的变化可见时延 ≤2s，多人订阅叠加快照年龄 ≤3s。
  */
 const WORKSPACE_SESSION_POLL_INTERVAL_MS = 2_000

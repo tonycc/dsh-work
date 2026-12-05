@@ -154,5 +154,4 @@ RO2（部门授权的呈现方式）随 RO7 取消。
 | E2E 分层证据 | 每阶段至少 P0 冒烟（`scripts/testing/p0-smoke-server.ts` 数据同步改为两角色与可见范围）与 P1 集成；RO-S3 涉及 Agent 执行授权，另需 P2 真实 DSH 验收后才能宣称链路通过 |
 | 复用现有壳层、组件与 Design Token | 只改现有页面（`IdentityAccessView.vue`、`OrganizationView.vue`、`AgentAccessPanel.vue`、`WorkspaceInfoPanel.vue`、`AddGroupMembersDialog.vue` 等），不新建壳层；颜色、字号、圆角用 `packages/ui-core/src/styles/tokens.css` 与管理端 `styles.css` 的变量；可见范围选择器从知识库管理页（`KnowledgeAdminView.vue`）现有的按部门授权交互提取为共用组件 |
 | 员工端两种模式与窄屏 | 员工端只有项目空间信息面板、群组“添加成员”与新建项目空间对话框受影响；A 工作模式、B 协作模式与窄屏（≤820px）都要预演，修改后同步 `e2e/collab-mode.spec.ts` 的相关断言；主导航不变 |
-| Agent 设计规范与生命周期模板 | RO6 改变 Agent 的授权方式：同一 PR 更新 [Agent 设计规范](../development/agent-design-standard.md) 3.1“Agent Principal 的角色与数据授权”为“能力批准”，确认 AS-07“能力声明、平台批准、执行身份”三者的检查点不变；按[生命周期模板](../development/agent-lifecycle-template.md)记录授权与发布行为的变化；验证与发布的复核改为检查能力批准，不降低 AS-11 的可追溯要求 |
 | Agent 执行统一使用 DSH | 不涉及执行链路；只改变平台在 Manifest 中装配哪些能力，Run/Attempt → Runtime Adapter → DSH 不变 |

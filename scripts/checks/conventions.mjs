@@ -92,10 +92,12 @@ function checkE2eCatalog(check) {
     for (const entry of check.read(file).split(/^### /m).slice(1)) {
       const id = entry.match(/^([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)\s/)?.[1]
       if (!id) continue
+      // 已移除或退役的条目只留标题与说明，ID 仍占用，不检查字段。
+      const retired = /^\S+\s*（已(?:移除|退役)）/.test(entry)
       check.assert(!seen.has(id), `验收条目 ID 重复：${id}（${seen.get(id)} 与 ${file}）`)
       seen.set(id, file)
       const header = entry.split('\n').slice(0, 8).join('\n')
-      if (!GRANDFATHERED_ENTRIES.has(id)) {
+      if (!retired && !GRANDFATHERED_ENTRIES.has(id)) {
         for (const field of ENTRY_FIELDS) check.assert(header.includes(`**${field}`), `${file} 的 ${id} 缺少「${field}」`)
       }
       for (const line of header.split('\n').filter(text => text.includes('**spec') && !text.includes('待建'))) {
