@@ -968,7 +968,7 @@ test('5-T4 后续：三处原先落 500/409 的授权拒绝已类型化为 403�
 // 项目空间 S0：团队交付边界 = 全体现任成员
 // ---------------------------------------------------------------------------
 
-test('项目空间 S0：团队 Run 角色只取 Agent 授权，数据范围取全体现任成员交集', async () => {
+test('项目空间 S0：团队 Run 角色只取 Agent 授权；数据范围已停用（RO-S1）', async () => {
   const workspaceId = `ws-s0-audience-${suffix}`
   const versionId = `${workspaceId}-version`
   const agentId = `${versionId}-agent`
@@ -1009,29 +1009,20 @@ test('项目空间 S0：团队 Run 角色只取 Agent 授权，数据范围取�
 
   const full = await run()
   assert.ok(full.roleIds.includes('role-platform-admin'), '角色只取 Agent 授权，不与发起人求交')
-  assert.ok(full.dataScopes.includes(scopeA) && full.dataScopes.includes(scopeB))
+  // 数据范围已停用（RO-S1）：旧授权行仍在，但决策不再携带。
+  assert.deepEqual(full.dataScopes, [])
 
-  // 加入只具备 A 的员工（只读成员同样计入交付边界）：B 不再可交付。
+  // 加入只具备 A 的员工（只读成员）：岗位角色不随成员组成变化，也不再有范围收紧。
   await database`
     insert into workspace_members (tenant_id, workspace_id, user_id, member_role, added_by)
     values (${tenantId}, ${workspaceId}, ${narrowId}, 'viewer', ${ownerId})
   `
   const narrowed = await run()
-  assert.ok(narrowed.dataScopes.includes(scopeA))
-  assert.ok(!narrowed.dataScopes.includes(scopeB), '共同数据范围随成员加入收紧')
+  assert.deepEqual(narrowed.dataScopes, [])
   assert.ok(narrowed.roleIds.includes('role-platform-admin'), '岗位角色不随成员组成变化')
-
-  // 停用账号不能读取任何内容，不计入交付边界。
-  await database`update users set status = 'disabled' where tenant_id = ${tenantId} and id = ${narrowId}`
-  assert.ok((await run()).dataScopes.includes(scopeB))
-  await database`update users set status = 'active' where tenant_id = ${tenantId} and id = ${narrowId}`
-
-  // 移除后恢复（只影响新的授权决策）。
-  await database`delete from workspace_members where tenant_id = ${tenantId} and workspace_id = ${workspaceId} and user_id = ${narrowId}`
-  assert.ok((await run()).dataScopes.includes(scopeB))
 
   // 个人请求保持原契约：角色仍与员工求交。
   const standalone = await authorization.authorizeRuntime({ userId: memberId, agentVersionId: versionId })
   assert.ok(!standalone.roleIds.includes('role-platform-admin'))
-  assert.ok(standalone.dataScopes.includes(scopeB))
+  assert.deepEqual(standalone.dataScopes, [])
 })

@@ -590,7 +590,7 @@ test('提交即触发：已启动的清扫在成员移除提交后立即取消�
   }
 })
 
-test('项目空间 S0：加入数据范围更小的成员后，清扫取消快照超出共同范围的运行', async () => {
+test('数据范围已停用（RO-S1）：加入新成员后，旧快照里带数据范围的运行不被取消', async () => {
   const ws = uniqueWorkspace('s0-narrow')
   const ownerId = `${ws}-owner`
   const userId = `${ws}-user`
@@ -629,8 +629,8 @@ test('项目空间 S0：加入数据范围更小的成员后，清扫取消快�
   `
   await bumpRevision(ws)
   await sweep.sweepOnce()
-  await waitFor(async () => (await runRow(scopedRun)).status === 'cancelled', '超出共同范围的运行被取消')
-  assert.equal((await runRow(plainRun)).status, 'queued', '未使用被收紧范围的运行不受影响')
+  assert.equal((await runRow(scopedRun)).status, 'queued', '旧快照里的数据范围不再参与清扫')
+  assert.equal((await runRow(plainRun)).status, 'queued')
 })
 
 // ---------------------------------------------------------------------------

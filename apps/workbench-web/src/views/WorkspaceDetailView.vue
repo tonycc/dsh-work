@@ -14,7 +14,6 @@ import {
   Notebook,
 } from '@element-plus/icons-vue'
 
-import { useAuthStore } from '@/stores/auth'
 import { useContentStore } from '@/stores/content'
 import { workbenchApi } from '@/api/client'
 import type {
@@ -79,7 +78,6 @@ const spaceRoutes = useSpaceRoutes()
 
 const route = useRoute()
 const router = useRouter()
-const authStore = useAuthStore()
 const contentStore = useContentStore()
 const starterRef = ref<{
   useWorkspaceFile: (file: WorkspaceFile) => void
@@ -788,7 +786,6 @@ const chatScope = computed(() => ({
         v-if="!collabTaskDetail || asideView === 'space'"
         class="workspace-context-page__info"
         :workspace="workspace"
-        :data-scopes="authStore.user.dataScopes"
         :current-user-role="currentUserRole"
         :agent-members="agentMembers"
         :activity-items="activitySummaryItems"
@@ -843,7 +840,6 @@ const chatScope = computed(() => ({
         <WorkspaceInfoPanel
           class="workspace-context-page__info"
           :workspace="workspace"
-          :data-scopes="authStore.user.dataScopes"
           :current-user-role="currentUserRole"
           :agent-members="agentMembers"
           :activity-items="activitySummaryItems"

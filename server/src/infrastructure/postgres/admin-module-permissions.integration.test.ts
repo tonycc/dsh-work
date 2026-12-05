@@ -206,9 +206,9 @@ test('Agent 岗位权限：非平台管理员授出不超过自身，管理类�
 
   // 自身范围内：可以授予。
   await update(ids.agentAdmin, { roleIds: [roles.basic], dataScopes: [SCOPE] })
-  // 超出自身的角色或数据范围、管理类角色：拒绝。
+  // 超出自身的角色、管理类角色：拒绝。数据范围已停用（RO-S1），传入也被忽略。
   await assert.rejects(update(ids.agentAdmin, { roleIds: [roles.basic, roles.sales] }), /缺少权限 knowledge:docs/)
-  await assert.rejects(update(ids.agentAdmin, { dataScopes: [SCOPE, OTHER_SCOPE] }), new RegExp(`缺少数据范围 ${OTHER_SCOPE}`))
+  assert.deepEqual((await update(ids.agentAdmin, { dataScopes: [SCOPE, OTHER_SCOPE] })).dataScopes, [])
   await assert.rejects(update(ids.agentAdmin, { roleIds: [roles.basic, roles.modelReader] }), /只有平台管理员/)
   // 知识库管理员不能改 Agent。
   await assert.rejects(update(ids.knowledgeAdmin, { roleIds: [] }), /没有Agent的修改权限/)
@@ -324,10 +324,10 @@ test('AMP-01 员工与权限模块：授出不超过自身、只读超出自身�
   await database`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, ${strong}, ${shared}, 'local')`
   await administration.updateRole({ roleId: shared, name: '共享', status: 'disabled', permissions: [], dataScopes: [], actorId: ids.platformAdmin })
 
-  // 分配角色与数据范围。
+  // 分配角色。数据范围已停用（RO-S1）：写入被忽略。
   await administration.grantRole({ userId: plain, roleId: roles.basic, actorId: hr })
   await assert.rejects(administration.grantRole({ userId: plain, roleId: roles.sales, actorId: hr }), /要分配的角色超出了你自己的授权/)
-  await assert.rejects(administration.replaceUserScopes({ userId: plain, dataScopes: ['region:east'], actorId: hr }), /员工的数据范围超出了你自己的授权/)
+  await administration.replaceUserScopes({ userId: plain, dataScopes: ['region:east'], actorId: hr })
 
   // 不能操作自己、平台管理员或权限比自己高的账号。
   await assert.rejects(administration.grantRole({ userId: hr, roleId: roles.basic, actorId: hr }), /不能操作自己的账号/)

@@ -48,23 +48,9 @@
 
 **验收：** 空间内发起/打开团队会话始终停留在空间上下文；返回键回到所属空间的对话列表，而非默认的任务页签或工作台；空间外旧链接可解析并归位到空间 URL；个人空间路径行为不变。
 
-### PS-E2E-00 Agent 可交付数据范围随成员收紧与恢复（项目空间 S0）
+### PS-E2E-00 （已移除）Agent 可交付数据范围随成员收紧与恢复
 
-**优先级：** P1
-**角色：** 负责人（owner，林岚，数据范围：华东区域、华南区域）、成员（member，周衡，同上）、待加入员工（顾远，只有华东区域）
-**运行层级：** P1 集成用户旅程（专用可丢弃 PostgreSQL + 合成 Runtime；P0 冒烟服务无授权计算，不可达）
-**前置数据：** “P1 数据范围空间”含负责人、成员与 Agent 成员“区域数据助手”，后者的 Agent 授权包含华东区域、华南区域
-**spec：** `e2e/project-space.integration.spec.ts`（`pnpm exec playwright test --project=project-space`）
-**方案：** [项目空间方案第 3 节](../../docs/design/project-space-plan.md#3-团队交付边界s0)
-
-1. 负责人打开空间信息中的「管理 Agent」：区域数据助手显示“本空间可交付数据范围：华东区域、华南区域”。
-2. 负责人在「管理成员」添加顾远：加入前提示“加入后 Agent 的可用数据范围会缩小”，并说明区域数据助手将不能再使用华南区域；选择“取消”则不加入，可交付范围仍为“华东区域、华南区域”。
-3. 再次添加并选择“仍然添加”：顾远成为成员，「管理 Agent」中可交付范围变为“华东区域”。
-4. 负责人移除顾远后：可交付范围恢复为“华东区域、华南区域”。
-
-**验收：** 名册中的可交付范围等于 Agent 授权与全体现任成员数据范围的交集；加入成员收紧范围时有前置提示，取消不产生变化。只读成员计入交集由服务端集成测试覆盖，本旅程的空间里没有只读成员。
-
-**不在本旅程：** 执行结果按收紧后的范围裁剪、岗位角色只取 Agent 授权、在途执行按收权链路收敛——合成 Runtime 不按数据范围查询数据，这些由服务端集成测试覆盖（`server/src/infrastructure/postgres/team-workspace-authorization.integration.test.ts`、`m4-authorization.integration.test.ts`、`m5-revocation-pipeline.integration.test.ts`、`server/src/http/workspace-agent-member-api.integration.test.ts`）。
+随[角色与组织架构权限模型收敛方案](../../docs/design/role-org-authorization-plan.md) RO1 移除（RO-S1）：数据范围已停用，空间信息与「管理 Agent」不再显示可交付数据范围，添加成员不再提示范围缩小。成员加入、移除与收权链路仍由其他条目与服务端集成测试覆盖。
 
 ### PS-E2E-01 项目简报查看与编辑（项目空间 S1）
 

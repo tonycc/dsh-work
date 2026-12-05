@@ -85,9 +85,8 @@ test('authorization is fail-closed and compiles the effective identity into Runt
   assert.deepEqual([...allowed.roleIds].sort(), assistantRoles?.roleIds)
   assert.ok(allowed.roleIds.includes('role-platform-admin'), '发起人不是平台管理员，也不应裁掉 Agent 自身的岗位角色')
   assert.ok(allowed.permissions.includes('workbench:use'))
-  assert.ok(allowed.dataScopes.includes('enterprise:authorized'))
-  assert.ok(allowed.dataScopes.includes('workspace:authorized'))
-  assert.ok(!allowed.dataScopes.includes('domain:supply-chain'), '员工空间授权不能扩大 Agent 自身数据授权')
+  // 数据范围已停用（RO-S1）：授权决策不再携带数据范围。
+  assert.deepEqual(allowed.dataScopes, [])
 
   const personalWorkspaceId = await conversations.resolveWorkspaceId(undefined, 'U00001')
   assert.equal(personalWorkspaceId, 'ws-personal-U00001')
@@ -160,24 +159,6 @@ test('authorization is fail-closed and compiles the effective identity into Runt
     /没有.*的修改权限/,
   )
 
-  await database`
-    delete from data_scope_grants
-     where tenant_id = 'tenant-dsh-work' and id = 'grant-role-employee-workspace'
-  `
-  try {
-    const narrowed = await authorization.authorizeRuntime({
-      userId: 'U00001',
-      agentVersionId: 'agent-version-dsh-work-assistant-1',
-    })
-    assert.ok(!narrowed.dataScopes.includes('workspace:authorized'), '内置工具不会补回已撤销的数据范围')
-  } finally {
-    await database`
-      insert into data_scope_grants (id, tenant_id, subject_type, subject_id, scope_code, scope_value)
-      values ('grant-role-employee-workspace', 'tenant-dsh-work', 'role', 'role-employee', 'capability', 'workspace:authorized')
-      on conflict do nothing
-    `
-  }
-
   const session = await orchestration.createSession({
     userId: 'U00001',
     title: '授权清单验证',
@@ -208,7 +189,7 @@ test('authorization is fail-closed and compiles the effective identity into Runt
     disclosure_user_id: 'U00001',
     executor_authorization_version: allowed.executorAuthorizationVersion,
   })
-  assert.ok(!manifest?.data_scopes.includes('domain:supply-chain'))
+  assert.deepEqual(manifest?.data_scopes, [])
   assert.deepEqual(manifest?.skills, [{ id: 'skill-document', version: '1.0.0' }])
   // 内置工具由平台统一装配：默认工具 + 激活 Skill；联网搜索默认关闭。
   assert.deepEqual(manifest?.tools.map(tool => tool.id), [

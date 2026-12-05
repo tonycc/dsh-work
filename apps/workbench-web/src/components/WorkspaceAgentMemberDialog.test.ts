@@ -59,18 +59,14 @@ describe('WorkspaceAgentMemberDialog', () => {
     vi.spyOn(workbenchApi, 'listWorkspaceAgentCandidates').mockResolvedValue({ items: [], nextCursor: null })
   })
 
-  it('shows the deliverable data scopes only when the server returns them (项目空间 S0)', async () => {
+  it('数据范围已停用（RO-S1）：即使服务端仍返回可交付数据范围也不展示', async () => {
     const [first, second] = agents
     const wrapper = mountDialog({
-      agentMembers: [{ ...first, deliverableDataScopes: ['scope:sales', 'scope:supply'] }, { ...second, deliverableDataScopes: [] }],
+      agentMembers: [{ ...first, deliverableDataScopes: ['scope:sales'] }, { ...second, deliverableDataScopes: [] }],
     })
     await flushPromises()
-    const scopes = panelOf(wrapper).findAll('[data-testid="agent-deliverable-scopes"]').map(node => node.text())
-    expect(scopes).toEqual(['本空间可交付数据范围：scope:sales、scope:supply', '本空间可交付数据范围：无'])
-
-    const memberView = mountDialog({ currentUserRole: 'member' })
-    await flushPromises()
-    expect(panelOf(memberView).find('[data-testid="agent-deliverable-scopes"]').exists()).toBe(false)
+    expect(panelOf(wrapper).find('[data-testid="agent-deliverable-scopes"]').exists()).toBe(false)
+    expect(panelOf(wrapper).text()).not.toContain('数据范围')
   })
 
   it('loads Agent members from the API when the dialog opens', async () => {
@@ -198,7 +194,7 @@ describe('WorkspaceAgentMemberDialog', () => {
     expect(detail.text()).toContain('职责')
     expect(detail.text()).toContain('关联技能')
     expect(detail.text()).toContain('所需工具')
-    expect(detail.text()).toContain('数据范围')
+    expect(detail.text()).not.toContain('数据范围')
     expect(addAgent).not.toHaveBeenCalled()
 
     await detail.find('[data-testid="agent-candidate-confirm"]').trigger('click')

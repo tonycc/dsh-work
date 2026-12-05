@@ -123,7 +123,7 @@ export async function evaluateReleaseChecks(
     },
     {
       id: 'authorization', label: '能力所需授权', passed: !authorizationError,
-      detail: authorizationError ?? `已声明的能力都已获授权；验证按可见角色可及的权限执行（${ceiling.roleIds.length} 个角色、${ceiling.dataScopes.length} 个数据范围）`,
+      detail: authorizationError ?? `已声明的能力都已获授权；验证按可见角色可及的权限执行（${ceiling.roleIds.length} 个角色）`,
       ...(unverifiedRoles.length ? {
         warning: `岗位角色“${unverifiedRoles.map(role => role.name).join('、')}”不在可见角色内，验证不会覆盖这些角色。`,
       } : {}),
