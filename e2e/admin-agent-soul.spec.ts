@@ -18,7 +18,7 @@ test('administrator can create a Soul-only Agent draft with default platform cap
   await dialog.getByRole('textbox', { name: /SOUL\.md/ }).fill(
     '你是独立的文本整理 AI 员工。只处理用户当前提供的文字，明确列出摘要、依据和待确认事项；不猜测缺失信息。',
   )
-  // 创建只要求基础定义；可见范围、岗位角色、Skill 与 MCP 在草稿编辑流程中按步骤配置。
+  // 创建只要求基础定义；可见范围、能力批准、Skill 与 MCP 在草稿编辑流程中按步骤配置。
   await expect(dialog.getByRole('combobox')).toHaveCount(0)
   await expect(dialog.getByRole('radiogroup')).toHaveCount(0)
   await dialog.getByRole('button', { name: '创建并继续配置' }).click()
@@ -26,9 +26,9 @@ test('administrator can create a Soul-only Agent draft with default platform cap
   await expect(page).toHaveURL(/\/agents\/agent-[0-9a-f]+\/draft\?step=profile$/)
   await expect(page.getByRole('heading', { name })).toBeVisible()
   const steps = page.getByRole('navigation', { name: '编辑步骤' })
-  await expect(steps.getByRole('button')).toHaveText([/职责与人格/, /能力/, /角色与权限/, /验证与发布/])
+  await expect(steps.getByRole('button')).toHaveText([/职责与人格/, /能力/, /权限/, /验证与发布/])
   await expect(steps.getByRole('button', { name: /职责与人格/ })).toHaveAttribute('aria-current', 'step')
-  await expect(steps.getByRole('button', { name: /角色与权限/ })).toHaveAccessibleName('3. 角色与权限，待设置')
+  await expect(steps.getByRole('button', { name: /3\. 权限/ })).toHaveAccessibleName('3. 权限，待设置')
   await expect(page.getByTestId('draft-save-status')).toHaveText('草稿与服务端一致')
 
   await page.getByRole('button', { name: '下一步：能力' }).click()

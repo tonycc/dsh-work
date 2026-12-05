@@ -27,6 +27,7 @@ import { PostgresWorkspaceAgentMemberService } from '../modules/workbench/applic
 import { RequestError } from '../domain/request-errors.ts'
 import { PlatformToolError } from '../modules/runtime/platform-tool-contract.ts'
 import { fixtureAgentSpec } from '../testing/agent-spec-fixture.ts'
+import { approveAgentCapabilities } from '../testing/capability-fixture.ts'
 import { grantRoleVisibility } from '../testing/visibility-fixture.ts'
 
 const tenantId = 'tenant-dsh-work'
@@ -386,11 +387,8 @@ async function seed() {
     )
   `
   await database`update agents set active_version_id = ${agentVersionId} where tenant_id = ${tenantId} and id = ${agentId}`
-  await database`
-    insert into agent_principal_role_grants (tenant_id, principal_id, role_id)
-    values (${tenantId}, ${`principal-agent-${agentId}`}, 'role-employee')
-    on conflict do nothing
-  `
+  // 能力授权（RO-S3）：相当于管理员「全部批准」。
+  await approveAgentCapabilities(database, agentId)
   const agentMemberId = `wam-s6-${randomUUID().slice(0, 8)}`
   await database`
     insert into workspace_agent_members (id, tenant_id, workspace_id, agent_id, agent_version_id, status, added_by)

@@ -14,9 +14,9 @@ const releaseStep = `${adminUrl}/agents/${agentId}/draft?step=release`
 
 const access = {
   agentId, revision: 1, principalId: `principal-agent-${agentId}`, principalStatus: 'active',
-  visibility: { all: true, departments: [], users: [] }, roleIds: ['role-employee'], dataScopes: ['当前工作空间'],
-  roleOptions: [{ id: 'role-employee', name: '员工', status: 'active' }], scopeOptions: [],
-  capabilities: [], routines: [],
+  visibility: { all: true, departments: [], users: [] }, dataScopes: [], scopeOptions: [],
+  capabilities: [{ key: 'knowledge', kind: 'knowledge', label: '检索企业知识库', approved: true, platformDefault: true }],
+  routines: [],
 }
 
 const passedChecks = { runRecorded: true, executionSucceeded: true, outputNonEmpty: true }
@@ -102,18 +102,18 @@ test('旧发布地址落到草稿流程的验证与发布步骤，显示验证�
   await expect(page).toHaveURL(new RegExp(`/agents/${agentId}/draft\\?step=release$`))
 })
 
-test('没有设置谁能用它时在抽屉中调整岗位权限，不离开验证与发布', async ({ page }) => {
+test('没有设置谁能用它时在抽屉中调整权限，不离开验证与发布', async ({ page }) => {
   await page.route(`**/api/admin/v1/agents/${agentId}/access`, route => route.fulfill({ json: { data: { ...access, visibility: { all: false, departments: [], users: [] } } } }))
   await serveRelease(page, overview(null, {
     checks: [{ id: 'audience', label: '可见范围', passed: false, detail: '请选择谁能用这个 Agent' }],
   }))
   await page.goto(releaseStep)
-  const summary = page.getByRole('region', { name: '岗位权限摘要' })
+  const summary = page.getByRole('region', { name: '权限摘要' })
   await expect(summary).toContainText('还没有设置谁能用它')
   await summary.getByRole('button', { name: '调整' }).click()
-  const drawer = page.getByRole('dialog', { name: '岗位权限', exact: true })
+  const drawer = page.getByRole('dialog', { name: '权限', exact: true })
   await expect(drawer).toBeVisible()
-  await expect(drawer.getByRole('region', { name: '岗位权限' })).toBeVisible()
+  await expect(drawer.getByRole('region', { name: '权限' })).toBeVisible()
   await expect(page).toHaveURL(new RegExp(`/draft\\?step=release$`))
   await drawer.getByRole('button', { name: 'Close this dialog' }).click()
   await expect(drawer).toBeHidden()

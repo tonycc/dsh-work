@@ -56,7 +56,7 @@
 **spec：** `apps/admin-web/src/views/IdentityAccessView.test.ts`、`apps/admin-web/src/components/AgentAccessPanel.test.ts`、`apps/workbench-web/src/views/SettingsView.test.ts`、`apps/workbench-web/src/components/WorkspaceInfoPanel.team.test.ts`、`e2e/project-space.integration.spec.ts`、服务端集成测试（`agent-principal`、`m4-authorization`、`m5-revocation-pipeline`、`workspace-agent-member-api`）
 
 1. “员工与权限”员工列表没有“数据范围”列；员工详情抽屉没有“用户数据范围”区块与“保存数据范围”按钮；新建或编辑角色时没有“角色数据范围”。
-2. Agent 详情「岗位权限」、草稿流程「角色与权限」与主动任务批准中都没有数据范围选择。
+2. Agent 详情「权限」、草稿流程「权限」与主动任务启用中都没有数据范围选择。
 3. 员工端“设置”的身份信息没有“数据范围”；项目空间信息面板没有“企业数据范围”。
 4. 服务端：员工、角色、Agent、主动任务接口返回的 `dataScopes` 恒为空（字段在 RO-S2 删除），提交的 `dataScopes` 被忽略；项目空间加人预览恒为空；新执行快照的 `data_scopes` 为空；上线前已有、快照中带范围的排队任务照常复核，不因范围报错。
 

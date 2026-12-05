@@ -17,11 +17,11 @@ import { activeVersionOf, availabilityOf, draftEntryStep, pendingVersionOf } fro
 
 /**
  * Agent 详情：只读查看与运维。版本内容（职责与人格、能力）只在草稿编辑流程中修改，
- * 这里只保留属于 Agent、立即生效的设置（岗位权限、主动任务）以及经验、版本与运行查看。
+ * 这里只保留属于 Agent、立即生效的设置（权限、主动任务）以及经验、版本与运行查看。
  */
 const sections = [
   { id: 'overview', label: '概览' },
-  { id: 'access', label: '岗位权限' },
+  { id: 'access', label: '权限' },
   { id: 'routines', label: '主动任务' },
   { id: 'experience', label: '经验' },
   { id: 'versions', label: '版本历史' },
@@ -46,7 +46,7 @@ const activeSection = computed<SectionId>(() => {
   const value = String(route.query.section ?? '')
   return sections.some(section => section.id === value) ? value as SectionId : 'overview'
 })
-// 分区首次访问后保持挂载（v-show 切换）：岗位权限的未保存输入不会因切分区丢失。
+// 分区首次访问后保持挂载（v-show 切换）：权限的未保存输入不会因切分区丢失。
 const visitedSections = ref(new Set<SectionId>([activeSection.value]))
 watch(activeSection, id => visitedSections.value.add(id), { immediate: true })
 const loadFailed = computed(() => Boolean(detailError.value) && !agent.value)
@@ -217,7 +217,7 @@ watch(agentId, (next, previous) => { if (ready.value && next !== previous) void 
         >
           <div class="content-panel detail-card">
             <section class="detail-section">
-              <header class="detail-section__head"><div><h3>岗位权限</h3><p>谁可以向它请求工作、它持有哪些岗位角色、能接触哪些数据。属于 Agent 而非版本，修改立即生效并写审计，不需要重新验证。</p></div></header>
+              <header class="detail-section__head"><div><h3>权限</h3></div></header>
               <AgentAccessPanel :agent-id="agent.id" :can-manage="canManage" @updated="loadDetail()" />
             </section>
           </div>

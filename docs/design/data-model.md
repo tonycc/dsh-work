@@ -62,7 +62,8 @@ flowchart LR
 | 表 | 作用 | 关键不变量 |
 | --- | --- | --- |
 | `execution_principals` | 执行身份 | 每个用户、Agent、系统键各唯一一个；`authorization_version` 随授权变化递增 |
-| `agent_principal_role_grants`、`agent_principal_scope_grants` | Agent 自身的角色与数据范围授权 | 授权属于 Agent Principal 而非其治理负责人；Agent Version 声明的角色与范围是上限；增删改由触发器递增 `authorization_version` |
+| `agent_principal_role_grants`、`agent_principal_scope_grants` | 旧的 Agent 角色与数据范围授权 | 数据范围自 RO-S1、角色自 RO-S3 起不再读写，RO-S6 删除 |
+| `agent_capability_approvals` | Agent 已批准的能力（迁移 0158，RO-S3） | 属于 Agent 而非版本；键为 `skill:<Skill 标识>`、`mcp:<Connector 标识>`、`switch:<能力开关>` 或 `knowledge`；版本声明而未批准的能力阻断验证、发布与执行，`knowledge` 未批准只是不检索；撤销批准推进执行身份的 `authorization_version` |
 
 Task 创建时由触发器写入发起 Principal：员工请求为本人，系统任务为平台 Principal，Agent 主动任务为该 Agent 且要求规则仍启用、接收人一致；调用方不得自带执行者或审批者。Attempt 创建时触发器把执行 Principal 固定到 Manifest 声明的 Agent（无 Agent 时为平台 Principal），与 Manifest 的 `principal_context` 不一致即拒绝。
 
@@ -189,7 +190,7 @@ flowchart LR
 | --- | --- | --- |
 | `agent_automations` | 员工拥有的定时自动任务 | 固定 Agent Version 与空间；受理时以创建时的授权上限求交 |
 | `automation_executions` | 每次触发 | 按任务 + 触发 ID 幂等；受理、跳过、中断三种结果；补跑记录缺失时间窗；服务重启中断的定时触发以 `kind = 'retry'` 重试一次，`retry_of_execution_id` 唯一指向原执行 |
-| `agent_routines` | Agent 拥有的主动任务 | 需管理员批准角色与数据范围；接收人只是披露对象，不是发起人 |
+| `agent_routines` | Agent 拥有的主动任务 | 启用时由管理员确认，执行按 Agent 已批准的能力复核（RO-S3）；接收人只是披露对象，不是发起人 |
 | `agent_routine_executions` | 主动任务的每次触发 | 按规则 + 触发 ID 幂等；受理时必须同时关联 Task 与 Run；重启中断重试同 `automation_executions` |
 
 ## 12. 管理助手

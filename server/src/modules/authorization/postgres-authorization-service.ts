@@ -10,6 +10,7 @@ import { installedSkillReferences, type KnownBuiltinSkill } from '../../domain/b
 import { loadLocalAdminPermissions, requireAdminAccessActor, requireAdminModuleActor } from './admin-actor.ts'
 import { adminModuleForPurpose, type AdminLevel, type AdminModule } from '../../domain/admin-permissions.ts'
 import { resolveAudienceCeiling, type AudienceCeiling } from './agent-audience-ceiling.ts'
+import { unapprovedCapabilityLabels } from './agent-capability-approvals.ts'
 import { isVisibleToUser } from './resource-visibility.ts'
 import type { RuntimeManifest } from '../runtime/runtime-types.ts'
 import { invalidRequest, notFound } from '../../domain/request-errors.ts'
@@ -206,7 +207,6 @@ export class PostgresAuthorizationService {
     const principal = await this.requireAgentPrincipalGrants(input.agentVersionId)
     const roleIds = principal.roleIds.filter(role => input.scopeCeiling.roleIds?.includes(role))
     const dataScopes = principal.dataScopes.filter(scope => input.scopeCeiling.dataScopes?.includes(scope))
-    if (!roleIds.length) throw authorizationDenied('Agent 主动任务的已批准角色已全部失效')
     const workspaceType = await this.workspaceTypeOf(input.workspaceId)
     if (!workspaceType) throw authorizationDenied('主动任务工作空间不存在或已归档')
     // The recipient is only a disclosure boundary. It cannot supply execution
@@ -622,11 +622,18 @@ export class PostgresAuthorizationService {
     const skillVersions = await this.resolveSkillVersions(
       mergeSkillReferences(agent.skillReferences, additionalSkillReferences),
     )
+    await this.assertCapabilitiesApproved(agentVersionId)
     const missingSkillTools = unavailableSkillTools(skillVersions.flatMap(skill => skill.toolReferences ?? []), agent)
     if (missingSkillTools.length) {
       throw authorizationDenied(`所选 Skill 需要的工具不可用：${missingSkillTools.join('、')}`, { status: 422, code: 'invalid_request', suggestion: '按提示调整输入内容或文件后重新提交。' })
     }
     return { agent, skillVersions }
+  }
+
+  /** 能力授权（RO-S3）：版本声明的能力须全部已批准，否则拒绝执行。 */
+  private async assertCapabilitiesApproved(agentVersionId: string) {
+    const unapproved = await unapprovedCapabilityLabels(this.database, agentVersionId)
+    if (unapproved.length) throw authorizationDenied(`Agent 有未批准的能力：${unapproved.join('、')}`)
   }
 
   /** Includes draft trial Attempts, whose admin purpose skips normal Workspace authorization. */
@@ -648,6 +655,7 @@ export class PostgresAuthorizationService {
     if (roleIds.some(role => !principal.roleIds.includes(role))) {
       throw authorizationDenied('Agent 身份的角色已撤销')
     }
+    await this.assertCapabilitiesApproved(agentVersionId)
     const [version] = await this.database<{ agentSpec: SpecCapabilities }[]>`
       select agent_spec as "agentSpec"
         from agent_versions
@@ -705,9 +713,8 @@ export class PostgresAuthorizationService {
       dataScopes: string[]
     }[]>`
       select ep.id, ep.agent_id as "agentId", ep.authorization_version as "authorizationVersion",
-             coalesce((select jsonb_agg(g.role_id) from agent_principal_role_grants g
-                        join roles r on r.tenant_id = g.tenant_id and r.id = g.role_id and r.status = 'active'
-                       where g.tenant_id = ep.tenant_id and g.principal_id = ep.id), '[]'::jsonb) as "roleIds",
+             -- 岗位角色已删除（RO-S3）：Agent 只用已批准的能力，不持有角色。
+             '[]'::jsonb as "roleIds",
              -- 数据范围已停用（角色与组织架构权限方案 RO1，RO-S1）：不再读取 agent_principal_scope_grants。
              '[]'::jsonb as "dataScopes"
         from agent_versions av

@@ -74,8 +74,8 @@ function overview(current: AgentValidation | null): AgentReleaseOverview {
 async function mountView() {
   const access: AgentAccess = {
     agentId, revision: 1, principalId: `principal-agent-${agentId}`, principalStatus: 'active',
-    visibility: { all: true, departments: [], users: [] }, roleIds: [], dataScopes: [],
-    roleOptions: [{ id: 'role-employee', name: '员工', status: 'active' }], scopeOptions: [],
+    visibility: { all: true, departments: [], users: [] }, dataScopes: [], scopeOptions: [],
+    capabilities: [{ key: 'knowledge', kind: 'knowledge', label: '检索企业知识库', approved: true, platformDefault: true }],
     routines: [],
   }
   vi.spyOn(adminApi, 'getAgentAccess').mockResolvedValue(access)
@@ -117,7 +117,7 @@ it('全部案例判定通过后才能发布，发布提交当前验证', async (
   const wrapper = await mountView()
   try {
     expect(wrapper.text()).toContain('验证前检查')
-    expect(wrapper.text()).toContain('全体员工 · 0 个岗位角色')
+    expect(wrapper.text()).toContain('全体员工 · 1 项能力已批准')
     expect(wrapper.text()).toContain('自定义：列出风险')
     expect(wrapper.text()).toContain('2/2 项运行结束 · 0 项判定通过')
     expect(wrapper.get('[data-action="publish-agent"]').attributes('disabled')).toBeDefined()
@@ -207,20 +207,20 @@ it('自定义测试问题未保存时不能开始验证', async () => {
   }
 })
 
-it('验证前检查展示不阻断的未验证角色提示（项目空间 S0）', async () => {
+it('验证前检查展示不阻断的提示', async () => {
   const release = overview(null)
   release.checks = [
     ...release.checks,
     {
-      id: 'authorization', label: '能力所需授权', passed: true, detail: '已声明的能力都已获授权',
-      warning: '岗位角色“平台管理员”不在可见员工的角色内，验证不会覆盖；在项目空间中执行时这些角色的能力可用。',
+      id: 'authorization', label: '能力所需工具', passed: true, detail: '所选 Skill 需要的工具都可用',
+      warning: '示例提示：验证中不执行 MCP 调用。',
     },
   ]
   vi.spyOn(adminApi, 'getAgentRelease').mockResolvedValue({ agent, release })
   const wrapper = await mountView()
   try {
     expect(wrapper.text()).toContain('3/3 项通过')
-    expect(wrapper.get('[data-testid="release-check-warning"]').text()).toContain('“平台管理员”不在可见员工的角色内')
+    expect(wrapper.get('[data-testid="release-check-warning"]').text()).toContain('验证中不执行 MCP 调用')
   } finally {
     wrapper.unmount()
   }

@@ -31,6 +31,7 @@ import { PostgresWorkspaceMemberService } from '../modules/workbench/application
 import { registerConversationRoutes } from './workbench/conversation-routes.ts'
 import { LocalObjectStorage } from '../infrastructure/storage/local-object-storage.ts'
 import { fixtureAgentSpec } from '../testing/agent-spec-fixture.ts'
+import { approveAgentCapabilities, approveVersionCapabilities } from '../testing/capability-fixture.ts'
 import { grantRoleVisibility } from '../testing/visibility-fixture.ts'
 
 const databaseUrl = process.env.DSH_WORK_TEST_DATABASE_URL
@@ -1539,12 +1540,8 @@ async function createPublishedAgent(input: {
         name: input.name,
         description: input.description,
       })
-  for (const roleId of roleIds) {
-    await database`
-      insert into agent_principal_role_grants (tenant_id, principal_id, role_id)
-      values (${tenantId}, ${`principal-agent-${input.id}`}, ${roleId})
-    `
-  }
+  // 能力授权（RO-S3）：相当于管理员「全部批准」。
+  await approveAgentCapabilities(database, input.id)
   await database`
     insert into agent_principal_scope_grants (tenant_id, principal_id, scope_value)
     values (${tenantId}, ${`principal-agent-${input.id}`}, 'enterprise:authorized')
@@ -1577,6 +1574,7 @@ async function createAgentVersion(input: {
     )
   `
   await grantRoleVisibility(database, 'agent', input.agentId, input.roleIds)
+  await approveVersionCapabilities(database, versionId)
   if (input.activate ?? true) {
     await database`
       update agents set active_version_id = ${versionId}

@@ -31,6 +31,7 @@ import { registerConversationRoutes } from './workbench/conversation-routes.ts'
 import { registerWorkspaceAgentMemberRoutes } from './workbench/workspace-agent-member-routes.ts'
 import { LocalObjectStorage } from '../infrastructure/storage/local-object-storage.ts'
 import { fixtureAgentSpec } from '../testing/agent-spec-fixture.ts'
+import { approveAgentCapabilities } from '../testing/capability-fixture.ts'
 import { grantRoleVisibility } from '../testing/visibility-fixture.ts'
 
 const tenantId = 'tenant-dsh-work'
@@ -781,10 +782,8 @@ async function createPublishedAgent(input: {
      where tenant_id = ${tenantId} and id = ${input.id}
   `
   // The Agent executes with its own principal, not the triggering member's.
-  await database`
-    insert into agent_principal_role_grants (tenant_id, principal_id, role_id)
-    values (${tenantId}, ${`principal-agent-${input.id}`}, 'role-employee')
-  `
+  // 能力授权（RO-S3）：相当于管理员「全部批准」。
+  await approveAgentCapabilities(database, input.id)
   await database`
     insert into agent_principal_scope_grants (tenant_id, principal_id, scope_value)
     values (${tenantId}, ${`principal-agent-${input.id}`}, 'enterprise:authorized')
