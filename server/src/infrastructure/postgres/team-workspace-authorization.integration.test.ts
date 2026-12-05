@@ -965,7 +965,7 @@ test('5-T4 后续：三处原先落 500/409 的授权拒绝已类型化为 403�
 // 项目空间 S0：团队交付边界 = 全体现任成员
 // ---------------------------------------------------------------------------
 
-test('项目空间 S0：团队 Run 角色只取 Agent 授权；数据范围已停用（RO-S1）', async () => {
+test('项目空间 S0：团队 Run 不携带角色（RO-S3）与数据范围（RO-S1）', async () => {
   const workspaceId = `ws-s0-audience-${suffix}`
   const versionId = `${workspaceId}-version`
   const agentId = `${versionId}-agent`
@@ -991,7 +991,7 @@ test('项目空间 S0：团队 Run 角色只取 Agent 授权；数据范围已�
     { userId: memberId, role: 'member' },
   ])
   await seedAuthorizableAgent(workspaceId, versionId)
-  // Agent 另持有成员都不具备的岗位角色，以及 A、B 两个数据范围。
+  // 旧的岗位角色与数据范围授权行仍在，但不再读取。
   await database`
     insert into agent_principal_role_grants (tenant_id, principal_id, role_id)
     values (${tenantId}, ${principalId}, 'role-platform-admin')
@@ -1005,21 +1005,20 @@ test('项目空间 S0：团队 Run 角色只取 Agent 授权；数据范围已�
   const run = () => authorization.authorizeTeamRunExecution({ userId: memberId, workspaceId, agentVersionId: versionId })
 
   const full = await run()
-  assert.ok(full.roleIds.includes('role-platform-admin'), '角色只取 Agent 授权，不与发起人求交')
+  assert.deepEqual(full.roleIds, [])
   // 数据范围已停用（RO-S1）：旧授权行仍在，但决策不再携带。
   assert.deepEqual(full.dataScopes, [])
 
-  // 加入只具备 A 的员工（只读成员）：岗位角色不随成员组成变化，也不再有范围收紧。
+  // 加入只具备 A 的员工（只读成员）：不再有范围收紧。
   await database`
     insert into workspace_members (tenant_id, workspace_id, user_id, member_role, added_by)
     values (${tenantId}, ${workspaceId}, ${narrowId}, 'viewer', ${ownerId})
   `
   const narrowed = await run()
   assert.deepEqual(narrowed.dataScopes, [])
-  assert.ok(narrowed.roleIds.includes('role-platform-admin'), '岗位角色不随成员组成变化')
+  assert.deepEqual(narrowed.roleIds, [])
 
-  // 个人请求保持原契约：角色仍与员工求交。
   const standalone = await authorization.authorizeRuntime({ userId: memberId, agentVersionId: versionId })
-  assert.ok(!standalone.roleIds.includes('role-platform-admin'))
+  assert.deepEqual(standalone.roleIds, [])
   assert.deepEqual(standalone.dataScopes, [])
 })

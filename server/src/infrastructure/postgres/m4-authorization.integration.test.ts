@@ -75,17 +75,8 @@ test('authorization is fail-closed and compiles the effective identity into Runt
     workspaceId: 'ws-supply',
     agentVersionId: 'agent-version-dsh-work-assistant-1',
   })
-  // 项目空间 S0（D4）：团队空间的岗位角色只取 Agent 授权，不与发起人角色求交。
-  const [assistantRoles] = await database<{ roleIds: string[] }[]>`
-    select coalesce(array_agg(g.role_id order by g.role_id), '{}') as "roleIds"
-      from agent_principal_role_grants g
-      join execution_principals ep on ep.tenant_id = g.tenant_id and ep.id = g.principal_id
-      join agent_versions av on av.tenant_id = ep.tenant_id and av.agent_id = ep.agent_id
-     where av.id = 'agent-version-dsh-work-assistant-1'
-  `
-  assert.deepEqual([...allowed.roleIds].sort(), assistantRoles?.roleIds)
-  assert.ok(allowed.roleIds.includes('role-platform-admin'), '发起人不是平台管理员，也不应裁掉 Agent 自身的岗位角色')
-  assert.ok(allowed.permissions.includes('workbench:use'))
+  // 岗位角色已删除（RO-S3）：执行授权不再携带角色与权限码，Agent 只用已批准的能力。
+  assert.deepEqual([allowed.roleIds, allowed.permissions], [[], []])
   // 数据范围已停用（RO-S1）：授权决策不再携带数据范围。
   assert.deepEqual(allowed.dataScopes, [])
 
@@ -97,8 +88,7 @@ test('authorization is fail-closed and compiles the effective identity into Runt
     agentVersionId: 'agent-version-dsh-work-assistant-1',
   })
   assert.equal(personalAllowed.workspaceId, personalWorkspaceId)
-  // 个人空间仍按发起员工裁剪角色。
-  assert.deepEqual(personalAllowed.roleIds, ['role-employee'])
+  assert.deepEqual(personalAllowed.roleIds, [])
   const [personalGrantCount] = await database<{ count: number }[]>`
     select count(*)::integer as count from workspace_capability_grants
      where tenant_id = 'tenant-dsh-work' and workspace_id = ${personalWorkspaceId}
