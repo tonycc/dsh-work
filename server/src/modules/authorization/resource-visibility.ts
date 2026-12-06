@@ -42,7 +42,7 @@ export function describeVisibility(value: Visibility) {
 }
 
 /** SQL 条件：本表中别名为 `alias` 的授权对该员工生效。 */
-function grantMatchesUser(sql: Sql, alias: string, userId: string | PendingQuery<Row[]>) {
+export function grantMatchesUserSql(sql: Sql, alias: string, userId: string | PendingQuery<Row[]>) {
   const g = sql(alias)
   return sql`(
     ${g}.subject_type = 'all'
@@ -55,6 +55,10 @@ function grantMatchesUser(sql: Sql, alias: string, userId: string | PendingQuery
          and (vgd.id = vd.id or (${g}.include_descendants and left(vd.path, length(vgd.path)) = vgd.path))
     ))
   )`
+}
+
+function grantMatchesUser(sql: Sql, alias: string, userId: string | PendingQuery<Row[]>) {
+  return grantMatchesUserSql(sql, alias, userId)
 }
 
 /** 子查询：该员工可见的某类资源 ID。 */

@@ -17,6 +17,37 @@ export interface LocalAuthorizationContext {
   authorizationVersion: number
 }
 
+export interface RawAuthorizationRow {
+  id: string
+  name: string
+  department: string
+  authorizationVersion: number
+  roleIds: string[]
+  roleCodes: string[]
+  permissions: string[]
+  dataScopes: string[]
+  departmentManager: boolean
+}
+
+export function buildLocalAuthorizationContext(user: RawAuthorizationRow): LocalAuthorizationContext {
+  const role = primaryRole(user.roleCodes, user.permissions, user.departmentManager)
+  return {
+    profile: {
+      id: user.id,
+      name: user.name,
+      title: roleTitle(role, user.permissions),
+      department: user.department,
+      avatarText: [...user.name][0] ?? '用',
+      role,
+    },
+    roleIds: unique(user.roleIds),
+    roleCodes: unique(user.roleCodes),
+    permissions: unique(user.permissions),
+    dataScopes: unique(user.dataScopes).sort(),
+    authorizationVersion: user.authorizationVersion,
+  }
+}
+
 export class IdentitySessionRepository {
   private readonly database: DatabaseClient
 
@@ -34,17 +65,7 @@ export class IdentitySessionRepository {
   }
 
   async resolveAuthorization(userId: string, database: DatabaseClient | DatabaseTransaction = this.database): Promise<LocalAuthorizationContext> {
-    const [user] = await database<{
-      id: string
-      name: string
-      department: string
-      authorizationVersion: number
-      roleIds: string[]
-      roleCodes: string[]
-      permissions: string[]
-      dataScopes: string[]
-      departmentManager: boolean
-    }[]>`
+    const [user] = await database<RawAuthorizationRow[]>`
       select u.id, u.display_name as name,
              coalesce(u.department_id, '未分配部门') as department,
              u.local_authorization_version::integer as "authorizationVersion",
@@ -69,22 +90,7 @@ export class IdentitySessionRepository {
        group by u.id
     `
     if (!user) throw authorizationDenied('当前用户不存在、已停用或所属企业不可用')
-    const role = primaryRole(user.roleCodes, user.permissions, user.departmentManager)
-    return {
-      profile: {
-        id: user.id,
-        name: user.name,
-        title: roleTitle(role, user.permissions),
-        department: user.department,
-        avatarText: [...user.name][0] ?? '用',
-        role,
-      },
-      roleIds: unique(user.roleIds),
-      roleCodes: unique(user.roleCodes),
-      permissions: unique(user.permissions),
-      dataScopes: unique(user.dataScopes).sort(),
-      authorizationVersion: user.authorizationVersion,
-    }
+    return buildLocalAuthorizationContext(user)
   }
 
   /**

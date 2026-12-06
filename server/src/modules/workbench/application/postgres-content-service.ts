@@ -16,7 +16,11 @@ import {
   BINARY_TEXT_TYPES, CONTAINER_EXTRACTOR_VERSION,
   type ArtifactTextExtraction, type ArtifactTextExtractorPort, type BinaryTextType,
 } from './container-artifact-text-extractor.ts'
-import { artifactTextPreviewColumns, TEXT_EXTRACTOR_VERSIONS, withTextPreview, type ArtifactTextPreviewState } from './artifact-text-preview.ts'
+import {
+  TEXT_EXTRACTOR_VERSIONS,
+  withTextPreview,
+  type ArtifactTextPreviewState,
+} from './artifact-text-preview.ts'
 import {
   ARTIFACT_LIMITS, artifactFormat, checkArtifactContent, checkArtifactName, displayArtifactName, isTextArtifactType,
   type ArtifactSkipReason,
@@ -28,6 +32,7 @@ import { recordWorkspaceActivity } from './workspace-activity-writer.ts'
 import { invalidRequest, stateConflict } from '../../../domain/request-errors.ts'
 import type { ObjectStorage } from '../../../domain/object-storage.ts'
 import { assertRealWorkspaceDirectory } from '../../../infrastructure/storage/workspace-directory.ts'
+import { formatMonthDayTimeZh } from '../../../domain/date-format.ts'
 
 const allowedExtensions = new Set(['.pdf', '.docx', '.xlsx', '.csv', '.txt', '.md'])
 
@@ -239,11 +244,12 @@ export class PostgresContentService {
     actorUserId: string,
     options: { status?: 'active' | 'archived' | 'all' } = {},
   ): Promise<Workspace[]> {
-    await this.workspaces.ensurePersonalWorkspace(actorUserId)
-    // 与 HTTP 层默认保持一致（all）。服务层若仍默认 active，后续新增调用者漏传
-    // 就会静默只看活动空间，归档空间不可发现。
     const status = options.status ?? 'all'
-    const rows = await this.database<{
+    const skippedEnsure = this.workspaces.hasKnownPersonalWorkspace(actorUserId)
+    if (!skippedEnsure) {
+      await this.workspaces.ensurePersonalWorkspace(actorUserId)
+    }
+    const queryWorkspaces = () => this.database<{
       id: string
       name: string
       description: string
@@ -291,29 +297,34 @@ export class PostgresContentService {
          and (${readableWorkspacePredicate(this.database, actorUserId)})
        order by "updatedAt" desc
     `
+    let rows = await queryWorkspaces()
+    // 跳过预检后若未查到任何空间（可能用户被停用或空间缺失，且非仅查已归档），回退执行一次完整预检确保报错口径一致。
+    if (rows.length === 0 && skippedEnsure && status !== 'archived') {
+      await this.workspaces.ensurePersonalWorkspace(actorUserId)
+      rows = await queryWorkspaces()
+    }
     if (rows.length === 0) return []
-    // 名册与文件摘要批量取（评审 M8）：此前逐空间各发一条查询（2N+1），
-    // 改成各一条 where workspace_id = any(...) 后按空间分组。
+    // 名册与文件摘要三路并行取（替代原先先查名册再查文件的两层串行往返）。
     const workspaceIds = rows.map(row => row.id)
-    const memberRows = await this.database<{ workspaceId: string; name: string }[]>`
-      select wm.workspace_id as "workspaceId", u.display_name as name
-        from workspace_members wm
-        join users u on u.tenant_id = wm.tenant_id and u.id = wm.user_id
-       where wm.tenant_id = ${tenantId} and wm.workspace_id = any(${workspaceIds})
-       order by wm.joined_at asc
-    `
+    const teamIds = rows.filter(row => row.type === 'team').map(row => row.id)
+    const personalIds = rows.filter(row => row.type === 'personal').map(row => row.id)
+    const [memberRows, teamFiles, personalFiles] = await Promise.all([
+      this.database<{ workspaceId: string; name: string }[]>`
+        select wm.workspace_id as "workspaceId", u.display_name as name
+          from workspace_members wm
+          join users u on u.tenant_id = wm.tenant_id and u.id = wm.user_id
+         where wm.tenant_id = ${tenantId} and wm.workspace_id = any(${workspaceIds})
+         order by wm.joined_at asc
+      `,
+      teamIds.length ? this.listTeamWorkspaceFileSummaries(teamIds) : Promise.resolve(new Map<string, WorkspaceFile[]>()),
+      personalIds.length ? this.listPersonalWorkspaceFileSummaries(personalIds) : Promise.resolve(new Map<string, WorkspaceFile[]>()),
+    ])
     const memberNames = new Map<string, string[]>()
     for (const member of memberRows) {
       const list = memberNames.get(member.workspaceId) ?? []
       list.push(member.name)
       memberNames.set(member.workspaceId, list)
     }
-    const teamIds = rows.filter(row => row.type === 'team').map(row => row.id)
-    const personalIds = rows.filter(row => row.type === 'personal').map(row => row.id)
-    const [teamFiles, personalFiles] = await Promise.all([
-      teamIds.length ? this.listTeamWorkspaceFileSummaries(teamIds) : Promise.resolve(new Map<string, WorkspaceFile[]>()),
-      personalIds.length ? this.listPersonalWorkspaceFileSummaries(personalIds) : Promise.resolve(new Map<string, WorkspaceFile[]>()),
-    ])
     return rows.map((row) => ({
       id: row.id,
       name: row.name,
@@ -506,36 +517,65 @@ export class PostgresContentService {
       textPreview: ArtifactTextPreviewState | null
       textPreviewError: string | null
     }[]>`
-      select a.id, a.name, a.artifact_type as "artifactType", av.version_no as version, ${artifactTextPreviewColumns(this.database)},
-             f.size_bytes as "sizeBytes", av.created_at as "createdAt",
-             av.source_run_id as "runId", a.workspace_id as "workspaceId",
-             w.workspace_type as "workspaceType", s.status as "sourceSessionStatus",
+      with member_workspaces as materialized (
+        select workspace_id
+          from workspace_members
+         where tenant_id = ${tenantId} and user_id = ${actorUserId}
+      ),
+      visible_artifacts as materialized (
+        select a.id, a.name, a.artifact_type as "artifactType", av.version_no as version,
+               f.id as "fileId", f.size_bytes as "sizeBytes", av.created_at as "createdAt",
+               av.source_run_id as "runId", a.workspace_id as "workspaceId",
+               a.session_id as "sessionId",
+               w.workspace_type as "workspaceType", s.status as "sourceSessionStatus"
+          from artifacts a
+          join artifact_versions av on av.tenant_id = a.tenant_id and av.artifact_id = a.id
+          join file_objects f on f.tenant_id = av.tenant_id and f.id = av.file_object_id
+          join sessions s on s.tenant_id = a.tenant_id and s.id = a.session_id
+          left join workspaces w on w.tenant_id = a.tenant_id and w.id = a.workspace_id
+         where a.tenant_id = ${tenantId}
+           -- TW-10：团队会话成果对空间成员可见（下方 canReadWorkspaceObject 复核
+           -- 移出/归档口径）；个人会话仍限创建者。
+           and (
+             s.created_by = ${actorUserId}
+             or s.workspace_id in (select workspace_id from member_workspaces)
+           )
+           and (w.workspace_type <> 'personal' or f.removed_at is null)
+         order by av.created_at desc
+      )
+      select va.id, va.name, va."artifactType", va.version,
+             case when va."artifactType" = any(${BINARY_TEXT_TYPES as string[]}) then
+               case
+                 when fe_preview.status = 'succeeded' then 'available'
+                 when fe_preview.status is not null then 'failed'
+                 else 'pending'
+               end
+             end as "textPreview",
+             case when va."artifactType" = any(${BINARY_TEXT_TYPES as string[]}) and fe_preview.status = 'failed'
+               then fe_preview.error_message
+             end as "textPreviewError",
+             va."sizeBytes", va."createdAt", va."runId", va."workspaceId",
+             va."workspaceType", va."sourceSessionStatus",
              pt.id as "taskId", pt.title as "taskTitle",
-             agv.agent_spec #>> '{metadata,name}' as "agentName", agv.version as "agentVersion", ru.display_name as "initiatedBy"
-        from artifacts a
-        join artifact_versions av on av.tenant_id = a.tenant_id and av.artifact_id = a.id
-        join file_objects f on f.tenant_id = av.tenant_id and f.id = av.file_object_id
-        join sessions s on s.tenant_id = a.tenant_id and s.id = a.session_id
-        left join workspaces w on w.tenant_id = a.tenant_id and w.id = a.workspace_id
+             agv.agent_spec #>> '{metadata,name}' as "agentName", agv.version as "agentVersion",
+             ru.display_name as "initiatedBy"
+        from visible_artifacts va
+        left join lateral (
+          select fe.status, fe.error_message
+            from file_extractions fe
+           where va."artifactType" = any(${BINARY_TEXT_TYPES as string[]})
+             and fe.tenant_id = ${tenantId} and fe.file_id = va."fileId"
+             and fe.extractor_version = any(${TEXT_EXTRACTOR_VERSIONS})
+           order by fe.created_at desc, fe.id desc
+           limit 1
+        ) fe_preview on true
         -- 项目空间：成果所属任务（任务线程即会话）、产生它的 Run 的承接 Agent 版本与发起人。
-        left join project_tasks pt on pt.tenant_id = a.tenant_id and pt.session_id = a.session_id and pt.removed_at is null
-        left join runs r on r.tenant_id = av.tenant_id and r.id = av.source_run_id
+        left join project_tasks pt on pt.tenant_id = ${tenantId} and pt.session_id = va."sessionId" and pt.removed_at is null
+        left join runs r on r.tenant_id = ${tenantId} and r.id = va."runId"
         left join users ru on ru.tenant_id = r.tenant_id and ru.id = r.requested_by
         left join run_attempts ra on ra.tenant_id = r.tenant_id and ra.id = r.current_attempt_id
         left join agent_versions agv on agv.tenant_id = ra.tenant_id and agv.id = ra.manifest_agent_version_id
-       where a.tenant_id = ${tenantId}
-         -- TW-10：团队会话成果对空间成员可见（下方 canReadWorkspaceObject 复核
-         -- 移出/归档口径）；个人会话仍限创建者。
-         and (
-           s.created_by = ${actorUserId}
-           or exists (
-             select 1 from workspace_members sm
-              where sm.tenant_id = s.tenant_id and sm.workspace_id = s.workspace_id
-                and sm.user_id = ${actorUserId}
-           )
-         )
-         and (w.workspace_type <> 'personal' or f.removed_at is null)
-       order by av.created_at desc
+       order by va."createdAt" desc
     `
     // 团队成果与团队运行同一读取口径：成果列表同样要复核当前团队读权限，
     // 被移出/退出的成员不能继续看到自己此前在团队空间发布的成果（AC-09）。
@@ -2230,9 +2270,7 @@ function binaryArtifactText(fileId: string, extraction: Extract<ArtifactTextExtr
 
 
 function formatDateTime(value: Date) {
-  return new Intl.DateTimeFormat('zh-CN', {
-    month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
-  }).format(value)
+  return formatMonthDayTimeZh(value)
 }
 
 /** Cursor for the (created_at, id) keyset of shared workspace files. */

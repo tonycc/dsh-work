@@ -1,3 +1,4 @@
+import { formatMonthDayTimeZh } from '../../../domain/date-format.ts'
 import { tenantId } from '../../../domain/tenant.ts'
 import type { AttemptModelUsageLine } from '../../run/model-usage-meter-port.ts'
 import { randomUUID } from 'node:crypto'
@@ -830,5 +831,5 @@ function auditObjectType(action: string) {
     : 'platform'
 }
 function formatDateTime(value: Date) {
-  return new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(value)
+  return formatMonthDayTimeZh(value)
 }
