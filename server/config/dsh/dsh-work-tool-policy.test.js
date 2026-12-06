@@ -254,7 +254,9 @@ test('DSH tool policy enforces the immutable Attempt tool-call budget', async ()
 test('DSH registers only the fixed governed platform tool contracts when an Attempt bridge exists', () => {
   process.env.DSH_PLATFORM_TOOL_SOCKET = '/tmp/attempt-only.sock'
   const { registered } = capturePolicy()
-  assert.deepEqual(registered.map(tool => tool.name), ['prepare_skill_installation', 'inspect_admin_state', 'propose_admin_task', 'prepare_admin_action', 'propose_memory', 'project_tasks_list', 'project_task_get', 'project_task_create', 'project_task_update', 'list_colleague_agents', 'recommend_agents', 'list_available_skills', 'skill_draft_save', 'knowledge_search', 'activate_skill', 'python_execute'])
+  assert.deepEqual(registered.map(tool => tool.name), ['prepare_skill_installation', 'inspect_admin_state', 'propose_admin_task', 'prepare_admin_action', 'propose_memory', 'project_tasks_list', 'project_task_get', 'project_task_create', 'project_task_update', 'list_colleague_agents', 'recommend_agents', 'list_available_skills', 'skill_draft_save', 'ask_user', 'knowledge_search', 'activate_skill', 'python_execute'])
+  // 每个平台工具契约都要在 DSH 侧注册，否则模型看不到它，只有绕过 DSH 的替身测试能调用到。
+  assert.deepEqual([...registered.map(tool => tool.name)].sort(), Object.keys(platformToolContracts).sort())
   assert.match(registered.find(tool => tool.name === 'inspect_admin_state').parameters.properties.query.description, /literal object name or ID/)
   assert.deepEqual(registered.find(tool => tool.name === 'propose_admin_task').parameters.required, ['kind', 'summary', 'impact'])
   assert.deepEqual(registered.find(tool => tool.name === 'prepare_admin_action').parameters.properties.actionType.enum, ['agent-update-draft', 'agent-set-status', 'runtime-update-configuration'])
