@@ -56,7 +56,7 @@ const activeVersion = computed(() => activeVersionOf(agent.value))
 const hasActiveVersion = computed(() => Boolean(activeVersion.value))
 const displayStatus = computed(() => availabilityOf(agent.value))
 const activeVersionLabel = computed(() => activeVersion.value ? `v${activeVersion.value}` : '未发布')
-/** 管理员的主操作：编辑配置或继续未完成的草稿；审计员只能查看待发布版本。 */
+/** 管理员的主操作：编辑配置或继续未完成的草稿；只读管理员只能查看待发布版本。 */
 const draftAction = computed(() => {
   const pending = pendingVersion.value
   if (canManage.value) return pending ? `继续编辑 v${pending.version}` : '编辑配置'

@@ -12,7 +12,6 @@ export const roleLabels: Record<UserRole, string> = {
   department_manager: '部门负责人',
   business_admin: '业务管理员',
   platform_admin: '平台管理员',
-  auditor: '安全审计员',
 }
 
 const loadingUser: UserProfile = {
@@ -34,7 +33,7 @@ export const useAuthStore = defineStore('workbench-auth', () => {
   /** Android App 内不提供管理后台入口与退出登录（移动端方案 M0：管理后台不进入移动端，退出由原生处理）。 */
   const inAndroidApp = isAndroidAppContainer()
   const canAccessAdmin = computed(() =>
-    !inAndroidApp && ['business_admin', 'platform_admin', 'auditor'].includes(user.value.role),
+    !inAndroidApp && ['business_admin', 'platform_admin'].includes(user.value.role),
   )
   const canLogout = computed(() =>
     !inAndroidApp && identityProvider.value !== null && identityProvider.value !== 'prototype-sso',

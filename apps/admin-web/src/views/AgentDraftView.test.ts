@@ -177,7 +177,7 @@ it('发布成功后回到详情页的版本历史；退出编辑回到概览', a
   }
 })
 
-it('安全审计员以只读方式查看待发布版本：没有保存状态，字段只读', async () => {
+it('只读管理员以只读方式查看待发布版本：没有保存状态，字段只读', async () => {
   const { wrapper } = await mountDraft({ permissions: ['admin:read'] })
   try {
     expect(wrapper.text()).toContain('查看待发布版本')

@@ -141,7 +141,7 @@ it('切换分区写入地址，刷新后停留在同一分区', async () => {
   }
 })
 
-it('安全审计员只读：没有启停与编辑配置，只能查看待发布版本', async () => {
+it('只读管理员：没有启停与编辑配置，只能查看待发布版本', async () => {
   const { wrapper } = await mountDetail(undefined, ['admin:read'])
   try {
     expect(wrapper.find('[data-action="disable-agent"]').exists()).toBe(false)

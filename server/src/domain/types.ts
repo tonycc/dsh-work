@@ -9,7 +9,7 @@ export interface ResourceVisibility {
   users: Array<{ id: string; name: string; active: boolean }>
 }
 
-export type UserRole = 'employee' | 'department_manager' | 'business_admin' | 'platform_admin' | 'auditor'
+export type UserRole = 'employee' | 'department_manager' | 'business_admin' | 'platform_admin'
 
 /** Versioned Agent policy; Connector administration and credentials stay tenant-owned. */
 export type AgentMcpScope =

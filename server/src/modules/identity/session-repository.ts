@@ -157,13 +157,9 @@ function primaryRole(roleCodes: string[], permissions: string[], departmentManag
   if (roles.has('platform_admin') || granted.has('admin:*')) {
     return 'platform_admin'
   }
-  if (roles.has('auditor') && !granted.has('admin:write')) {
-    return 'auditor'
-  }
   if (granted.has('admin:write') || granted.has('admin:read')) return 'business_admin'
-  // 只持有模块权限码（功能规则第 13 节）的管理员同样归入业务管理员，标题显示“模块管理员”。
-  if (hasModuleAdministrationAccess(granted)) return 'business_admin'
-  if (granted.has('audit:read')) return 'auditor'
+  // 只持有模块权限码或审计读取（功能规则第 13 节）的管理员同样归入业务管理员，标题显示“模块管理员”。
+  if (hasModuleAdministrationAccess(granted) || granted.has('audit:read')) return 'business_admin'
   // 部门负责人来自部门树（RO-S4、RO9），不是角色。
   if (departmentManager) return 'department_manager'
   return 'employee'
@@ -173,7 +169,6 @@ function roleTitle(role: UserRole, permissions: string[]) {
   if (role === 'business_admin' && !permissions.includes('admin:read') && !permissions.includes('admin:write')) return '模块管理员'
   if (role === 'platform_admin') return 'AI 平台管理员'
   if (role === 'business_admin') return '业务管理员'
-  if (role === 'auditor') return '安全审计员'
   if (role === 'department_manager') return '部门负责人'
   return '企业员工'
 }

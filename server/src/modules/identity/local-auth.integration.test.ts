@@ -279,7 +279,8 @@ test('employee login accounts are searchable and stay visible in mutation respon
   assert.equal(displayed.email, 'profile@example.invalid')
   assert.equal(displayed.lastSeenAt, null)
   assert.equal(displayed.activeSessionCount, 0)
-  const updated = await administration.grantRole({ userId: independent.userId, roleId: 'role-auditor', actorId: adminId })
+  const readOnly = await administration.createRole({ name: '只读管理员', permissions: ['admin:read', 'audit:read'], actorId: adminId })
+  const updated = await administration.grantRole({ userId: independent.userId, roleId: readOnly.id, actorId: adminId })
   assert.equal(updated.loginAccount, 'shared.login@example.invalid', 'mutation responses keep account details in the open drawer')
   assert.equal((await administration.listUsers({ query: 'missing.login.account' })).total, 0)
   const session = await login()
@@ -326,7 +327,8 @@ test('phone accounts log in with or without +86 and old usernames remain usable'
 
 test('only platform administrators may check account availability', async () => {
   const reader = await auth.createAccount({ username: 'availability.reader@example.invalid', name: '只读账号', password }, adminId)
-  await administration.grantRole({ userId: reader.userId, roleId: 'role-auditor', actorId: adminId })
+  const readOnly = await administration.createRole({ name: '只读管理员', permissions: ['admin:read', 'audit:read'], actorId: adminId })
+  await administration.grantRole({ userId: reader.userId, roleId: readOnly.id, actorId: adminId })
   await database.client`update local_user_credentials set must_change_password = false where user_id = ${reader.userId}`
   const session = await login('availability.reader@example.invalid', 'admin')
   assert.equal(session.response.status, 200)

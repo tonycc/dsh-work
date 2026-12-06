@@ -258,6 +258,7 @@ Run 和 Attempt 的普通状态转换不能从终态回退。只有失败或取�
 - [删除 Agent 数据平面](../../server/migrations/0087_remove_agent_data_plane.sql)：删除工作数据（集合、记录、提案、私有状态、安装实例）共 11 张表；旧版本定义中的 `data` 声明不再读取。
 - [删除旧的角色与数据范围存储](../../server/migrations/0161_drop_legacy_role_scope_storage.sql)（RO-S6）：删除 `data_scope_grants`、`agent_principal_scope_grants`、`agent_principal_role_grants`、`org_department_grants` 四张表，以及 `agents`、`skills` 的 `visible_role_ids`，`agent_routines` 的 `approved_role_ids`、`approved_data_scopes`，`authentication_sessions.data_scopes`，`memory_candidates`、`memory_versions` 的 `allowed_role_ids`；已固定的 Manifest 快照不变。
 - [删除用户角色来源列](../../server/migrations/0162_user_roles_drop_source_key.sql)（RO-S7）：删除 `user_roles.source_key` 及其索引和检查约束，主键改为 (tenant_id, user_id, role_id)，员工角色触发器不再写来源。
+- [删除安全审计员角色](../../server/migrations/0163_drop_auditor_role.sql)：删除 RO-S4 遗留的 `role-auditor`（`admin:read`、`audit:read`）及其持有关系，持有人写入 `role_consolidation_report`（`role_removed`）；需要只读管理的人改授模块管理员角色。
 - [企业知识库接入 WeKnora](../../server/migrations/0115_weknora_knowledge.sql)：新增连接、知识库、部门授权、会话所选知识库与引用快照五张表，给带 `workbench:use` 的角色加 `knowledge:view`；删除原有本地知识库四张表、两篇合成文档与检索函数。
 - [知识库重排序结果](../../server/migrations/0127_knowledge_rerank_outcome.sql)：连接上增加最近一次检索的重排序结果与时间，供管理端健康状态显示（知识库优化 O5）。
 - [知识引用来源](../../server/migrations/0128_knowledge_citation_source.sql)：引用快照增加 `source`，区分执行前检索与 Agent 检索工具（功能规则第 11 节，KO9）。
