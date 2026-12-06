@@ -145,7 +145,6 @@ export class AttemptDispatcher {
           userId: input.userId,
           workspaceId: input.workspaceId,
           agentVersionId: input.agentVersionId,
-          roleIds: authorization?.roleIds ?? agent.roleIds,
         })
       : []
     const preparedFiles = input.preparedFiles ?? (this.deps.content && run.sessionId
