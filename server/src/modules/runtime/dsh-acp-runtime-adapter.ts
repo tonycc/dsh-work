@@ -27,7 +27,7 @@ import {
   type ToolCallObservation,
   type ToolCallSummary,
 } from './tool-call-summary.ts'
-import { assertPlatformToolPurpose, platformToolContracts, type PlatformToolName } from './platform-tool-contracts.ts'
+import { assertPlatformToolPurpose, platformToolContracts, platformToolDefinitions, type PlatformToolName } from './platform-tool-contracts.ts'
 import {
   PlatformToolError,
   toolPreconditionFailed,
@@ -849,7 +849,10 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
           shutdownGraceMs: this.configuration.shutdownGraceMs ?? this.configuration.process.shutdownGraceMs,
           env: {
             ...processConfiguration.env,
-            ...(record.bridge ? { DSH_PLATFORM_TOOL_SOCKET: record.bridge.socket } : {}),
+            ...(record.bridge ? {
+              DSH_PLATFORM_TOOL_SOCKET: record.bridge.socket,
+              DSH_PLATFORM_TOOLS_JSON: JSON.stringify(platformToolDefinitions()),
+            } : {}),
             DSH_REQUIRE_CURRENT_AUTHORIZATION: String(Boolean(this.configuration.authorizeExecution || this.configuration.remoteExecution)),
             DSH_PERMISSION_MODE: 'workspace-write',
             DSH_SNAPSHOT: 'record',
@@ -2183,6 +2186,7 @@ function catalogProbeEnvironment(
     'DSH_TOOL_CATALOG_PATH',
     'DSH_WORK_TOOL_CATALOG_MODE',
     'DSH_PLATFORM_TOOL_SOCKET',
+    'DSH_PLATFORM_TOOLS_JSON',
     'DSH_REQUIRE_CURRENT_AUTHORIZATION',
   ])
   if (mode === 'management') {
