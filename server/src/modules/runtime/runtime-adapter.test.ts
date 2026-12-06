@@ -911,6 +911,14 @@ describe('DSH ACP Runtime Adapter', () => {
     assert.deepEqual(calls.map(call => call.name), ['list_colleague_agents', 'recommend_agents'])
     assert.deepEqual(calls[1]?.input, { recommendations: [{ agentId: 'agent-contract', reason: '这类问题由这位同事负责。' }] })
   })
+  it('explains delegate_task only when the run assembles it', () => {
+    const input = manifest('run-delegate', 'attempt-delegate')
+    input.tools = [...input.tools, { id: 'delegate_task', version: '1.0.0' }]
+    const prompt = renderSystemPrompt(input)
+    assert.match(prompt, /# 委派子任务[\s\S]*可以用 delegate_task 派一个子 Agent 去做/)
+    assert.match(prompt, /子 Agent 看不到这次对话，prompt 里要写全它需要的一切/)
+    assert.doesNotMatch(renderSystemPrompt(manifest('run-plain', 'attempt-plain')), /# 委派子任务/)
+  })
   it('routes propose_plan through the platform bridge and tells the model to wait for confirmation', async () => {
     const calls: Array<Record<string, unknown>> = []
     const adapter = await createAdapter(500, undefined, undefined, {

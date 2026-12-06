@@ -464,6 +464,37 @@ P1/P2 的执行结果须单独记录数据库、身份、Runtime/DSH 版本和�
 
 **验收：** 留存 Run/Attempt 与计划记录；记录计划是否必要、步骤是否合理的人工结论。
 
+## 委派子任务
+
+规则见[功能规则 2.7](../../docs/development/feature-rules.md#27-委派子任务子-agent)。
+
+### SUB-01 委派工具独占调度、只派一层，子 Agent 不能做交互类操作
+
+**优先级：** P1 · **角色：** 员工 · **运行层级：** 单元测试（DSH 上下文替身，不调用模型）<br>
+**前置数据：** 开启与未开启“可派子 Agent 处理子任务”的 Agent 各一<br>
+**spec：** `server/config/dsh/dsh-work-tool-policy.test.js`、`server/src/modules/runtime/builtin-tools.test.ts`、`server/src/modules/runtime/runtime-adapter.test.ts`
+
+1. 开启开关的 Agent 装配 `delegate_task`，未开启的不装配；Runtime 停用后不装配；Skill 不能声明。
+2. DSH 侧总是注册 `delegate_task`（目录核对可见），调度为独占。
+3. 调用时经 `spawn` 前台启动一个子 Agent：`maxDepth` 为 1，隐藏委派、提问、计划等已注册的交互类工具，系统提示追加子任务说明；结束后总是释放子 Agent。
+4. 子 Agent 未正常完成时工具失败并附部分结果；子 Agent 服务不可用或参数为空时拒绝。
+5. 系统提示含“委派子任务”说明；未装配时不含。
+
+**验收：** 装配范围与委派参数按上述执行。
+
+### SUB-P2 真实 DSH 下的委派
+
+**优先级：** P2 · **角色：** 员工 · **运行层级：** 真实 DSH Run/Attempt、执行容器、Runtime Adapter<br>
+**前置数据：** 开启“可派子 Agent 处理子任务”的 AI 同事，三份较长的附件<br>
+**spec：** 手工执行并留证
+
+1. 服务启动检查通过（`delegate_task` 在 DSH 工具目录中且为独占调度），执行容器可用。
+2. 请求“分别总结这三份文件，再对比”：Agent 依次委派、等待结果后汇总；子 Agent 的工具调用受同一放行清单与工作区约束，模型用量计入本次运行。
+3. 简单问题不委派；子 Agent 不提问、不再委派。
+4. 取消运行时子 Agent 随之停止。
+
+**验收：** 留存 Run/Attempt、DSH 会话与用量记录；记录委派是否必要、汇总质量的人工结论。
+
 ## 发往模型的数据防护
 
 ### DLP-01 消息含密钥时不发送给模型（DLP-S2）

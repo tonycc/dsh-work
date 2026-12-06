@@ -55,6 +55,11 @@ export const AGENT_CAPABILITIES = [
     introducedAfterEvidence: true, builtinTools: [],
   },
   {
+    key: 'subagents', apiField: 'subagentsEnabled', label: '委派子任务', switchLabel: '可派子 Agent 处理子任务',
+    description: '开启后，遇到可以独立完成的较大子任务（例如分别通读几份长文件、分别整理几部分内容）时，该 Agent 可自行派出子 Agent 处理，再汇总结果，避免一次对话里堆积过多内容。子 Agent 一次只运行一个、不能再派子 Agent，使用与主 Agent 相同的工具权限，看不到对话内容，也不能向员工提问；运行步骤中只显示委派了哪项子任务。',
+    introducedAfterEvidence: true, builtinTools: ['delegate_task'],
+  },
+  {
     key: 'askUser', apiField: 'askUserEnabled', label: '向员工提问', switchLabel: '可向员工提问',
     description: '开启后，员工在个人对话中提出的要求缺少关键信息或有几种做法可选时，该 Agent 可在回复下给出提问卡片（单选、多选或补充说明），而不是自行假设；员工作答后作为下一条消息发出，Agent 接着处理。团队空间、定时任务与发布验证不装配。',
     introducedAfterEvidence: true, builtinTools: [],

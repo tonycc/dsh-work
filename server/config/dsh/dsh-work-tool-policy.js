@@ -26,6 +26,7 @@ const readableImageExtensions = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp
  */
 export function apply(ctx) {
   registerPlatformTools(ctx)
+  registerDelegateTask(ctx)
   publishRuntimeToolCatalog(
     ctx,
     process.env.DSH_TOOL_CATALOG_PATH,
@@ -477,6 +478,85 @@ function isRecord(value) {
 }
 
 // Public DSH tools registry contract, shared by both locked ACP profiles.
+export const DELEGATE_TASK_TOOL = 'delegate_task'
+/** 子 Agent 不能再委派，也不能做需要员工回应或面向员工展示的事（提问、计划、推荐、Skill 草稿）。 */
+const CHILD_DENIED_TOOLS = [DELEGATE_TASK_TOOL, 'ask_user', 'propose_plan', 'list_colleague_agents', 'recommend_agents', 'list_available_skills', 'skill_draft_save']
+const CHILD_MAX_DEPTH = 1
+const CHILD_PERSONA_NOTE = '\n\n# 你正在执行被委派的子任务\n'
+  + '你是上面这个 Agent 派出的子 Agent，只负责下面这一项子任务。你看不到员工与主 Agent 的对话，'
+  + '也不能向员工提问、提出计划或再委派。只用任务里给出的信息与工作区文件完成它；信息不足时按最合理的理解完成，并在结果中写明你的假设。'
+  + '需要生成文件时写在 output 目录。最后用简洁的文字汇报结果（结论、生成的文件路径、未完成的部分），这段文字会原样交给主 Agent。'
+
+/**
+ * 委派子任务（子 Agent，功能规则 2.7）：dsh-work 自己的委派工具，取代 DSH 自带的 subagent。
+ * DSH 的 subagent 总是报告可并行，会让多个子 Agent 与其他工具同时运行，破坏执行容器的静止保证（执行隔离 3.7），
+ * 因此这里注册一个独占调度、只前台等待结果、只派一层的版本：一次只有一个子 Agent，主 Agent 等它结束后再继续。
+ * 子 Agent 与主 Agent 在同一 DSH 进程中，共用本策略（同一放行清单、调用次数上限、当前授权复核与模型网关计量），
+ * 另外隐藏 CHILD_DENIED_TOOLS。
+ */
+function registerDelegateTask(ctx) {
+  ctx.tools.register({
+    name: DELEGATE_TASK_TOOL,
+    description: 'Delegate one self-contained subtask to a fresh subagent and wait for its result. '
+      + 'The subagent does not see this conversation: put every fact, file path and requirement it needs into `prompt`. '
+      + 'It works in the same workspace with the same file tools, cannot ask the employee, propose plans or delegate further, '
+      + 'and returns a short text report. Only one subagent runs at a time.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['description', 'prompt'],
+      properties: {
+        description: { type: 'string', minLength: 1, maxLength: 40, description: 'A short label (a few words) of the subtask, shown to the employee as progress.' },
+        prompt: { type: 'string', minLength: 1, maxLength: 20000, description: 'The complete, self-contained instructions for the subagent, including the expected output.' },
+      },
+    },
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+    isConcurrencySafe: () => false,
+    execute: (args, execution) => runDelegatedTask(ctx, args, execution),
+  })
+}
+
+export async function runDelegatedTask(ctx, args, execution) {
+  const parent = execution?.agent
+  if (!parent) throw new Error('delegate_task 需要由 Agent 调用')
+  const subagents = typeof ctx.get === 'function' ? ctx.get('subagents') : undefined
+  if (!subagents || typeof subagents.start !== 'function') throw new Error('子 Agent 当前不可用，请自己完成这项工作')
+  const description = typeof args?.description === 'string' ? args.description.trim() : ''
+  const prompt = typeof args?.prompt === 'string' ? args.prompt.trim() : ''
+  if (!description || !prompt) throw new Error('description 与 prompt 都不能为空')
+  const deny = CHILD_DENIED_TOOLS.filter(name => { try { return ctx.tools.get(name) !== undefined } catch { return false } })
+  const persona = process.env.DSH_AGENT_SYSTEM_PROMPT
+  const run = await subagents.start('spawn', {
+    label: description,
+    prompt: [{ type: 'text', text: prompt }],
+    parent,
+    signal: execution.signal,
+    maxDepth: CHILD_MAX_DEPTH,
+    ...(deny.length ? { toolFilter: { deny } } : {}),
+    ...(persona ? { persona: persona + CHILD_PERSONA_NOTE } : {}),
+  })
+  let settled
+  try {
+    const result = await run.result
+    const text = (Array.isArray(result?.output) ? result.output : [])
+      .filter(block => block?.type === 'text' && typeof block.text === 'string')
+      .map(block => block.text)
+      .join('')
+      .trim()
+    if (result?.stopReason !== 'completed') {
+      const headline = result?.stopReason === 'aborted' ? '子任务已取消' : `子任务未正常完成（${String(result?.stopReason)}）`
+      throw new Error(text ? `${headline}。中断前的部分结果：\n${text}` : headline)
+    }
+    settled = { ok: true, value: text || '子任务已完成，但没有返回文字结果。' }
+  } catch (error) {
+    settled = { ok: false, error }
+  }
+  // 释放会等子 Agent 完全停下；释放失败时不能当作已结束（子 Agent 可能仍在运行），优先报告释放失败。
+  await run.dispose()
+  if (!settled.ok) throw settled.error
+  return settled.value
+}
+
 // Only this Attempt's immutable source is accessible; the model cannot supply
 // another URL, approve installation or execute an arbitrary command.
 // The definitions (name, model-facing description, input schema) come from the

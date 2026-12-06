@@ -67,6 +67,8 @@ export const builtinTools: readonly BuiltinTool[] = [
   { name: 'web_search', label: '联网搜索', source: 'dsh', effect: 'read', risk: 'medium', assembly: 'agent-opt-in', constraints: ['每次 1～4 个非空查询', '查询内容会发送到外部搜索服务'] },
   // 读取网页方案（精简版）：调用前经平台复核来源、URL 数据防护与次数；DSH 只直连公网，有代理配置时不装配。
   { name: 'web_fetch', label: '读取网页', source: 'dsh', effect: 'read', risk: 'medium', assembly: 'agent-opt-in', constraints: ['只能打开员工消息或联网搜索结果中的公网网址', '每次运行最多 10 次', '网址含密钥、个人信息或保密词时拒绝'] },
+  // 委派子任务（功能规则 2.7）：由 dsh-work 工具策略在 DSH 侧注册，独占调度、前台等待、只派一层，取代 DSH 自带的 subagent。
+  { name: 'delegate_task', label: '委派子任务', source: 'dsh', effect: 'write', risk: 'medium', assembly: 'agent-opt-in', constraints: ['一次只运行一个子 Agent，主 Agent 等待其结果', '子 Agent 不能再委派、不能向员工提问或提出计划', '子 Agent 使用本次运行相同的工具权限与调用次数上限'] },
   { name: 'activate_skill', label: '激活 Skill', source: 'platform', effect: 'read', risk: 'low', assembly: 'runtime', constraints: ['只读取本次固定版本的 Skill 资源'] },
   { name: 'python_execute', label: 'Python 执行', source: 'platform', effect: 'write', risk: 'medium', assembly: 'runtime', constraints: ['仅在平台沙箱中执行 Skill 自带脚本', '无网络、限时、限额'] },
   { name: 'propose_memory', label: '提出经验申请', source: 'platform', effect: 'write', risk: 'low', assembly: 'runtime', constraints: ['只生成待管理员审核的申请'] },
@@ -203,7 +205,7 @@ export function agentBuiltinToolNames(input: Partial<AgentCapabilityFlags> & {
 export function skillToolName(value: string): string | undefined {
   const key = value.trim().toLowerCase().replace(/[_\s-]/g, '')
   return builtinTools.find(tool => tool.source === 'dsh' && tool.assembly !== 'purpose' && tool.assembly !== 'execution-container'
-    && tool.name !== 'web_fetch' && tool.name.replace(/_/g, '') === key)?.name
+    && tool.name !== 'web_fetch' && tool.name !== 'delegate_task' && tool.name.replace(/_/g, '') === key)?.name
 }
 
 /**
@@ -214,7 +216,7 @@ export function unavailableSkillTools(references: readonly string[], agent: Part
   const problems: string[] = []
   for (const reference of new Set(references)) {
     const tool = parseBuiltinToolReference(reference)
-    if (!tool || tool.assembly === 'purpose' || tool.assembly === 'workspace' || tool.assembly === 'execution-container' || tool.assembly === 'personal-conversation' || tool.name === 'web_fetch') problems.push(`${reference}（平台不提供该工具）`)
+    if (!tool || tool.assembly === 'purpose' || tool.assembly === 'workspace' || tool.assembly === 'execution-container' || tool.assembly === 'personal-conversation' || tool.name === 'web_fetch' || tool.name === 'delegate_task') problems.push(`${reference}（平台不提供该工具）`)
     else if (tool.assembly === 'agent-opt-in') {
       // 按注册表找到开启该工具的开关，而不是只认联网搜索。
       const capability = capabilityForBuiltinTool(tool.name)
@@ -231,7 +233,7 @@ export function invalidSkillToolReferences(references: readonly string[]): strin
   return [...new Set(references)].filter(reference => {
     const tool = parseBuiltinToolReference(reference)
     return !tool || tool.assembly === 'purpose' || tool.assembly === 'workspace' || tool.assembly === 'execution-container'
-      || tool.assembly === 'personal-conversation' || tool.name === 'propose_memory' || tool.name === 'web_fetch'
+      || tool.assembly === 'personal-conversation' || tool.name === 'propose_memory' || tool.name === 'web_fetch' || tool.name === 'delegate_task'
   })
 }
 

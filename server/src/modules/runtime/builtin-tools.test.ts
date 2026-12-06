@@ -113,3 +113,15 @@ test('propose_plan assembles only in personal conversations of agents that enabl
   assert.deepEqual(proposePlanToolNames({ enabled: true, personalConversation: false }), [])
   assert.deepEqual(proposePlanToolNames({ enabled: false, personalConversation: true }), [])
 })
+
+// 功能规则 2.7：委派子任务由 Agent 版本开关装配到该 Agent 的全部员工侧运行，DSH 侧由 dsh-work 工具策略注册。
+test('delegate_task is a DSH tool assembled by the subagents switch and cannot be declared by a Skill', () => {
+  const tool = builtinTool('delegate_task')
+  assert.deepEqual({ source: tool?.source, assembly: tool?.assembly }, { source: 'dsh', assembly: 'agent-opt-in' })
+  assert.equal(platformToolContracts['delegate_task' as keyof typeof platformToolContracts], undefined, '不经平台工具桥')
+  assert.equal(agentBuiltinToolNames({ subagentsEnabled: true }).includes('delegate_task'), true)
+  assert.equal(agentBuiltinToolNames({ subagentsEnabled: false }).includes('delegate_task'), false)
+  assert.equal(agentBuiltinToolNames({ subagentsEnabled: true, disabledTools: ['delegate_task'] }).includes('delegate_task'), false, 'Runtime 可紧急停用')
+  assert.equal(skillToolName('DelegateTask'), undefined)
+  assert.deepEqual(invalidSkillToolReferences(['delegate_task@1.0.0']), ['delegate_task@1.0.0'])
+})

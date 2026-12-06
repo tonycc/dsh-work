@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { afterEach, test } from 'node:test'
 
-import { apply, disabledToolReason, parsePlatformToolDefinitions, TRIAL_ONLY_MCP_REASON } from './dsh-work-tool-policy.js'
+import { apply, DELEGATE_TASK_TOOL, disabledToolReason, parsePlatformToolDefinitions, runDelegatedTask, TRIAL_ONLY_MCP_REASON } from './dsh-work-tool-policy.js'
 
 // Runtime Adapter 在有平台桥时总是一并下发契约生成的工具定义（见 dsh-acp-runtime-adapter.ts）。
 process.env.DSH_PLATFORM_TOOLS_JSON = JSON.stringify(platformToolDefinitions())
@@ -256,7 +256,8 @@ test('DSH tool policy enforces the immutable Attempt tool-call budget', async ()
 
 test('DSH registers exactly the platform tool contracts, with their descriptions, when an Attempt bridge exists', () => {
   process.env.DSH_PLATFORM_TOOL_SOCKET = '/tmp/attempt-only.sock'
-  const { registered } = capturePolicy()
+  const { registered: all } = capturePolicy()
+  const registered = all.filter(tool => tool.name !== DELEGATE_TASK_TOOL)
   // 注册清单由契约生成：每个契约都在 DSH 侧注册，名称、说明与输入 Schema 与契约一致。
   assert.deepEqual(registered.map(tool => tool.name), Object.keys(platformToolContracts))
   for (const tool of registered) {
@@ -267,6 +268,69 @@ test('DSH registers exactly the platform tool contracts, with their descriptions
   }
   assert.match(registered.find(tool => tool.name === 'inspect_admin_state').parameters.properties.query.description, /literal object name or ID/)
   assert.match(registered.find(tool => tool.name === 'ask_user').description, /end this turn without calling other tools/)
+})
+
+test('delegate_task is registered even without a platform bridge and is always scheduled exclusively', () => {
+  delete process.env.DSH_PLATFORM_TOOL_SOCKET
+  const { registered } = capturePolicy()
+  const tool = registered.find(item => item.name === DELEGATE_TASK_TOOL)
+  assert.ok(tool, '目录探测与正式 Attempt 都能看到 delegate_task')
+  // 执行容器静止保证（执行隔离 3.7）：委派工具不能与其他工具同时运行。
+  assert.equal(tool.isConcurrencySafe({ description: 'x', prompt: 'y' }), false)
+  assert.deepEqual(tool.parameters.required, ['description', 'prompt'])
+})
+
+test('delegate_task starts one foreground spawn child limited to one level and hides interactive tools', async () => {
+  const previousPrompt = process.env.DSH_AGENT_SYSTEM_PROMPT
+  process.env.DSH_AGENT_SYSTEM_PROMPT = '你是销售助手。'
+  try {
+    const starts = []
+    let disposed = 0
+    const registeredNames = new Set(['delegate_task', 'ask_user', 'propose_plan', 'read'])
+    const ctx = {
+      tools: { get: name => registeredNames.has(name) ? {} : undefined },
+      get: name => name === 'subagents' ? {
+        start: async (provider, request) => {
+          starts.push({ provider, request })
+          return { result: Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: '华东区 120 万。' }, { type: 'image' }] }), dispose: async () => { disposed += 1 } }
+        },
+      } : undefined,
+    }
+    const signal = new globalThis.AbortController().signal
+    const parent = { id: 'parent' }
+    const text = await runDelegatedTask(ctx, { description: ' 统计华东 ', prompt: ' 读取 input/sales.csv 统计华东区销售额 ' }, { agent: parent, signal })
+    assert.equal(text, '华东区 120 万。')
+    assert.equal(disposed, 1)
+    assert.equal(starts.length, 1)
+    const { provider, request } = starts[0]
+    assert.equal(provider, 'spawn')
+    assert.equal(request.parent, parent)
+    assert.equal(request.signal, signal)
+    assert.equal(request.label, '统计华东')
+    assert.deepEqual(request.prompt, [{ type: 'text', text: '读取 input/sales.csv 统计华东区销售额' }])
+    assert.equal(request.maxDepth, 1)
+    // 只隐藏当前确实注册了的工具（DSH 对未知名称报错）。
+    assert.deepEqual(request.toolFilter, { deny: ['delegate_task', 'ask_user', 'propose_plan'] })
+    assert.match(request.persona, /^你是销售助手。/)
+    assert.match(request.persona, /被委派的子任务/)
+  } finally {
+    restoreEnvironment('DSH_AGENT_SYSTEM_PROMPT', previousPrompt)
+  }
+})
+
+test('delegate_task reports an unfinished child as an error with its partial output, still disposing it', async () => {
+  let disposed = 0
+  const ctx = {
+    tools: { get: () => undefined },
+    get: () => ({ start: async () => ({ result: Promise.resolve({ stopReason: 'max-tokens', output: [{ type: 'text', text: '已读完前两份' }] }), dispose: async () => { disposed += 1 } }) }),
+  }
+  await assert.rejects(
+    runDelegatedTask(ctx, { description: 'a', prompt: 'b' }, { agent: {}, signal: new globalThis.AbortController().signal }),
+    /未正常完成（max-tokens）。中断前的部分结果：\n已读完前两份/,
+  )
+  assert.equal(disposed, 1)
+  await assert.rejects(runDelegatedTask({ tools: { get: () => undefined } }, { description: 'a', prompt: 'b' }, { agent: {}, signal: new globalThis.AbortController().signal }), /子 Agent 当前不可用/)
+  await assert.rejects(runDelegatedTask(ctx, { description: ' ', prompt: 'b' }, { agent: {}, signal: new globalThis.AbortController().signal }), /不能为空/)
 })
 
 test('platform tool definitions fail closed: malformed input registers no tool', () => {
@@ -281,7 +345,7 @@ test('platform tool definitions fail closed: malformed input registers no tool',
   const saved = process.env.DSH_PLATFORM_TOOLS_JSON
   try {
     delete process.env.DSH_PLATFORM_TOOLS_JSON
-    assert.deepEqual(capturePolicy().registered, [])
+    assert.deepEqual(capturePolicy().registered.map(tool => tool.name), [DELEGATE_TASK_TOOL], '只剩 dsh-work 自己的委派工具')
   } finally {
     process.env.DSH_PLATFORM_TOOLS_JSON = saved
   }
