@@ -165,6 +165,8 @@ const serverVersion = serverPackage.version
 /** 错误记录样本中的服务端版本（与前端构建注入的版本号同源）。 */
 const releaseVersion = serverPackage.releaseVersion ?? null
 const host = process.env.DSH_WORK_SERVER_HOST ?? '127.0.0.1'
+/** 停机时进行中的普通请求的宽限；之后强制断开剩余连接（主要是 SSE 长连接），让收尾得以执行。 */
+const SHUTDOWN_CONNECTION_GRACE_MS = 2_000
 
 async function start() {
   const databaseUrl = process.env.DSH_WORK_DATABASE_URL
@@ -895,6 +897,10 @@ async function start() {
         process.exit(0)
       })()
     })
+    // server.close() 只在所有连接结束后回调，而实时推送（SSE）长连接不会自己结束：只要有人开着页面，
+    // 上面的收尾就不会执行，直到 launchd 超时强杀。空闲连接立即关闭，给进行中的普通请求留宽限后强制断开。
+    server.closeIdleConnections()
+    setTimeout(() => server.closeAllConnections(), SHUTDOWN_CONNECTION_GRACE_MS).unref()
   }
   process.once('SIGINT', shutdown)
   process.once('SIGTERM', shutdown)
