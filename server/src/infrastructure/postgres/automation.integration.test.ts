@@ -749,6 +749,51 @@ test('sweep close 完整释放 advisory lock（无重入计数残留）', async 
   }
 })
 
+test('调度锁连接断开后重新竞争锁，不永久停止扫描', async () => {
+  const lockKey = 'dsh-work-automation-trigger-sweep'
+  const holderPid = async () => {
+    const [row] = await database<{ pid: number | null }[]>`
+      select (select l.pid from pg_locks l
+               where l.locktype = 'advisory' and l.granted and l.objid = hashtext(${lockKey})::oid
+               limit 1) as pid`
+    return row?.pid ?? null
+  }
+  const probe = new AutomationTriggerSweep(database, automations, service, defaultAutomationConfig)
+  assert.equal(await probe.start(), true)
+  try {
+    const first = await holderPid()
+    assert.ok(first, 'start() holds the owner lock')
+
+    // 锁连接被断开（数据库重启、网络抖动）且锁已被另一会话取得：本轮不扫描、不抢锁。
+    const other = await database.reserve()
+    await database`select pg_terminate_backend(${first})`
+    await waitFor(async () => (await holderPid()) === null)
+    const [taken] = await other<{ ok: boolean }[]>`select pg_try_advisory_lock(hashtext(${lockKey})) as ok`
+    assert.equal(taken?.ok, true)
+    await probe.tick()
+    const [otherPid] = await other<{ pid: number }[]>`select pg_backend_pid() as pid`
+    assert.equal(await holderPid(), otherPid?.pid)
+
+    // 对方释放后，下一轮重新取得所有权并继续扫描。
+    await other`select pg_advisory_unlock_all()`
+    await other.release()
+    await probe.tick()
+    const regained = await holderPid()
+    assert.ok(regained && regained !== first && regained !== otherPid?.pid, 'the sweep regains the owner lock on a new session')
+  } finally {
+    await probe.close()
+  }
+  assert.equal(await holderPid(), null, 'close() releases the regained lock')
+})
+
+async function waitFor(condition: () => Promise<boolean>, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs
+  while (!await condition()) {
+    if (Date.now() > deadline) throw new Error('condition not met in time')
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+}
+
 test('NC-04 服务重启后丢失的定时任务执行记为失败并通知所有者', async () => {
   const { userId, workspaceId, agentId, versionId } = await seedOwner('restart')
   const created = await service.create(userId, {

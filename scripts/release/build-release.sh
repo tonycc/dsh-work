@@ -92,6 +92,7 @@ deployment_scripts=(
   install-launchd.sh
   install-release-watcher.sh
   issue-intranet-certificate.sh
+  launchd-job.sh
   preflight.sh
   release-version.sh
   render-endpoint-compose.mjs

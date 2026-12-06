@@ -592,6 +592,16 @@ describe('DSH ACP Runtime Adapter', () => {
     assert.equal(isUnconfirmedMcpFailure('bash', noResponse, true), false, 'only MCP calls')
   })
 
+  it('drops the in-memory record of a settled Attempt once its retention ends', async () => {
+    const adapter = await createAdapter(500, undefined, undefined, { terminalRecordRetentionMs: 50 })
+    const execution = await adapter.execute(manifest('run-release', 'attempt-release'))
+    const result = await execution.done
+    // 收尾刚结束时仍可读取，保留期过后删除，不随运行次数一直增长。
+    assert.equal(adapter.status('run-release')?.status, result.status)
+    await waitForCondition(() => adapter.status('run-release') === undefined)
+    assert.throws(() => adapter.subscribe('run-release', () => undefined), /Run not found/)
+  })
+
   it('hands structured DSH failure info and matched diagnostic rules to the error records, never the raw text (EL8)', async () => {
     const failures: RuntimeAttemptFailure[] = []
     const adapter = await createAdapter(500, undefined, undefined, { onAttemptFailed: failure => { failures.push(failure) } })
