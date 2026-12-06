@@ -75,6 +75,7 @@ import { ExecutionContainerPythonRunner } from './modules/runtime/execution-cont
 import { normalizePythonPackageName } from './modules/skill/skill-installation-plan.ts'
 import { loadBuiltinSkillCatalog } from './modules/skill/builtin-skills.ts'
 import { AgentRecommendationService } from './modules/agent/agent-recommendation-service.ts'
+import { AgentUserQuestionService } from './modules/agent/agent-user-question-service.ts'
 import { SkillSubmissionService } from './modules/skill/skill-submission-service.ts'
 import { registerSkillSubmissionRoutes } from './http/workbench/skill-submission-routes.ts'
 import { SkillSubmissionReviewService } from './modules/skill/skill-submission-review-service.ts'
@@ -387,6 +388,7 @@ async function start() {
     controlledMemory: PostgresControlledMemoryService
     projectTaskTools: ProjectTaskTools
     agentRecommendations: AgentRecommendationService
+    userQuestions: AgentUserQuestionService
     knowledge: WeKnoraKnowledgeProvider
     skillSubmissions: SkillSubmissionService
   }>({
@@ -396,6 +398,7 @@ async function start() {
     controlledMemory: '经验迭代服务',
     projectTaskTools: '项目任务工具',
     agentRecommendations: '推荐服务',
+    userQuestions: '提问服务',
     knowledge: '企业知识检索服务',
     skillSubmissions: 'Skill 提交服务',
   })
@@ -490,6 +493,7 @@ async function start() {
         ? recommendations.listColleagues(manifest, signal)
         : recommendations.recommend(manifest, input, signal)
     },
+    askUserTool: async (input, manifest, signal) => runtimePorts.require('userQuestions').ask(manifest, input, signal),
     knowledgeSearchTool: async (input, manifest, callNumber, signal) => {
       const provider = runtimePorts.require('knowledge')
       if (!provider.searchForTool) throw new Error('企业知识检索服务尚未就绪')
@@ -645,6 +649,7 @@ async function start() {
   const projects = new PostgresProjectService(database, workspaceAgentMembers, projectArchive)
   runtimePorts.provide('projectTaskTools', new ProjectTaskTools(projects, database))
   conversations.setRecommendationReader(runtimePorts.provide('agentRecommendations', new AgentRecommendationService(database, agents, authorization)))
+  conversations.setUserQuestionReader(runtimePorts.provide('userQuestions', new AgentUserQuestionService(database)))
   // AG-03：仓库先建，orchestration 的执行前复核用它反查任务状态（暂停/停用兜底）。
   const automationRepository = new PostgresAutomationRepository(database)
   const orchestration = runtimePorts.provide('orchestration', new RunOrchestrationService(

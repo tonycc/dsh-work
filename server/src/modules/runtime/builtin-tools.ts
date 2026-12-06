@@ -51,6 +51,7 @@ const actorLimited = '按发起成员的任务权限执行，定时执行不装�
 const colleaguesOnly = '只涉及发起员工本人当前可用的 AI 同事，不含本 Agent'
 const skillCreationOnly = 'Agent 版本开启“可创建 Skill”时装配，仅个人对话'
 const knowledgeOnly = '仅个人对话，执行前检索成功时装配；只检索会话所选且员工当前可见的知识库'
+const askUserOnly = 'Agent 版本开启“可向员工提问”时装配，仅个人对话'
 
 export const builtinTools: readonly BuiltinTool[] = [
   { name: 'read', label: '读取文本文件', source: 'dsh', effect: 'read', risk: 'low', assembly: 'always', constraints: [workspace] },
@@ -81,6 +82,7 @@ export const builtinTools: readonly BuiltinTool[] = [
   { name: 'list_available_skills', label: '查看可用的 Skill', source: 'platform', effect: 'read', risk: 'low', assembly: 'personal-conversation', constraints: [skillCreationOnly, '只列出发起员工可选用的 Skill 与平台内置 Skill'] },
   { name: 'knowledge_search', label: '检索企业知识库', source: 'platform', effect: 'read', risk: 'low', assembly: 'personal-conversation', constraints: [knowledgeOnly, '每次回答最多 3 次，只读'] },
   { name: 'skill_draft_save', label: '保存 Skill 草稿', source: 'platform', effect: 'write', risk: 'low', assembly: 'personal-conversation', constraints: [skillCreationOnly, '只保存草稿，提交审核由员工决定', '按 Skill 包规则校验，不覆盖已有 Skill'] },
+  { name: 'ask_user', label: '向员工提问', source: 'platform', effect: 'write', risk: 'low', assembly: 'personal-conversation', constraints: [askUserOnly, '每次 1～3 个问题，提问后结束本轮', '员工的回答作为下一条消息发出'] },
 ]
 
 const byName = new Map(builtinTools.map(tool => [tool.name, tool]))
@@ -139,6 +141,13 @@ export const agentRecommendationToolNamesList = ['list_colleague_agents', 'recom
 
 export function agentRecommendationToolNames(input: { enabled: boolean; personalConversation: boolean }): string[] {
   return input.enabled && input.personalConversation ? [...agentRecommendationToolNamesList] : []
+}
+
+/** 提问工具（功能规则 2.5）：Agent 版本开启且是个人对话中员工发起的交互运行时装配。 */
+export const askUserToolName = 'ask_user'
+
+export function askUserToolNames(input: { enabled: boolean; personalConversation: boolean }): string[] {
+  return input.enabled && input.personalConversation ? [askUserToolName] : []
 }
 
 /**

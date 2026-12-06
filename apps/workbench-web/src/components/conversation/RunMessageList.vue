@@ -8,6 +8,7 @@ import RunApprovalNotice from './RunApprovalNotice.vue'
 import RunArtifactCards from './RunArtifactCards.vue'
 import AgentRecommendationCards from './AgentRecommendationCards.vue'
 import SkillDraftCards from './SkillDraftCards.vue'
+import UserQuestionCards from './UserQuestionCards.vue'
 import RunProgressCard from './RunProgressCard.vue'
 import RunProgressSummary from './RunProgressSummary.vue'
 import { resultOutcomeLabels, useRunProgress } from '@/composables/useRunProgress'
@@ -34,7 +35,9 @@ const props = withDefaults(defineProps<{
   referencedFileIds?: string[]
   /** 右栏正在预览的成果版本（`id@version`），对应卡片标为选中。 */
   previewKey?: string | null
-}>(), { canFollowUp: false, canRetry: false, referencedFileIds: () => [], previewKey: null })
+  /** 提问卡片的回答正在发送：按钮显示加载中，避免重复发送。 */
+  answeringQuestions?: boolean
+}>(), { canFollowUp: false, canRetry: false, referencedFileIds: () => [], previewKey: null, answeringQuestions: false })
 
 const authStore = useAuthStore()
 
@@ -48,6 +51,8 @@ const emit = defineEmits<{
   retry: []
   /** 推荐卡片“去聊天”：带上推荐所在那一轮员工的问题，供目标对话预填。 */
   'open-recommended-agent': [recommendation: AgentRecommendation, prompt: string]
+  /** 提问卡片“发送回答”：作答整理成的消息，由调用方作为本对话的下一条消息发送（功能规则 2.5）。 */
+  'answer-questions': [prompt: string]
 }>()
 
 const task = toRef(props, 'task')
@@ -121,6 +126,18 @@ function skillDraftsForMessage(message: ChatMessage) {
   if (message.role !== 'assistant' || !message.runId) return NONE
   if (lastAssistantIdByRun.value.get(message.runId) !== message.id) return NONE
   return (task.value.skillDrafts ?? []).filter(item => item.runId === message.runId)
+}
+
+/** 提问卡片同样挂在该 Run 最后一条助手回复下（功能规则 2.5）。 */
+function userQuestionsForMessage(message: ChatMessage) {
+  if (message.role !== 'assistant' || !message.runId) return NONE
+  if (lastAssistantIdByRun.value.get(message.runId) !== message.id) return NONE
+  return (task.value.userQuestions ?? []).filter(item => item.runId === message.runId)
+}
+
+/** 只有最新一轮结束后、本人可以继续对话时作答；员工已发出下一条消息后，旧轮次的卡片只读。 */
+function canAnswerQuestions(message: ChatMessage) {
+  return props.canFollowUp && belongsToCurrentRun(message) && isTerminalRun.value
 }
 
 function openRecommendedAgent(recommendation: AgentRecommendation) {
@@ -212,6 +229,12 @@ function messageBadge(message: ChatMessage) {
         @open="openRecommendedAgent"
       />
       <SkillDraftCards :drafts="skillDraftsForMessage(message)" />
+      <UserQuestionCards
+        :questions="userQuestionsForMessage(message)"
+        :answerable="canAnswerQuestions(message)"
+        :sending="answeringQuestions"
+        @answer="emit('answer-questions', $event)"
+      />
 
       <div
         v-if="skippedArtifactsForMessage(message).length"

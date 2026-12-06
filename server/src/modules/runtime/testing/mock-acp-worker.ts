@@ -269,6 +269,18 @@ lines.on('line', (line) => {
       })()
       return
     }
+    // 向员工提问：只在消息含 `[mock:ask-user]` 时提一个带两个选项的问题，然后结束本轮。
+    if (process.env.DSH_PLATFORM_TOOL_SOCKET && currentText.includes('[mock:ask-user]')
+      && (JSON.parse(process.env.DSH_ALLOWED_TOOLS_JSON ?? '[]') as string[]).includes('ask_user')) {
+      void (async () => {
+        try {
+          await callPlatformTool('ask_user', { questions: [{ id: 'period', question: '要统计哪个时间范围？', options: [{ label: '本月（推荐）' }, { label: '本季度' }] }] })
+          pending.answer = '开始之前需要确认统计的时间范围。'
+          finishPrompt(pending, 'end_turn')
+        } catch { failPrompt(pending, 'Platform tool unavailable', 'tool') }
+      })()
+      return
+    }
     // Skill 创建专家：只在消息含 `[mock:skill-draft]` 时在工作区写一个 Skill 目录并保存草稿；
     // 含 `[mock:skill-draft-invalid]` 时写一个缺少 description 的目录，用来观察工具报错。
     if (process.env.DSH_PLATFORM_TOOL_SOCKET && currentText.includes('[mock:skill-draft')

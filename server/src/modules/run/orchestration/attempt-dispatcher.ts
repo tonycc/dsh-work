@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { assertRuntimeModelRequirements } from '../../runtime/execution-capabilities.ts'
 import type { RuntimeManifest } from '../../runtime/runtime-types.ts'
 import { compileRuntimeManifest } from '../../runtime/manifest-compiler.ts'
-import { agentRecommendationToolNames, builtinToolReference, executionToolNames, knowledgeSearchToolNames, projectTaskToolNames, skillCreationToolNames } from '../../runtime/builtin-tools.ts'
+import { agentRecommendationToolNames, askUserToolNames, builtinToolReference, executionToolNames, knowledgeSearchToolNames, projectTaskToolNames, skillCreationToolNames } from '../../runtime/builtin-tools.ts'
 import type { PreparedRuntimeFile } from '../../workbench/application/postgres-content-service.ts'
 import type { RuntimeAuthorizationDecision } from '../../authorization/postgres-authorization-service.ts'
 import { authorizationDenied } from '../../../domain/authorization-errors.ts'
@@ -102,6 +102,7 @@ export class AttemptDispatcher {
           projectTasksEnabled: false,
           agentRecommendationEnabled: false,
           skillCreationEnabled: false,
+          askUserEnabled: false,
           mcpConnections: [],
           approvalMode: 'risk_based' as const,
           maxOutputBytes: 65536,
@@ -188,6 +189,12 @@ export class AttemptDispatcher {
       ...(!input.purpose
         ? agentRecommendationToolNames({
             enabled: agent.agentRecommendationEnabled,
+            personalConversation: input.personalConversation === true,
+          })
+        : []),
+      ...(!input.purpose
+        ? askUserToolNames({
+            enabled: agent.askUserEnabled,
             personalConversation: input.personalConversation === true,
           })
         : []),

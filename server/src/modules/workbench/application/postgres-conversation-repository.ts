@@ -1,7 +1,7 @@
 import { tenantId } from '../../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
-import type { AgentRecommendationView, ChatMessage, RunStep, SkillDraftView, TaskRun, TaskRunError } from '../../../domain/types.ts'
+import type { AgentRecommendationView, AgentUserQuestionView, ChatMessage, RunStep, SkillDraftView, TaskRun, TaskRunError } from '../../../domain/types.ts'
 import { deriveTaskResult, type TaskResult, type TaskResultEvidence, type TaskResultOutcome } from '../../../domain/task-result.ts'
 import type { DatabaseClient, DatabaseTransaction } from '../../../infrastructure/postgres/database.ts'
 import type postgres from 'postgres'
@@ -194,11 +194,16 @@ export interface AgentRecommendationReader {
   loadForRuns(runIds: string[], viewerUserId: string): Promise<AgentRecommendationView[]>
 }
 
+export interface AgentUserQuestionReader {
+  loadForRuns(runIds: string[], viewerUserId: string): Promise<AgentUserQuestionView[]>
+}
+
 export class PostgresConversationRepository {
   private readonly database: DatabaseClient
   private readonly workspaces: PostgresWorkspaceService
   private recommendations?: AgentRecommendationReader
   private skillDrafts?: SkillDraftReader
+  private userQuestions?: AgentUserQuestionReader
 
   constructor(database: DatabaseClient, workspaces = new PostgresWorkspaceService(database)) {
     this.database = database
@@ -212,6 +217,11 @@ export class PostgresConversationRepository {
 
   setRecommendationReader(reader: AgentRecommendationReader) {
     this.recommendations = reader
+  }
+
+  /** 功能规则 2.5：会话详情装载提问卡片。生产组装时接入；测试替身未接时详情不含提问。 */
+  setUserQuestionReader(reader: AgentUserQuestionReader) {
+    this.userQuestions = reader
   }
 
   /**
@@ -1743,6 +1753,9 @@ export class PostgresConversationRepository {
     const skillDrafts = viewerUserId && this.skillDrafts && row.workspaceType === 'personal'
       ? await this.skillDrafts.loadForRuns([...new Set([row.id, ...threadRunIds])], viewerUserId)
       : []
+    const userQuestions = viewerUserId && this.userQuestions && row.workspaceType === 'personal'
+      ? await this.userQuestions.loadForRuns([...new Set([row.id, ...threadRunIds])], viewerUserId)
+      : []
     const prompt = runMessages.find((message) => message.role === 'user')?.content ?? row.title
     return {
       id: row.id,
@@ -1767,6 +1780,7 @@ export class PostgresConversationRepository {
       ...(threadRuns ? { threadRuns } : {}),
       ...(recommendations.length ? { recommendations } : {}),
       ...(skillDrafts.length ? { skillDrafts } : {}),
+      ...(userQuestions.length ? { userQuestions } : {}),
       result: deriveTaskResult(evidence),
       attachments: attachmentsByRun.get(row.id) ?? [],
       skill: row.selectedSkillId && row.selectedSkillName && row.selectedSkillVersion

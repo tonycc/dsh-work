@@ -169,6 +169,8 @@ export interface TaskRun {
   recommendations?: AgentRecommendationView[]
   /** 功能规则 5.6：各 Run 当前 Attempt 保存的 Skill 草稿，只给提交人本人看。 */
   skillDrafts?: SkillDraftView[]
+  /** 功能规则 2.5：各 Run 当前 Attempt 向员工提出的问题，只给被提问的员工本人看。 */
+  userQuestions?: AgentUserQuestionView[]
   attachments: string[]
   skill?: {
     id: string
@@ -490,6 +492,22 @@ export interface AgentRecommendationView {
   suggestedPrompt?: string
   /** 查看时该同事是否仍对查看者可用。 */
   available: boolean
+}
+
+/** Agent 向员工提出的一个问题（功能规则 2.5）：给出选项时员工可点选，也可另外补充说明。 */
+export interface AgentUserQuestionItem {
+  id: string
+  question: string
+  header?: string
+  options?: Array<{ label: string; description?: string }>
+  multiSelect?: boolean
+}
+
+/** 会话详情中的一张提问卡片：挂在该 Run 最后一条回复下，员工作答后作为下一条消息发出。 */
+export interface AgentUserQuestionView {
+  id: string
+  runId: string
+  questions: AgentUserQuestionItem[]
 }
 
 export interface SkillDependencySummary {

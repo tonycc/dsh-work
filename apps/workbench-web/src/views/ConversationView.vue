@@ -646,6 +646,19 @@ async function submitFollowUp(payload: { prompt: string; files: File[]; workspac
   }
 }
 
+/** 功能规则 2.5：提问卡片的回答作为本对话的下一条消息，走与输入框相同的发送入口。 */
+const answeringQuestions = ref(false)
+
+async function answerQuestions(prompt: string) {
+  if (!task.value || answeringQuestions.value) return
+  answeringQuestions.value = true
+  try {
+    await submitFollowUp({ prompt, files: [], workspaceId: task.value.workspaceId, mentions: [] })
+  } finally {
+    answeringQuestions.value = false
+  }
+}
+
 /** 会话模式：@ 触发新的 Run 并跳到 Run 详情；普通消息留在共享讨论线程。 */
 async function submitSessionMessage(payload: { prompt: string; files: File[]; workspaceId: string; mentions: string[]; confirm?: () => void }) {
   const thread = sessionThread.value
@@ -1225,6 +1238,8 @@ watch(
             @open-details="detailsOpen = true"
             @retry="retryRun"
             @open-recommended-agent="openRecommendedAgent"
+            :answering-questions="answeringQuestions"
+            @answer-questions="answerQuestions"
           />
 
           <div class="conversation-end" aria-hidden="true"></div>

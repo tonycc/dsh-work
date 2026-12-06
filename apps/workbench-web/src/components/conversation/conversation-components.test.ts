@@ -285,6 +285,57 @@ describe('RunMessageList', () => {
     expect(wrapper.emitted('open-recommended-agent')).toEqual([[recommendation, '请分析本月订单的交期风险，列出可能延期的订单和原因。']])
   })
 
+  it('ASK-01: the question card sits under the run’s last reply and turns the answer into the next message', async () => {
+    const questions = [{
+      id: 'q-1', runId: 'run-1',
+      questions: [
+        { id: 'period', header: '时间范围', question: '要统计哪个时间范围？', options: [{ label: '本月（推荐）' }, { label: '本季度', description: '按自然季度' }] },
+        { id: 'regions', question: '包括哪些区域？', options: [{ label: '华东' }, { label: '华南' }, { label: '华北' }], multiSelect: true },
+        { id: 'note', question: '还有其他要求吗？' },
+      ],
+    }]
+    const mountList = (canFollowUp: boolean, id = 'run-1') => mount(RunMessageList, {
+      global,
+      props: {
+        task: run({
+          id,
+          messages: [
+            { id: 'u1', role: 'user', content: '帮我统计销售额', createdAt: '10:00', runId: 'run-1' },
+            { id: 'a1', role: 'assistant', content: '先确认几件事', createdAt: '10:01', runId: 'run-1' },
+          ],
+          userQuestions: questions,
+        }),
+        isOwn: (m: ChatMessage) => m.role === 'user',
+        canFollowUp,
+      },
+    })
+    const wrapper = mountList(true)
+    const card = wrapper.get('[data-testid="user-questions"]')
+    expect(card.text()).toContain('要统计哪个时间范围？')
+    const send = () => wrapper.findAll('button').find(button => button.text() === '发送回答')!
+    expect(send().attributes('disabled'), '未作答时不能发送').toBeDefined()
+
+    const option = (label: string) => wrapper.findAll('.user-question__option').find(button => button.text().startsWith(label))!
+    await option('本季度').trigger('click')
+    await option('本月（推荐）').trigger('click')
+    expect(option('本月（推荐）').attributes('aria-checked'), '单选：选中新的取消旧的').toBe('true')
+    expect(option('本季度').attributes('aria-checked')).toBe('false')
+    await option('华东').trigger('click')
+    await option('华北').trigger('click')
+    const inputs = wrapper.findAll('input')
+    await inputs[1]!.setValue('不含退货')
+    await inputs[2]!.setValue('按周汇总')
+    await send().trigger('click')
+    expect(wrapper.emitted('answer-questions')).toEqual([['时间范围：本月（推荐）\n包括哪些区域？：华东、华北；不含退货\n还有其他要求吗？：按周汇总']])
+
+    // 员工已发出下一条消息（当前轮次已不是这一轮）或不能继续对话时，卡片只读。
+    for (const readonly of [mountList(false), mountList(true, 'run-2')]) {
+      expect(readonly.find('[data-testid="user-questions"]').exists()).toBe(true)
+      expect(readonly.findAll('button').some(button => button.text() === '发送回答')).toBe(false)
+      expect(readonly.findAll('input')).toHaveLength(0)
+    }
+  })
+
   it('SKC-01: the Skill draft card sits under the run’s last reply; the employee submits, withdraws and previews it', async () => {
     const draft = (overrides: Partial<SkillDraft> = {}): SkillDraft => ({
       submissionId: 'sub-1', versionId: 'ver-2', versionNumber: 2, runId: 'run-1', name: '销售周报汇总',

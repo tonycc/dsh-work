@@ -235,6 +235,12 @@ export interface DshAcpRuntimeAdapterConfiguration {
     manifest: RuntimeManifest,
     signal: AbortSignal,
   ) => Promise<unknown>
+  /** 功能规则 2.5：Agent 向员工提问，只在员工个人对话中装配；只登记问题，回答作为下一条消息。 */
+  askUserTool?: (
+    input: Record<string, unknown>,
+    manifest: RuntimeManifest,
+    signal: AbortSignal,
+  ) => Promise<unknown>
   /**
    * 功能规则 5.6：查看可用 Skill 与保存 Skill 草稿，只在员工个人对话中装配。保存时读取本 Attempt
    * 的工作区；与其他平台工具一样，调用前已确认执行容器静止，宿主读取时容器内没有命令在运行。
@@ -768,6 +774,11 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
         const handle = this.configuration.agentRecommendationTool
         if (!handle) throw dependencyUnavailable('推荐 AI 同事不可用：未配置推荐服务')
         registerPlatformTool(name, async (input, signal) => handle(name, input, record.manifest, signal))
+      }
+      if (record.manifest.tools.some(tool => tool.id === 'ask_user')) {
+        const handle = this.configuration.askUserTool
+        if (!handle) throw dependencyUnavailable('向员工提问不可用：未配置提问服务')
+        registerPlatformTool('ask_user', async (input, signal) => handle(input, record.manifest, signal))
       }
       if (record.manifest.tools.some(tool => tool.id === 'knowledge_search')) {
         const handle = this.configuration.knowledgeSearchTool

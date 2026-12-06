@@ -141,6 +141,19 @@ const referencedArtifactFileIds = computed(() => referencedArtifacts.value.map(i
 const previewArtifact = ref<Artifact | null>(null)
 const previewDocked = useMediaQuery('(min-width: 1280px)', true)
 const previewKey = computed(() => previewArtifact.value ? `${previewArtifact.value.id}@${previewArtifact.value.version}` : null)
+/** 功能规则 2.5：提问卡片的回答作为最近一段会话的下一条消息，走与输入框相同的发送入口。 */
+const answeringQuestions = ref(false)
+
+async function answerQuestions(prompt: string) {
+  if (answeringQuestions.value) return
+  answeringQuestions.value = true
+  try {
+    await submit({ prompt, files: [], workspaceId: '', mentions: [], confirm: () => undefined })
+  } finally {
+    answeringQuestions.value = false
+  }
+}
+
 watch(() => props.agentId, () => { previewArtifact.value = null })
 
 /** 只有续写目标那一段可以“继续修改”：引用只在同一会话内有效。 */
@@ -445,6 +458,8 @@ watch(() => latestTask.value?.messages.at(-1)?.content.length, (length, previous
                 @copy-link="copyConversationLink(segmentLink(segment))"
                 @retry="retryRun"
                 @open-recommended-agent="openRecommendedAgent"
+                :answering-questions="answeringQuestions"
+                @answer-questions="answerQuestions"
               />
               <p v-else-if="segmentErrors[segment.sessionId]" class="collab-segment__empty" role="alert">
                 这段对话暂时无法读取：{{ segmentErrors[segment.sessionId] }}

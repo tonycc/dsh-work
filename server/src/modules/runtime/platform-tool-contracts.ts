@@ -195,6 +195,41 @@ export const platformToolContracts = {
     outputSchema: objectOutput,
     effect: 'write', retryPolicy: 'never', concurrencyPolicy: 'serialized', timeoutMs: 30_000,
   }),
+  // 向员工提问（功能规则 2.5）：只登记问题，不重试；同一 Attempt 再次调用替换上一组。
+  ask_user: contract({
+    inputSchema: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        questions: {
+          type: 'array', minItems: 1, maxItems: 3,
+          items: {
+            type: 'object', additionalProperties: false,
+            properties: {
+              id: { type: 'string', minLength: 1, maxLength: 40 },
+              question: { type: 'string', minLength: 1, maxLength: 200 },
+              header: { type: 'string', minLength: 1, maxLength: 20 },
+              options: {
+                type: 'array', minItems: 2, maxItems: 6,
+                items: {
+                  type: 'object', additionalProperties: false,
+                  properties: {
+                    label: { type: 'string', minLength: 1, maxLength: 40 },
+                    description: { type: 'string', minLength: 1, maxLength: 120 },
+                  },
+                  required: ['label'],
+                },
+              },
+              multiSelect: { type: 'boolean' },
+            },
+            required: ['id', 'question'],
+          },
+        },
+      },
+      required: ['questions'],
+    },
+    outputSchema: objectOutput,
+    effect: 'write', retryPolicy: 'never', concurrencyPolicy: 'serialized', timeoutMs: 30_000,
+  }),
   list_available_skills: contract({
     inputSchema: {
       type: 'object', additionalProperties: false,
@@ -299,6 +334,7 @@ const projectTaskTools = new Set<string>([
   'list_colleague_agents', 'recommend_agents',
   'list_available_skills', 'skill_draft_save',
   'knowledge_search',
+  'ask_user',
 ])
 
 export function assertPlatformToolPurpose(manifest: Pick<RuntimeManifest, 'purpose' | 'tools'>): void {

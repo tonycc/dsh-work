@@ -280,6 +280,7 @@ export class AdminQueryService {
       agentRecommendationEnabled: input.agentRecommendationEnabled === true,
       skillCreationEnabled: input.skillCreationEnabled === true,
       webFetchEnabled: input.webFetchEnabled === true,
+      askUserEnabled: input.askUserEnabled === true,
     }
     assertDraftConfiguration(normalizedInput)
 
@@ -290,7 +291,7 @@ export class AdminQueryService {
     void _scopes
     void _visibility
     const { webSearchEnabled: _webSearch, projectTasksEnabled: _projectTasks, agentRecommendationEnabled: _recommendation,
-      skillCreationEnabled: _skillCreation, webFetchEnabled: _webFetch, ...definition } = configuration
+      skillCreationEnabled: _skillCreation, webFetchEnabled: _webFetch, askUserEnabled: _askUser, ...definition } = configuration
     const agent: AgentDefinition = {
       ...definition,
       capabilities: normalizeCapabilityFlags(configuration),
@@ -325,7 +326,7 @@ export class AdminQueryService {
     void _actor
     void _revision
     const { webSearchEnabled: _webSearch, projectTasksEnabled: _projectTasks, agentRecommendationEnabled: _recommendation,
-      skillCreationEnabled: _skillCreation, webFetchEnabled: _webFetch, ...submittedDefinition } = submittedConfiguration
+      skillCreationEnabled: _skillCreation, webFetchEnabled: _webFetch, askUserEnabled: _askUser, ...submittedDefinition } = submittedConfiguration
     const configuration = {
       ...submittedDefinition,
       capabilities: mergeCapabilityFlags(submittedConfiguration, current.capabilities),
