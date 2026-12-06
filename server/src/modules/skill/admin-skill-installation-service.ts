@@ -665,7 +665,7 @@ async function requireAdminInTransaction(tx: DatabaseTransaction, userId: string
   const [actor] = await tx`
     select u.id from users u join user_roles ur on ur.tenant_id = u.tenant_id and ur.user_id = u.id
     join roles r on r.tenant_id = ur.tenant_id and r.id = ur.role_id
-    where u.tenant_id = ${tenant} and u.id = ${userId} and u.status = 'active' and ur.source_key = 'local' and r.status = 'active'
+    where u.tenant_id = ${tenant} and u.id = ${userId} and u.status = 'active' and r.status = 'active'
       and (ur.valid_until is null or ur.valid_until > now()) and r.permissions ?| ${acceptedAdminPermissions('skill', 'write')}::text[]
     for share of u, ur, r
   `

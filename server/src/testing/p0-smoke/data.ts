@@ -20,7 +20,6 @@ export const prototypeUsers: Record<UserProfile['role'], UserProfile> = {
     department: '供应链中心',
     avatarText: '林',
     role: 'employee',
-    dataScopes: ['工厂一', '华东仓'],
   },
   department_manager: {
     id: 'U10021',
@@ -29,7 +28,6 @@ export const prototypeUsers: Record<UserProfile['role'], UserProfile> = {
     department: '供应链中心',
     avatarText: '周',
     role: 'department_manager',
-    dataScopes: ['供应链中心', '工厂一', '工厂二'],
   },
   business_admin: {
     id: 'U00009',
@@ -38,7 +36,6 @@ export const prototypeUsers: Record<UserProfile['role'], UserProfile> = {
     department: '数字化中心',
     avatarText: '唐',
     role: 'business_admin',
-    dataScopes: ['业务配置'],
   },
   platform_admin: {
     id: 'U00008',
@@ -47,7 +44,6 @@ export const prototypeUsers: Record<UserProfile['role'], UserProfile> = {
     department: '数字化中心',
     avatarText: '陈',
     role: 'platform_admin',
-    dataScopes: ['平台配置'],
   },
   auditor: {
     id: 'U00019',
@@ -56,7 +52,6 @@ export const prototypeUsers: Record<UserProfile['role'], UserProfile> = {
     department: '信息安全部',
     avatarText: '沈',
     role: 'auditor',
-    dataScopes: ['授权审计记录'],
   },
 }
 
@@ -805,7 +800,6 @@ export const mockAgents: AgentDefinition[] = [
     owner: '陈默',
     department: '数字化中心',
     visibility: '全体试点员工',
-    roleIds: ['role-employee', 'role-supply', 'role-manager'],
     status: 'published',
     version: '1.2.0',
     welcomeMessage: '你好，我可以帮助你查询企业知识、分析业务数据和处理文件。',
@@ -826,7 +820,6 @@ export const mockAgents: AgentDefinition[] = [
     owner: '周衡',
     department: '供应链中心',
     visibility: '供应链中心',
-    roleIds: ['role-supply', 'role-manager'],
     status: 'draft',
     version: '0.4.0',
     welcomeMessage: '请告诉我需要分析的经营主题、统计范围和时间周期。',
@@ -849,7 +842,6 @@ export const mockAgents: AgentDefinition[] = [
     owner: '陈默',
     department: '数字化中心',
     visibility: '全体试点员工',
-    roleIds: ['role-employee', 'role-supply', 'role-manager'],
     status: 'disabled',
     version: '1.0.0',
     welcomeMessage: '你好，我可以帮你把常用的工作方法做成 Skill。说说你想让它帮你做什么、平时怎么做，最好附一个示例。',

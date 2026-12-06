@@ -436,9 +436,9 @@ export const useContentStore = defineStore('admin-content', () => {
 })
 
 function toAgentSummary(agent: AgentDefinition): AgentSummary {
-  const { id, name, description, owner, department, visibility, roleIds, allowWorkspaceJoin, status, version,
+  const { id, name, description, owner, department, visibility, allowWorkspaceJoin, status, version,
     activeVersion, pendingVersionStatus, updatedAt, revision } = agent
-  return { id, name, description, owner, department, visibility, roleIds, allowWorkspaceJoin, status, version,
+  return { id, name, description, owner, department, visibility, allowWorkspaceJoin, status, version,
     activeVersion, pendingVersionStatus, updatedAt, revision }
 }
 

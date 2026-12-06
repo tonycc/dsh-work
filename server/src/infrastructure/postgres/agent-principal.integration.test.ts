@@ -43,12 +43,12 @@ test('new Agent has a stable principal distinct from its governance owner, and d
     values (${actor}, ${tenantId}, ${`directory:${actor}`}, '治理负责人', 'active', 'local', true)
   `
   await database`
-    insert into user_roles (tenant_id, user_id, role_id, source_key)
-    values (${tenantId}, ${actor}, 'role-platform-admin', 'local') on conflict do nothing
+    insert into user_roles (tenant_id, user_id, role_id)
+    values (${tenantId}, ${actor}, 'role-platform-admin') on conflict do nothing
   `
   await database`
-    insert into user_roles (tenant_id, user_id, role_id, source_key)
-    values (${tenantId}, ${actor}, 'role-employee', 'local') on conflict do nothing
+    insert into user_roles (tenant_id, user_id, role_id)
+    values (${tenantId}, ${actor}, 'role-employee') on conflict do nothing
   `
   const agents = new PostgresAgentService(database)
   const created = await agents.createAgent({
@@ -107,24 +107,21 @@ test('new Agent has a stable principal distinct from its governance owner, and d
   assert.equal((await agents.listWorkbenchAgents(actor)).some(agent => agent.id === agentId), true)
   const access = new PostgresAgentAccessService(database)
   const ungranted = await access.getAccess(agentId)
-  assert.deepEqual({ visible: ungranted.visibility, scopes: ungranted.dataScopes },
-    { visible: { all: true, departments: [], users: [] }, scopes: [] })
+  assert.deepEqual(ungranted.visibility, { all: true, departments: [], users: [] })
   // 没有声明能力时只列出平台默认的知识库检索，创建时不自动批准（RO-S3）。
   assert.deepEqual(ungranted.capabilities.map(item => [item.key, item.approved, item.platformDefault]), [['knowledge', false, true]])
   const basicDecision = await authorization.authorizeRuntime({ userId: actor, agentVersionId: versionId })
   assert.deepEqual(basicDecision.roleIds, [])
   assert.deepEqual(basicDecision.permissions, [])
   assert.deepEqual(basicDecision.dataScopes, [])
-  // 旧客户端传入的岗位角色与数据范围都被忽略。
   const granted = await access.updateAccess({ agentId, actor, expectedRevision: ungranted.revision,
-    visibility: { all: true }, roleIds: ['role-employee'], dataScopes: ['workspace:authorized'], approvedCapabilities: ['knowledge'],
+    visibility: { all: true }, approvedCapabilities: ['knowledge'],
   })
   assert.equal(granted.revision, ungranted.revision + 1)
   assert.equal(granted.capabilities.find(item => item.key === 'knowledge')?.approved, true)
   const initialDecision = await authorization.authorizeRuntime({ userId: actor, agentVersionId: versionId })
   assert.equal(initialDecision.executorPrincipalId, principal.id)
   assert.deepEqual(initialDecision.roleIds, [])
-  assert.deepEqual(granted.dataScopes, [])
   assert.deepEqual(initialDecision.dataScopes, [])
   assert.deepEqual(await authorization.resolveAgentPrincipalTrialScope(versionId), { roleIds: [], dataScopes: [] })
   const revoked = await access.updateAccess({ agentId, actor, expectedRevision: granted.revision,

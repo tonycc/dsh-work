@@ -372,7 +372,7 @@ export class WeKnoraKnowledgeProvider implements KnowledgeProvider {
         title,
         version: formatVersion(updatedAt),
         effectiveDate: formatDate(updatedAt),
-        dataScope: `knowledge:${base.name}`,
+        source: `knowledge:${base.name}`,
         contentChecksum,
         excerpt,
       })

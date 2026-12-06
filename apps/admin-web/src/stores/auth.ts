@@ -19,7 +19,6 @@ const loadingUser: AdminUserProfile = {
   department: '—',
   avatarText: '…',
   role: 'auditor',
-  dataScopes: [],
 }
 
 export const useAuthStore = defineStore('admin-auth', () => {

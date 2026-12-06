@@ -83,7 +83,6 @@ export interface AdminUserProfile {
   department: string
   avatarText: string
   role: AdminRole
-  dataScopes: string[]
 }
 
 export interface AdminSession {
@@ -103,7 +102,6 @@ export interface IdentityRoleSummary {
   description: string
   status: 'active' | 'disabled'
   permissions: string[]
-  dataScopes: string[]
   userCount: number
   system: boolean
   updatedAt: string
@@ -167,7 +165,6 @@ export interface IdentityUserSummary {
   status: 'active' | 'disabled'
   authorizationVersion: number
   roles: Array<Pick<IdentityRoleSummary, 'id' | 'code' | 'name' | 'status'>>
-  dataScopes: string[]
   activeSessionCount: number
   lastSeenAt: string | null
   /** 钉钉绑定（钉钉接入 DT-S1）。 */
@@ -417,10 +414,8 @@ export interface AgentDefinition {
   description: string
   owner: string
   department: string
-  /** 员工可见范围的摘要文字，由 roleIds 派生。 */
+  /** Agent 可见范围的一句话描述（如“全体员工”“销售部（含下级）”），立即生效。 */
   visibility: string
-  /** Agent 可见范围的一句话描述（如“全体员工”“销售部（含下级）”）；在岗位权限中修改，立即生效。 */
-  roleIds: string[]
   allowWorkspaceJoin: boolean
   status: PublishStatus
   version: string
@@ -447,7 +442,7 @@ export interface AgentDefinition {
 
 /** Agent 列表（GET /agents）只返回列表需要的字段；详情与编辑页按 id 读取完整定义。 */
 export type AgentSummary = Pick<AgentDefinition,
-  | 'id' | 'name' | 'description' | 'owner' | 'department' | 'visibility' | 'roleIds' | 'allowWorkspaceJoin'
+  | 'id' | 'name' | 'description' | 'owner' | 'department' | 'visibility' | 'allowWorkspaceJoin'
   | 'status' | 'version' | 'activeVersion' | 'pendingVersionStatus' | 'updatedAt' | 'revision'>
 
 /** GET /agent-limits：Agent Spec 字段边界与验证限额，前端表单校验与服务端共用。 */
@@ -516,8 +511,6 @@ export interface AgentAccess {
   principalStatus: 'active' | 'disabled'
   visibility: ResourceVisibility
   capabilities: AgentCapabilityItem[]
-  dataScopes: string[]
-  scopeOptions: string[]
   routines: Array<{
     id: string; name: string; status: string; schedule: Partial<AgentRoutineSchedule>
     recipientUserId: string; recipientName: string

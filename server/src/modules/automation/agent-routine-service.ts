@@ -252,7 +252,7 @@ export class AgentRoutineService {
   }
 
   async enable(actorUserId: string, agentId: string, id: string,
-    approved: { roleIds?: string[]; dataScopes?: string[]; expectedRevision: number }): Promise<AgentRoutine> {
+    approved: { expectedRevision: number }): Promise<AgentRoutine> {
     await this.authorization.requireAdminModule(actorUserId, 'agent', 'write')
     const routine = await this.get(id)
     if (routine.agentId !== agentId) throw missing()

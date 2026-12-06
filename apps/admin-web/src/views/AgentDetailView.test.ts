@@ -15,7 +15,7 @@ afterEach(() => vi.restoreAllMocks())
 
 const agent: AgentDefinition = {
   id: 'agent-detail-ui', name: '详情页 Agent', description: '用于验证详情页分区与运行记录。', owner: '陈默',
-  department: 'platform', visibility: '全体试点员工', roleIds: ['role-employee'], allowWorkspaceJoin: true,
+  department: 'platform', visibility: '全体试点员工', allowWorkspaceJoin: true,
   status: 'draft', version: '0.2.0', activeVersion: '0.1.0',
   welcomeMessage: '', examplePrompts: ['请介绍你能提供哪些帮助'], systemPrompt: '你是测试 Agent，只处理当前输入并说明依据。',
   workInstructions: '', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300,

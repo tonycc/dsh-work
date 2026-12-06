@@ -155,12 +155,6 @@ export function missingPermissions(granted: Iterable<string>, held: Iterable<str
   return [...new Set(granted)].filter(code => !heldExpanded.has(code)).sort()
 }
 
-/** 数据范围按值逐项比较；返回操作人没有的范围值。 */
-export function missingDataScopes(granted: Iterable<string>, held: Iterable<string>): string[] {
-  const heldSet = toSet(held)
-  return [...new Set(granted)].filter(scope => !heldSet.has(scope)).sort()
-}
-
 /** 管理端专用 Run 的用途与所需模块写权限（功能规则第 13 节）。`admin-assistant` 只需能使用管理助手。 */
 export const ADMIN_RUN_PURPOSE_MODULES = {
   'admin-skill-install': 'skill',

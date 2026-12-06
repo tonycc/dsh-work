@@ -15,7 +15,7 @@ afterEach(() => vi.restoreAllMocks())
 
 const draftAgent: AgentDefinition = {
   id: 'agent-draft-ui', name: '草稿流程 Agent', description: '用于验证草稿编辑流程的步骤与发布跳转。', owner: '陈默',
-  department: 'platform', visibility: '未设置', roleIds: [], allowWorkspaceJoin: false,
+  department: 'platform', visibility: '未设置', allowWorkspaceJoin: false,
   status: 'draft', version: '0.1.0', activeVersion: null,
   welcomeMessage: '', examplePrompts: ['请介绍你能提供哪些帮助'], systemPrompt: '你是测试 Agent，只处理当前输入并说明依据。',
   workInstructions: '', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300,
@@ -61,7 +61,7 @@ const AccessPanelStub = defineComponent({
 function accessFixture(overrides: Partial<AgentAccess> = {}): AgentAccess {
   return {
     agentId: draftAgent.id, revision: 2, principalId: `principal-agent-${draftAgent.id}`, principalStatus: 'active',
-    visibility: { all: true, departments: [], users: [] }, dataScopes: [], scopeOptions: [],
+    visibility: { all: true, departments: [], users: [] },
     capabilities: [{ key: 'knowledge', kind: 'knowledge', label: '检索企业知识库', approved: false, platformDefault: true }],
     routines: [],
     ...overrides,
@@ -123,7 +123,7 @@ it('从未发布的 Agent 按四步编辑：职责与人格、能力、权限、
 })
 
 it('已发布的 Agent 不显示权限步骤，权限留在详情页', async () => {
-  const published: AgentDefinition = { ...draftAgent, status: 'published', version: '0.2.0', activeVersion: '0.1.0', roleIds: ['role-employee'] }
+  const published: AgentDefinition = { ...draftAgent, status: 'published', version: '0.2.0', activeVersion: '0.1.0'}
   const { wrapper } = await mountDraft({
     agent: published, versions: [versionRecord(published, '0.2.0', 'draft'), versionRecord(published, '0.1.0', 'published')],
   })

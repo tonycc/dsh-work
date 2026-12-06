@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
 import { userUsableResources, type VisibleResource } from '../authorization/visible-resources.ts'
 import { LOCAL_PERMISSIONS } from './types.ts'
-import { ADMIN_MODULE_LABELS, ADMIN_MODULES, adminModulePermission, missingDataScopes, missingPermissions } from '../../domain/admin-permissions.ts'
+import { ADMIN_MODULE_LABELS, ADMIN_MODULES, adminModulePermission, missingPermissions } from '../../domain/admin-permissions.ts'
 import { invalidRequest, notFound, stateConflict } from '../../domain/request-errors.ts'
 import { assertCanGrant, assertCanManageUser, assertCanReduceRole, loadRoleGrants, requireAdminModuleActor } from '../authorization/admin-actor.ts'
 
@@ -36,7 +36,6 @@ interface UserListRow {
   status: 'active' | 'disabled'
   authorizationVersion: number
   roles: Array<{ id: string; code: string; name: string; status: string }>
-  dataScopes: string[]
   activeSessionCount: number
   lastSeenAt: Date | null
   /**
@@ -143,10 +142,8 @@ export class IdentityAdministrationService {
                    from user_roles ur
                    join roles r on r.tenant_id = ur.tenant_id and r.id = ur.role_id
                   where ur.tenant_id = u.tenant_id and ur.user_id = u.id
-                    and ur.source_key = 'local'
                     and (ur.valid_until is null or ur.valid_until > now())
                ), '[]'::jsonb) as roles,
-               '[]'::jsonb as "dataScopes" /* 数据范围已停用（RO-S1） */,
                (select count(*)::integer from authentication_sessions s
                  where s.tenant_id = u.tenant_id and s.user_id = u.id
                    and s.revoked_at is null and s.expires_at > now()) as "activeSessionCount",
@@ -202,13 +199,11 @@ export class IdentityAdministrationService {
       description: string
       status: 'active' | 'disabled'
       permissions: string[]
-      dataScopes: string[]
       userCount: number
       system: boolean
       updatedAt: Date
     }[]>`
       select r.id, r.code, r.name, r.description, r.status, r.permissions,
-             '[]'::jsonb as "dataScopes" /* 数据范围已停用（RO-S1） */,
              (select count(distinct ur.user_id)::integer from user_roles ur
                join users u on u.tenant_id = ur.tenant_id and u.id = ur.user_id
               where ur.tenant_id = r.tenant_id and ur.role_id = r.id
@@ -239,7 +234,6 @@ export class IdentityAdministrationService {
     name: string
     description?: string
     permissions?: string[]
-    dataScopes?: string[]
     actorId: string
   }) {
     const normalized = normalizeRoleInput(input)
@@ -258,7 +252,6 @@ export class IdentityAdministrationService {
         returning id
       `
       if (!created) throw stateConflict(`不能重复使用角色编码：${normalized.code}`)
-      await replaceScopes(transaction, 'role', roleId, normalized.dataScopes, input.actorId)
       await appendAdministrationAudit(transaction, {
         actorId: input.actorId,
         action: 'authorization.role.create',
@@ -276,13 +269,11 @@ export class IdentityAdministrationService {
     description?: string
     status: 'active' | 'disabled'
     permissions: string[]
-    dataScopes: string[]
     actorId: string
   }) {
     const name = requiredText(input.name, '角色名称', 80)
     const description = optionalText(input.description, 500)
     const permissions = normalizePermissions(input.permissions)
-    const dataScopes = normalizeScopes(input.dataScopes)
     if (input.roleId === PLATFORM_ADMIN_ROLE || input.roleId === EMPLOYEE_ROLE) {
       throw stateConflict('内置角色不能修改')
     }
@@ -293,12 +284,11 @@ export class IdentityAdministrationService {
       // 停用的角色重新启用后会恢复权限，判断“现有权限”时不看角色状态。
       const existing = await loadRoleGrants(transaction, [input.roleId], { includeDisabled: true })
       await assertCanGrant(transaction, input.actorId, existing, '这个角色现有的权限')
-      await assertCanGrant(transaction, input.actorId, { permissions, dataScopes }, '修改后的角色权限')
+      await assertCanGrant(transaction, input.actorId, { permissions }, '修改后的角色权限')
       // 减权会让持有人降权（功能规则第 13 节）：持有人里有操作人不能操作的账号时不允许。
       // 按包含关系比较：读改成写（只存写码）等升级不算减权。
       const reduced = (current?.status === 'active' && input.status !== 'active')
         || missingPermissions(existing.permissions, permissions).length > 0
-        || missingDataScopes(existing.dataScopes, dataScopes).length > 0
       if (reduced) await assertCanReduceRole(transaction, input.actorId, input.roleId)
       const [role] = await transaction<{ id: string }[]>`
         update roles set name = ${name}, description = ${description}, status = ${input.status},
@@ -307,7 +297,6 @@ export class IdentityAdministrationService {
         returning id
       `
       if (!role) throw notFound(`角色不存在：${input.roleId}`)
-      await replaceScopes(transaction, 'role', input.roleId, dataScopes, input.actorId)
       await appendAdministrationAudit(transaction, {
         actorId: input.actorId,
         action: 'authorization.role.update',
@@ -348,11 +337,11 @@ export class IdentityAdministrationService {
       await assertCanGrant(transaction, input.actorId, await loadRoleGrants(transaction, [input.roleId]), '要分配的角色')
       await transaction`
         insert into user_roles (
-          tenant_id, user_id, role_id, source_key, valid_until, granted_by
+          tenant_id, user_id, role_id, valid_until, granted_by
         ) values (
-          ${tenantId}, ${input.userId}, ${input.roleId}, 'local', ${validUntil}, ${input.actorId}
+          ${tenantId}, ${input.userId}, ${input.roleId}, ${validUntil}, ${input.actorId}
         )
-        on conflict (tenant_id, user_id, role_id, source_key) do update
+        on conflict (tenant_id, user_id, role_id) do update
           set valid_until = excluded.valid_until, granted_by = excluded.granted_by,
               granted_at = now()
       `
@@ -389,7 +378,7 @@ export class IdentityAdministrationService {
           select exists (
             select 1 from user_roles
              where tenant_id = ${tenantId} and user_id = ${input.userId}
-               and role_id = ${input.roleId} and source_key = 'local'
+               and role_id = ${input.roleId}
                and (valid_until is null or valid_until > now())
           ) as assigned
         `
@@ -400,7 +389,7 @@ export class IdentityAdministrationService {
       await transaction`
         delete from user_roles
          where tenant_id = ${tenantId} and user_id = ${input.userId}
-           and role_id = ${input.roleId} and source_key = 'local'
+           and role_id = ${input.roleId}
       `
       await appendAdministrationAudit(transaction, {
         actorId: input.actorId,
@@ -409,23 +398,6 @@ export class IdentityAdministrationService {
         objectId: input.userId,
         context: { roleId: input.roleId },
       })
-    })
-    return this.requireUser(input.userId)
-  }
-
-  async replaceUserScopes(input: { userId: string; dataScopes: string[]; actorId: string }) {
-    const scopes = normalizeScopes(input.dataScopes)
-    await this.database.begin(async (transaction) => {
-      const [user] = await transaction<{ id: string }[]>`
-        select id from users where tenant_id = ${tenantId} and id = ${input.userId}
-          and id in (select user_id from local_user_credentials where tenant_id = ${tenantId})
-          and business_user
-      `
-      if (!user) throw notFound(`用户不存在：${input.userId}`)
-      await requireAdminModuleActor(transaction, input.actorId, 'identity', 'write')
-      await assertCanManageUser(transaction, input.actorId, input.userId)
-      // 数据范围已停用（RO-S1）：保留接口与权限检查，不再写入或记审计。
-      void scopes
     })
     return this.requireUser(input.userId)
   }
@@ -471,9 +443,8 @@ export class IdentityAdministrationService {
              u.local_authorization_version::integer as "authorizationVersion",
              coalesce((select jsonb_agg(jsonb_build_object('id', r.id, 'code', r.code, 'name', r.name, 'status', r.status) order by r.name)
                from user_roles ur join roles r on r.tenant_id = ur.tenant_id and r.id = ur.role_id
-              where ur.tenant_id = u.tenant_id and ur.user_id = u.id and ur.source_key = 'local'
+              where ur.tenant_id = u.tenant_id and ur.user_id = u.id
                 and (ur.valid_until is null or ur.valid_until > now())), '[]'::jsonb) as roles,
-             '[]'::jsonb as "dataScopes" /* 数据范围已停用（RO-S1） */,
              (select count(*)::integer from authentication_sessions s where s.tenant_id = u.tenant_id
                 and s.user_id = u.id and s.revoked_at is null and s.expires_at > now()) as "activeSessionCount",
              (select max(s.last_seen_at) from authentication_sessions s where s.tenant_id = u.tenant_id
@@ -515,21 +486,6 @@ async function appendAdministrationAudit(
   `
 }
 
-async function replaceScopes(
-  transaction: DatabaseTransaction,
-  subjectType: 'user' | 'role',
-  subjectId: string,
-  scopes: string[],
-  actorId: string,
-) {
-  // 数据范围已停用（角色与组织架构权限方案 RO1，RO-S1）：不再写入，也不删除已有记录（RO-S6 统一清理）。
-  void transaction
-  void subjectType
-  void subjectId
-  void scopes
-  void actorId
-}
-
 export async function requireAnotherPlatformAdmin(transaction: DatabaseTransaction, excludedUserId: string) {
   const [row] = await transaction<{ count: number }[]>`
     select count(distinct u.id)::integer as count
@@ -539,7 +495,7 @@ export async function requireAnotherPlatformAdmin(transaction: DatabaseTransacti
      where u.tenant_id = ${tenantId} and u.id <> ${excludedUserId} and u.status = 'active'
        and exists (select 1 from local_user_credentials c where c.tenant_id = u.tenant_id and c.user_id = u.id)
        and u.business_user
-       and ur.source_key = 'local' and ur.role_id = 'role-platform-admin'
+       and ur.role_id = 'role-platform-admin'
        and (ur.valid_until is null or ur.valid_until > now())
        and r.status = 'active' and r.permissions ? ${LOCAL_PERMISSIONS.adminAll}
   `
@@ -558,7 +514,6 @@ function normalizeRoleInput(input: {
   name: string
   description?: string
   permissions?: string[]
-  dataScopes?: string[]
 }) {
   // 角色编码由系统生成（功能规则第 13 节）：创建后不变，用于审计与接口引用。
   const code = `role_${randomUUID().replaceAll('-', '').slice(0, 8)}`
@@ -567,7 +522,6 @@ function normalizeRoleInput(input: {
     name: requiredText(input.name, '角色名称', 80),
     description: optionalText(input.description, 500),
     permissions: normalizePermissions(input.permissions ?? []),
-    dataScopes: normalizeScopes(input.dataScopes ?? []),
   }
 }
 
@@ -578,12 +532,6 @@ function normalizePermissions(values: string[]) {
   const unknown = normalized.filter(item => !allowed.has(item as typeof permissionCatalog[number]['code']))
   if (unknown.length > 0) throw invalidRequest(`包含未知的本地权限：${unknown.join('、')}`)
   return normalized.sort()
-}
-
-function normalizeScopes(values: string[]): string[] {
-  // 数据范围已停用（RO-S1）：忽略请求中的数据范围。
-  void values
-  return []
 }
 
 function requiredText(value: string, label: string, maxLength: number) {

@@ -22,7 +22,6 @@ const loadingUser: UserProfile = {
   department: '—',
   avatarText: '…',
   role: 'employee',
-  dataScopes: [],
 }
 
 export const useAuthStore = defineStore('workbench-auth', () => {

@@ -464,7 +464,6 @@ export const useTaskStore = defineStore('tasks', () => {
           ? '平台管理员处理后会自动继续执行，无需重复提交。'
           : '当前动作正在自动确认，无需手动操作；确认结果会自动更新。',
         toolName,
-        dataScope: task.workspaceName === '我的空间' ? '当前员工个人授权范围' : `${task.workspaceName}成员授权范围`,
       }
     }
     if (event.event_type === 'run.waiting') task.status = 'awaiting_approval'

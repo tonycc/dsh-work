@@ -312,8 +312,8 @@ async function seed(database: DatabaseClient, options: Options) {
       on conflict do nothing
     `
     await database`
-      insert into user_roles (tenant_id, user_id, role_id, source_key)
-      values (${tenantId}, ${userId}, 'role-employee', 'local') on conflict do nothing
+      insert into user_roles (tenant_id, user_id, role_id)
+      values (${tenantId}, ${userId}, 'role-employee') on conflict do nothing
     `
   }
 

@@ -55,8 +55,6 @@ export interface AgentPrincipalGovernance {
   agentId: string
   status: 'active' | 'disabled'
   authorizationVersion: number
-  roleIds: string[]
-  dataScopes: string[]
 }
 
 export interface AgentMutationSnapshot {
@@ -91,7 +89,7 @@ export class PostgresAgentService {
     })[]>`
       select a.id, av.agent_spec #>> '{metadata,name}' as name, av.agent_spec #>> '{metadata,description}' as description,
              owner.display_name as owner, coalesce(owner.department_id, '未分配部门') as department,
-             '[]'::jsonb as "roleIds" /* 旧可见角色列已删除（RO-S6） */, a.allow_workspace_join as "allowWorkspaceJoin",
+             a.allow_workspace_join as "allowWorkspaceJoin",
              a.status as "persistedStatus", a.draft_version_id as "draftVersionId",
              av.version, av.status as "versionStatus", active.version as "activeVersion",
              a.revision, a.updated_at as "updatedAt"
@@ -127,12 +125,9 @@ export class PostgresAgentService {
   async getAgentPrincipal(agentId: string, sql: DatabaseClient | DatabaseTransaction = this.database): Promise<AgentPrincipalGovernance> {
     const [row] = await sql<{
       principalId: string; agentId: string; status: 'active' | 'disabled'; authorizationVersion: number
-      roleIds: string[]; dataScopes: string[]
     }[]>`
       select ep.id as "principalId", ep.agent_id as "agentId", ep.status,
-             ep.authorization_version as "authorizationVersion",
-             '[]'::jsonb as "roleIds" /* 岗位角色已删除（RO-S3） */,
-             '[]'::jsonb as "dataScopes" /* 数据范围已停用（RO-S1） */
+             ep.authorization_version as "authorizationVersion"
         from execution_principals ep
        where ep.tenant_id = ${tenantId} and ep.kind = 'agent' and ep.agent_id = ${agentId}
     `

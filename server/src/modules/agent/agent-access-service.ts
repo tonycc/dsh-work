@@ -29,9 +29,6 @@ export interface AgentAccess {
   visibility: ResourceVisibility
   /** 它能用哪些能力（RO-S3）：当前版本与工作草稿声明的能力，加上平台默认能力。 */
   capabilities: AgentCapabilityItem[]
-  /** 数据范围已停用（RO-S1），恒为空。 */
-  dataScopes: string[]
-  scopeOptions: string[]
   routines: Array<{
     id: string; name: string; status: string; schedule: Record<string, unknown>
     recipientUserId: string; recipientName: string
@@ -45,9 +42,6 @@ export interface UpdateAgentAccessInput {
   visibility: unknown
   /** 批准的能力键；只覆盖清单中列出的能力，不传时保留现有批准。 */
   approvedCapabilities?: unknown
-  /** 岗位角色已删除（RO-S3）：旧客户端传入时忽略。 */
-  roleIds?: unknown
-  dataScopes?: string[]
   principalStatus?: 'active' | 'disabled'
 }
 
@@ -84,8 +78,6 @@ export class PostgresAgentAccessService {
       principalStatus: row.principalStatus,
       visibility: await readOneVisibility(this.database, 'agent', row.agentId),
       capabilities: await listAgentCapabilities(this.database, row.agentId),
-      dataScopes: [],
-      scopeOptions: [],
       routines,
     }
   }

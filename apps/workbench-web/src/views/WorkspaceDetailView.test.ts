@@ -154,7 +154,6 @@ async function mountView(
     department: '计划部',
     avatarText: '周',
     role: 'employee',
-    dataScopes: ['订单数据'],
   })
   const wrapper = mount(WorkspaceDetailView, {
     global: {

@@ -22,7 +22,7 @@ afterEach(() => {
 
 async function setup(role: 'employee' | 'platform_admin') {
   vi.mocked(workbenchApi.getSession).mockResolvedValue({
-    user: { id: 'U00001', name: '林岚', title: '', department: '', avatarText: '林', role, dataScopes: [] },
+    user: { id: 'U00001', name: '林岚', title: '', department: '', avatarText: '林', role },
     identityProvider: 'local-password',
     apiAudience: 'workbench',
   } as never)

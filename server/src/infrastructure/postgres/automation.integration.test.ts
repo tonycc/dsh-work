@@ -125,8 +125,8 @@ async function seedOwner(prefix: string) {
     values (${userId}, ${tenantId}, ${`local:${userId}`}, '自动任务测试用户', 'active', 'local', true)
   `
   await database`
-    insert into user_roles (tenant_id, user_id, role_id, source_key)
-    values (${tenantId}, ${userId}, 'role-employee', 'local') on conflict do nothing
+    insert into user_roles (tenant_id, user_id, role_id)
+    values (${tenantId}, ${userId}, 'role-employee') on conflict do nothing
   `
   const [workspace] = await database<{ id: string }[]>`
     select id from workspaces

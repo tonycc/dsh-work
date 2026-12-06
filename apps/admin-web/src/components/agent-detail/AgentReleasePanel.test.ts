@@ -21,7 +21,7 @@ const agentId = 'agent-validation-ui'
 
 const agent: AgentDefinition = {
   id: agentId, name: '验证页 Agent', description: '验证与发布页面测试', owner: '平台管理员',
-  department: '治理', visibility: '指定角色', roleIds: ['role-employee'],
+  department: '治理', visibility: '指定角色',
   allowWorkspaceJoin: false, status: 'draft', version: '0.1.0',
   welcomeMessage: '', examplePrompts: ['示例：总结周报'], systemPrompt: '你是测试 Agent。',
   maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300,
@@ -74,7 +74,7 @@ function overview(current: AgentValidation | null): AgentReleaseOverview {
 async function mountView() {
   const access: AgentAccess = {
     agentId, revision: 1, principalId: `principal-agent-${agentId}`, principalStatus: 'active',
-    visibility: { all: true, departments: [], users: [] }, dataScopes: [], scopeOptions: [],
+    visibility: { all: true, departments: [], users: [] },
     capabilities: [{ key: 'knowledge', kind: 'knowledge', label: '检索企业知识库', approved: true, platformDefault: true }],
     routines: [],
   }

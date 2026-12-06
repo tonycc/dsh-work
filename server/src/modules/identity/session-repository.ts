@@ -78,7 +78,6 @@ export class IdentitySessionRepository {
         department: user.department,
         avatarText: [...user.name][0] ?? '用',
         role,
-        dataScopes: unique(user.dataScopes).sort(),
       },
       roleIds: unique(user.roleIds),
       roleCodes: unique(user.roleCodes),

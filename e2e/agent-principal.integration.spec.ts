@@ -7,7 +7,6 @@ type Access = {
   principalStatus: 'active' | 'disabled'
   visibility: { all: boolean; departments: Array<{ id: string; includeDescendants: boolean }>; users: Array<{ id: string }> }
   capabilities: Array<{ key: string; label: string; approved: boolean; platformDefault: boolean }>
-  dataScopes: string[]
 }
 
 const accessPath = (agentId: string) => `/api/admin/v1/agents/${agentId}/access`
@@ -72,7 +71,7 @@ test('AE-02 administrator governs an independent Agent executor without changing
   expect(legacy.ok(), await legacy.text()).toBeTruthy()
   await expect.poll(evidence).toMatchObject({ allowed: true, roleIds: [], dataScopes: [] })
   const latest = (await legacy.json()).data as Access
-  expect(latest.dataScopes).toEqual([])
+  expect(latest).not.toHaveProperty('dataScopes')
   const stale = await page.request.patch(accessPath(agentId), {
     data: { expectedRevision: current.revision, visibility, approvedCapabilities },
   })
@@ -122,7 +121,7 @@ test('AE-02 a basic Agent gets an independent executor without inheriting creato
   const response = await page.request.get(accessPath(created!.id))
   expect(response.ok()).toBeTruthy()
   expect((await response.json()).data).toMatchObject({
-    principalStatus: 'active', visibility: { all: false, departments: [], users: [] }, dataScopes: [],
+    principalStatus: 'active', visibility: { all: false, departments: [], users: [] },
     capabilities: [{ key: 'knowledge', approved: false, platformDefault: true }],
   })
 
@@ -133,7 +132,7 @@ test('AE-02 a basic Agent gets an independent executor without inheriting creato
   await expect(page).toHaveURL(/\/draft\?step=audience$/)
   const untouched = await page.request.get(accessPath(created!.id))
   expect((await untouched.json()).data).toMatchObject({
-    visibility: { all: false, departments: [], users: [] }, dataScopes: [],
+    visibility: { all: false, departments: [], users: [] },
     capabilities: [{ key: 'knowledge', approved: false }],
   })
 })
@@ -173,5 +172,5 @@ test('AE-02 the draft flow requires visibility, approves capabilities by hand an
   await expect(page.getByRole('region', { name: '验证前检查' })).toContainText('声明的能力都已批准')
   await expect(steps.getByRole('button', { name: /权限/ })).toHaveAccessibleName('3. 权限，已完成')
   const saved = (await (await page.request.get(accessPath(created!.id))).json()).data as Access
-  expect(saved).toMatchObject({ visibility: { all: true }, dataScopes: [], capabilities: [{ key: 'knowledge', approved: true }] })
+  expect(saved).toMatchObject({ visibility: { all: true }, capabilities: [{ key: 'knowledge', approved: true }] })
 })

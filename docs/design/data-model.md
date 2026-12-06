@@ -54,7 +54,7 @@ flowchart LR
 | `role_consolidation_report` | 角色收敛迁移报告（迁移 0159，RO-S4） | 被删与裁剪的角色、换算的部门授权、推导或无法推导的部门负责人、迁移前后每名员工的权限增减；只读，供管理员复核 |
 | `resource_visibility_grants` | Agent、Skill、企业知识库的可见范围（迁移 0157，RO-S2） | `subject_type` 为 `all`（全体员工，`subject_id` 为空）、`department`（可选含下级）或 `user`；同一资源同一对象至多一条；读取时按员工当前部门与在职状态实时计算；知识库的部门授权仍在 `external_knowledge_base_grants`，本表只存全体员工与人员 |
 | `resource_visibility_migration_report` | 迁移 0157 的逐人差异报告 | 按角色可见换算为可见范围后，每名在职员工可用 Agent 与 Skill 的增减（`gained` / `lost`）；只写一次，供管理员复核 |
-| `roles`、`user_roles` | 本地角色、用户角色 | 过期角色不生效；任何变更由触发器递增本地授权版本，请求按当前版本重新计算；`roles.permissions` 可含管理端模块权限码（`admin:<模块>:read|write`，[功能规则第 13 节](../development/feature-rules.md#13-管理端模块权限amp-s1amp-s2)），管理判定只认 `source_key = 'local'` |
+| `roles`、`user_roles` | 本地角色、用户角色 | 过期角色不生效；任何变更由触发器递增本地授权版本，请求按当前版本重新计算；`roles.permissions` 可含管理端模块权限码（`admin:<模块>:read|write`，[功能规则第 13 节](../development/feature-rules.md#13-管理端模块权限amp-s1amp-s2)）；主键为 (tenant_id, user_id, role_id)，来源列 `source_key` 已删除（RO-S7，迁移 0162） |
 | `system_settings` | 早期的租户级设置 | 当前代码未读写 |
 | `user_preferences` | 员工端界面偏好（迁移 0094） | 每个账号一行；`ui_mode` 为 `work` 或 `collab`，无记录时为工作模式；只影响界面，不改变权限 |
 
@@ -257,6 +257,7 @@ Run 和 Attempt 的普通状态转换不能从终态回退。只有失败或取�
 - [Agent 运行记录索引](../../server/migrations/0086_agent_run_history_index.sql)：详情页按 Task 的执行身份读取最近 Run。
 - [删除 Agent 数据平面](../../server/migrations/0087_remove_agent_data_plane.sql)：删除工作数据（集合、记录、提案、私有状态、安装实例）共 11 张表；旧版本定义中的 `data` 声明不再读取。
 - [删除旧的角色与数据范围存储](../../server/migrations/0161_drop_legacy_role_scope_storage.sql)（RO-S6）：删除 `data_scope_grants`、`agent_principal_scope_grants`、`agent_principal_role_grants`、`org_department_grants` 四张表，以及 `agents`、`skills` 的 `visible_role_ids`，`agent_routines` 的 `approved_role_ids`、`approved_data_scopes`，`authentication_sessions.data_scopes`，`memory_candidates`、`memory_versions` 的 `allowed_role_ids`；已固定的 Manifest 快照不变。
+- [删除用户角色来源列](../../server/migrations/0162_user_roles_drop_source_key.sql)（RO-S7）：删除 `user_roles.source_key` 及其索引和检查约束，主键改为 (tenant_id, user_id, role_id)，员工角色触发器不再写来源。
 - [企业知识库接入 WeKnora](../../server/migrations/0115_weknora_knowledge.sql)：新增连接、知识库、部门授权、会话所选知识库与引用快照五张表，给带 `workbench:use` 的角色加 `knowledge:view`；删除原有本地知识库四张表、两篇合成文档与检索函数。
 - [知识库重排序结果](../../server/migrations/0127_knowledge_rerank_outcome.sql)：连接上增加最近一次检索的重排序结果与时间，供管理端健康状态显示（知识库优化 O5）。
 - [知识引用来源](../../server/migrations/0128_knowledge_citation_source.sql)：引用快照增加 `source`，区分执行前检索与 Agent 检索工具（功能规则第 11 节，KO9）。

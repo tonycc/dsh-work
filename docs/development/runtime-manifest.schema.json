@@ -348,7 +348,7 @@
           "title",
           "version",
           "effectiveDate",
-          "dataScope",
+          "source",
           "contentChecksum",
           "excerpt"
         ],
@@ -366,8 +366,9 @@
             "type": "string",
             "format": "date"
           },
-          "dataScope": {
-            "type": "string"
+          "source": {
+            "type": "string",
+            "description": "来源标签，如 knowledge:<知识库名称>；RO-S7 前名为 dataScope。"
           },
           "contentChecksum": {
             "type": "string",

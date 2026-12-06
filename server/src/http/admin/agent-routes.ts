@@ -33,7 +33,7 @@ export function registerAgentRoutes(router: Router, service: PostgresAgentServic
     if (typeof expectedRevision !== 'string' || !expectedRevision.trim()) {
       throw routeValidationFailed('缺少草稿修订，请刷新 Agent 后重新编辑')
     }
-    // 访问授权（可见角色、执行角色、数据范围）不属于草稿，只能经 /agents/:agentId/access 修改。
+    // 访问授权（可见范围、能力批准）不属于草稿，只能经 /agents/:agentId/access 修改。
     return envelope('admin', await service.updateAgent({
       ...input,
       agentId: context.params.agentId ?? '',

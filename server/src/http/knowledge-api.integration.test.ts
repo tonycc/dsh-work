@@ -31,7 +31,7 @@ let connectionId = ''
 function identity(userId: string, audience: ApiAudience): RequestIdentity {
   return {
     audience, applicationId: 'knowledge-test', sessionHash: `session-${userId}`, userId, subject: userId,
-    profile: { id: userId, name: userId, title: '员工', department: '', avatarText: '员', role: 'employee', dataScopes: [] },
+    profile: { id: userId, name: userId, title: '员工', department: '', avatarText: '员', role: 'employee'},
     roleIds: [], permissions: ['workbench:use'], dataScopes: [], authorizationVersion: 1, identityProvider: 'local-password',
   }
 }

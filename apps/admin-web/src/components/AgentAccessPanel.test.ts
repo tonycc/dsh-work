@@ -30,8 +30,6 @@ function accessFixture(): AgentAccess {
       { key: 'switch:webSearch', kind: 'switch', label: '联网搜索', approved: false, platformDefault: false },
       { key: 'knowledge', kind: 'knowledge', label: '检索企业知识库', approved: false, platformDefault: true },
     ],
-    dataScopes: [],
-    scopeOptions: ['region:east'],
     routines: [{
       id: 'routine-1', name: '异常汇总', status: 'active',
       schedule: { kind: 'daily', timezone: 'Asia/Shanghai', timeOfDay: '08:00' },

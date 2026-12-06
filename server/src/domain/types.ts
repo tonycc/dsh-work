@@ -23,7 +23,6 @@ export interface UserProfile {
   department: string
   avatarText: string
   role: UserRole
-  dataScopes: string[]
 }
 
 export type RunStatus =
@@ -60,7 +59,6 @@ export interface TaskSource {
   description: string
   version?: string
   effectiveAt?: string
-  dataScope?: string
   /** 企业知识引用快照：原文件名与所属知识库名称。 */
   fileName?: string
   knowledgeBaseName?: string
@@ -188,7 +186,6 @@ export interface TaskRun {
     reason: string
     nextStep: string
     toolName: string
-    dataScope: string
   }
 }
 
@@ -309,7 +306,7 @@ export type AgentVersionStatus = PublishStatus | 'candidate'
 /** 能力开关字段见 agent-capabilities.ts 注册表。 */
 /** 管理端 Agent 列表行：不带 SOUL.md、AGENTS.md 等正文；详情与编辑读取 GET /agents/:agentId。 */
 export type AgentSummary = Pick<AgentDefinition,
-  | 'id' | 'name' | 'description' | 'owner' | 'department' | 'visibility' | 'roleIds' | 'allowWorkspaceJoin'
+  | 'id' | 'name' | 'description' | 'owner' | 'department' | 'visibility' | 'allowWorkspaceJoin'
   | 'status' | 'version' | 'activeVersion' | 'pendingVersionStatus' | 'updatedAt' | 'revision'>
 
 export interface AgentDefinition {
@@ -318,10 +315,8 @@ export interface AgentDefinition {
   description: string
   owner: string
   department: string
-  /** 员工可见范围的摘要文字，由 roleIds 派生。 */
+  /** 员工可见范围的摘要文字（RO-S2）。 */
   visibility: string
-  /** Agent 级可见角色：哪些角色可以向它请求工作；随时可改、立即生效，不属于版本。 */
-  roleIds: string[]
   /** 平台治理开关：关闭后不再出现在团队空间「添加 Agent」候选，也不能被加入（convergence §1）。 */
   allowWorkspaceJoin: boolean
   status: PublishStatus

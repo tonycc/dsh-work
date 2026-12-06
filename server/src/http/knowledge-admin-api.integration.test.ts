@@ -38,7 +38,7 @@ function identity(userId: string, audience: ApiAudience): RequestIdentity {
   const permissions = audience === 'admin' ? (userId === ADMIN ? ['admin:*'] : ['admin:read']) : ['workbench:use']
   return {
     audience, applicationId: 'knowledge-admin-test', sessionHash: `session-${userId}`, userId, subject: userId,
-    profile: { id: userId, name: userId, title: '管理员', department: '', avatarText: '管', role: 'platform_admin', dataScopes: [] },
+    profile: { id: userId, name: userId, title: '管理员', department: '', avatarText: '管', role: 'platform_admin'},
     roleIds: [], permissions, dataScopes: [], authorizationVersion: 1, identityProvider: 'local-password',
   }
 }

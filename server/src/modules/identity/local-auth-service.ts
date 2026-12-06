@@ -440,8 +440,8 @@ export class LocalAuthService {
       if (closed) throw new IdentityAccessError(409, 'bootstrap_closed', '独立账号初始化已完成，不能重复初始化或通过此命令恢复权限')
       const userId = await insertAccount(transaction, input, username, passwordHash, false)
       await transaction`
-        insert into user_roles (tenant_id, user_id, role_id, source_key, granted_by)
-        values (${tenantId}, ${userId}, 'role-platform-admin', 'local', ${userId}) on conflict do nothing
+        insert into user_roles (tenant_id, user_id, role_id, granted_by)
+        values (${tenantId}, ${userId}, 'role-platform-admin', ${userId}) on conflict do nothing
       `
       await transaction`insert into local_identity_bootstrap (tenant_id, user_id) values (${tenantId}, ${userId})`
       await localAudit(transaction, userId, 'identity.local.bootstrap', 'success')
