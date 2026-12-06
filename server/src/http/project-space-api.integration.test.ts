@@ -1086,10 +1086,6 @@ async function joinAgent(ws: { id: string; owner: string }, label: string): Prom
      where tenant_id = ${tenantId} and id = ${agentId}
   `
   await grantRoleVisibility(database, 'agent', agentId, ['role-employee'])
-  await database`
-    insert into agent_principal_role_grants (tenant_id, principal_id, role_id)
-    values (${tenantId}, ${`principal-agent-${agentId}`}, 'role-employee')
-  `
   const joined = await api('POST', `${base}/workspaces/${ws.id}/agent-members`, { as: ws.owner, body: { agentId } })
   assert.equal(joined.status, 201, JSON.stringify(joined.body))
   return (joined.body.data as { id: string }).id

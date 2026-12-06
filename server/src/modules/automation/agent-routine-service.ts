@@ -27,7 +27,7 @@ export interface AgentRoutine {
   id: string; agentId: string; agentVersionId: string; workspaceId: string; recipientUserId: string
   name: string; schedule: AgentRoutineSchedule; scheduleRevision: number; nextSlotUtc: string | null
   inputTemplate: { prompt: string; budget: AutomationBudget }
-  approvedRoleIds: string[]; approvedDataScopes: string[]; confirmedConfigRevision: string
+  confirmedConfigRevision: string
   revision: number; status: 'draft' | 'enabled' | 'paused' | 'disabled'
   lastAdmissionStatus?: 'accepted' | 'skipped' | 'interrupted' | null
   lastReasonCode?: string | null
@@ -62,8 +62,7 @@ type ExecutionRow = Omit<AgentRoutineExecution, 'plannedSlotUtc' | 'missedFromUt
 const routineColumns = `id, agent_id as "agentId", agent_version_id as "agentVersionId",
   workspace_id as "workspaceId", recipient_user_id as "recipientUserId", name,
   schedule, schedule_revision as "scheduleRevision", next_slot_utc as "nextSlotUtc",
-  input_template as "inputTemplate", approved_role_ids as "approvedRoleIds",
-  approved_data_scopes as "approvedDataScopes", confirmed_config_revision as "confirmedConfigRevision",
+  input_template as "inputTemplate", confirmed_config_revision as "confirmedConfigRevision",
   revision, status, created_by as "createdBy", approved_by as "approvedBy",
   approved_at as "approvedAt", created_at as "createdAt", updated_at as "updatedAt"`
 const executionColumns = `e.id, e.routine_id as "routineId", e.trigger_id as "triggerId",
@@ -276,8 +275,7 @@ export class AgentRoutineService {
     const next = routine.schedule.kind === 'manual' || routine.schedule.kind === 'event'
       ? null : nextSlotUtc(routine.schedule, new Date())?.toISOString() ?? null
     const [row] = await this.database<{ id: string }[]>`
-      update agent_routines set status = 'enabled', approved_role_ids = ${roleIds}::text[],
-        approved_data_scopes = ${dataScopes}::text[], confirmed_config_revision = ${configRevision},
+      update agent_routines set status = 'enabled', confirmed_config_revision = ${configRevision},
         next_slot_utc = ${next}, approved_by = ${actorUserId}, approved_at = now(), updated_at = now()
        where tenant_id = ${tenantId} and id = ${id} and agent_id = ${agentId}
          and revision = ${approved.expectedRevision} and status in ('draft', 'paused')
@@ -537,7 +535,7 @@ export class AgentRoutineService {
         decision = await this.authorization.authorizeAgentRoutine({
           agentVersionId: routine.agentVersionId, workspaceId: routine.workspaceId,
           recipientUserId: routine.recipientUserId,
-          scopeCeiling: { roleIds: routine.approvedRoleIds, dataScopes: routine.approvedDataScopes },
+          scopeCeiling: { roleIds: [], dataScopes: [] },
         })
       } catch (error) {
         if (!isAuthorizationDenial(error)) throw error

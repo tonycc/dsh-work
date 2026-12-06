@@ -91,7 +91,7 @@ export class PostgresAgentService {
     })[]>`
       select a.id, av.agent_spec #>> '{metadata,name}' as name, av.agent_spec #>> '{metadata,description}' as description,
              owner.display_name as owner, coalesce(owner.department_id, '未分配部门') as department,
-             a.visible_role_ids as "roleIds", a.allow_workspace_join as "allowWorkspaceJoin",
+             '[]'::jsonb as "roleIds" /* 旧可见角色列已删除（RO-S6） */, a.allow_workspace_join as "allowWorkspaceJoin",
              a.status as "persistedStatus", a.draft_version_id as "draftVersionId",
              av.version, av.status as "versionStatus", active.version as "activeVersion",
              a.revision, a.updated_at as "updatedAt"
@@ -176,11 +176,10 @@ export class PostgresAgentService {
       await transaction`
         insert into agents (
           id, tenant_id, name, description, welcome_message, owner_user_id, created_by,
-          status, draft_version_id, visible_role_ids
+          status, draft_version_id
         ) values (
           ${configuration.id}, ${tenantId}, ${configuration.name}, ${configuration.description},
-          ${configuration.welcomeMessage}, ${actor.id}, ${actor.id}, 'draft', null,
-          ${transaction.json([])}
+          ${configuration.welcomeMessage}, ${actor.id}, ${actor.id}, 'draft', null
         )
       `
       await replaceVisibility(transaction, 'agent', configuration.id, visibility, actor.id)

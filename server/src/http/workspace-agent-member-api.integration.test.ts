@@ -454,30 +454,14 @@ test('数据范围已停用（RO-S1）：名册不再给出可交付数据范围
   const ownerId = 'user-s0-impact-owner'
   const memberId = 'user-s0-impact-member'
   const narrowId = 'user-s0-impact-narrow'
-  const scopeA = 'scope-s0-impact-a'
-  const scopeB = 'scope-s0-impact-b'
   await createDirectoryUser(ownerId, 'S0影响负责人')
   await createDirectoryUser(memberId, 'S0影响成员')
   await createDirectoryUser(narrowId, 'S0影响窄范围员工')
-  for (const [userId, scopes] of [[ownerId, [scopeA, scopeB]], [memberId, [scopeA, scopeB]], [narrowId, [scopeA]]] as const) {
-    for (const scope of scopes) {
-      await database`
-        insert into data_scope_grants (id, tenant_id, subject_type, subject_id, scope_code, scope_value)
-        values (${`grant-${userId}-${scope}`}, ${tenantId}, 'user', ${userId}, 'capability', ${scope})
-      `
-    }
-  }
   await createTeamWorkspace(workspaceId, [
     { userId: ownerId, role: 'owner' },
     { userId: memberId, role: 'member' },
   ])
   const agent = await createPublishedAgent({ id: 'agent-s0-impact', name: '范围Agent' })
-  for (const scope of [scopeA, scopeB]) {
-    await database`
-      insert into agent_principal_scope_grants (tenant_id, principal_id, scope_value)
-      values (${tenantId}, ${`principal-agent-${agent.id}`}, ${scope})
-    `
-  }
   const joined = await api('POST', `/api/workbench/v1/workspaces/${workspaceId}/agent-members`, { as: ownerId, body: { agentId: agent.id } })
   assert.equal(joined.status, 201)
   const wamId = (joined.body.data as { id: string }).id
@@ -1322,28 +1306,12 @@ test('新建项目空间时一并加入同事：候选不含本人、数据范�
   const wideId = 'user-create-people-wide'
   const narrowId = 'user-create-people-narrow'
   const disabledId = 'user-create-people-disabled'
-  const scopeA = 'scope-create-people-a'
-  const scopeB = 'scope-create-people-b'
   await createDirectoryUser(ownerId, '建群人员负责人')
   await createDirectoryUser(wideId, '建群人员宽范围')
   await createDirectoryUser(narrowId, '建群人员窄范围')
   await createDirectoryUser(disabledId, '建群人员已停用')
   await database`update users set status = 'disabled' where tenant_id = ${tenantId} and id = ${disabledId}`
-  for (const [userId, scopes] of [[ownerId, [scopeA, scopeB]], [wideId, [scopeA, scopeB]], [narrowId, [scopeA]]] as const) {
-    for (const scope of scopes) {
-      await database`
-        insert into data_scope_grants (id, tenant_id, subject_type, subject_id, scope_code, scope_value)
-        values (${`grant-${userId}-${scope}`}, ${tenantId}, 'user', ${userId}, 'capability', ${scope})
-      `
-    }
-  }
   const agent = await createPublishedAgent({ id: 'agent-create-people', name: '建群范围Agent' })
-  for (const scope of [scopeA, scopeB]) {
-    await database`
-      insert into agent_principal_scope_grants (tenant_id, principal_id, scope_value)
-      values (${tenantId}, ${`principal-agent-${agent.id}`}, ${scope})
-    `
-  }
 
   // 候选：工作台级，不含本人与停用员工。
   const candidates = await api('GET', '/api/workbench/v1/member-candidates?query=建群人员', { as: ownerId })
@@ -1542,10 +1510,6 @@ async function createPublishedAgent(input: {
       })
   // 能力授权（RO-S3）：相当于管理员「全部批准」。
   await approveAgentCapabilities(database, input.id)
-  await database`
-    insert into agent_principal_scope_grants (tenant_id, principal_id, scope_value)
-    values (${tenantId}, ${`principal-agent-${input.id}`}, 'enterprise:authorized')
-  `
   if (input.updatedAtSecondsAgo !== undefined) {
     await database`
       update agents set updated_at = now() - make_interval(secs => ${input.updatedAtSecondsAgo})

@@ -670,10 +670,6 @@ test('PF-05 不再按角色过滤：员工须仍在 Agent 的可见范围内（R
   const approved = await memory.reviewCandidate({
     candidateId: candidate.id, decision: 'approved', actor: 'U00001', resolutionKey: `approve-${randomUUID()}`,
   })
-  const [stored] = await database<{ roles: unknown }[]>`
-    select allowed_role_ids as roles from memory_versions where tenant_id = ${tenantId} and id = ${approved.approvedVersionId}
-  `
-  assert.deepEqual(stored?.roles, [], '不再记录角色')
   const query = {
     query: '可见范围受控分析经验', userId: 'U00001', workspaceId: source.manifest.workspace_id,
     agentVersionId: source.manifest.agent_version_id,

@@ -1,6 +1,6 @@
 # 角色与组织架构权限模型收敛方案
 
-**状态：** 原型已确认（2026-12-05，Design 画布“角色与组织架构权限收敛原型”）。RO1、RO3～RO9 已确认（RO8 于 2026-12-06 确认）。RO-S1 已合并（PR #236）；RO-S2 已合并（PR #241）；RO-S3 已合并（PR #242）；RO-S4 已合并（PR #243）；RO-S4b 已合并（PR #244）；RO-S5a 项目空间命名（RO3）已合并（PR #245）；RO-S5b 知识库维护人（RO8）已合并（PR #246）；RO-S5c 受控记忆可见规则实施中。
+**状态：** 原型已确认（2026-12-05，Design 画布“角色与组织架构权限收敛原型”）。RO1、RO3～RO9 已确认（RO8 于 2026-12-06 确认）。RO-S1 已合并（PR #236）；RO-S2 已合并（PR #241）；RO-S3 已合并（PR #242）；RO-S4 已合并（PR #243）；RO-S4b 已合并（PR #244）；RO-S5 已合并（PR #245～#247）；RO-S6 清理实施中（迁移 0161）。
 **更新日期：** 2026-12-05（补第 10 节“规范遵循”：验收旅程、Agent 设计规范、界面复用）；2026-12-05（按 RO4 改写：角色只保留平台管理员与员工，业务可见范围改由组织架构决定）；2026-12-04（初稿）
 **依据：** 2026-12-04 对“角色与组织架构是否冲突或冗余”的分析与数据范围盘点；2026-12-05 对权限目录的核对（第 4 节）；原型画布“角色与组织架构权限收敛原型”。
 **关联：** [功能规则](../development/feature-rules.md)第 3 节（项目空间）、第 5 节（Skill）、第 8 节（Agent 岗位权限）、第 10 节（组织架构）、第 11 节（企业知识库）、第 13 节（管理端模块权限）；[外部业务应用接入方案](external-app-integration-plan.md) EA2；[数据模型](data-model.md)；验收目录 `e2e/catalog/organization.md`、`e2e/catalog/admin-permissions.md`。
@@ -57,7 +57,7 @@ RO2（部门授权的呈现方式）随 RO7 取消。
 | Agent 能用什么 | 岗位角色 `agent_principal_role_grants`；能力按“需要的角色”判定 | 管理员直接批准能力（RO6） |
 | 工具谁能用 | `tools.allowed_role_ids`、`tool_binding_revisions.allowed_role_ids` | 删除，由 Agent 的能力批准决定 |
 | 主动任务 | `agent_routines.approved_role_ids` | 改为批准时固定的能力清单 |
-| 受控记忆 | `memory_candidates` 等的 `allowed_role_ids` | **RO-S5c：** 不再写入与判断，记忆按自身范围（个人、空间、组织）与 Agent 可见范围检索；RO-S6 删列 |
+| 受控记忆 | `memory_candidates` 等的 `allowed_role_ids` | **RO-S5c：** 不再写入与判断，记忆按自身范围（个人、空间、组织）与 Agent 可见范围检索；RO-S6 已删列 |
 | 知识库 | `knowledge:view|docs|bases` + 按部门的可见范围 | RO8 |
 | 部门负责人 | `workbench:manage` / `department_manager` | RO9 |
 | 按部门授予角色 | `org_department_grants` 展开为 `user_roles` | 删除（RO7） |
@@ -125,7 +125,7 @@ RO2（部门授权的呈现方式）随 RO7 取消。
 | RO-S3 | Agent 能力授权替代岗位角色，删除工具的角色限制（RO6） |
 | RO-S4 | 角色收敛为平台管理员与员工；角色编辑器只剩管理类权限；删除部门授权；部门负责人（RO4、RO7、RO9）；迁移与报告 |
 | RO-S5 | 项目空间命名（RO3，RO-S5a）、知识库维护人（RO8，RO-S5b）、受控记忆的可见规则（RO-S5c） |
-| RO-S6 | 清理：删除旧表与旧列、代码与测试残留 |
+| RO-S6 | 清理：迁移 0161 删除旧表与旧列（数据范围、岗位角色、部门授权、可见角色、记忆角色限制）及读写它们的代码与测试；接口中恒为空的 `roleIds`、`dataScopes` 字段与 Manifest 快照字段保留 |
 
 每阶段可独立合并；破坏性迁移只在 RO-S4 与 RO-S6。
 

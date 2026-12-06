@@ -117,7 +117,7 @@ export async function readAgentRows(sql: Sql, filter: postgres.Fragment, tail: p
            a.status as "persistedStatus", a.active_version_id as "activeVersionId",
            a.draft_version_id as "draftVersionId", av.id as "versionId", av.version,
            av.status as "versionStatus", active.version as "activeVersion",
-           a.visible_role_ids as "roleIds", a.allow_workspace_join as "allowWorkspaceJoin",
+           '[]'::jsonb as "roleIds" /* 旧可见角色列已删除（RO-S6） */, a.allow_workspace_join as "allowWorkspaceJoin",
            a.revision, a.updated_at as "updatedAt"
       from agents a
       join users owner on owner.tenant_id = a.tenant_id and owner.id = a.owner_user_id
