@@ -67,6 +67,7 @@ export const builtinTools: readonly BuiltinTool[] = [
   { name: 'web_fetch', label: '读取网页', source: 'dsh', effect: 'read', risk: 'medium', assembly: 'agent-opt-in', constraints: ['只能打开员工消息或联网搜索结果中的公网网址', '每次运行最多 10 次', '网址含密钥、个人信息或保密词时拒绝'] },
   { name: 'activate_skill', label: '激活 Skill', source: 'platform', effect: 'read', risk: 'low', assembly: 'runtime', constraints: ['只读取本次固定版本的 Skill 资源'] },
   { name: 'python_execute', label: 'Python 执行', source: 'platform', effect: 'write', risk: 'medium', assembly: 'runtime', constraints: ['仅在平台沙箱中执行 Skill 自带脚本', '无网络、限时、限额'] },
+  { name: 'verify_artifact', label: '校验成果文件', source: 'platform', effect: 'read', risk: 'low', assembly: 'runtime', constraints: ['只读检查当前工作区 output/ 目录下的成果文件；可选在执行容器内生成视觉预览图到 work/verify-preview/ 供 read_image 审查，不修改成果文件'] },
   { name: 'propose_memory', label: '提出经验申请', source: 'platform', effect: 'write', risk: 'low', assembly: 'runtime', constraints: ['只生成待管理员审核的申请'] },
   { name: 'project_tasks_list', label: '查看项目任务', source: 'platform', effect: 'read', risk: 'low', assembly: 'workspace', constraints: [projectOnly, '不返回任务对话内容'] },
   { name: 'project_task_get', label: '查看任务详情', source: 'platform', effect: 'read', risk: 'low', assembly: 'workspace', constraints: [projectOnly, '不返回任务对话内容'] },
@@ -79,7 +80,7 @@ export const builtinTools: readonly BuiltinTool[] = [
   { name: 'list_colleague_agents', label: '查看可推荐的 AI 同事', source: 'platform', effect: 'read', risk: 'low', assembly: 'personal-conversation', constraints: [colleaguesOnly, '仅个人对话'] },
   { name: 'recommend_agents', label: '推荐 AI 同事', source: 'platform', effect: 'write', risk: 'low', assembly: 'personal-conversation', constraints: [colleaguesOnly, '每次 1～3 位，只记录推荐，不转交对话'] },
   { name: 'list_available_skills', label: '查看可用的 Skill', source: 'platform', effect: 'read', risk: 'low', assembly: 'personal-conversation', constraints: [skillCreationOnly, '只列出发起员工可选用的 Skill 与平台内置 Skill'] },
-  { name: 'knowledge_search', label: '检索企业知识库', source: 'platform', effect: 'read', risk: 'low', assembly: 'personal-conversation', constraints: [knowledgeOnly, '每次回答最多 3 次，只读'] },
+  { name: 'knowledge_search', label: '检索企业知识库', source: 'platform', effect: 'read', risk: 'low', assembly: 'personal-conversation', constraints: [knowledgeOnly, '每次回答最多 6 次，只读'] },
   { name: 'skill_draft_save', label: '保存 Skill 草稿', source: 'platform', effect: 'write', risk: 'low', assembly: 'personal-conversation', constraints: [skillCreationOnly, '只保存草稿，提交审核由员工决定', '按 Skill 包规则校验，不覆盖已有 Skill'] },
 ]
 
@@ -119,6 +120,13 @@ export function parseBuiltinToolReference(reference: string): BuiltinTool | unde
 /** 员工侧 Agent 运行装配的执行容器工具（执行隔离阶段 2；阶段 3 起执行容器为必需，方案 4.9）。 */
 export function executionToolNames(): string[] {
   return builtinTools.filter(tool => tool.assembly === 'execution-container').map(tool => tool.name)
+}
+
+const ARTIFACT_WRITING_TOOLS = new Set(['write', 'edit', 'bash', 'python_execute'])
+
+/** 运行期成果质检工具：当本次运行装配了任意文件写入或脚本执行工具时自动装配。 */
+export function artifactVerificationToolNames(toolNames: readonly string[]): string[] {
+  return toolNames.some(name => ARTIFACT_WRITING_TOOLS.has(name)) ? ['verify_artifact'] : []
 }
 
 /** 项目任务工具（S6）：读取与写入分开，定时执行只装配读取。 */
@@ -196,7 +204,7 @@ export function unavailableSkillTools(references: readonly string[], agent: Part
   const problems: string[] = []
   for (const reference of new Set(references)) {
     const tool = parseBuiltinToolReference(reference)
-    if (!tool || tool.assembly === 'purpose' || tool.assembly === 'workspace' || tool.assembly === 'execution-container' || tool.assembly === 'personal-conversation' || tool.name === 'web_fetch') problems.push(`${reference}（平台不提供该工具）`)
+    if (!tool || tool.assembly === 'purpose' || tool.assembly === 'workspace' || tool.assembly === 'execution-container' || tool.assembly === 'personal-conversation' || tool.name === 'web_fetch' || tool.name === 'verify_artifact') problems.push(`${reference}（平台不提供该工具）`)
     else if (tool.assembly === 'agent-opt-in') {
       // 按注册表找到开启该工具的开关，而不是只认联网搜索。
       const capability = capabilityForBuiltinTool(tool.name)
@@ -213,7 +221,7 @@ export function invalidSkillToolReferences(references: readonly string[]): strin
   return [...new Set(references)].filter(reference => {
     const tool = parseBuiltinToolReference(reference)
     return !tool || tool.assembly === 'purpose' || tool.assembly === 'workspace' || tool.assembly === 'execution-container'
-      || tool.assembly === 'personal-conversation' || tool.name === 'propose_memory' || tool.name === 'web_fetch'
+      || tool.assembly === 'personal-conversation' || tool.name === 'propose_memory' || tool.name === 'web_fetch' || tool.name === 'verify_artifact'
   })
 }
 
