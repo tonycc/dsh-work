@@ -48,14 +48,13 @@ flowchart LR
 | `dingtalk_app_configurations` | 钉钉企业内部应用配置（迁移 0119，DT30） | 每租户一行；`configured` 时 CorpId、AgentId、AppKey 必填；AppSecret 不存本表，页面保存的以 `credential_ref` 指向 `credential_secrets` 中的加密值，来自部署配置时 `credential_ref` 为空、只在内存使用；`cleared` 后部署配置不再自动生效；`parameters_revision`（迁移 0137）为会话有效期、待绑定凭证有效期、每日代绑上限与接口超时四项的修订号，这四项在“平台配置”中修改，部署配置只在首次建立时作初始值 |
 | `org_departments` | 部门树（迁移 0113，ORG-S1，[功能规则第 10 节](../development/feature-rules.md#10-组织架构org-s1ro-s4)） | 每租户一个根部门（迁移创建）；`path` 为根到本部门的 ID 路径，不能移到自己下级之下；同一上级下有效部门不重名；删除置为 `removed`；写操作按租户串行 |
 | `org_department_members` | 员工所属部门（迁移 0113） | 员工可属于多个部门、至多一个主部门；`users.department_id` 只作显示，等于主部门名称，没有主部门时为空；迁移 0113 清空了历史部门文本 |
-| `org_department_grants` | 原部门授予的角色（迁移 0114，ORG-S2） | **不再使用（RO-S4）：** 迁移 0159 把保留角色的部门来源换算为直接授予后清空，`user_roles.source_key` 只剩 `local`；表在 RO-S6 删除 |
 | `org_department_managers` | 部门负责人（迁移 0159，RO-S4） | 部门树上的属性，可多人；整体替换，部门删除时清除；负责人的员工端身份为“部门负责人”，不是角色 |
 | `external_knowledge_base_maintainers` | 知识库维护人（迁移 0160，RO-S5b） | 每个知识库在员工端管理文档的员工，管理端整体替换，最多 20 人；维护人总能看到所维护的知识库；取代 `knowledge:docs` |
 | `knowledge_permission_report` | 知识库权限迁移报告（迁移 0160，RO-S5b） | 迁移设定的维护人、失去员工端知识库管理的员工、去掉 `knowledge:*` 后裁剪或删除的角色；只读，供管理员复核 |
 | `role_consolidation_report` | 角色收敛迁移报告（迁移 0159，RO-S4） | 被删与裁剪的角色、换算的部门授权、推导或无法推导的部门负责人、迁移前后每名员工的权限增减；只读，供管理员复核 |
 | `resource_visibility_grants` | Agent、Skill、企业知识库的可见范围（迁移 0157，RO-S2） | `subject_type` 为 `all`（全体员工，`subject_id` 为空）、`department`（可选含下级）或 `user`；同一资源同一对象至多一条；读取时按员工当前部门与在职状态实时计算；知识库的部门授权仍在 `external_knowledge_base_grants`，本表只存全体员工与人员 |
 | `resource_visibility_migration_report` | 迁移 0157 的逐人差异报告 | 按角色可见换算为可见范围后，每名在职员工可用 Agent 与 Skill 的增减（`gained` / `lost`）；只写一次，供管理员复核 |
-| `roles`、`user_roles`、`data_scope_grants` | 本地角色、用户角色、数据范围授权 | 过期角色不生效；任何变更由触发器递增本地授权版本，请求按当前版本重新计算；`roles.permissions` 可含管理端模块权限码（`admin:<模块>:read|write`，[功能规则第 13 节](../development/feature-rules.md#13-管理端模块权限amp-s1amp-s2)），管理判定只认 `source_key = 'local'` |
+| `roles`、`user_roles` | 本地角色、用户角色 | 过期角色不生效；任何变更由触发器递增本地授权版本，请求按当前版本重新计算；`roles.permissions` 可含管理端模块权限码（`admin:<模块>:read|write`，[功能规则第 13 节](../development/feature-rules.md#13-管理端模块权限amp-s1amp-s2)），管理判定只认 `source_key = 'local'` |
 | `system_settings` | 早期的租户级设置 | 当前代码未读写 |
 | `user_preferences` | 员工端界面偏好（迁移 0094） | 每个账号一行；`ui_mode` 为 `work` 或 `collab`，无记录时为工作模式；只影响界面，不改变权限 |
 
@@ -66,7 +65,6 @@ flowchart LR
 | 表 | 作用 | 关键不变量 |
 | --- | --- | --- |
 | `execution_principals` | 执行身份 | 每个用户、Agent、系统键各唯一一个；`authorization_version` 随授权变化递增 |
-| `agent_principal_role_grants`、`agent_principal_scope_grants` | 旧的 Agent 角色与数据范围授权 | 数据范围自 RO-S1、角色自 RO-S3 起不再读写，RO-S6 删除 |
 | `agent_capability_approvals` | Agent 已批准的能力（迁移 0158，RO-S3） | 属于 Agent 而非版本；键为 `skill:<Skill 标识>`、`mcp:<Connector 标识>`、`switch:<能力开关>` 或 `knowledge`；版本声明而未批准的能力阻断验证、发布与执行，`knowledge` 未批准只是不检索；撤销批准推进执行身份的 `authorization_version` |
 
 Task 创建时由触发器写入发起 Principal：员工请求为本人，系统任务为平台 Principal，Agent 主动任务为该 Agent 且要求规则仍启用、接收人一致；调用方不得自带执行者或审批者。Attempt 创建时触发器把执行 Principal 固定到 Manifest 声明的 Agent（无 Agent 时为平台 Principal），与 Manifest 的 `principal_context` 不一致即拒绝。
@@ -123,7 +121,7 @@ flowchart LR
 
 | 表 | 作用 | 关键不变量 |
 | --- | --- | --- |
-| `agents`、`agent_versions` | Agent 与其版本 | 版本状态为草稿、待发布（`candidate`，验证时原地冻结）、已发布、停用（被丢下的待发布版本或被引用的放弃草稿）；待发布、已发布与停用版本内容不可修改（触发器，待发布只能改为已发布或停用，迁移 `0155`）；`agents.name`、`description`、`welcome_message` 只是当前版本的展示副本，发布与回滚时更新；`agents.revision` 为 Agent 修改的整数乐观并发修订（迁移 `0155`）；版本定义只存 `agent_spec`（迁移 `0154` 删除了重复的扁平列）：其中记录精确的 Skill 引用与各能力开关 `agent_spec.capabilities`（联网搜索、项目任务管理、推荐 AI 同事、可创建 Skill、读取网页，开关清单见 `server/src/domain/agent-capabilities.ts` 注册表；内置工具随代码发布，不在版本中保存），平台字段 `mcp_scope` 仍为版本列，不含可见角色或数据范围；可见角色 `visible_role_ids` 属于 Agent，岗位角色与数据范围授予执行身份，都立即生效；新建 Agent 自动生成执行身份与数据平面安装记录 |
+| `agents`、`agent_versions` | Agent 与其版本 | 版本状态为草稿、待发布（`candidate`，验证时原地冻结）、已发布、停用（被丢下的待发布版本或被引用的放弃草稿）；待发布、已发布与停用版本内容不可修改（触发器，待发布只能改为已发布或停用，迁移 `0155`）；`agents.name`、`description`、`welcome_message` 只是当前版本的展示副本，发布与回滚时更新；`agents.revision` 为 Agent 修改的整数乐观并发修订（迁移 `0155`）；版本定义只存 `agent_spec`（迁移 `0154` 删除了重复的扁平列）：其中记录精确的 Skill 引用与各能力开关 `agent_spec.capabilities`（联网搜索、项目任务管理、推荐 AI 同事、可创建 Skill、读取网页，开关清单见 `server/src/domain/agent-capabilities.ts` 注册表；内置工具随代码发布，不在版本中保存），平台字段 `mcp_scope` 仍为版本列，不含可见范围；可见范围（`resource_visibility_grants`）与能力批准（`agent_capability_approvals`）属于 Agent，立即生效；新建 Agent 自动生成执行身份与数据平面安装记录 |
 | `agent_test_cases` | Agent 的自定义测试问题 | 属于 Agent 而非版本，跨版本复用；每个 Agent 最多 20 条，按位置唯一 |
 | `agent_validations` | 一次验证 | 绑定一个冻结的待发布版本（`candidate`）；每个 Agent 只有一个有效验证（`running`/`completed`），开始新验证时旧验证标为 `superseded`；发布后标为 `published` |
 | `agent_validation_cases` | 验证案例及结果 | 开始验证时快照示例问题、主动任务输入与自定义问题；记录 Run/Attempt、运行次数、三项机器检查与判定；判为不通过必须有原因；服务重启时未完成的案例标为中断 |
@@ -133,7 +131,7 @@ flowchart LR
 
 | 表 | 作用 | 关键不变量 |
 | --- | --- | --- |
-| `skills`、`skill_versions` | Skill 与其版本 | 已发布版本不可修改（触发器）；文件夹正文经存储端口按内容寻址保存，数据库只存引用与文件索引；`skills.covered_builtin_scenarios` 是管理员设置的“覆盖内置场景”（Skill 级，不随版本固定）；`skills.visible_role_ids` 是 Skill 可见范围（迁移 `0107`，null 为全员，否则为非空角色 ID 数组，同样不随版本固定）。平台内置 Skill 随代码发布，不在这两张表中 |
+| `skills`、`skill_versions` | Skill 与其版本 | 已发布版本不可修改（触发器）；文件夹正文经存储端口按内容寻址保存，数据库只存引用与文件索引；`skills.covered_builtin_scenarios` 是管理员设置的“覆盖内置场景”（Skill 级，不随版本固定）；Skill 可见范围在 `resource_visibility_grants`（RO-S2，不随版本固定）。平台内置 Skill 随代码发布，不在这两张表中 |
 | `skill_version_dependencies` | Skill 依赖 | 依赖精确版本，不能依赖自身；Skill 声明的内置工具（`tool_refs`）须在注册表中且引用它的 Agent 可装配 |
 | `skill_installations` | 管理端安装计划 | 每次安装 Run 一条；完成时必须指向已保存的版本 |
 | `skill_test_bindings` | 严格试运行与精确 Attempt 的绑定 | 不可修改（触发器）；绑定配置与 Runtime 指纹 |
@@ -185,7 +183,7 @@ flowchart LR
 | `memory_proposals` | Agent 在运行中提出的短期记忆建议 | 只有人能确认范围与保留期后提交审核；按 Attempt + 提案键幂等 |
 | `memory_consents` | 来源用户对记忆使用范围的授权 | 可撤回；撤回后不能再发布 |
 | `memory_candidates` | 待审核的记忆候选 | 按提交人 + 提交键幂等；只能被处理一次 |
-| `memory_entries`、`memory_versions` | 已发布的记忆与其版本 | 版本不可修改（触发器）；按可见范围（个人、空间、组织）检索，员工须在 Agent 可见范围内；`allowed_role_ids` 自 RO-S5c 起不再写入与判断（RO-S6 删列） |
+| `memory_entries`、`memory_versions` | 已发布的记忆与其版本 | 版本不可修改（触发器）；按可见范围（个人、空间、组织）检索，员工须在 Agent 可见范围内（RO-S5c） |
 | `run_memory_sources` | Attempt 引用的记忆版本 | 固定到具体版本 |
 
 ## 11. 自动任务与 Agent 主动任务
@@ -228,7 +226,7 @@ flowchart LR
 | `agent_versions_immutable`、`skill_versions_immutable`、`memory_versions_immutable`、`skill_test_bindings_immutable` | 已发布版本与证据不可修改 |
 | `users_personal_workspace_provisioning`（users） | 为新用户创建默认个人空间 |
 | `personal_workspace_membership_guard`、`team_workspace_single_owner`（workspace_members） | 保护个人空间成员关系；团队空间必须有且只有一名负责人（`DW001`） |
-| `roles_bump_local_authorization`、`user_roles_bump_local_authorization`、`data_scope_grants_bump_local_authorization` | 授权变化递增本地授权版本 |
+| `roles_bump_local_authorization`、`user_roles_bump_local_authorization` | 授权变化递增本地授权版本 |
 | `users_create_execution_principal`、`agents_create_execution_principal`、`tenants_create_execution_principal` | 自动创建人、Agent、系统执行身份 |
 | `agent_role_grant_version`、`agent_scope_grant_version` | Agent 授权变化递增其授权版本 |
 | `tasks_assign_initiator_principal` | 按来源写入并校验 Task 发起身份 |
@@ -258,6 +256,7 @@ Run 和 Attempt 的普通状态转换不能从终态回退。只有失败或取�
 - [Agent 验证与发布](../../server/migrations/0085_agent_validations.sql)：版本增加待发布状态并冻结不可变；新增自定义测试问题、验证与验证案例；发布记录转为审计事件后删除候选、试运行、版本证据、Agent 包、早期测试与发布记录六张表。
 - [Agent 运行记录索引](../../server/migrations/0086_agent_run_history_index.sql)：详情页按 Task 的执行身份读取最近 Run。
 - [删除 Agent 数据平面](../../server/migrations/0087_remove_agent_data_plane.sql)：删除工作数据（集合、记录、提案、私有状态、安装实例）共 11 张表；旧版本定义中的 `data` 声明不再读取。
+- [删除旧的角色与数据范围存储](../../server/migrations/0161_drop_legacy_role_scope_storage.sql)（RO-S6）：删除 `data_scope_grants`、`agent_principal_scope_grants`、`agent_principal_role_grants`、`org_department_grants` 四张表，以及 `agents`、`skills` 的 `visible_role_ids`，`agent_routines` 的 `approved_role_ids`、`approved_data_scopes`，`authentication_sessions.data_scopes`，`memory_candidates`、`memory_versions` 的 `allowed_role_ids`；已固定的 Manifest 快照不变。
 - [企业知识库接入 WeKnora](../../server/migrations/0115_weknora_knowledge.sql)：新增连接、知识库、部门授权、会话所选知识库与引用快照五张表，给带 `workbench:use` 的角色加 `knowledge:view`；删除原有本地知识库四张表、两篇合成文档与检索函数。
 - [知识库重排序结果](../../server/migrations/0127_knowledge_rerank_outcome.sql)：连接上增加最近一次检索的重排序结果与时间，供管理端健康状态显示（知识库优化 O5）。
 - [知识引用来源](../../server/migrations/0128_knowledge_citation_source.sql)：引用快照增加 `source`，区分执行前检索与 Agent 检索工具（功能规则第 11 节，KO9）。

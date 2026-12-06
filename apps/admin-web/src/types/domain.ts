@@ -548,8 +548,6 @@ export interface AgentRoutine {
   scheduleRevision: number
   nextSlotUtc: string | null
   inputTemplate: { prompt: string; budget: { timeoutSeconds?: number; maxToolCalls?: number; maxOutputBytes?: number } }
-  approvedRoleIds: string[]
-  approvedDataScopes: string[]
   revision: number
   status: 'draft' | 'enabled' | 'paused' | 'disabled'
   lastAdmissionStatus?: 'accepted' | 'skipped' | 'interrupted' | null

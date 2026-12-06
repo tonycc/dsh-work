@@ -283,21 +283,10 @@ export class PostgresWorkspaceAgentMemberService {
 
   /** Agent 自身授权中落在成员共同数据范围内的部分（即可交付范围）。 */
   private async deliverableScopesWithin(common: Set<string>, agentIds: string[]): Promise<Map<string, string[]>> {
-    if (!agentIds.length) return new Map()
-    const rows = await this.database<{ agentId: string; scopeValue: string }[]>`
-      select ep.agent_id as "agentId", g.scope_value as "scopeValue"
-        from execution_principals ep
-        join agent_principal_scope_grants g on g.tenant_id = ep.tenant_id and g.principal_id = ep.id
-       where ep.tenant_id = ${tenantId} and ep.kind = 'agent' and ep.status = 'active'
-         and ep.agent_id in ${this.database(agentIds)}
-       order by g.scope_value
-    `
-    const result = new Map<string, string[]>()
-    for (const row of rows) {
-      if (!common.has(row.scopeValue)) continue
-      result.set(row.agentId, [...(result.get(row.agentId) ?? []), row.scopeValue])
-    }
-    return result
+    // 数据范围已删除（RO1，RO-S6 删除 agent_principal_scope_grants）：Agent 没有可交付的数据范围。
+    void common
+    void agentIds
+    return new Map()
   }
 
   /**

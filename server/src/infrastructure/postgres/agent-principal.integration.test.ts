@@ -105,10 +105,6 @@ test('new Agent has a stable principal distinct from its governance owner, and d
   await authorization.assertAgentDependencyClosure(versionId)
   await authorization.requireActiveAgentPrincipal(versionId)
   assert.equal((await agents.listWorkbenchAgents(actor)).some(agent => agent.id === agentId), true)
-  await database`
-    insert into data_scope_grants (id, tenant_id, subject_type, subject_id, scope_code, scope_value)
-    values (${`grant-${randomUUID()}`}, ${tenantId}, 'user', ${actor}, 'capability', 'workspace:authorized')
-  `
   const access = new PostgresAgentAccessService(database)
   const ungranted = await access.getAccess(agentId)
   assert.deepEqual({ visible: ungranted.visibility, scopes: ungranted.dataScopes },

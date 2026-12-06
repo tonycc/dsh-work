@@ -601,18 +601,8 @@ test('数据范围已停用（RO-S1）：加入新成员后，旧快照里带数
   await seedUser(ownerId, 'S0 负责人')
   await seedUser(userId, 'S0 成员')
   await seedUser(narrowId, 'S0 窄范围员工')
-  for (const subject of [ownerId, userId]) {
-    await database`
-      insert into data_scope_grants (id, tenant_id, subject_type, subject_id, scope_code, scope_value)
-      values (${`grant-${subject}`}, ${tenantId}, 'user', ${subject}, 'capability', ${scope})
-    `
-  }
   await createTeamWorkspace(ws, [{ userId: ownerId, role: 'owner' }, { userId, role: 'member' }])
   const { agentId } = await seedAgent(ws, versionId)
-  await database`
-    insert into agent_principal_scope_grants (tenant_id, principal_id, scope_value)
-    values (${tenantId}, ${`principal-agent-${agentId}`}, ${scope})
-  `
   await grantAgentVersion(ws, versionId)
   await addAgentMemberRow(ws, `${ws}-wam`, agentId, versionId)
   const sessionId = `${ws}-session`
@@ -1479,20 +1469,7 @@ async function seedAgent(workspacePrefix: string, versionId: string, suffix = ''
     update agents set active_version_id = ${versionId}
      where tenant_id = ${tenantId} and id = ${agentId}
   `
-  await grantAgentExecution(agentId)
   return { agentId, versionId }
-}
-
-async function grantAgentExecution(agentId: string) {
-  const principalId = `principal-agent-${agentId}`
-  await database`
-    insert into agent_principal_role_grants (tenant_id, principal_id, role_id)
-    values (${tenantId}, ${principalId}, 'role-employee')
-  `
-  await database`
-    insert into agent_principal_scope_grants (tenant_id, principal_id, scope_value)
-    values (${tenantId}, ${principalId}, 'enterprise:authorized')
-  `
 }
 
 async function grantAgentVersion(workspaceId: string, versionId: string) {
@@ -1527,7 +1504,6 @@ async function seedAgentWithVersions(agentId: string, versionIds: string[]) {
     update agents set active_version_id = ${versionIds[versionIds.length - 1] ?? null}
      where tenant_id = ${tenantId} and id = ${agentId}
   `
-  await grantAgentExecution(agentId)
 }
 
 async function addAgentMemberRow(workspaceId: string, memberId: string, agentId: string, versionId: string) {

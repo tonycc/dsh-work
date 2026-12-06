@@ -784,10 +784,6 @@ async function createPublishedAgent(input: {
   // The Agent executes with its own principal, not the triggering member's.
   // 能力授权（RO-S3）：相当于管理员「全部批准」。
   await approveAgentCapabilities(database, input.id)
-  await database`
-    insert into agent_principal_scope_grants (tenant_id, principal_id, scope_value)
-    values (${tenantId}, ${`principal-agent-${input.id}`}, 'enterprise:authorized')
-  `
   return { id: input.id, versionId }
 }
 

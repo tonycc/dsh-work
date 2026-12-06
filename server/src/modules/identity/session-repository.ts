@@ -64,11 +64,6 @@ export class IdentitySessionRepository {
         left join roles r on r.tenant_id = ur.tenant_id and r.id = ur.role_id
           and r.status = 'active'
         left join lateral jsonb_array_elements_text(coalesce(r.permissions, '[]')) permission(value) on true
-        left join data_scope_grants dsg on dsg.tenant_id = u.tenant_id
-          and (
-            (dsg.subject_type = 'user' and dsg.subject_id = u.id)
-            or (dsg.subject_type = 'role' and dsg.subject_id = r.id)
-          )
        where u.tenant_id = ${tenantId} and u.id = ${userId} and u.status = 'active'
          and u.business_user
        group by u.id

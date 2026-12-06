@@ -60,11 +60,11 @@ test('SKC-05: a fresh environment gets an unpublished draft; visibility and appr
     assert.deepEqual(await seed(), { status: 'created', agentId: preset.id })
 
     const [row] = await db<{
-      status: string; activeVersionId: string | null; visibleRoleIds: string[]; ownerUserId: string
+      status: string; activeVersionId: string | null; ownerUserId: string
       versionStatus: string; skillCreation: boolean; recommendation: boolean; webSearch: boolean
       systemPrompt: string; spec: unknown; mcpScope: unknown
     }[]>`
-      select a.status, a.active_version_id as "activeVersionId", a.visible_role_ids as "visibleRoleIds",
+      select a.status, a.active_version_id as "activeVersionId",
              a.owner_user_id as "ownerUserId", v.status as "versionStatus", coalesce((v.agent_spec #>> '{capabilities,skillCreation}')::boolean, false) as "skillCreation",
              coalesce((v.agent_spec #>> '{capabilities,agentRecommendation}')::boolean, false) as recommendation,
              (v.agent_spec #>> '{capabilities,webSearch}')::boolean as "webSearch",
@@ -76,7 +76,6 @@ test('SKC-05: a fresh environment gets an unpublished draft; visibility and appr
     assert.equal(row.status, 'draft')
     assert.equal(row.activeVersionId, null)
     assert.equal(row.versionStatus, 'draft')
-    assert.deepEqual(row.visibleRoleIds, [])
     assert.equal((await db<{ count: number }[]>`select count(*)::int as count from resource_visibility_grants where resource_type = 'agent' and resource_id = ${preset.id}`)[0]?.count, 0)
     assert.equal(row.ownerUserId, ADMIN)
     assert.equal(row.skillCreation, true)

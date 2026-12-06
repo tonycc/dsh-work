@@ -847,19 +847,6 @@ async function expectTypedDenial(label: string, message: string, run: () => Prom
   assert.equal(mapped.error.code, 'permission_denied')
 }
 
-/** 测试 Agent Principal 获得调用者角色和其声明的最小数据范围。 */
-async function grantAgentExecution(agentId: string) {
-  const principalId = `principal-agent-${agentId}`
-  await database`
-    insert into agent_principal_role_grants (tenant_id, principal_id, role_id)
-    values (${tenantId}, ${principalId}, 'role-employee')
-  `
-  await database`
-    insert into agent_principal_scope_grants (tenant_id, principal_id, scope_value)
-    values (${tenantId}, ${principalId}, 'enterprise:authorized')
-  `
-}
-
 /** 最小可用的已发布 Agent 版本 + 空间级 agent 授权（无 skill/tool 依赖）。 */
 async function seedAuthorizableAgent(workspaceId: string, versionId: string, visibleRoleIds: string[] = ['role-employee']) {
   const agentId = `${versionId}-agent`
@@ -885,7 +872,6 @@ async function seedAuthorizableAgent(workspaceId: string, versionId: string, vis
     values (${tenantId}, ${workspaceId}, 'agent', ${versionId})
     on conflict do nothing
   `
-  await grantAgentExecution(agentId)
 }
 
 test('5-T4 后续：三处原先落 500/409 的授权拒绝已类型化为 403（消息不变）', async () => {
@@ -926,7 +912,6 @@ test('5-T4 后续：三处原先落 500/409 的授权拒绝已类型化为 403�
     )
   `
   await grantRoleVisibility(database, 'agent', `${noGrantWorkspace}-agent`, ['role-employee'])
-  await grantAgentExecution(`${noGrantWorkspace}-agent`)
   await expectTypedDenial(
     'requireWorkspaceCapabilities 未配置授权',
     '工作空间未配置Agent授权',
@@ -968,40 +953,18 @@ test('5-T4 后续：三处原先落 500/409 的授权拒绝已类型化为 403�
 test('项目空间 S0：团队 Run 不携带角色（RO-S3）与数据范围（RO-S1）', async () => {
   const workspaceId = `ws-s0-audience-${suffix}`
   const versionId = `${workspaceId}-version`
-  const agentId = `${versionId}-agent`
-  const principalId = `principal-agent-${agentId}`
   const ownerId = `user-s0-owner-${suffix}`
   const memberId = `user-s0-member-${suffix}`
   const narrowId = `user-s0-narrow-${suffix}`
-  const scopeA = `scope-s0-a-${suffix}`
-  const scopeB = `scope-s0-b-${suffix}`
   await createUser(ownerId, 'S0 负责人')
   await createUser(memberId, 'S0 成员')
   await createUser(narrowId, 'S0 窄范围员工')
-  for (const [userId, scopes] of [[ownerId, [scopeA, scopeB]], [memberId, [scopeA, scopeB]], [narrowId, [scopeA]]] as const) {
-    for (const scope of scopes) {
-      await database`
-        insert into data_scope_grants (id, tenant_id, subject_type, subject_id, scope_code, scope_value)
-        values (${`grant-${randomUUID()}`}, ${tenantId}, 'user', ${userId}, 'capability', ${scope})
-      `
-    }
-  }
   await createTeamWorkspace(workspaceId, [
     { userId: ownerId, role: 'owner' },
     { userId: memberId, role: 'member' },
   ])
   await seedAuthorizableAgent(workspaceId, versionId)
   // 旧的岗位角色与数据范围授权行仍在，但不再读取。
-  await database`
-    insert into agent_principal_role_grants (tenant_id, principal_id, role_id)
-    values (${tenantId}, ${principalId}, 'role-platform-admin')
-  `
-  for (const scope of [scopeA, scopeB]) {
-    await database`
-      insert into agent_principal_scope_grants (tenant_id, principal_id, scope_value)
-      values (${tenantId}, ${principalId}, ${scope})
-    `
-  }
   const run = () => authorization.authorizeTeamRunExecution({ userId: memberId, workspaceId, agentVersionId: versionId })
 
   const full = await run()

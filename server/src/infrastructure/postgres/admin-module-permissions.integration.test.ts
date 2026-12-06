@@ -54,17 +54,11 @@ async function createUser(name: string, roleIds: string[], business = true) {
   return id
 }
 
-async function createRole(id: string, permissions: string[], scopes: string[] = []) {
+async function createRole(id: string, permissions: string[]) {
   await database`
     insert into roles (id, tenant_id, code, name, permissions)
     values (${id}, ${tenantId}, ${id.replaceAll('-', '_')}, ${id}, ${database.json(permissions)})
   `
-  for (const scope of scopes) {
-    await database`
-      insert into data_scope_grants (id, tenant_id, subject_type, subject_id, scope_code, scope_value)
-      values (${`grant-${randomUUID()}`}, ${tenantId}, 'role', ${id}, 'capability', ${scope})
-    `
-  }
 }
 
 function rootOf(view: OrganizationSnapshot) {
@@ -82,8 +76,8 @@ before(async () => {
   database = throwaway.client
   authorization = new PostgresAuthorizationService(database)
   organization = new PostgresOrganizationService(database)
-  await createRole(roles.orgAdmin, ['admin:org:write', 'workbench:use'], [SCOPE])
-  await createRole(roles.agentAdmin, ['admin:agent:write'], [SCOPE])
+  await createRole(roles.orgAdmin, ['admin:org:write', 'workbench:use'])
+  await createRole(roles.agentAdmin, ['admin:agent:write'])
   await createRole(roles.knowledgeAdmin, ['admin:knowledge:write', 'workbench:use'])
   await createRole(roles.sales, ['admin:agent:read'])
   await createRole(roles.basic, ['workbench:use'])

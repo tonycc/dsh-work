@@ -378,9 +378,9 @@
 
 Agent 是独立 AI 员工，由管理员在 Agent 详情的“权限”分区集中配置（`GET`/`PATCH /agents/:agentId/access`）：谁能用它（可见范围）、它能用哪些能力（能力授权）。它向员工交付工作，也可在批准范围内按时间或事件主动工作；管理员自己验证、自己发布，没有提交审核流程。
 
-- **可见范围（RO-S2，验收 [VIS](../../e2e/catalog/visibility.md)）：** 全体员工，或指定部门（默认含下级）和人员，保存在 `resource_visibility_grants`，不授予执行权限；旧字段 `agents.visible_role_ids` 只读、不再写入，RO-S6 删除。
+- **可见范围（RO-S2，验收 [VIS](../../e2e/catalog/visibility.md)）：** 全体员工，或指定部门（默认含下级）和人员，保存在 `resource_visibility_grants`，不授予执行权限；旧字段 `visible_role_ids` 已删除（RO-S6，迁移 0161）。
 - **能力授权（RO6，RO-S3）：** 管理员在 Agent 上逐项或“全部批准”当前版本与工作草稿声明的能力：每个 Skill、每个 MCP Connector、每个开启的能力开关（联网搜索、读取网页、项目任务、推荐 AI 同事、创建 Skill），以及平台默认的“检索企业知识库”。批准保存在 `agent_capability_approvals`，属于 Agent 而非版本（Skill 按 Skill 标识批准，换版本不需要重新批准），保存后立即生效，写 `agent.access.update` 审计，不作废验证证据。声明的能力未批准时阻断验证、发布与执行（执行时拒绝“Agent 有未批准的能力：X”）；“检索企业知识库”未批准时只是不检索（11）。撤销批准推进执行身份的授权版本，排队与执行中的 Attempt 在执行前复核时拒绝。
-- **岗位角色已删除（RO6）：** Agent 不再持有角色，`agent_principal_role_grants` 不再读取或写入（RO-S6 删表），工具上的 `allowed_role_ids` 同样不再参与判断。接口仍接受旧字段 `roleIds` 但忽略。执行授权中的 `roleIds` 与 `permissions` 恒为空；数据范围已停用（RO-S1）。
+- **岗位角色已删除（RO6）：** Agent 不再持有角色，`agent_principal_role_grants` 已删除（RO-S6），工具上的 `allowed_role_ids` 同样不再参与判断。接口仍接受旧字段 `roleIds` 但忽略。执行授权中的 `roleIds` 与 `permissions` 恒为空；数据范围已停用（RO-S1）。
 - **授出不超过自身（[13](#13-管理端模块权限amp-s1amp-s2)）：** 非平台管理员只能批准自己也能使用的能力：Skill 须在自己的可见范围内，“检索企业知识库”须自己持有知识库查看级别；扩大可见范围、重新启用执行身份时同样复核 Agent 已批准的能力。只收窄（撤销批准、缩小可见范围）不受限制。
 - **版本不带权限：** 版本只记录能力（Skill、开关、MCP 范围）等内容；能力变化才需要重新验证。草稿接口与管理助手的草稿计划都不能修改可见范围或能力批准。
 - **结果交付边界：** 员工请求时，Agent 用已批准的能力工作，结果只交给可见范围内的员工；主动任务按接收人可见范围交付。执行期撤权即停、工具策略和审批不变。

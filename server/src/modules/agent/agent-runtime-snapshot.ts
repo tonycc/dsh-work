@@ -80,7 +80,7 @@ export async function buildRuntimeSnapshot(
     select av.id as "versionId", av.agent_id as "agentId", ep.id as "principalId",
            ep.authorization_version as "principalAuthorizationVersion",
            ${versionDefinitionColumns(database)},
-           a.visible_role_ids as "roleIds",
+           '[]'::jsonb as "roleIds" /* 旧可见角色列已删除（RO-S6） */,
            av.status as "versionStatus",
            coalesce(av.agent_spec #> '{model,requirements}', '[]'::jsonb) as "modelRequirements"
       from agent_versions av

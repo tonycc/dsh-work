@@ -30,7 +30,6 @@ interface AgentAuthorizationRow extends AgentCapabilityFlags {
   agentId: string
   versionId: string
   skillReferences: string[]
-  visibleRoleIds: string[]
 }
 
 interface CapabilityVersion {
@@ -246,12 +245,11 @@ export class PostgresAuthorizationService {
     }
     const [source] = await this.database<{
       agentVersionId: string; workspaceId: string; recipientUserId: string;
-      roleIds: string[]; dataScopes: string[]; status: string;
+      status: string;
       principalId: string; configRevision: string; executionRevision: string
     }[]>`
       select routine.agent_version_id as "agentVersionId", routine.workspace_id as "workspaceId",
              routine.recipient_user_id as "recipientUserId",
-             routine.approved_role_ids as "roleIds", routine.approved_data_scopes as "dataScopes",
              routine.status, task.initiated_by_principal_id as "principalId",
              routine.confirmed_config_revision as "configRevision",
              execution.execution_config->>'configRevision' as "executionRevision"
@@ -275,7 +273,7 @@ export class PostgresAuthorizationService {
       agentVersionId: source.agentVersionId,
       workspaceId: source.workspaceId,
       recipientUserId: source.recipientUserId,
-      scopeCeiling: { roleIds: source.roleIds, dataScopes: source.dataScopes },
+      scopeCeiling: { roleIds: [], dataScopes: [] },
       additionalSkillReferences: this.installedSkillReferences(manifest.skills),
     })
     if (!manifest.principal_context
@@ -994,8 +992,7 @@ export class PostgresAuthorizationService {
   private async requireAgentVersion(versionId: string): Promise<AgentAuthorizationRow> {
     const [row] = await this.database<(Omit<AgentAuthorizationRow, AgentCapabilityField> & { agentSpec: SpecCapabilities })[]>`
       select av.agent_id as "agentId", av.id as "versionId", av.agent_spec #> '{capabilities,skills}' as "skillReferences",
-             av.agent_spec as "agentSpec",
-             a.visible_role_ids as "visibleRoleIds"
+             av.agent_spec as "agentSpec"
         from agent_versions av
         join agents a on a.tenant_id = av.tenant_id and a.id = av.agent_id
         join execution_principals ep on ep.tenant_id = a.tenant_id and ep.agent_id = a.id

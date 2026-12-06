@@ -430,10 +430,6 @@ async function insertAgent(agentId: string) {
      where tenant_id = ${tenantId} and id = ${agentId}
   `
   await grantRoleVisibility(database, 'agent', agentId, ['role-employee'])
-  await database`
-    insert into agent_principal_role_grants (tenant_id, principal_id, role_id)
-    values (${tenantId}, ${`principal-agent-${agentId}`}, 'role-employee')
-  `
 }
 
 // ---------------------------------------------------------------------------

@@ -375,8 +375,8 @@ async function seed() {
   const agentVersionId = `${agentId}-v1`
   const agentName = 'S6 助手'
   await database`
-    insert into agents (id, tenant_id, name, description, welcome_message, owner_user_id, created_by, status, active_version_id, allow_workspace_join, visible_role_ids)
-    values (${agentId}, ${tenantId}, ${agentName}, 'S6 集成测试助手。', '', ${owner}, ${owner}, 'published', null, true, ${database.json(['role-employee'])})
+    insert into agents (id, tenant_id, name, description, welcome_message, owner_user_id, created_by, status, active_version_id, allow_workspace_join)
+    values (${agentId}, ${tenantId}, ${agentName}, 'S6 集成测试助手。', '', ${owner}, ${owner}, 'published', null, true)
   `
   await grantRoleVisibility(database, 'agent', agentId, ['role-employee'])
   await database`
