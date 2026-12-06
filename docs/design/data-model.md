@@ -185,7 +185,7 @@ flowchart LR
 | `memory_proposals` | Agent 在运行中提出的短期记忆建议 | 只有人能确认范围与保留期后提交审核；按 Attempt + 提案键幂等 |
 | `memory_consents` | 来源用户对记忆使用范围的授权 | 可撤回；撤回后不能再发布 |
 | `memory_candidates` | 待审核的记忆候选 | 按提交人 + 提交键幂等；只能被处理一次 |
-| `memory_entries`、`memory_versions` | 已发布的记忆与其版本 | 版本不可修改（触发器）；按可见范围（个人、空间、组织）与角色检索 |
+| `memory_entries`、`memory_versions` | 已发布的记忆与其版本 | 版本不可修改（触发器）；按可见范围（个人、空间、组织）检索，员工须在 Agent 可见范围内；`allowed_role_ids` 自 RO-S5c 起不再写入与判断（RO-S6 删列） |
 | `run_memory_sources` | Attempt 引用的记忆版本 | 固定到具体版本 |
 
 ## 11. 自动任务与 Agent 主动任务
