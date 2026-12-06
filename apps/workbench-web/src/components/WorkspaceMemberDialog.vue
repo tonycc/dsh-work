@@ -49,7 +49,7 @@ const emit = defineEmits<{
 
 const roleLabels: Record<TeamMemberRole, string> = {
   owner: '负责人',
-  admin: '管理员',
+  admin: '协管人',
   member: '成员',
   viewer: '只读成员',
 }
@@ -221,7 +221,7 @@ async function changeMemberRole(member: WorkspaceMember, role: TeamMemberRole) {
     emit('role-changed')
   } catch (error) {
     if (!generationAlive(gen) || props.workspaceId !== workspaceId) return
-    notifyActionFailure('调整角色', `成员“${member.displayName}”`, error, '确认你仍拥有该角色的任免权限后重试。')
+    notifyActionFailure('调整空间身份', `成员“${member.displayName}”`, error, '确认你仍有调整该空间身份的权限后重试。')
   }
 }
 
@@ -278,7 +278,7 @@ defineExpose({ ensureEmployeeCandidates })
   >
     <div class="member-dialog__body">
       <p class="member-dialog__hint">
-        员工按负责人／管理员／成员／只读成员授权；Agent 成员请在「管理 Agent」中维护。
+        员工按负责人／协管人／成员／只读成员授权；Agent 成员请在「管理 Agent」中维护。
       </p>
 
       <section data-testid="member-section-employee" class="member-dialog__section">
@@ -313,7 +313,7 @@ defineExpose({ ensureEmployeeCandidates })
                 class="member-dialog__role"
                 :model-value="roleSelectValue(member)"
                 :disabled="editableRoles(member).length === 0"
-                :aria-label="`调整“${member.displayName}”的角色`"
+                :aria-label="`调整“${member.displayName}”的空间身份`"
                 @change="changeMemberRole(member, $event)"
               >
                 <el-option

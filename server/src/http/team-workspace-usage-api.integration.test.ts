@@ -88,7 +88,7 @@ test('负责人与管理员可读空间用量；普通成员与只读成员得�
     assert.notEqual(denied.status, 500, `${label}不得落 500（requireTeamRole 的裸 Error 必须被翻译）`)
     assert.equal(denied.status, 403, `${label}必须 403`)
     assert.equal(errorOf(denied)?.code, 'permission_denied', `${label}必须是类型化 403`)
-    assert.equal(errorOf(denied)?.message, '仅负责人或管理员可以查看空间用量')
+    assert.equal(errorOf(denied)?.message, '仅负责人或协管人可以查看空间用量')
   }
 })
 

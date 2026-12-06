@@ -502,7 +502,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
       const role = await this.requireRole(transaction, workspaceId, actorUserId, writerRoles)
       const task = await this.lockTask(transaction, workspaceId, taskId)
       if (task.createdBy !== actorUserId && !governanceRoles.includes(role)) {
-        throw authorizationDenied('只有任务创建人、负责人或管理员可以编辑任务')
+        throw authorizationDenied('只有任务创建人、负责人或协管人可以编辑任务')
       }
       const title = input.title === undefined ? task.title : requireText(input.title, '任务标题', 120)
       const description = input.description === undefined ? task.description : optionalText(input.description, '任务说明', 4000)
@@ -643,7 +643,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
       const role = await this.requireRole(transaction, workspaceId, actorUserId, writerRoles)
       const task = await this.lockTask(transaction, workspaceId, taskId)
       if (task.createdBy !== actorUserId && !governanceRoles.includes(role)) {
-        throw authorizationDenied('只有任务创建人、负责人或管理员可以移除任务')
+        throw authorizationDenied('只有任务创建人、负责人或协管人可以移除任务')
       }
       if (task.sessionId && await hasActiveRun(transaction, task.sessionId)) {
         throw workspaceStateConflict('Agent 正在执行该任务，请等待完成或停止后再移除')
@@ -680,7 +680,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
       const role = await this.requireRole(transaction, workspaceId, actorUserId, writerRoles)
       const task = await this.lockTask(transaction, workspaceId, taskId)
       if (![task.assigneeUserId, task.createdBy].includes(actorUserId) && !governanceRoles.includes(role)) {
-        throw authorizationDenied('只有任务负责人、任务创建人、空间负责人或管理员可以更新任务状态')
+        throw authorizationDenied('只有任务负责人、任务创建人、空间负责人或协管人可以更新任务状态')
       }
       if (task.assigneeType === 'agent' && status === 'done' && task.sessionId && await hasActiveRun(transaction, task.sessionId)) {
         throw workspaceStateConflict('Agent 正在执行该任务，请等待完成或停止后再标记完成')
@@ -761,7 +761,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
       const role = await this.requireRole(transaction, workspaceId, actorUserId, writerRoles)
       const task = await this.lockTask(transaction, workspaceId, taskId)
       if (task.createdBy !== actorUserId && !governanceRoles.includes(role)) {
-        throw authorizationDenied('只有任务创建人、空间负责人或管理员可以恢复定时执行')
+        throw authorizationDenied('只有任务创建人、空间负责人或协管人可以恢复定时执行')
       }
       if (task.assigneeType !== 'agent' || !task.schedule) throw workspaceStateConflict('员工任务没有执行规则')
       if (task.scheduleState !== 'paused') throw workspaceStateConflict('定时执行未暂停')
@@ -1224,7 +1224,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
       throw authorizationDenied('工作空间不存在、已归档或当前用户不是成员')
     }
     if (row.type !== 'team') throw requestInvalid('仅项目空间支持简报与任务')
-    if (!allowed.includes(row.role)) throw authorizationDenied('当前角色无权执行该操作')
+    if (!allowed.includes(row.role)) throw authorizationDenied('当前空间身份无权执行该操作')
     return row.role
   }
 

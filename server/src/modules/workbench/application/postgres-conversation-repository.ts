@@ -293,7 +293,7 @@ export class PostgresConversationRepository {
                and user_id = ${input.userId}
           `
           if (!member || member.role === 'viewer') {
-            throw authorizationDenied('当前用户角色没有权限创建共享会话')
+            throw authorizationDenied('当前空间身份没有权限创建共享会话')
           }
           return insertSession(transaction)
         })
@@ -393,7 +393,7 @@ export class PostgresConversationRepository {
              and user_id = ${userId}
         `
         if (!membership || membership.role === 'viewer') {
-          throw authorizationDenied('当前用户角色没有权限移除该共享会话')
+          throw authorizationDenied('当前空间身份没有权限移除该共享会话')
         }
       }
       const [session] = await transaction<{ id: string; title: string; workspaceId: string; status: string }[]>`
@@ -507,7 +507,7 @@ export class PostgresConversationRepository {
            and wm.user_id = ${input.userId}
       `
       if (!membership || membership.role === 'viewer') {
-        throw authorizationDenied('当前用户角色没有权限在该会话中发言')
+        throw authorizationDenied('当前空间身份没有权限在该会话中发言')
       }
       const [inserted] = await transaction<{ id: string }[]>`
         insert into messages (id, tenant_id, session_id, run_id, role, content, sender_user_id)

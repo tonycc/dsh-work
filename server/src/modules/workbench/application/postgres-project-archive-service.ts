@@ -526,7 +526,7 @@ export class PostgresProjectArchiveService implements ProjectArchivePort {
       throw authorizationDenied('工作空间不存在、已归档或当前用户不是成员')
     }
     if (row.type !== 'team') throw requestInvalid('仅项目空间支持项目档案')
-    if (!allowed.includes(row.role)) throw authorizationDenied('当前角色无权执行该操作')
+    if (!allowed.includes(row.role)) throw authorizationDenied('当前空间身份无权执行该操作')
     return row.role
   }
 }

@@ -325,7 +325,7 @@ onBeforeUnmount(() => {
         发起新对话
       </el-button>
       <p v-else class="session-history__own-guidance">
-        当前角色不能发起对话，或该空间尚无可用 Agent 成员。
+        当前空间身份不能发起对话，或该空间尚无可用 Agent 成员。
       </p>
     </el-empty>
 

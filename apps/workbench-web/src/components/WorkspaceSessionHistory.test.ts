@@ -226,7 +226,7 @@ describe('WorkspaceSessionHistory 团队历史对话视图', () => {
     await flushPromises()
 
     const empty = wrapper.find('[data-testid="session-history-empty-own"]')
-    expect(empty.text()).toContain('当前角色不能发起对话')
+    expect(empty.text()).toContain('当前空间身份不能发起对话')
     expect(empty.find('button').exists()).toBe(false)
   })
 
