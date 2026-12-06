@@ -97,7 +97,7 @@ async function save() {
     ElMessage.success('项目简报已更新')
   } catch (error) {
     // 保存失败保留输入，便于修改后重试。
-    notifyActionFailure('保存项目简报', `项目空间“${props.workspaceName}”`, error, '确认内容不超过 8000 字、你仍是负责人或管理员后重试。')
+    notifyActionFailure('保存项目简报', `项目空间“${props.workspaceName}”`, error, '确认内容不超过 8000 字、你仍是负责人或协管人后重试。')
   } finally {
     saving.value = false
   }
@@ -156,7 +156,7 @@ defineExpose({ reload: load })
       <el-button v-if="canEdit" data-testid="project-brief-create" size="small" type="primary" plain @click="openEditor">
         填写简报
       </el-button>
-      <small v-else>负责人或管理员可以填写简报。</small>
+      <small v-else>负责人或协管人可以填写简报。</small>
     </div>
     </div>
 

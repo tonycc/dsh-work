@@ -439,7 +439,7 @@ test('管理员只能添加成员与只读成员，不能任命管理员', async
     body: { userId: adminTargetId, role: 'admin' },
   })
   assert.equal(appointAdmin.status, 403)
-  assert.match(errorMessage(appointAdmin), /没有权限任命管理员/)
+  assert.match(errorMessage(appointAdmin), /没有权限任命协管人/)
 })
 
 test('负责人可以任命管理员', async () => {
@@ -575,21 +575,21 @@ test('管理员只能调整成员与只读成员的角色，不能碰管理员�
     body: { role: 'admin' },
   })
   assert.equal(toAdmin.status, 403)
-  assert.match(errorMessage(toAdmin), /没有权限任命管理员/)
+  assert.match(errorMessage(toAdmin), /没有权限任命协管人/)
 
   const touchAdmin = await api('PATCH', `/api/workbench/v1/workspaces/${workspaceId}/members/${otherAdminId}`, {
     as: adminId,
     body: { role: 'member' },
   })
   assert.equal(touchAdmin.status, 403)
-  assert.match(errorMessage(touchAdmin), /没有权限调整管理员的角色/)
+  assert.match(errorMessage(touchAdmin), /没有权限调整协管人的空间身份/)
 
   const touchOwner = await api('PATCH', `/api/workbench/v1/workspaces/${workspaceId}/members/${ownerId}`, {
     as: adminId,
     body: { role: 'member' },
   })
   assert.equal(touchOwner.status, 403)
-  assert.match(errorMessage(touchOwner), /负责人的角色/)
+  assert.match(errorMessage(touchOwner), /负责人的空间身份/)
 })
 
 test('任何人都不能通过 PATCH 调整负责人角色；负责人转交是唯一途径', async () => {
@@ -608,7 +608,7 @@ test('任何人都不能通过 PATCH 调整负责人角色；负责人转交是�
     body: { role: 'member' },
   })
   assert.equal(ownerSelf.status, 403)
-  assert.match(errorMessage(ownerSelf), /负责人的角色/)
+  assert.match(errorMessage(ownerSelf), /负责人的空间身份/)
 
   const promoteToOwner = await api('PATCH', `/api/workbench/v1/workspaces/${workspaceId}/members/${memberId}`, {
     as: ownerId,
@@ -737,11 +737,11 @@ test('管理员可以移除成员与只读成员，不能移除管理员或负�
 
   const removeAdmin = await api('DELETE', `/api/workbench/v1/workspaces/${workspaceId}/members/${otherAdminId}`, { as: adminId })
   assert.equal(removeAdmin.status, 403)
-  assert.match(errorMessage(removeAdmin), /没有权限移除管理员或负责人/)
+  assert.match(errorMessage(removeAdmin), /没有权限移除协管人或负责人/)
 
   const removeOwner = await api('DELETE', `/api/workbench/v1/workspaces/${workspaceId}/members/${ownerId}`, { as: adminId })
   assert.equal(removeOwner.status, 403)
-  assert.match(errorMessage(removeOwner), /没有权限移除管理员或负责人/)
+  assert.match(errorMessage(removeOwner), /没有权限移除协管人或负责人/)
 })
 
 test('负责人不能直接移除自己，必须先转交', async () => {
@@ -1030,15 +1030,15 @@ test('操作人在请求处理中被降级后，服务层重新校验并拒绝�
 
   await assert.rejects(
     () => members.addMember(workspaceId, candidateId, 'member', demotedAdminId),
-    /当前用户角色没有权限执行此操作/,
+    /当前空间身份没有权限执行此操作/,
   )
   await assert.rejects(
     () => members.changeMemberRole(workspaceId, memberId, 'viewer', demotedAdminId),
-    /当前用户角色没有权限执行此操作/,
+    /当前空间身份没有权限执行此操作/,
   )
   await assert.rejects(
     () => members.removeMember(workspaceId, memberId, demotedAdminId),
-    /当前用户角色没有权限执行此操作/,
+    /当前空间身份没有权限执行此操作/,
   )
 
   // 降级后的操作人走 HTTP 也被路由守卫拒绝（403）。

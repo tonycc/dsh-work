@@ -745,7 +745,7 @@ export class PostgresWorkspaceAgentMemberService {
   ) {
     const role = await this.memberRoleOf(workspaceId, actorUserId, executor)
     if (!role) throw authorizationDenied('当前用户不是该空间的成员')
-    if (!allowedRoles.includes(role)) throw authorizationDenied('当前用户角色没有权限执行此操作')
+    if (!allowedRoles.includes(role)) throw authorizationDenied('当前空间身份没有权限执行此操作')
     return role
   }
 

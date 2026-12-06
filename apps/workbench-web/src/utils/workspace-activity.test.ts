@@ -85,7 +85,7 @@ describe('团队动态文案（design §2.9 / TW-08）', () => {
       actorDisplayName: '林岚',
       safeMetadata: { userId: 'user-secret', role: 'admin' },
     })
-    expect(added).toContain('管理员')
+    expect(added).toContain('协管人')
     expect(added).not.toContain('user-secret')
 
     const changed = describeWorkspaceActivity({

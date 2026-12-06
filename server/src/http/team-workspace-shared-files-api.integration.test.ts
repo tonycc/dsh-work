@@ -124,11 +124,11 @@ test('可选动作由服务端按角色判定：负责人可移除全部，成�
 
   await assert.rejects(
     content.removeWorkspaceFile(workspaceId, `${workspaceId}-by-owner`, memberId),
-    /只有负责人、管理员或上传人本人/,
+    /只有负责人、协管人或上传人本人/,
   )
   await assert.rejects(
     content.removeWorkspaceFile(workspaceId, `${workspaceId}-by-member`, viewerId),
-    /只有负责人、管理员或上传人本人/,
+    /只有负责人、协管人或上传人本人/,
   )
 })
 

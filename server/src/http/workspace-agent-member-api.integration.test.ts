@@ -825,7 +825,7 @@ test('加入 Agent 时若负责人转交发生在前置检查与加锁之间，�
   const racingService = new PostgresWorkspaceAgentMemberService(racingDatabase, authorization, agents)
   await assert.rejects(
     racingService.addAgentMember(workspaceId, agent.id, oldOwnerId, ['role-employee']),
-    /当前用户角色没有权限执行此操作|当前用户不是该空间的成员/,
+    /当前空间身份没有权限执行此操作|当前用户不是该空间的成员/,
     '拿到空间锁后必须复核当前角色',
   )
   assert.equal(transferred, true, '转交应当在事务内角色复核前提交')
@@ -1116,7 +1116,7 @@ test('成员变更操作在服务层重新校验负责人角色（TOCTOU）', as
   `
   await assert.rejects(
     agentMembers.addAgentMember(workspaceId, agent.id, demotedAdminId),
-    /当前用户角色没有权限执行此操作/,
+    /当前空间身份没有权限执行此操作/,
   )
   assert.equal((await agentMemberRows(workspaceId)).length, 0)
 })

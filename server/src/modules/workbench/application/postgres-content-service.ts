@@ -1232,7 +1232,7 @@ export class PostgresContentService {
            limit 1
         `
         if (viewerDenied || (!canManageAllLocked && logical.createdBy !== actorUserId && latest?.createdBy !== actorUserId)) {
-          throw authorizationDenied('只有负责人、管理员或上传人本人可以移除该文件')
+          throw authorizationDenied('只有负责人、协管人或上传人本人可以移除该文件')
         }
         await transaction`
           update workspace_files
@@ -1272,7 +1272,7 @@ export class PostgresContentService {
       if (!file) throw authorizationDenied('文件不存在或不可访问')
       if (file.removedAt) return { id: fileId, removed: true }
       if (viewerDenied || (!canManageAllLocked && file.uploadedBy !== actorUserId)) {
-        throw authorizationDenied('只有负责人、管理员或上传人本人可以移除该文件')
+        throw authorizationDenied('只有负责人、协管人或上传人本人可以移除该文件')
       }
       await transaction`
         update file_objects set removed_at = now(), removed_by = ${actorUserId}
