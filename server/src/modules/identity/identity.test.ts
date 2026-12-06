@@ -35,7 +35,7 @@ test('admin API read permissions are enforced per route', () => {
 
 test('business permissions are defined locally', () => {
   assert.deepEqual(Object.values(LOCAL_PERMISSIONS), [
-    'workbench:use', 'workbench:manage', 'admin:*', 'admin:read', 'admin:write', 'audit:read',
+    'workbench:use', 'admin:*', 'admin:read', 'admin:write', 'audit:read',
     'data-protection:terms',
     'knowledge:view', 'knowledge:docs', 'knowledge:bases',
   ])

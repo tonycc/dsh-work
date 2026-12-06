@@ -56,7 +56,6 @@ after(async () => { if (database) await database.dispose() })
 
 async function employee(name = `员工${++sequence}`) {
   const { userId } = await local.createAccount({ username: `dt.e.${++sequence}@example.invalid`, name, password }, adminId)
-  await administration.grantRole({ userId, roleId: 'role-employee', actorId: adminId })
   return userId
 }
 

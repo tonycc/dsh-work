@@ -8,7 +8,6 @@ export type IdentityProvider = 'prototype-sso' | 'local-password' | 'dingtalk' |
 /** Business permissions are defined and evaluated only by dsh-work. */
 export const LOCAL_PERMISSIONS = {
   workbenchUse: 'workbench:use',
-  workbenchManage: 'workbench:manage',
   adminAll: 'admin:*',
   adminRead: 'admin:read',
   adminWrite: 'admin:write',

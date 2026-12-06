@@ -247,7 +247,7 @@ describe('EA-S1 P1：受控真实 DSH 下发调用上下文请求头', { skip, t
       insert into users (id, tenant_id, external_subject, display_name, department_id, status, identity_provider, business_user)
       values (${employee}, ${tenantId}, ${`directory:${employee}`}, 'EA P1 员工', null, 'active', 'local', true)
     `
-    await database`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, ${employee}, 'role-employee', 'local')`
+    await database`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, ${employee}, 'role-employee', 'local') on conflict do nothing`
     await database`
       insert into local_user_credentials (tenant_id, user_id, username, password_hash, must_change_password)
       values (${tenantId}, ${employee}, '+8613800138008', 'test-hash', false)

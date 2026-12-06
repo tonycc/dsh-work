@@ -62,7 +62,7 @@ async function addUser(id: string, roles: string[]) {
     values (${id}, ${tenantId}, ${`test:${id}`}, ${id}, 'active')
   `
   for (const role of roles) {
-    await database`insert into user_roles (tenant_id, user_id, role_id) values (${tenantId}, ${id}, ${role})`
+    await database`insert into user_roles (tenant_id, user_id, role_id) values (${tenantId}, ${id}, ${role}) on conflict do nothing`
   }
 }
 

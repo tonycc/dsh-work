@@ -74,7 +74,7 @@ export class WeKnoraKnowledgeProvider implements KnowledgeProvider {
           select 1 from users u
             join user_roles ur on ur.tenant_id = u.tenant_id and ur.user_id = u.id
              and (ur.valid_until is null or ur.valid_until > now())
-             and (ur.source_key = 'local' or ur.source_key like 'department:%')
+             and ur.source_key = 'local'
             join roles r on r.tenant_id = ur.tenant_id and r.id = ur.role_id and r.status = 'active'
            where u.tenant_id = ${tenantId} and u.id = ${input.userId} and u.status = 'active'
              and r.permissions ?| ${knowledgeViewLevel}::text[]

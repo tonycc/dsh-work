@@ -6,7 +6,7 @@ const basePath = '/api/admin/v1/organization'
 type OrganizationStore = Pick<
   PostgresOrganizationService,
   'snapshot' | 'createDepartment' | 'updateDepartment' | 'reorderDepartment' | 'removeDepartment'
-  | 'addMembers' | 'removeMember' | 'setPrimaryDepartment' | 'grantRole' | 'revokeGrant'
+  | 'addMembers' | 'removeMember' | 'setPrimaryDepartment' | 'setManagers'
 >
 
 /**
@@ -66,14 +66,10 @@ export function registerOrganizationRoutes(
     departmentId: context.params.departmentId ?? '', userId: context.params.userId ?? '', actorId: actor(context),
   }), adapter))
 
-  router.post(`${basePath}/departments/:departmentId/grants`, async (request, context) => {
-    const input = await readJsonBody<{ roleId?: unknown; includeDescendants?: unknown }>(request)
-    return envelope('admin', await organization.grantRole({
-      departmentId: context.params.departmentId ?? '', roleId: input.roleId, includeDescendants: input.includeDescendants, actorId: actor(context),
+  router.put(`${basePath}/departments/:departmentId/managers`, async (request, context) => {
+    const input = await readJsonBody<{ userIds?: unknown }>(request)
+    return envelope('admin', await organization.setManagers({
+      departmentId: context.params.departmentId ?? '', userIds: input.userIds, actorId: actor(context),
     }), adapter)
   })
-
-  router.delete(`${basePath}/grants/:grantId`, async (_request, context) => envelope('admin', await organization.revokeGrant({
-    grantId: context.params.grantId ?? '', actorId: actor(context),
-  }), adapter))
 }

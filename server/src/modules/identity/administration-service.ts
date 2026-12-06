@@ -5,14 +5,15 @@ import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/p
 import { LOCAL_PERMISSIONS } from './types.ts'
 import { ADMIN_MODULE_LABELS, ADMIN_MODULES, adminModulePermission, missingDataScopes, missingPermissions } from '../../domain/admin-permissions.ts'
 import { invalidRequest, notFound, stateConflict } from '../../domain/request-errors.ts'
-import { assertRoleDepartmentGrantable } from '../organization/postgres-organization-service.ts'
-import { assertCanGrant, assertCanManageUser, assertCanReduceRole, isPlatformAdminActor, loadRoleGrants, requireAdminModuleActor } from '../authorization/admin-actor.ts'
-import { authorizationDenied } from '../../domain/authorization-errors.ts'
+import { assertCanGrant, assertCanManageUser, assertCanReduceRole, loadRoleGrants, requireAdminModuleActor } from '../authorization/admin-actor.ts'
 
 
+/** 内置角色（RO-S4）：只有平台管理员与员工，不可修改；员工由系统自动持有，不授予也不撤销。 */
+export const PLATFORM_ADMIN_ROLE = 'role-platform-admin'
+export const EMPLOYEE_ROLE = 'role-employee'
+
+/** 角色编辑器可选的权限：管理类与企业知识库（员工端准入由内置“员工”提供，RO-S4）。 */
 export const permissionCatalog = [
-  { code: LOCAL_PERMISSIONS.workbenchUse, name: '使用员工工作台', category: '员工端', description: '登录并使用员工工作台。' },
-  { code: LOCAL_PERMISSIONS.workbenchManage, name: '管理部门工作内容', category: '员工端', description: '执行员工端的部门管理操作。' },
   { code: LOCAL_PERMISSIONS.knowledgeView, name: '查看企业知识库', category: '企业知识库', description: '浏览可见知识库与文档，对话中添加知识库后检索。' },
   { code: LOCAL_PERMISSIONS.knowledgeDocs, name: '管理知识库文档', category: '企业知识库', description: '包含查看；在归属本人所属部门的知识库中上传和维护文档。' },
   { code: LOCAL_PERMISSIONS.knowledgeBases, name: '管理知识库', category: '企业知识库', description: '包含文档管理；新建知识库，改名、删除和调整归属本人所属部门的知识库授权。' },
@@ -37,8 +38,6 @@ interface UserListRow {
   status: 'active' | 'disabled'
   authorizationVersion: number
   roles: Array<{ id: string; code: string; name: string; status: string }>
-  /** 来自部门授权的角色（组织架构 ORG-S2），只能在“组织架构”中修改。 */
-  departmentRoles: Array<{ id: string; code: string; name: string; status: string; departmentName: string; grantId: string }>
   dataScopes: string[]
   activeSessionCount: number
   lastSeenAt: Date | null
@@ -94,7 +93,7 @@ export class IdentityAdministrationService {
                  select 1 from user_roles ur
                  join roles r on r.tenant_id = ur.tenant_id and r.id = ur.role_id
                   where ur.tenant_id = u.tenant_id and ur.user_id = u.id
-                    and (ur.source_key = 'local' or ur.source_key like 'department:%') and r.status = 'active'
+                    and r.id <> ${EMPLOYEE_ROLE} and r.status = 'active'
                     and (ur.valid_until is null or ur.valid_until > now())
                ))::integer as authorized,
                jsonb_build_object(
@@ -142,16 +141,6 @@ export class IdentityAdministrationService {
                     and ur.source_key = 'local'
                     and (ur.valid_until is null or ur.valid_until > now())
                ), '[]'::jsonb) as roles,
-               coalesce((
-                 select jsonb_agg(jsonb_build_object(
-                   'id', r.id, 'code', r.code, 'name', r.name, 'status', r.status, 'departmentName', d.name, 'grantId', g.id
-                 ) order by r.name, d.name)
-                   from user_roles ur
-                   join roles r on r.tenant_id = ur.tenant_id and r.id = ur.role_id
-                   join org_department_grants g on g.tenant_id = ur.tenant_id and ur.source_key = 'department:' || g.id
-                   join org_departments d on d.tenant_id = g.tenant_id and d.id = g.department_id
-                  where ur.tenant_id = u.tenant_id and ur.user_id = u.id and ur.source_key like 'department:%'
-               ), '[]'::jsonb) as "departmentRoles",
                '[]'::jsonb as "dataScopes" /* 数据范围已停用（RO-S1） */,
                (select count(*)::integer from authentication_sessions s
                  where s.tenant_id = u.tenant_id and s.user_id = u.id
@@ -218,11 +207,11 @@ export class IdentityAdministrationService {
              (select count(distinct ur.user_id)::integer from user_roles ur
                join users u on u.tenant_id = ur.tenant_id and u.id = ur.user_id
               where ur.tenant_id = r.tenant_id and ur.role_id = r.id
-                and (ur.source_key = 'local' or ur.source_key like 'department:%') and u.status = 'active'
+                and u.status = 'active'
                 and exists (select 1 from local_user_credentials c where c.tenant_id = u.tenant_id and c.user_id = u.id)
                 and u.business_user
                 and (ur.valid_until is null or ur.valid_until > now())) as "userCount",
-             (r.id in ('role-platform-admin', 'role-employee', 'role-department-manager', 'role-auditor')) as system,
+             (r.id in (${PLATFORM_ADMIN_ROLE}, ${EMPLOYEE_ROLE})) as system,
              r.updated_at as "updatedAt"
         from roles r
        where r.tenant_id = ${tenantId}
@@ -289,20 +278,13 @@ export class IdentityAdministrationService {
     const description = optionalText(input.description, 500)
     const permissions = normalizePermissions(input.permissions)
     const dataScopes = normalizeScopes(input.dataScopes)
-    if (input.roleId === 'role-platform-admin') {
-      if (input.status !== 'active' || !permissions.includes(LOCAL_PERMISSIONS.adminAll)) {
-        throw invalidRequest('系统平台管理员角色必须保持启用并保留 admin:* 权限')
-      }
+    if (input.roleId === PLATFORM_ADMIN_ROLE || input.roleId === EMPLOYEE_ROLE) {
+      throw stateConflict('内置角色不能修改')
     }
     await this.database.begin(async (transaction) => {
-      // 先锁住角色行：与组织架构的 grantRole（对角色加 for share）互斥，避免检查之后、
-      // 更新之前有人把这个角色授给部门，绕过“管理类角色不能授给部门”（OD8）。
       const [current] = await transaction<{ status: string }[]>`select status from roles where tenant_id = ${tenantId} and id = ${input.roleId} for update`
       await requireAdminModuleActor(transaction, input.actorId, 'identity', 'write')
-      // 防提权（功能规则第 13 节）：平台管理员角色只有平台管理员能改；含操作人没有的权限的角色对其只读。
-      if (input.roleId === 'role-platform-admin' && !(await isPlatformAdminActor(transaction, input.actorId))) {
-        throw authorizationDenied('平台管理员角色只有平台管理员可以修改')
-      }
+      // 防提权（功能规则第 13 节）：含操作人没有的权限的角色对其只读。
       // 停用的角色重新启用后会恢复权限，判断“现有权限”时不看角色状态。
       const existing = await loadRoleGrants(transaction, [input.roleId], { includeDisabled: true })
       await assertCanGrant(transaction, input.actorId, existing, '这个角色现有的权限')
@@ -313,7 +295,6 @@ export class IdentityAdministrationService {
         || missingPermissions(existing.permissions, permissions).length > 0
         || missingDataScopes(existing.dataScopes, dataScopes).length > 0
       if (reduced) await assertCanReduceRole(transaction, input.actorId, input.roleId)
-      await assertRoleDepartmentGrantable(transaction, input.roleId, permissions)
       const [role] = await transaction<{ id: string }[]>`
         update roles set name = ${name}, description = ${description}, status = ${input.status},
                          permissions = ${transaction.json(permissions)}
@@ -342,6 +323,7 @@ export class IdentityAdministrationService {
     if (validUntil && (!Number.isFinite(validUntil.getTime()) || validUntil <= new Date())) {
       throw invalidRequest('角色有效期必须是未来时间')
     }
+    if (input.roleId === EMPLOYEE_ROLE) throw stateConflict('“员工”由系统自动持有，不需要分配')
     if (input.roleId === 'role-platform-admin' && validUntil) {
       throw stateConflict('平台管理员角色不能设置有效期，请通过显式撤权和审计管理其生命周期')
     }
@@ -384,6 +366,7 @@ export class IdentityAdministrationService {
   }
 
   async revokeRole(input: { userId: string; roleId: string; actorId: string }) {
+    if (input.roleId === EMPLOYEE_ROLE) throw stateConflict('“员工”由系统自动持有，不能撤销')
     await this.database.begin(async (transaction) => {
       // 先取平台管理员不变量锁再复核操作人：并发互撤时，后执行的一方读到的是已提交的授权。
       if (input.roleId === 'role-platform-admin') {
@@ -485,16 +468,6 @@ export class IdentityAdministrationService {
                from user_roles ur join roles r on r.tenant_id = ur.tenant_id and r.id = ur.role_id
               where ur.tenant_id = u.tenant_id and ur.user_id = u.id and ur.source_key = 'local'
                 and (ur.valid_until is null or ur.valid_until > now())), '[]'::jsonb) as roles,
-             coalesce((
-                 select jsonb_agg(jsonb_build_object(
-                   'id', r.id, 'code', r.code, 'name', r.name, 'status', r.status, 'departmentName', d.name, 'grantId', g.id
-                 ) order by r.name, d.name)
-                   from user_roles ur
-                   join roles r on r.tenant_id = ur.tenant_id and r.id = ur.role_id
-                   join org_department_grants g on g.tenant_id = ur.tenant_id and ur.source_key = 'department:' || g.id
-                   join org_departments d on d.tenant_id = g.tenant_id and d.id = g.department_id
-                  where ur.tenant_id = u.tenant_id and ur.user_id = u.id and ur.source_key like 'department:%'
-               ), '[]'::jsonb) as "departmentRoles",
              '[]'::jsonb as "dataScopes" /* 数据范围已停用（RO-S1） */,
              (select count(*)::integer from authentication_sessions s where s.tenant_id = u.tenant_id
                 and s.user_id = u.id and s.revoked_at is null and s.expires_at > now()) as "activeSessionCount",

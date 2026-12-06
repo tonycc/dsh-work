@@ -96,7 +96,7 @@ test('声明的能力未批准时拒绝执行；撤销批准推进授权版本�
   `
   await sql`
     insert into user_roles (tenant_id, user_id, role_id, source_key) values
-      (${tenantId}, ${actor}, 'role-platform-admin', 'local'), (${tenantId}, ${actor}, 'role-employee', 'local')
+      (${tenantId}, ${actor}, 'role-platform-admin', 'local'), (${tenantId}, ${actor}, 'role-employee', 'local') on conflict do nothing
   `
   const agentId = `agent-cap-${randomUUID().slice(0, 20)}`
   const agents = new PostgresAgentService(sql)

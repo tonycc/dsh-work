@@ -265,7 +265,7 @@ async function seedUser(userId: string, name: string) {
   `
   await database`
     insert into user_roles (tenant_id, user_id, role_id, source_key)
-    values (${tenantId}, ${userId}, 'role-employee', 'local')
+    values (${tenantId}, ${userId}, 'role-employee', 'local') on conflict do nothing
   `
   const [workspace] = await database<{ id: string }[]>`
     select id from workspaces where tenant_id = ${tenantId} and workspace_type = 'personal' and created_by = ${userId}

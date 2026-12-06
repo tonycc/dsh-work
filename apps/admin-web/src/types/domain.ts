@@ -131,36 +131,17 @@ export interface OrganizationEmployee {
   status: 'active' | 'disabled'
 }
 
-export interface OrganizationGrant {
-  id: string
+/** 部门负责人（RO-S4）：部门树上的属性，不是角色。 */
+export interface OrganizationManager {
   departmentId: string
-  departmentName: string
-  roleId: string
-  includeDescendants: boolean
-  status: 'active' | 'invalid'
-}
-
-export interface OrganizationRole {
-  id: string
-  code: string
-  name: string
-  status: 'active' | 'disabled'
-  assignable: boolean
-}
-
-export interface OrganizationRoleAssignment {
   userId: string
-  roleId: string
-  source: 'direct' | { grantId: string }
 }
 
 export interface OrganizationSnapshot {
   departments: OrganizationDepartment[]
   members: OrganizationMember[]
   employees: OrganizationEmployee[]
-  grants: OrganizationGrant[]
-  roles: OrganizationRole[]
-  roleAssignments: OrganizationRoleAssignment[]
+  managers: OrganizationManager[]
 }
 
 export interface IdentityUserSummary {
@@ -173,8 +154,6 @@ export interface IdentityUserSummary {
   status: 'active' | 'disabled'
   authorizationVersion: number
   roles: Array<Pick<IdentityRoleSummary, 'id' | 'code' | 'name' | 'status'>>
-  /** 来自部门授权的角色，只能在“组织架构”中修改。 */
-  departmentRoles?: Array<Pick<IdentityRoleSummary, 'id' | 'code' | 'name' | 'status'> & { departmentName: string; grantId: string }>
   dataScopes: string[]
   activeSessionCount: number
   lastSeenAt: string | null

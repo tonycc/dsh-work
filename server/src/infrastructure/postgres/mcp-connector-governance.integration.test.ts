@@ -790,7 +790,7 @@ test('EA-S1 switch changes are audited once, and read-only connector administrat
     insert into users (id, tenant_id, external_subject, display_name, status, identity_provider, business_user)
     values (${readerId}, 'tenant-dsh-work', ${`directory:${readerId}`}, '只读管理员', 'active', 'local', true)
   `
-  await database`insert into user_roles (tenant_id, user_id, role_id, source_key) values ('tenant-dsh-work', ${readerId}, ${roleId}, 'local')`
+  await database`insert into user_roles (tenant_id, user_id, role_id, source_key) values ('tenant-dsh-work', ${readerId}, ${roleId}, 'local') on conflict do nothing`
   await assert.rejects(audited.setMcpEmployeeIdentity({ connectorId: connector.id, enabled: true, actor: readerId }), { status: 403 })
   const [state] = await database<{ enabled: boolean }[]>`
     select employee_identity_enabled as enabled from mcp_connector_profiles where tenant_id = 'tenant-dsh-work' and connector_id = ${connector.id}

@@ -44,11 +44,11 @@ test('new Agent has a stable principal distinct from its governance owner, and d
   `
   await database`
     insert into user_roles (tenant_id, user_id, role_id, source_key)
-    values (${tenantId}, ${actor}, 'role-platform-admin', 'local')
+    values (${tenantId}, ${actor}, 'role-platform-admin', 'local') on conflict do nothing
   `
   await database`
     insert into user_roles (tenant_id, user_id, role_id, source_key)
-    values (${tenantId}, ${actor}, 'role-employee', 'local')
+    values (${tenantId}, ${actor}, 'role-employee', 'local') on conflict do nothing
   `
   const agents = new PostgresAgentService(database)
   const created = await agents.createAgent({

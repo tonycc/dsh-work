@@ -243,7 +243,7 @@ describe('MR-S3 与 MR-S2 P1：受控真实 DSH 下的用量计量与路由时�
       insert into users (id, tenant_id, external_subject, display_name, department_id, status, identity_provider, business_user)
       values (${employee}, ${tenantId}, ${`directory:${employee}`}, 'MR-S3 员工', null, 'active', 'local', true)
     `
-    await database`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, ${employee}, 'role-employee', 'local')`
+    await database`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, ${employee}, 'role-employee', 'local') on conflict do nothing`
     const [personal] = await database<{ id: string }[]>`
       select id from workspaces where tenant_id = ${tenantId} and workspace_type = 'personal' and created_by = ${employee}
     `

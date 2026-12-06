@@ -32,7 +32,7 @@ beforeEach(() => {
   vi.spyOn(adminApi, 'getIdentityRoles').mockResolvedValue([])
   vi.spyOn(adminApi, 'getLocalPermissions').mockResolvedValue([])
   vi.spyOn(adminApi, 'createLocalAccount').mockResolvedValue({ userId: 'created-user', username: 'created@example.invalid' })
-  vi.spyOn(adminApi, 'getOrganization').mockResolvedValue({ departments: [], members: [], employees: [], grants: [], roles: [], roleAssignments: [] })
+  vi.spyOn(adminApi, 'getOrganization').mockResolvedValue({ departments: [], members: [], employees: [], managers: [] })
 })
 
 afterEach(() => {
@@ -109,9 +109,7 @@ describe('new account validation', () => {
       departments: [{ id: 'root', parentId: null, name: '示例企业', sortOrder: 0 }, { id: 'hr', parentId: 'root', name: '人力资源部', sortOrder: 0 }],
       members: [],
       employees: [],
-      grants: [],
-      roles: [],
-      roleAssignments: [],
+      managers: [],
     })
     const dialog = await openAccount()
     await flushPromises()
@@ -157,5 +155,40 @@ describe('数据范围已停用（AMP-RO-01）', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('功能权限')
     expect(wrapper.text()).not.toContain('数据范围')
+  })
+
+  it('角色列表区分内置与按需新增，员工列表只显示管理权限（RO-S4）', async () => {
+    vi.spyOn(adminApi, 'getIdentityRoles').mockResolvedValue([
+      { id: 'role-platform-admin', code: 'platform_admin', name: '平台管理员', description: '', status: 'active', permissions: ['admin:*'], dataScopes: [], userCount: 1, system: true, updatedAt: '2026-12-06 10:00' },
+      { id: 'role-employee', code: 'employee', name: '员工', description: '', status: 'active', permissions: ['workbench:use'], dataScopes: [], userCount: 3, system: true, updatedAt: '2026-12-06 10:00' },
+      { id: 'role-kb', code: 'kb', name: '知识库模块管理员', description: '', status: 'active', permissions: ['admin:knowledge:write'], dataScopes: [], userCount: 1, system: false, updatedAt: '2026-12-06 10:00' },
+    ] as never)
+    vi.spyOn(adminApi, 'getIdentityUsers').mockResolvedValue({
+      items: [
+        { id: 'u1', loginAccount: 'a@example.invalid', name: '陈思远', email: null, department: '采购部', status: 'active', authorizationVersion: 1, roles: [{ id: 'role-employee', code: 'employee', name: '员工', status: 'active' }], dataScopes: [], activeSessionCount: 0, lastSeenAt: null },
+        { id: 'u2', loginAccount: 'b@example.invalid', name: '吴佳怡', email: null, department: '质量部', status: 'active', authorizationVersion: 1, roles: [{ id: 'role-employee', code: 'employee', name: '员工', status: 'active' }, { id: 'role-kb', code: 'kb', name: '知识库模块管理员', status: 'active' }], dataScopes: [], activeSessionCount: 0, lastSeenAt: null },
+      ],
+      total: 2, page: 1, pageSize: 20, summary: { synchronized: 2, active: 2, authorized: 1 },
+    } as never)
+    const wrapper = mount(IdentityAccessView, {
+      global: {
+        plugins: [ElementPlus],
+        stubs: { teleport: true, ElSelect: { template: '<div><slot /></div>' }, ElOption: true, ElTreeSelect: { template: '<div />' } },
+      },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+    const rows = wrapper.findAll('.el-table__body tr').map(row => row.text())
+    expect(rows.find(row => row.includes('陈思远'))).not.toContain('员工 ')
+    expect(rows.find(row => row.includes('吴佳怡'))).toContain('知识库模块管理员')
+
+    await wrapper.get('#tab-roles').trigger('click')
+    await flushPromises()
+    const roleRows = wrapper.findAll('#pane-roles .el-table__body tr').map(row => row.text())
+    expect(roleRows.find(row => row.includes('平台管理员'))).toContain('内置')
+    expect(roleRows.find(row => row.startsWith('员工'))).toContain('全部在职员工')
+    expect(roleRows.find(row => row.includes('知识库模块管理员'))).toContain('按需新增')
+    expect(wrapper.findAll('#pane-roles button').filter(item => item.text() === '配置')).toHaveLength(1)
+    expect(wrapper.findAll('button').some(item => item.text() === '新建模块管理员角色')).toBe(true)
   })
 })

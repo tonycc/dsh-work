@@ -357,7 +357,7 @@ async function seed() {
     `
     await database`
       insert into user_roles (tenant_id, user_id, role_id, source_key)
-      values (${tenantId}, ${userId}, 'role-employee', 'local')
+      values (${tenantId}, ${userId}, 'role-employee', 'local') on conflict do nothing
     `
   }
   await database`

@@ -8,7 +8,7 @@ import {
   parseCookies, resolveRequestOrigin, serializeCookie, validateRequestOrigin,
 } from './request-security.ts'
 import { assignNewAccountDepartment } from '../organization/postgres-organization-service.ts'
-import { assertCanGrant, assertCanManageUser, loadGrantCeiling, requireAdminModuleActor } from '../authorization/admin-actor.ts'
+import { assertCanManageUser, requireAdminModuleActor } from '../authorization/admin-actor.ts'
 import { isAuthorizationDenial } from '../../domain/authorization-errors.ts'
 import { lockPlatformAdminInvariant, requireAnotherPlatformAdmin } from './administration-service.ts'
 import { hashPassword, normalizeUsername, verifyPassword } from './password.ts'
@@ -455,9 +455,8 @@ export class LocalAuthService {
     return this.database.begin(async transaction => {
       await assertIdentityWriter(transaction, actorId)
       const userId = await insertAccount(transaction, input, username, passwordHash, true)
+      // 新账号由触发器自动持有“员工”（RO-S4），部门只决定可见范围，不带角色。
       if (input.departmentId) await assignNewAccountDepartment(transaction, { userId, departmentId: input.departmentId, actorId })
-      // 新账号经部门授权得到的角色同样不能超过建号人（功能规则第 13 节）。
-      await mapDenial(assertCanGrant(transaction, actorId, await loadGrantCeiling(transaction, userId), '新账号经所选部门获得的权限'))
       await revokeUserSessions(transaction, userId)
       await localAudit(transaction, actorId, 'identity.local.create', 'success', { userId })
       return { userId, username }

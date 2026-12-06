@@ -19,7 +19,6 @@ import { createThrowawayDatabase } from '../../server/src/infrastructure/postgre
 import { PostgresAuthorizationService } from '../../server/src/modules/authorization/postgres-authorization-service.ts'
 import { loadIdentityConfiguration } from '../../server/src/modules/identity/config.ts'
 import type { LocalIdentityConfiguration } from '../../server/src/modules/identity/types.ts'
-import { IdentityAdministrationService } from '../../server/src/modules/identity/administration-service.ts'
 import { LocalAuthService } from '../../server/src/modules/identity/local-auth-service.ts'
 import { PostgresRunRepository } from '../../server/src/modules/run/postgres-run-repository.ts'
 import { PostgresConversationRepository } from '../../server/src/modules/workbench/application/postgres-conversation-repository.ts'
@@ -131,7 +130,6 @@ async function main() {
     const password = 'Baseline-Password-2026!'
     const adminId = (await setup.bootstrap({ username: 'baseline.admin@example.invalid', name: '基线管理员', password })).userId
     const userId = (await setup.createAccount({ username: 'baseline.user@example.invalid', name: '基线员工', password }, adminId)).userId
-    await new IdentityAdministrationService(throwaway.client).grantRole({ userId, roleId: 'role-employee', actorId: adminId })
     await throwaway.client`update local_user_credentials set must_change_password = false where user_id = ${userId}`
     const login = await setup.login(fakeRequest('POST'), 'workbench', { username: 'baseline.user@example.invalid', password }) as { sessionCookie?: string }
     if (!login.sessionCookie) throw new Error('登录失败，未取得会话 Cookie')
