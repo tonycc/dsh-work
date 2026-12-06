@@ -200,6 +200,14 @@ export interface AgentUserQuestion {
   questions: AgentUserQuestionItem[]
 }
 
+/** 计划卡片（功能规则 2.6）：挂在该 Run 最后一条回复下，员工确认或提出修改意见后作为下一条消息发出。 */
+export interface AgentPlan {
+  id: string
+  runId: string
+  summary: string
+  steps: Array<{ title: string; detail?: string }>
+}
+
 /**
  * Skill 草稿卡片（功能规则 5.6）：某个 Run 当前 Attempt 保存的草稿版本，带所属提交的当前状态。
  * 只给提交人本人看；提交审核只能由员工在卡片上发起。
@@ -344,6 +352,7 @@ export interface TaskRun {
   recommendations?: AgentRecommendation[]
   skillDrafts?: SkillDraft[]
   userQuestions?: AgentUserQuestion[]
+  plans?: AgentPlan[]
   /**
    * EX-PROGRESS-01：客户端时钟减服务端事件时间（毫秒），收到实时事件时更新。进行中步骤的
    * 计时据此把服务端时间换算到本机，避免两边时钟不一致；只有快照时缺省，按 0 计。

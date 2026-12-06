@@ -208,6 +208,30 @@ export const platformToolContracts = {
     outputSchema: objectOutput,
     effect: 'write', retryPolicy: 'never', concurrencyPolicy: 'serialized', timeoutMs: 30_000,
   }),
+  // 先出计划（功能规则 2.6）：只登记计划，不重试；同一 Attempt 再次调用替换上一份。
+  propose_plan: contract({
+    description: 'Propose an execution plan to the employee before doing a task that takes several steps, takes long or produces files, when the employee has not yet confirmed a plan for it in this conversation. The employee sees the plan as a card under your reply and either confirms it or asks for changes. After calling it, end this turn without starting the work or calling other tools; the confirmation or requested changes arrive as the employee\'s next message. Calling it again in the same reply replaces the previous plan.',
+    inputSchema: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        summary: { type: 'string', minLength: 1, maxLength: 200, description: 'One or two sentences: what will be done and what the employee will get.' },
+        steps: {
+          type: 'array', minItems: 2, maxItems: 10,
+          items: {
+            type: 'object', additionalProperties: false,
+            properties: {
+              title: { type: 'string', minLength: 1, maxLength: 80, description: 'What this step does, in everyday words.' },
+              detail: { type: 'string', minLength: 1, maxLength: 200, description: 'Optional: scope, sources or output of this step.' },
+            },
+            required: ['title'],
+          },
+        },
+      },
+      required: ['summary', 'steps'],
+    },
+    outputSchema: objectOutput,
+    effect: 'write', retryPolicy: 'never', concurrencyPolicy: 'serialized', timeoutMs: 30_000,
+  }),
   // 向员工提问（功能规则 2.5）：只登记问题，不重试；同一 Attempt 再次调用替换上一组。
   ask_user: contract({
     description: 'Ask the employee you are talking with 1 to 3 short questions when a key detail that clearly changes the result is missing, or when several approaches differ a lot and the employee has not said which they prefer. Do not ask what you can reasonably infer. The employee sees the questions as a card under your reply and can pick options (put a recommended option first and end its label with "（推荐）") and add free text. After calling it, end this turn without calling other tools; the answer arrives as the employee\'s next message. Calling it again in the same reply replaces the previous questions.',
@@ -372,7 +396,7 @@ const projectTaskTools = new Set<string>([
   'list_colleague_agents', 'recommend_agents',
   'list_available_skills', 'skill_draft_save',
   'knowledge_search',
-  'ask_user',
+  'ask_user', 'propose_plan',
 ])
 
 export function assertPlatformToolPurpose(manifest: Pick<RuntimeManifest, 'purpose' | 'tools'>): void {

@@ -3,7 +3,7 @@ import { platformToolContracts } from './platform-tool-contracts.ts'
 import { test } from 'node:test'
 import {
   knowledgeSearchToolNames,
-  agentBuiltinToolNames, agentRecommendationToolNames, askUserToolNames, builtinTool, builtinToolsWithParameters, executionToolNames, invalidSkillToolReferences, isDshBuiltinTool,
+  agentBuiltinToolNames, agentRecommendationToolNames, askUserToolNames, proposePlanToolNames, builtinTool, builtinToolsWithParameters, executionToolNames, invalidSkillToolReferences, isDshBuiltinTool,
   normalizeDisabledTools, skillCreationToolNames, skillToolName, unavailableSkillTools,
 } from './builtin-tools.ts'
 
@@ -102,4 +102,14 @@ test('ask_user assembles only in personal conversations of agents that enable it
   assert.deepEqual(askUserToolNames({ enabled: true, personalConversation: false }), [])
   assert.deepEqual(askUserToolNames({ enabled: false, personalConversation: true }), [])
   assert.equal(agentBuiltinToolNames({ askUserEnabled: true }).includes('ask_user'), false, '不进入 Agent 快照的默认工具')
+})
+
+// 功能规则 2.6：计划工具只在 Agent 版本开启且是员工个人对话时装配。
+test('propose_plan assembles only in personal conversations of agents that enable it', () => {
+  const tool = builtinTool('propose_plan')
+  assert.deepEqual({ source: tool?.source, assembly: tool?.assembly }, { source: 'platform', assembly: 'personal-conversation' })
+  assert.ok(platformToolContracts.propose_plan)
+  assert.deepEqual(proposePlanToolNames({ enabled: true, personalConversation: true }), ['propose_plan'])
+  assert.deepEqual(proposePlanToolNames({ enabled: true, personalConversation: false }), [])
+  assert.deepEqual(proposePlanToolNames({ enabled: false, personalConversation: true }), [])
 })

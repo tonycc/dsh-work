@@ -423,6 +423,47 @@ P1/P2 的执行结果须单独记录数据库、身份、Runtime/DSH 版本和�
 
 **验收：** 留存 Run/Attempt 与提问记录；记录提问是否必要、是否过度提问的人工结论。
 
+## 先出计划
+
+规则见[功能规则 2.6](../../docs/development/feature-rules.md#26-先出计划)。
+
+### PLAN-01 计划卡片确认或修改后作为下一条消息发出
+
+**优先级：** P1 · **角色：** 员工 · **运行层级：** 组件测试（不调用模型）<br>
+**前置数据：** 会话详情中某个 Run 带一份计划<br>
+**spec：** `apps/workbench-web/src/components/conversation/conversation-components.test.ts`
+
+1. 卡片挂在该 Run 最后一条回复下，显示概述与编号步骤（含说明）。
+2. 点“按此计划执行”发出“按这个计划执行。”；没有修改意见时“调整计划”不可用，填写后发出“请按以下意见调整计划：…”。
+3. 当前轮次已不是这一轮，或本人不能继续对话时，卡片只读，没有按钮与输入框。
+
+**验收：** 发出文本与界面状态如上；浏览器端到端旅程待补。
+
+### PLAN-02 计划工具只在个人对话中装配，只给员工本人看
+
+**优先级：** P1 · **角色：** 员工 · **运行层级：** 专用可丢弃 PostgreSQL、受控 Runtime<br>
+**前置数据：** 开启与未开启“复杂任务先出计划”的 Agent 各一<br>
+**spec：** `server/src/infrastructure/postgres/agent-plan.integration.test.ts`、`server/src/modules/agent/agent-plan-service.test.ts`、`server/src/modules/runtime/builtin-tools.test.ts`、`server/src/modules/runtime/runtime-adapter.test.ts`
+
+1. 开启开关的 Agent 在个人空间员工对话中装配 `propose_plan`；未开启的不装配；带 purpose 的运行调用时拒绝。
+2. `propose_plan` 拒绝空概述、少于 2 个或多于 10 个步骤、超长标题或说明；Attempt 已取消时不写入；同一 Attempt 再次调用替换上一份。
+3. 会话详情只给员工本人返回各 Run 当前 Attempt 的计划。
+4. 系统提示含“先出计划”说明，要求提出后结束本轮、确认后直接执行；未装配时不含。
+
+**验收：** 装配范围、输入校验与可见范围按上述执行。
+
+### PLAN-P2 真实 DSH 下的计划
+
+**优先级：** P2 · **角色：** 员工 · **运行层级：** 真实 DSH Run/Attempt、Runtime Adapter<br>
+**前置数据：** 开启“复杂任务先出计划”的 AI 同事<br>
+**spec：** 手工执行并留证
+
+1. 发一个多步骤任务（如“整理这三份报表并写一份月度分析”）：Agent 提出计划并结束本轮，步骤合理。
+2. 点“按此计划执行”：新一轮按计划执行，不重复提出计划；提修改意见时给出调整后的计划。
+3. 简单问题：直接回答，不出计划。
+
+**验收：** 留存 Run/Attempt 与计划记录；记录计划是否必要、步骤是否合理的人工结论。
+
 ## 发往模型的数据防护
 
 ### DLP-01 消息含密钥时不发送给模型（DLP-S2）

@@ -235,6 +235,12 @@ export interface DshAcpRuntimeAdapterConfiguration {
     manifest: RuntimeManifest,
     signal: AbortSignal,
   ) => Promise<unknown>
+  /** 功能规则 2.6：Agent 先出计划，只在员工个人对话中装配；只登记计划，确认或修改意见作为下一条消息。 */
+  proposePlanTool?: (
+    input: Record<string, unknown>,
+    manifest: RuntimeManifest,
+    signal: AbortSignal,
+  ) => Promise<unknown>
   /** 功能规则 2.5：Agent 向员工提问，只在员工个人对话中装配；只登记问题，回答作为下一条消息。 */
   askUserTool?: (
     input: Record<string, unknown>,
@@ -774,6 +780,11 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
         const handle = this.configuration.agentRecommendationTool
         if (!handle) throw dependencyUnavailable('推荐 AI 同事不可用：未配置推荐服务')
         registerPlatformTool(name, async (input, signal) => handle(name, input, record.manifest, signal))
+      }
+      if (record.manifest.tools.some(tool => tool.id === 'propose_plan')) {
+        const handle = this.configuration.proposePlanTool
+        if (!handle) throw dependencyUnavailable('先出计划不可用：未配置计划服务')
+        registerPlatformTool('propose_plan', async (input, signal) => handle(input, record.manifest, signal))
       }
       if (record.manifest.tools.some(tool => tool.id === 'ask_user')) {
         const handle = this.configuration.askUserTool

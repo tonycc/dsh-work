@@ -285,6 +285,39 @@ describe('RunMessageList', () => {
     expect(wrapper.emitted('open-recommended-agent')).toEqual([[recommendation, '请分析本月订单的交期风险，列出可能延期的订单和原因。']])
   })
 
+  it('PLAN-01: the plan card sits under the run’s last reply; confirming or revising becomes the next message', async () => {
+    const mountList = (canFollowUp: boolean, id = 'run-1') => mount(RunMessageList, {
+      global,
+      props: {
+        task: run({
+          id,
+          messages: [
+            { id: 'u1', role: 'user', content: '帮我做本月销售报表', createdAt: '10:00', runId: 'run-1' },
+            { id: 'a1', role: 'assistant', content: '请先确认执行计划。', createdAt: '10:01', runId: 'run-1' },
+          ],
+          plans: [{ id: 'p-1', runId: 'run-1', summary: '汇总本月销售数据并生成报表。', steps: [{ title: '读取销售明细' }, { title: '生成汇总表', detail: '按区域和产品' }] }],
+        }),
+        isOwn: (m: ChatMessage) => m.role === 'user',
+        canFollowUp,
+      },
+    })
+    const wrapper = mountList(true)
+    const card = wrapper.get('[data-testid="agent-plans"]')
+    expect(card.text()).toContain('汇总本月销售数据并生成报表。')
+    expect(card.findAll('li').map(item => item.text())).toEqual(['读取销售明细', '生成汇总表按区域和产品'])
+    const button = (label: string) => wrapper.findAll('button').find(item => item.text() === label)!
+    expect(button('调整计划').attributes('disabled'), '没有修改意见时不能调整').toBeDefined()
+    await button('按此计划执行').trigger('click')
+    await wrapper.get('input[aria-label="计划的修改意见"]').setValue('只看华东区')
+    await button('调整计划').trigger('click')
+    expect(wrapper.emitted('answer-questions')).toEqual([['按这个计划执行。'], ['请按以下意见调整计划：只看华东区']])
+
+    for (const readonly of [mountList(false), mountList(true, 'run-2')]) {
+      expect(readonly.find('[data-testid="agent-plans"]').exists()).toBe(true)
+      expect(readonly.findAll('button').some(item => item.text() === '按此计划执行')).toBe(false)
+    }
+  })
+
   it('ASK-01: the question card sits under the run’s last reply and turns the answer into the next message', async () => {
     const questions = [{
       id: 'q-1', runId: 'run-1',

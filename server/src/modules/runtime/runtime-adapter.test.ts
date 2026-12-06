@@ -911,6 +911,25 @@ describe('DSH ACP Runtime Adapter', () => {
     assert.deepEqual(calls.map(call => call.name), ['list_colleague_agents', 'recommend_agents'])
     assert.deepEqual(calls[1]?.input, { recommendations: [{ agentId: 'agent-contract', reason: '这类问题由这位同事负责。' }] })
   })
+  it('routes propose_plan through the platform bridge and tells the model to wait for confirmation', async () => {
+    const calls: Array<Record<string, unknown>> = []
+    const adapter = await createAdapter(500, undefined, undefined, {
+      proposePlanTool: async input => {
+        calls.push(input)
+        return { steps: 2, note: 'ok' }
+      },
+    })
+    const input = manifest('run-plan', 'attempt-plan', '帮我做本月销售报表[mock:plan]')
+    input.tools = [...input.tools, { id: 'propose_plan', version: '1.0.0' }]
+    const prompt = renderSystemPrompt(input)
+    assert.match(prompt, /# 先出计划[\s\S]*先用 propose_plan 提出计划，员工确认后再执行/)
+    assert.match(prompt, /调用 propose_plan 后结束本轮：不要开始执行/)
+    assert.match(prompt, /员工确认后（例如“按这个计划执行”）按计划直接执行，不要再次提出同一计划/)
+    assert.doesNotMatch(renderSystemPrompt(manifest('run-plain', 'attempt-plain')), /# 先出计划/)
+    const result = await (await adapter.execute(input)).done
+    assert.equal(result.status, 'completed', result.errorMessage ?? undefined)
+    assert.deepEqual(calls, [{ summary: '汇总本月销售数据并生成报表。', steps: [{ title: '读取销售明细' }, { title: '生成汇总表', detail: '按区域和产品' }] }])
+  })
   it('routes ask_user through the platform bridge and tells the model to stop after asking', async () => {
     const calls: Array<Record<string, unknown>> = []
     const adapter = await createAdapter(500, undefined, undefined, {

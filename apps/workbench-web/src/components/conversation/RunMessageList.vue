@@ -9,6 +9,7 @@ import RunArtifactCards from './RunArtifactCards.vue'
 import AgentRecommendationCards from './AgentRecommendationCards.vue'
 import SkillDraftCards from './SkillDraftCards.vue'
 import UserQuestionCards from './UserQuestionCards.vue'
+import PlanCards from './PlanCards.vue'
 import RunProgressCard from './RunProgressCard.vue'
 import RunProgressSummary from './RunProgressSummary.vue'
 import { resultOutcomeLabels, useRunProgress } from '@/composables/useRunProgress'
@@ -51,7 +52,7 @@ const emit = defineEmits<{
   retry: []
   /** 推荐卡片“去聊天”：带上推荐所在那一轮员工的问题，供目标对话预填。 */
   'open-recommended-agent': [recommendation: AgentRecommendation, prompt: string]
-  /** 提问卡片“发送回答”：作答整理成的消息，由调用方作为本对话的下一条消息发送（功能规则 2.5）。 */
+  /** 提问卡片“发送回答”与计划卡片的确认或修改意见：整理成的消息，由调用方作为本对话的下一条消息发送（功能规则 2.5、2.6）。 */
   'answer-questions': [prompt: string]
 }>()
 
@@ -133,6 +134,13 @@ function userQuestionsForMessage(message: ChatMessage) {
   if (message.role !== 'assistant' || !message.runId) return NONE
   if (lastAssistantIdByRun.value.get(message.runId) !== message.id) return NONE
   return (task.value.userQuestions ?? []).filter(item => item.runId === message.runId)
+}
+
+/** 计划卡片同样挂在该 Run 最后一条助手回复下（功能规则 2.6）。 */
+function plansForMessage(message: ChatMessage) {
+  if (message.role !== 'assistant' || !message.runId) return NONE
+  if (lastAssistantIdByRun.value.get(message.runId) !== message.id) return NONE
+  return (task.value.plans ?? []).filter(item => item.runId === message.runId)
 }
 
 /** 只有最新一轮结束后、本人可以继续对话时作答；员工已发出下一条消息后，旧轮次的卡片只读。 */
@@ -229,6 +237,12 @@ function messageBadge(message: ChatMessage) {
         @open="openRecommendedAgent"
       />
       <SkillDraftCards :drafts="skillDraftsForMessage(message)" />
+      <PlanCards
+        :plans="plansForMessage(message)"
+        :answerable="canAnswerQuestions(message)"
+        :sending="answeringQuestions"
+        @answer="emit('answer-questions', $event)"
+      />
       <UserQuestionCards
         :questions="userQuestionsForMessage(message)"
         :answerable="canAnswerQuestions(message)"

@@ -46,6 +46,8 @@ export interface RuntimeAgentSnapshot {
   skillCreationEnabled: boolean
   /** Agent 版本是否可向员工提问（功能规则 2.5）；实际工具由派发时按运行场景装配。 */
   askUserEnabled: boolean
+  /** Agent 版本是否复杂任务先出计划（功能规则 2.6）；实际工具由派发时按运行场景装配。 */
+  planningEnabled: boolean
   /** PF-03 currently usable tenant MCP Connectors, fixed in the Attempt snapshot. */
   mcpConnections: McpConnectionSnapshot[]
   /**

@@ -171,6 +171,8 @@ export interface TaskRun {
   skillDrafts?: SkillDraftView[]
   /** 功能规则 2.5：各 Run 当前 Attempt 向员工提出的问题，只给被提问的员工本人看。 */
   userQuestions?: AgentUserQuestionView[]
+  /** 功能规则 2.6：各 Run 当前 Attempt 提出的执行计划，只给发起员工本人看。 */
+  plans?: AgentPlanView[]
   attachments: string[]
   skill?: {
     id: string
@@ -508,6 +510,20 @@ export interface AgentUserQuestionView {
   id: string
   runId: string
   questions: AgentUserQuestionItem[]
+}
+
+/** 执行计划中的一步（功能规则 2.6）。 */
+export interface AgentPlanStep {
+  title: string
+  detail?: string
+}
+
+/** 会话详情中的一张计划卡片：挂在该 Run 最后一条回复下，员工确认或提出修改意见后作为下一条消息发出。 */
+export interface AgentPlanView {
+  id: string
+  runId: string
+  summary: string
+  steps: AgentPlanStep[]
 }
 
 export interface SkillDependencySummary {

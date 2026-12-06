@@ -50,6 +50,11 @@ export const AGENT_CAPABILITIES = [
     introducedAfterEvidence: true, builtinTools: ['web_fetch'],
   },
   {
+    key: 'planning', apiField: 'planningEnabled', label: '先出计划', switchLabel: '复杂任务先出计划',
+    description: '开启后，员工在个人对话中交给该 Agent 步骤较多、耗时较长或要生成文件的任务时，它会先在回复下给出计划卡片，员工确认后再执行，也可以提修改意见让它调整；简单问题直接回答。团队空间、定时任务与发布验证不装配。',
+    introducedAfterEvidence: true, builtinTools: [],
+  },
+  {
     key: 'askUser', apiField: 'askUserEnabled', label: '向员工提问', switchLabel: '可向员工提问',
     description: '开启后，员工在个人对话中提出的要求缺少关键信息或有几种做法可选时，该 Agent 可在回复下给出提问卡片（单选、多选或补充说明），而不是自行假设；员工作答后作为下一条消息发出，Agent 接着处理。团队空间、定时任务与发布验证不装配。',
     introducedAfterEvidence: true, builtinTools: [],
