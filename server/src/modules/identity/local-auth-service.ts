@@ -14,7 +14,8 @@ import { lockPlatformAdminInvariant, requireAnotherPlatformAdmin } from './admin
 import { hashPassword, normalizeUsername, verifyPassword } from './password.ts'
 import { loginAccountCandidates, normalizeLoginAccount } from './login-account.ts'
 import { hashOpaque, randomOpaque } from './secure-values.ts'
-import { IdentitySessionRepository } from './session-repository.ts'
+import { buildLocalAuthorizationContext, IdentitySessionRepository, type RawAuthorizationRow } from './session-repository.ts'
+import { markVerifiedIdentity } from '../../domain/verified-identity.ts'
 import type { ApiAudience, IdentityProvider, LocalIdentityConfiguration, RequestIdentity } from './types.ts'
 import { LoginRateLimiter } from './login-rate-limiter.ts'
 import {
@@ -34,7 +35,7 @@ interface ValidatedSession {
   lastSeenStale: boolean
 }
 
-/** `last_seen_at` 回写节流间隔：只影响管理端“最近活跃”的精度（最多晚 1 分钟）。 */
+interface AuthenticatedSessionRow extends ValidatedSession, Omit<RawAuthorizationRow, 'id'> {}
 const lastSeenThrottleSeconds = 60
 
 interface CredentialRow {
@@ -274,7 +275,7 @@ export class LocalAuthService {
     const token = parseCookies(request.headers.cookie)[settings.sessionCookieName]
     if (!token) throw new IdentityAccessError(401, 'authentication_required', '请先登录')
     const sessionHash = hashOpaque(token)
-    const session = await this.findSession(sessionHash, audience)
+    const session = await this.findAuthenticatedSession(sessionHash, audience)
     if (!session) throw new IdentityAccessError(401, 'session_expired', '登录会话不存在或已过期')
     if (session.mustChangePassword && (!allowPasswordChange || session.provider === 'dingtalk')) {
       throw new IdentityAccessError(403, 'password_change_required', '请先修改初始密码')
@@ -283,34 +284,61 @@ export class LocalAuthService {
     if (allowPasswordChange && session.provider === 'dingtalk') {
       throw new IdentityAccessError(403, 'password_session_required', '请使用账号密码登录后修改密码')
     }
-    const authorization = await this.repository.resolveAuthorization(session.userId)
+    const authorization = buildLocalAuthorizationContext({
+      id: session.userId,
+      name: session.name,
+      department: session.department,
+      authorizationVersion: session.authorizationVersion,
+      roleIds: session.roleIds,
+      roleCodes: session.roleCodes,
+      permissions: session.permissions,
+      dataScopes: session.dataScopes,
+      departmentManager: session.departmentManager,
+    })
     assertAudienceAccess(audience, authorization.permissions, !allowPasswordChange && !['GET', 'HEAD', 'OPTIONS'].includes(request.method ?? 'GET'))
     // 只读请求不再每次写会话行：授权版本变化时立即回写，否则 last_seen_at 每分钟最多回写一次。
     if (session.lastSeenStale || session.sessionAuthorizationVersion !== authorization.authorizationVersion) {
       await this.repository.updateAuthorizationVersion(sessionHash, authorization.authorizationVersion)
     }
-    return {
+    const identity: RequestIdentity = {
       audience, applicationId: settings.applicationId, sessionHash,
       userId: session.userId, subject: session.subject, ...authorization,
       identityProvider: session.provider,
     }
+    markVerifiedIdentity(identity, {
+      userId: identity.userId,
+      roleIds: identity.roleIds,
+      permissions: identity.permissions,
+    })
+    return identity
   }
 
   /**
-   * 一条查询校验两类会话（钉钉接入方案 4.3）：
+   * 一条查询同时校验会话与读取当前授权（替代原先 findSession + resolveAuthorization 两次串行往返）：
    * - local-password：账号为本地账号且有效，并有密码凭据；
    * - mobile-app（仅员工端，Android App）：与 local-password 相同，要求本地账号有效并有密码凭据；
    * - dingtalk（仅员工端）：会话上的 binding_id 对应的绑定仍有效且属于该账号，不要求密码凭据；
    *   must_change_password 为真时同样拒绝（绑定前已要求先改密，此处兜底）。
-   * 按会话行上的 authentication_provider 分支，避免钉钉会话先白跑一遍本地会话查询。
    */
-  private async findSession(sessionHash: string, audience: ApiAudience): Promise<ValidatedSession | null> {
-    const [session] = await this.database<ValidatedSession[]>`
+  private async findAuthenticatedSession(sessionHash: string, audience: ApiAudience): Promise<AuthenticatedSessionRow | null> {
+    const [session] = await this.database<AuthenticatedSessionRow[]>`
       select s.user_id as "userId", u.external_subject as subject,
              coalesce(c.must_change_password, false) as "mustChangePassword",
              s.authentication_provider as provider,
              s.authorization_version as "sessionAuthorizationVersion",
-             s.last_seen_at < now() - make_interval(secs => ${lastSeenThrottleSeconds}) as "lastSeenStale"
+             s.last_seen_at < now() - make_interval(secs => ${lastSeenThrottleSeconds}) as "lastSeenStale",
+             u.display_name as name,
+             coalesce(u.department_id, '未分配部门') as department,
+             u.local_authorization_version::integer as "authorizationVersion",
+             coalesce(authz."roleIds", '{}') as "roleIds",
+             coalesce(authz."roleCodes", '{}') as "roleCodes",
+             coalesce(authz.permissions, '{}') as permissions,
+             '{}'::text[] as "dataScopes" /* 数据范围已停用（RO-S1） */,
+             exists (
+               select 1 from org_department_managers dm
+                 join org_departments d on d.tenant_id = dm.tenant_id and d.id = dm.department_id and d.status = 'active'
+                where dm.tenant_id = u.tenant_id and dm.user_id = u.id
+             ) as "departmentManager"
         from authentication_sessions s
         join users u on u.tenant_id = s.tenant_id and u.id = s.user_id
         join tenants t on t.id = u.tenant_id
@@ -318,6 +346,16 @@ export class LocalAuthService {
         left join external_account_bindings b on s.authentication_provider = 'dingtalk'
          and b.id = s.binding_id and b.tenant_id = s.tenant_id
          and b.user_id = s.user_id and b.channel = 'dingtalk' and b.status = 'valid'
+        left join lateral (
+          select coalesce(array_agg(distinct r.id) filter (where r.id is not null), '{}') as "roleIds",
+                 coalesce(array_agg(distinct r.code) filter (where r.code is not null), '{}') as "roleCodes",
+                 coalesce(array_agg(distinct permission.value) filter (where permission.value is not null), '{}') as permissions
+            from user_roles ur
+            join roles r on r.tenant_id = ur.tenant_id and r.id = ur.role_id and r.status = 'active'
+            left join lateral jsonb_array_elements_text(coalesce(r.permissions, '[]')) permission(value) on true
+           where ur.tenant_id = u.tenant_id and ur.user_id = u.id
+             and (ur.valid_until is null or ur.valid_until > now())
+        ) authz on true
        where s.tenant_id = ${tenantId} and s.session_hash = ${sessionHash} and s.audience = ${audience}
          and s.revoked_at is null and s.expires_at > now()
          and u.status = 'active' and u.business_user and t.status = 'active' and u.identity_provider = 'local'
