@@ -1,6 +1,7 @@
 import { tenantId } from '../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
+import { departmentVisibleResources, type VisibleResource } from '../authorization/visible-resources.ts'
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
 import { isPlatformAdminActor, requireAdminModuleActor } from '../authorization/admin-actor.ts'
 import { authorizationDenied } from '../../domain/authorization-errors.ts'
@@ -65,6 +66,15 @@ export class PostgresOrganizationService {
 
   async snapshot(): Promise<OrganizationSnapshot> {
     return readSnapshot(this.database)
+  }
+
+  /** 部门的“可见资源”（RO-S4b）：成员经本部门、上级（含下级）或全体员工可见的 Agent、Skill 与知识库。 */
+  async visibleResources(departmentId: string): Promise<VisibleResource[]> {
+    const [department] = await this.database<{ id: string }[]>`
+      select id from org_departments where tenant_id = ${tenantId} and id = ${departmentId} and status = 'active'
+    `
+    if (!department) throw notFound('部门不存在或已删除')
+    return departmentVisibleResources(this.database, departmentId)
   }
 
   async createDepartment(input: { parentId: unknown; name: unknown; actorId: string }) {

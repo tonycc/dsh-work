@@ -27,6 +27,10 @@ export function registerIdentityAdministrationRoutes(
     }, 'postgres')
   })
 
+  router.get(`${basePath}/users/:userId/usable-resources`, async (_request, context) => envelope(
+    'admin', { items: await administration.usableResources(context.params.userId ?? '') }, 'postgres',
+  ))
+
   router.get(`${basePath}/roles`, async (_request, context) => {
     const roles = await administration.listRoles()
     // 只凭 Skill 修改权限读取时（选择可见角色，功能规则第 13 节）不返回角色的权限与数据范围。

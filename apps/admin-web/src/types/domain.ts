@@ -137,6 +137,19 @@ export interface OrganizationManager {
   userId: string
 }
 
+/** 可见资源 / 可以使用（RO-S4b）：从部门或员工反查可见的 Agent、Skill、知识库及经由哪条可见范围。 */
+export type VisibleResourceReason =
+  | { kind: 'all' }
+  | { kind: 'department'; departmentId: string; departmentName: string; includeDescendants: boolean }
+  | { kind: 'user' }
+
+export interface VisibleResource {
+  type: 'agent' | 'skill' | 'knowledge_base'
+  id: string
+  name: string
+  reasons: VisibleResourceReason[]
+}
+
 export interface OrganizationSnapshot {
   departments: OrganizationDepartment[]
   members: OrganizationMember[]

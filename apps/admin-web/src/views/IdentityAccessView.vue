@@ -9,6 +9,7 @@ import { useListPagination } from '@/composables/use-list-pagination'
 import { useAuthStore } from '@/stores/auth'
 import DingTalkBindingPanel from '@/components/dingtalk/DingTalkBindingPanel.vue'
 import RolePermissionEditor from '@/components/RolePermissionEditor.vue'
+import VisibleResourceTable from '@/components/VisibleResourceTable.vue'
 import { permissionTags, permissionsBeyond } from '@/utils/admin-modules'
 import { dingtalkBoundBy, dingtalkRevokeReason, dingtalkStatusLabel, dingtalkStatusTag } from '@/utils/dingtalk'
 import type {
@@ -16,6 +17,7 @@ import type {
   IdentityRoleSummary,
   IdentityUserPage,
   IdentityUserSummary,
+  VisibleResource,
   LocalPermissionDefinition,
   OrganizationDepartment,
 } from '@/types/domain'
@@ -268,10 +270,30 @@ async function toggleAccountStatus() {
   }
 }
 
+// 可以使用（RO-S4b）：打开员工详情时读取经全体员工、本人或所在部门可见的资源。
+const usable = ref<VisibleResource[]>([])
+const usableLoading = ref(false)
+let usableRequest = 0
+
+async function loadUsable(userId: string) {
+  const request = ++usableRequest
+  usable.value = []
+  usableLoading.value = true
+  try {
+    const items = await adminApi.userUsableResources(userId)
+    if (request === usableRequest) usable.value = items
+  } catch {
+    if (request === usableRequest) usable.value = []
+  } finally {
+    if (request === usableRequest) usableLoading.value = false
+  }
+}
+
 function openUser(user: IdentityUserSummary) {
   selectedUser.value = user
   selectedRoleId.value = ''
   userDrawerOpen.value = true
+  void loadUsable(user.id)
 }
 
 async function grantRole() {
@@ -672,6 +694,14 @@ onMounted(() => void load())
           </div>
         </section>
 
+        <section class="drawer-section" aria-label="可以使用">
+          <div class="drawer-section__heading">
+            <div><strong>可以使用</strong></div>
+            <router-link v-if="authStore.canRead('org')" class="drawer-link" to="/organization">在组织架构中查看所属部门</router-link>
+          </div>
+          <VisibleResourceTable :items="usable" :loading="usableLoading" mode="user" empty-text="暂无可用资源" />
+        </section>
+
         <section class="drawer-section">
           <div class="drawer-section__heading"><div><strong>登录 Session</strong><span>{{ selectedUser.activeSessionCount }} 个有效 Session · 最近活动 {{ formatDate(selectedUser.lastSeenAt) }}</span></div></div>
           <el-button v-if="canManageSelectedUser" type="danger" plain :disabled="selectedUser.activeSessionCount === 0 || saving" @click="revokeSessions">撤销全部 Session</el-button>
@@ -735,6 +765,8 @@ onMounted(() => void load())
 .drawer-section__heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .drawer-section__heading > div { display: flex; flex-direction: column; }
 .drawer-section__heading strong { color: var(--color-text-heading); }
+.drawer-link { color: var(--color-primary); font-size: var(--font-size-badge); text-decoration: none; }
+.drawer-link:hover { text-decoration: underline; }
 .drawer-section__heading span { margin-top: 3px; color: var(--color-text-muted); font-size: var(--font-size-badge); }
 .assigned-roles { display: grid; gap: 8px; }
 .assigned-role { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-tag); }
