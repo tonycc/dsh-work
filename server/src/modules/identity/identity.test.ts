@@ -37,7 +37,6 @@ test('business permissions are defined locally', () => {
   assert.deepEqual(Object.values(LOCAL_PERMISSIONS), [
     'workbench:use', 'admin:*', 'admin:read', 'admin:write', 'audit:read',
     'data-protection:terms',
-    'knowledge:view', 'knowledge:docs', 'knowledge:bases',
   ])
   assert.equal(Object.values(LOCAL_PERMISSIONS).some(permission => permission.startsWith('dsh_work.')), false)
 })

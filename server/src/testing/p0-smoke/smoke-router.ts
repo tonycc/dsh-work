@@ -70,9 +70,11 @@ export function createSmokeRouter() {
   // 测试专用：切换测试身份的知识库权限级别（KB-P0-01 在三种权限下运行）。
   router.post('/api/testing/p0/knowledge-level', async request => {
     const body = await readJsonBody<{ level?: string }>(request)
-    if (body.level !== 'none' && body.level !== 'view' && body.level !== 'docs' && body.level !== 'bases') throw new Error('invalid level')
-    knowledge.level = body.level
-    return { level: knowledge.level }
+    // 'maintainer' 表示“本部门知识库的维护人”（RO-S5b 起文档管理不再是权限级别）。
+    if (body.level !== 'none' && body.level !== 'view' && body.level !== 'maintainer' && body.level !== 'bases') throw new Error('invalid level')
+    knowledge.level = body.level === 'maintainer' ? 'view' : body.level
+    knowledge.maintainer = body.level === 'maintainer' || body.level === 'bases'
+    return { level: body.level }
   })
   // 冒烟只有一个测试身份：授权直接通过，成员与归档口径由 PostgreSQL 集成测试覆盖。
   registerWorkspaceTimelineRoutes(router, new MemoryWorkspaceTimeline(repository), { authorizeWorkbench: async () => undefined as never }, 'prototype-memory')

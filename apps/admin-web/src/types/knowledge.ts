@@ -40,6 +40,8 @@ export interface KnowledgeAdminBase {
   allEmployees: boolean
   /** 直接授给的人员（RO-S2）。 */
   users: Array<{ id: string; name: string; active: boolean }>
+  /** 维护人（RO-S5b）：在员工端管理本知识库的文档。 */
+  maintainers: Array<{ id: string; name: string; active: boolean }>
   documentCount: number | null
   updatedAt: string | null
   embeddingModelId: string | null

@@ -156,9 +156,9 @@ async function ask(sessionId: string, prompt: string) {
 
 const searches = () => double.requests.filter(request => request.path === '/api/v1/knowledge-search')
 
-test('迁移给带 workbench:use 的角色加上查看权限，并删除原有知识表', async () => {
+test('知识库权限码已删除（迁移 0160），原有知识表已删除', async () => {
   const [role] = await database<{ permissions: string[] }[]>`select permissions from roles where tenant_id = ${tenantId} and id = 'role-employee'`
-  assert.ok(role?.permissions.includes('knowledge:view'))
+  assert.deepEqual(role?.permissions, ['workbench:use'])
   const [tables] = await database<{ count: number }[]>`
     select count(*)::int as count from information_schema.tables
      where table_name in ('knowledge_documents', 'knowledge_sources', 'knowledge_chunks', 'run_knowledge_sources')
@@ -413,22 +413,20 @@ test('原连接已更换的知识库在页脚单独提示，不说成无权查�
   assert.equal(searches().length, 0)
 })
 
-test('员工已不具备查看级别时，所选知识库按“你已无权查看”跳过（功能规则第 11 节）', async () => {
-  const sessionId = await session(['kb-supply'])
-  await database`update roles set permissions = permissions - 'knowledge:view' where tenant_id = ${tenantId} and id = 'role-employee'`
+test('维护人总能检索自己维护的知识库，不需要部门授权（RO-S5b）', async () => {
+  const sessionId = await session(['kb-finance'])
+  await database`
+    insert into external_knowledge_base_maintainers (tenant_id, knowledge_base_id, user_id) values (${tenantId}, 'kb-finance', ${EMPLOYEE})
+  `
   try {
-    // Agent 已批准知识库检索：员工的判断在前，提示按员工无权查看。
-    const result = await ask(sessionId, '安全库存？')
-    assert.equal(result.manifest.knowledge_status, 'skipped')
-    assert.deepEqual(result.manifest.knowledge_skipped_bases, ['供应链制度库'])
-    assert.match(result.answer, /知识库“供应链制度库”你已无权查看，本次未使用。/)
+    const result = await ask(sessionId, '报销标准是什么？')
+    assert.ok(!(result.manifest.knowledge_skipped_bases ?? []).includes('财务制度库'))
+    assert.doesNotMatch(result.answer, /你已无权查看/)
+    const request = searches().at(-1)
+    assert.deepEqual((request?.body as { knowledge_base_ids: string[] }).knowledge_base_ids, ['kb-ext-finance'])
   } finally {
-    await database`
-      update roles set permissions = permissions || '["knowledge:view"]'::jsonb
-       where tenant_id = ${tenantId} and id = 'role-employee' and not permissions ? 'knowledge:view'
-    `
+    await database`delete from external_knowledge_base_maintainers where tenant_id = ${tenantId} and knowledge_base_id = 'kb-finance'`
   }
-  assert.equal(searches().length, 0)
 })
 
 // 功能规则第 11 节（KO9）：装配条件、实时复核、引用续编与审计。

@@ -74,6 +74,22 @@ test('KB-ADM-P0: 可见部门授给全公司、撤销，授给指定人员，修
   await expect(page.getByRole('row', { name: /全员安全制度/ })).toHaveCount(0)
 })
 
+test('KB-ADM-P0: 为知识库指定维护人（功能规则第 11 节，RO8）', async ({ page }) => {
+  await page.goto(`${adminUrl}/knowledge`)
+  const row = page.getByRole('row', { name: /计划组工作手册/ })
+  await expect(row).toContainText('未设置')
+  await row.getByRole('button', { name: '维护人' }).click()
+  const dialog = page.getByRole('dialog', { name: /维护人/ })
+  await dialog.getByLabel('维护人').fill('张伟')
+  await page.getByRole('option', { name: /张伟/ }).click()
+  await dialog.getByRole('heading', { name: /维护人/ }).click()
+  await expect(page.getByRole('option', { name: /张伟/ })).toBeHidden()
+  await dialog.getByRole('button', { name: '保存' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(row).toContainText('张伟')
+  await expect(row).not.toContainText('未设置')
+})
+
 test('KB-ADM-P0: 连接配置只显示 Key 末四位，修改嵌入模型与停用时给出提示', async ({ page }) => {
   await page.goto(`${adminUrl}/knowledge`)
   await page.getByRole('tab', { name: '连接配置' }).click()

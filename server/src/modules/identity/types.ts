@@ -13,9 +13,6 @@ export const LOCAL_PERMISSIONS = {
   adminWrite: 'admin:write',
   auditRead: 'audit:read',
   dataProtectionTerms: 'data-protection:terms',
-  knowledgeView: 'knowledge:view',
-  knowledgeDocs: 'knowledge:docs',
-  knowledgeBases: 'knowledge:bases',
 } as const
 
 export interface RequestIdentity {

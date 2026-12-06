@@ -5,7 +5,7 @@ import type { AuditTrail } from '../../domain/audit-trail.ts'
 import type { DatabaseClient } from '../../infrastructure/postgres/database.ts'
 import { toolPreconditionFailed, toolUnavailable } from '../runtime/platform-tool-contract.ts'
 import type { RuntimeKnowledgeDocument } from '../runtime/runtime-types.ts'
-import { knowledgeViewLevel, visibleBaseIdsSql } from './knowledge-access.ts'
+import { employeeCanRetrieveSql, visibleBaseIdsSql } from './knowledge-access.ts'
 import { knowledgeApprovedSql } from '../authorization/agent-capability-approvals.ts'
 import type { KnowledgeCitation, KnowledgeProvider, KnowledgeResolution, KnowledgeToolResult } from './knowledge-provider.ts'
 import type { PostgresKnowledgeConnection } from './knowledge-connection.ts'
@@ -70,15 +70,7 @@ export class WeKnoraKnowledgeProvider implements KnowledgeProvider {
           select 1 from external_knowledge_connections c
            where c.tenant_id = ${tenantId} and c.id = ${this.connectionId} and c.status = 'active'
         ) as connection,
-        exists (
-          select 1 from users u
-            join user_roles ur on ur.tenant_id = u.tenant_id and ur.user_id = u.id
-             and (ur.valid_until is null or ur.valid_until > now())
-             and ur.source_key = 'local'
-            join roles r on r.tenant_id = ur.tenant_id and r.id = ur.role_id and r.status = 'active'
-           where u.tenant_id = ${tenantId} and u.id = ${input.userId} and u.status = 'active'
-             and r.permissions ?| ${knowledgeViewLevel}::text[]
-        ) as employee,
+        ${employeeCanRetrieveSql(this.database, input.userId)} as employee,
         -- Agent 须已批准“检索企业知识库”（RO-S3），且执行身份有效。
         (${knowledgeApprovedSql(this.database, input.agentVersionId)} and exists (
           select 1 from agent_versions av

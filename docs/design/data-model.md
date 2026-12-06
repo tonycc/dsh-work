@@ -50,6 +50,8 @@ flowchart LR
 | `org_department_members` | 员工所属部门（迁移 0113） | 员工可属于多个部门、至多一个主部门；`users.department_id` 只作显示，等于主部门名称，没有主部门时为空；迁移 0113 清空了历史部门文本 |
 | `org_department_grants` | 原部门授予的角色（迁移 0114，ORG-S2） | **不再使用（RO-S4）：** 迁移 0159 把保留角色的部门来源换算为直接授予后清空，`user_roles.source_key` 只剩 `local`；表在 RO-S6 删除 |
 | `org_department_managers` | 部门负责人（迁移 0159，RO-S4） | 部门树上的属性，可多人；整体替换，部门删除时清除；负责人的员工端身份为“部门负责人”，不是角色 |
+| `external_knowledge_base_maintainers` | 知识库维护人（迁移 0160，RO-S5b） | 每个知识库在员工端管理文档的员工，管理端整体替换，最多 20 人；维护人总能看到所维护的知识库；取代 `knowledge:docs` |
+| `knowledge_permission_report` | 知识库权限迁移报告（迁移 0160，RO-S5b） | 迁移设定的维护人、失去员工端知识库管理的员工、去掉 `knowledge:*` 后裁剪或删除的角色；只读，供管理员复核 |
 | `role_consolidation_report` | 角色收敛迁移报告（迁移 0159，RO-S4） | 被删与裁剪的角色、换算的部门授权、推导或无法推导的部门负责人、迁移前后每名员工的权限增减；只读，供管理员复核 |
 | `resource_visibility_grants` | Agent、Skill、企业知识库的可见范围（迁移 0157，RO-S2） | `subject_type` 为 `all`（全体员工，`subject_id` 为空）、`department`（可选含下级）或 `user`；同一资源同一对象至多一条；读取时按员工当前部门与在职状态实时计算；知识库的部门授权仍在 `external_knowledge_base_grants`，本表只存全体员工与人员 |
 | `resource_visibility_migration_report` | 迁移 0157 的逐人差异报告 | 按角色可见换算为可见范围后，每名在职员工可用 Agent 与 Skill 的增减（`gained` / `lost`）；只写一次，供管理员复核 |

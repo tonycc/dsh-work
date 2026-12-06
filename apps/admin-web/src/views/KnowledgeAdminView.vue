@@ -129,6 +129,28 @@ async function run<T>(action: () => Promise<T>, success: string): Promise<T | un
   }
 }
 
+// —— 维护人（RO-S5b）：在员工端管理该知识库的文档 ——
+const maintainerDialog = reactive({ open: false, baseId: '', picked: [] as string[] })
+const maintainerBase = computed(() => baseList.value.items.find(base => base.id === maintainerDialog.baseId))
+const employeeOptions = ref<Array<{ id: string; name: string; departmentName: string | null }>>([])
+async function openMaintainers(base: KnowledgeAdminBase) {
+  Object.assign(maintainerDialog, { open: true, baseId: base.id, picked: base.maintainers.map(user => user.id) })
+  if (!employeeOptions.value.length) {
+    try {
+      employeeOptions.value = (await adminApi.getVisibilityOptions()).employees
+    } catch (cause) {
+      ElMessage.error(cause instanceof Error ? cause.message : '员工列表加载失败')
+    }
+  }
+}
+async function saveMaintainers() {
+  const result = await run(() => adminApi.setKnowledgeMaintainers(maintainerDialog.baseId, maintainerDialog.picked), '维护人已更新')
+  if (result) {
+    baseList.value = result
+    maintainerDialog.open = false
+  }
+}
+
 // —— 可见范围：部门授权，加上全体员工与指定人员（RO-S2，VIS-03） ——
 const grantDialog = reactive({ open: false, baseId: '', departmentId: '', includeDescendants: true })
 const grantBase = computed(() => baseList.value.items.find(base => base.id === grantDialog.baseId))
@@ -414,6 +436,14 @@ onMounted(load)
                 </div>
               </template>
             </el-table-column>
+            <el-table-column label="维护人" min-width="120">
+              <template #default="{ row }">
+                <div class="knowledge-admin__tags">
+                  <el-tag v-for="user in row.maintainers" :key="user.id" :type="user.active ? 'primary' : 'info'" size="small" effect="plain">{{ user.name }}</el-tag>
+                  <span v-if="!row.maintainers.length" class="knowledge-admin__desc">未设置</span>
+                </div>
+              </template>
+            </el-table-column>
             <el-table-column label="文档" width="70">
               <template #default="{ row }">{{ row.documentCount ?? '—' }}</template>
             </el-table-column>
@@ -426,10 +456,11 @@ onMounted(load)
             <el-table-column label="更新时间" width="150">
               <template #default="{ row }">{{ formatDateTime(row.updatedAt) }}</template>
             </el-table-column>
-            <el-table-column v-if="canManage" label="操作" width="300">
+            <el-table-column v-if="canManage" label="操作" width="360">
               <template #default="{ row }">
                 <el-button v-if="row.status === 'unavailable'" link type="primary" :disabled="!connection?.enabled || saving" @click="restoreBase(row)">恢复</el-button>
                 <el-button link type="primary" @click="openGrants(row)">可见范围</el-button>
+                <el-button link type="primary" @click="openMaintainers(row)">维护人</el-button>
                 <el-button link type="primary" @click="openOwner(row)">归属部门</el-button>
                 <el-button link type="danger" :disabled="!connection?.enabled" @click="removeBase(row)">删除</el-button>
               </template>
@@ -510,6 +541,22 @@ onMounted(load)
       </el-tabs>
     </section>
 
+    <el-dialog v-model="maintainerDialog.open" :title="`维护人 · ${maintainerBase?.name ?? ''}`" width="min(480px, calc(100vw - 32px))" append-to-body>
+      <el-form label-position="top" @submit.prevent="saveMaintainers">
+        <el-form-item label="维护人" for="knowledge-maintainers">
+          <el-select id="knowledge-maintainers" v-model="maintainerDialog.picked" multiple filterable clearable aria-label="维护人" placeholder="选择员工">
+            <el-option v-for="employee in employeeOptions" :key="employee.id" :label="employee.name" :value="employee.id">
+              <span>{{ employee.name }}</span><span class="knowledge-admin__desc knowledge-maintainer__dept">{{ employee.departmentName ?? '未分配部门' }}</span>
+            </el-option>
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="saving" @click="maintainerDialog.open = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="saveMaintainers">保存</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="grantDialog.open" :title="`可见范围 · ${grantBase?.name ?? ''}`" width="560px" append-to-body>
       <div class="knowledge-audience">
         <VisibilityPicker v-model="audienceDraft" :saved="grantBase ? { all: grantBase.allEmployees, departments: [], users: grantBase.users } : null" :departments="false" :disabled="saving" label="全体员工或指定人员" />
@@ -578,6 +625,7 @@ onMounted(load)
 .knowledge-admin__create { margin-left: auto; }
 .knowledge-admin__name { display: block; color: var(--color-text-heading); font-weight: 600; }
 .knowledge-admin__desc { color: var(--color-text-secondary); font-size: var(--font-size-caption); }
+.knowledge-maintainer__dept { margin-left: 8px; }
 .knowledge-admin__tags { display: flex; flex-wrap: wrap; gap: 4px; }
 /* 警示提示须在通用提示之后声明，否则同等优先级下颜色被覆盖。 */
 .knowledge-admin__hint { margin: 0; color: var(--color-text-secondary); font-size: var(--font-size-caption); line-height: 1.6; }
