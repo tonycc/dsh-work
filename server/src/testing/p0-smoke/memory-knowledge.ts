@@ -30,7 +30,7 @@ const departments = {
 }
 /** 测试身份直接所属的部门：计划组（主）与采购组。 */
 const myDepartments = [departments.plan, departments.procurement]
-const levelRank: Record<KnowledgeLevel, number> = { none: 0, view: 1, docs: 2, bases: 3 }
+const levelRank: Record<KnowledgeLevel, number> = { none: 0, view: 1, bases: 2 }
 
 /**
  * P0 冒烟用的企业知识库（验收目录 KB-P0-01、KB-P0-02）：测试身份可见的一组确定性知识库与文档，
@@ -39,6 +39,8 @@ const levelRank: Record<KnowledgeLevel, number> = { none: 0, view: 1, docs: 2, b
  */
 export class MemoryKnowledgeBaseStore implements KnowledgeBaseService {
   level: KnowledgeLevel = 'bases'
+  /** 测试身份是否为本部门知识库的维护人（RO-S5b：文档管理只属于维护人）。 */
+  maintainer = true
   private readonly bases: MemoryBase[]
   private readonly sessions = new Map<string, string[]>()
   private sequence = 1
@@ -244,9 +246,9 @@ export class MemoryKnowledgeBaseStore implements KnowledgeBaseService {
   private manage(knowledgeBaseId: string, minimum: 'docs' | 'bases') {
     this.requireLevel('view')
     const base = this.find(knowledgeBaseId)
-    if (levelRank[this.level] < levelRank[minimum] || !myDepartments.some(item => item.id === base.ownerDepartmentId)) {
-      throw accessDenied(minimum === 'docs' ? '只能管理归属你所在部门的知识库中的文档' : '只能管理归属你所在部门的知识库')
-    }
+    const owned = myDepartments.some(item => item.id === base.ownerDepartmentId)
+    if (minimum === 'docs' && !(owned && this.maintainer)) throw accessDenied('只有该知识库的维护人可以管理文档')
+    if (minimum === 'bases' && (this.level !== 'bases' || !owned)) throw accessDenied('只能管理归属你所在部门的知识库')
     return base
   }
 
@@ -262,7 +264,7 @@ export class MemoryKnowledgeBaseStore implements KnowledgeBaseService {
     return {
       id: base.id, name: base.name, description: base.description,
       ownerDepartmentId: base.ownerDepartmentId, ownerDepartmentName: owner?.name ?? '',
-      canManageDocuments: owned && levelRank[this.level] >= levelRank.docs,
+      canManageDocuments: owned && this.maintainer,
       canManageBase: owned && this.level === 'bases',
       documentCount: base.documents.length,
       processingCount: base.documents.filter(item => item.status === 'parsing').length,

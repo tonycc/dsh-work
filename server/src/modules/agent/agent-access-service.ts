@@ -1,3 +1,4 @@
+import { LOCAL_PERMISSIONS } from '../identity/types.ts'
 import { tenantId } from '../../domain/tenant.ts'
 
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
@@ -11,7 +12,6 @@ import {
   KNOWLEDGE_CAPABILITY, approvedCapabilityKeys, capabilityRef, listAgentCapabilities, replaceCapabilityApprovals,
   type AgentCapabilityItem,
 } from '../authorization/agent-capability-approvals.ts'
-import { knowledgeViewLevel } from '../knowledge/knowledge-access.ts'
 
 const MAX_ENTRIES = 100
 
@@ -157,7 +157,7 @@ export class PostgresAgentAccessService {
 
 /**
  * 授出不超过自身（功能规则第 8、13 节）：非平台管理员只能批准自己也能使用的能力。
- * Skill 须在操作人的可见范围内；“检索企业知识库”须操作人持有知识库查看级别。平台管理员不受约束。
+ * Skill 须在操作人的可见范围内；“检索企业知识库”须操作人自己能检索（有员工端准入，RO-S5b）。平台管理员不受约束。
  */
 export async function assertCapabilitiesWithinActor(
   sql: DatabaseClient | DatabaseTransaction,
@@ -171,7 +171,7 @@ export async function assertCapabilitiesWithinActor(
     if (key.startsWith('skill:') && !await isVisibleToUser(sql, 'skill', capabilityRef(key), actorId)) {
       throw authorizationDenied('不能批准自己不可用的 Skill')
     }
-    if (key === KNOWLEDGE_CAPABILITY && !ceiling.permissions.some(code => knowledgeViewLevel.includes(code))) {
+    if (key === KNOWLEDGE_CAPABILITY && !ceiling.permissions.includes(LOCAL_PERMISSIONS.workbenchUse)) {
       throw authorizationDenied('不能批准自己不可用的企业知识库检索')
     }
   }

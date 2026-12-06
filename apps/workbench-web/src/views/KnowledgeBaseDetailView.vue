@@ -50,7 +50,7 @@ const statusLabels: Record<KnowledgeDocumentStatus, { label: string; tone: 'succ
   parsing: { label: '解析中', tone: 'warning' },
   failed: { label: '解析失败', tone: 'failed' },
 }
-const myRight = computed(() => base.value?.canManageBase ? '知识库管理' : base.value?.canManageDocuments ? '文档管理' : '仅查看')
+const myRight = computed(() => base.value?.canManageBase ? '知识库管理' : base.value?.canManageDocuments ? '维护人' : '仅查看')
 const visibleDepartments = computed(() => describeKnowledgeGrants(base.value?.grants ?? []))
 
 async function loadBase() {

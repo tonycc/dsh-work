@@ -165,6 +165,8 @@ export const adminApi = {
     request<KnowledgeAdminBaseList>(`/knowledge/bases/${encodeURIComponent(knowledgeBaseId)}`, { method: 'DELETE' }),
   addKnowledgeGrant: (knowledgeBaseId: string, input: { departmentId: string; includeDescendants?: boolean }) =>
     request<KnowledgeAdminBaseList>(`/knowledge/bases/${encodeURIComponent(knowledgeBaseId)}/grants`, { method: 'POST', body: JSON.stringify(input) }),
+  setKnowledgeMaintainers: (knowledgeBaseId: string, userIds: string[]) =>
+    request<KnowledgeAdminBaseList>(`/knowledge/bases/${encodeURIComponent(knowledgeBaseId)}/maintainers`, { method: 'PUT', body: JSON.stringify({ userIds }) }),
   setKnowledgeAudience: (knowledgeBaseId: string, input: { allEmployees: boolean; userIds: string[] }) =>
     request<KnowledgeAdminBaseList>(`/knowledge/bases/${encodeURIComponent(knowledgeBaseId)}/audience`, { method: 'PUT', body: JSON.stringify(input) }),
   revokeKnowledgeGrant: (knowledgeBaseId: string, grantId: string) =>

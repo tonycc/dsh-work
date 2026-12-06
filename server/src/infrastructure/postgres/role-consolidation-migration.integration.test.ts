@@ -13,16 +13,23 @@ const tenantId = 'tenant-dsh-work', actor = 'U00008'
 const root = `dept-root-${tenantId}`
 let database: ThrowawayDatabase | undefined
 let baseline: string | undefined
+let upTo0159: string | undefined
 after(async () => {
   await database?.dispose()
-  if (baseline) await rm(baseline, { recursive: true, force: true })
+  for (const directory of [baseline, upTo0159]) if (directory) await rm(directory, { recursive: true, force: true })
 })
 
-test('0159 收敛角色、把部门授权换算为直接授予、推导部门负责人，并写出迁移报告', async () => {
-  baseline = await mkdtemp(join(tmpdir(), 'dsh-0159-baseline-'))
+async function migrationsBefore(prefix: string, name: string) {
+  const directory = await mkdtemp(join(tmpdir(), name))
   for (const file of await readdir(migrations)) {
-    if (file.endsWith('.sql') && file < '0159') await cp(join(migrations, file), join(baseline, file))
+    if (file.endsWith('.sql') && file < prefix) await cp(join(migrations, file), join(directory, file))
   }
+  return directory
+}
+
+test('0159 收敛角色、把部门授权换算为直接授予、推导部门负责人，并写出迁移报告', async () => {
+  baseline = await migrationsBefore('0159', 'dsh-0159-baseline-')
+  upTo0159 = await migrationsBefore('0160', 'dsh-0160-baseline-')
   database = await createThrowawayDatabase({ namePrefix: 'dsh_0159', migrationsDirectory: baseline })
   const sql = database.client
 
@@ -60,7 +67,7 @@ test('0159 收敛角色、把部门授权换算为直接授予、推导部门负
       (${tenantId}, 'U-rc-orphan', 'role-rc-model', 'local')
   `
 
-  await runMigrations(sql, migrations)
+  await runMigrations(sql, upTo0159)
 
   const roles = await sql<{ id: string; permissions: string[] }[]>`
     select id, permissions from roles where tenant_id = ${tenantId} and id in ('role-rc-sales', 'role-rc-docs', 'role-rc-model', 'role-department-manager', 'role-employee')
@@ -117,4 +124,57 @@ test('0159 收敛角色、把部门授权换算为直接授予、推导部门负
   await user('U-rc-later')
   const [later] = await sql`select 1 from user_roles where tenant_id = ${tenantId} and user_id = 'U-rc-later' and role_id = 'role-employee'`
   assert.ok(later)
+})
+
+// 迁移 0160（RO-S5b，RO8）：接着上一个用例的数据（U-rc-dept 持有 knowledge:docs、直属销售部）。
+test('0160 把能管理文档的员工设为归属部门知识库的维护人，并去掉全部 knowledge:* 权限码', async () => {
+  const sql = database!.client
+  await sql`insert into external_knowledge_connections (id, tenant_id, base_url) values ('conn-rc', ${tenantId}, 'http://weknora.invalid') on conflict do nothing`
+  const [connection] = await sql<{ id: string }[]>`select id from external_knowledge_connections where tenant_id = ${tenantId} limit 1`
+  await sql`
+    insert into external_knowledge_bases (id, tenant_id, connection_id, external_id, name, owner_department_id, created_by) values
+      ('kb-rc-sales', ${tenantId}, ${connection!.id}, 'ext-rc-sales', '销售制度库', 'dept-rc-sales', ${actor}),
+      ('kb-rc-root', ${tenantId}, ${connection!.id}, 'ext-rc-root', '员工手册', ${root}, ${actor})
+  `
+  await sql`
+    insert into roles (id, tenant_id, code, name, permissions, status) values
+      ('role-rc-kb-admin', ${tenantId}, 'rc-kb-admin', '知识库管理', '["knowledge:bases"]', 'active')
+  `
+  await sql`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, 'U-rc-manager', 'role-rc-kb-admin', 'local')`
+
+  await runMigrations(sql, migrations)
+
+  const maintainers = await sql<{ userId: string; knowledgeBaseId: string }[]>`
+    select user_id as "userId", knowledge_base_id as "knowledgeBaseId" from external_knowledge_base_maintainers
+     where tenant_id = ${tenantId} order by knowledge_base_id, user_id
+  `
+  assert.deepEqual(maintainers.map(row => `${row.knowledgeBaseId} ${row.userId}`), [
+    'kb-rc-sales U-rc-dept',
+    'kb-rc-sales U-rc-manager',
+  ], '只有直接属于归属部门的员工成为维护人')
+
+  const roles = await sql<{ id: string; permissions: string[] }[]>`
+    select id, permissions from roles where tenant_id = ${tenantId} and id in ('role-rc-docs', 'role-rc-kb-admin', 'role-rc-model', 'role-employee')
+     order by id
+  `
+  assert.deepEqual(roles.map(role => `${role.id} ${role.permissions.join(',')}`), [
+    'role-employee workbench:use',
+    'role-rc-model admin:model:read',
+  ])
+  const [leftover] = await sql<{ count: number }[]>`
+    select count(*)::integer as count from roles, jsonb_array_elements_text(permissions) code where code like 'knowledge:%'
+  `
+  assert.equal(leftover!.count, 0)
+  const held = await sql`select 1 from user_roles where tenant_id = ${tenantId} and role_id in ('role-rc-docs', 'role-rc-kb-admin')`
+  assert.equal(held.length, 0)
+
+  const report = await sql<{ kind: string; subjectId: string }[]>`
+    select kind, subject_id as "subjectId" from knowledge_permission_report where tenant_id = ${tenantId}
+  `
+  const has = (kind: string, subjectId: string) => report.some(row => row.kind === kind && row.subjectId === subjectId)
+  assert.ok(has('maintainer_assigned', 'U-rc-dept'))
+  assert.ok(has('role_removed', 'role-rc-docs'))
+  assert.ok(has('role_removed', 'role-rc-kb-admin'))
+  assert.ok(has('base_management_lost', 'U-rc-manager'), '没有知识库模块修改权限的建库者写入报告')
+  assert.ok(!has('role_trimmed', 'role-employee'), '内置角色不写报告')
 })

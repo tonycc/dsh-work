@@ -30,8 +30,8 @@ export const ADMIN_MODULE_DESCRIPTIONS: Record<AdminModule, string> = {
   connector: 'MCP 连接器、调用对账、Runtimes',
   model: '模型治理、模型用量',
   dlp: '命中记录、规则、检测试用',
-  knowledge: '管理端：连接与全部知识库',
-  org: '部门树、成员与部门授权',
+  knowledge: '连接、全部知识库与维护人',
+  org: '部门树、成员与部门负责人',
   identity: '员工、角色、独立账号',
   dingtalk: '绑定、提醒、离职检查；应用配置仅平台管理员',
   ops: '运营概览、Session、员工使用、工作空间',
@@ -67,8 +67,6 @@ const IMPLIED: Record<string, string[]> = {
   'admin:write': ['admin:read', ...ADMIN_MODULES.flatMap(module => READ_ONLY_MODULES.has(module) ? [modulePermission(module, 'read')] : [modulePermission(module, 'read'), modulePermission(module, 'write')])],
   'admin:read': ADMIN_MODULES.map(module => modulePermission(module, 'read')),
   ...Object.fromEntries(ADMIN_MODULES.filter(module => !READ_ONLY_MODULES.has(module)).map(module => [modulePermission(module, 'write'), [modulePermission(module, 'read')]])),
-  'knowledge:bases': ['knowledge:docs', 'knowledge:view'],
-  'knowledge:docs': ['knowledge:view'],
 }
 
 function expand(permissions: readonly string[]) {

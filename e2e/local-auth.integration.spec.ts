@@ -247,12 +247,13 @@ test('AMP-P1-02 administrator creates a role by module without entering a code',
   await expect(dialog.getByText('系统自动生成，不需要填写')).toBeVisible()
   await expect(dialog.getByRole('region', { name: '员工与权限' })).toBeVisible()
   await expect(dialog.getByRole('region', { name: '员工工作台' })).toHaveCount(0)
-  await expect(dialog.getByRole('radiogroup', { name: '员工端企业知识库级别' })).toBeVisible()
+  // RO-S5b：知识库没有单独的权限码，角色编辑器不再有员工端知识库级别。
+  await expect(dialog.getByRole('radiogroup', { name: '员工端企业知识库级别' })).toHaveCount(0)
   await dialog.getByLabel('角色名称').fill(name)
   const knowledge = dialog.getByRole('region', { name: '企业知识库' })
   // Element Plus 的复选框原生输入框不可见，点击其标签文字勾选。
-  await knowledge.getByText('管理端修改', { exact: false }).click()
-  await expect(knowledge.getByRole('checkbox', { name: /管理端修改/ })).toBeChecked()
+  await knowledge.getByText('修改', { exact: false }).click()
+  await expect(knowledge.getByRole('checkbox', { name: /修改/ })).toBeChecked()
   await dialog.getByRole('button', { name: '创建角色' }).click()
   await expect(dialog).toBeHidden()
   const row = page.getByRole('row').filter({ hasText: name })

@@ -15,9 +15,6 @@ export const EMPLOYEE_ROLE = 'role-employee'
 
 /** 角色编辑器可选的权限：管理类与企业知识库（员工端准入由内置“员工”提供，RO-S4）。 */
 export const permissionCatalog = [
-  { code: LOCAL_PERMISSIONS.knowledgeView, name: '查看企业知识库', category: '企业知识库', description: '浏览可见知识库与文档，对话中添加知识库后检索。' },
-  { code: LOCAL_PERMISSIONS.knowledgeDocs, name: '管理知识库文档', category: '企业知识库', description: '包含查看；在归属本人所属部门的知识库中上传和维护文档。' },
-  { code: LOCAL_PERMISSIONS.knowledgeBases, name: '管理知识库', category: '企业知识库', description: '包含文档管理；新建知识库，改名、删除和调整归属本人所属部门的知识库授权。' },
   { code: LOCAL_PERMISSIONS.adminRead, name: '查看全部管理模块', category: '管理端', description: '查看全部管理模块的页面与配置，含员工与权限、钉钉集成（不含审计）。' },
   { code: LOCAL_PERMISSIONS.adminWrite, name: '修改全部管理模块', category: '管理端', description: '修改全部管理模块的配置，含员工与权限、钉钉集成（钉钉应用配置只限平台管理员）；授出的权限不能超过本人。' },
   ...ADMIN_MODULES.flatMap(module => [

@@ -129,8 +129,6 @@ const IMPLIED_PERMISSIONS: Record<string, string[]> = {
   [ALL_MODULES_READ_PERMISSION]: ADMIN_MODULES.map(module => adminModulePermission(module, 'read')),
   ...Object.fromEntries(ADMIN_MODULES.filter(module => !READ_ONLY_MODULES.has(module))
     .map(module => [adminModulePermission(module, 'write'), [adminModulePermission(module, 'read')]])),
-  'knowledge:bases': ['knowledge:docs', 'knowledge:view'],
-  'knowledge:docs': ['knowledge:view'],
 }
 
 /** 展开包含关系后的权限集合。 */

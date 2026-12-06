@@ -6,8 +6,8 @@ import type {
   KnowledgeAdminOverview,
 } from '../../modules/knowledge/postgres-knowledge-admin-service.ts'
 
-type MemoryAdminBase = Omit<KnowledgeAdminBase, 'needsRebuild' | 'ownerDepartmentName' | 'ownerDepartmentActive' | 'status' | 'summaryModelConfigured' | 'allEmployees' | 'users'>
-  & { status?: KnowledgeAdminBase['status']; summaryModelConfigured?: boolean; allEmployees?: boolean; users?: KnowledgeAdminBase['users'] }
+type MemoryAdminBase = Omit<KnowledgeAdminBase, 'needsRebuild' | 'ownerDepartmentName' | 'ownerDepartmentActive' | 'status' | 'summaryModelConfigured' | 'allEmployees' | 'users' | 'maintainers'>
+  & { status?: KnowledgeAdminBase['status']; summaryModelConfigured?: boolean; allEmployees?: boolean; users?: KnowledgeAdminBase['users']; maintainers?: KnowledgeAdminBase['maintainers'] }
 
 /** 与冒烟组织架构（memory-organization.ts）中的员工一致，供可见范围选择器选人。 */
 const people = [
@@ -106,6 +106,7 @@ export class MemoryKnowledgeAdminStore {
           status: base.status ?? 'active',
           summaryModelConfigured: base.summaryModelConfigured ?? false,
           allEmployees: base.allEmployees ?? false,
+          maintainers: base.maintainers ?? [],
           users: (base.users ?? []).map(user => ({ ...user })),
         }
       }),
@@ -145,6 +146,17 @@ export class MemoryKnowledgeAdminStore {
     base.users = input.allEmployees ? [] : input.userIds.map(id => {
       const person = people.find(item => item.id === id)
       if (!person) throw invalidRequest('知识库可见范围包含不存在或已停用的人员')
+      return { ...person, active: true }
+    })
+    return this.listBases()
+  }
+
+  async setMaintainers(_actorId: string, knowledgeBaseId: string, userIds: string[]) {
+    const base = this.find(knowledgeBaseId)
+    if (userIds.length > 20) throw invalidRequest('维护人最多 20 人')
+    base.maintainers = [...new Set(userIds)].map(id => {
+      const person = people.find(item => item.id === id)
+      if (!person) throw invalidRequest('维护人包含不存在、已停用或非业务员工的账号')
       return { ...person, active: true }
     })
     return this.listBases()
