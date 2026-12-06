@@ -50,6 +50,7 @@ import type {
   ListPage,
   LocalPermissionDefinition,
   OrganizationSnapshot,
+  VisibleResource,
   DataProtectionAllowRecord,
   DataProtectionFilter,
   DataProtectionOverview,
@@ -577,6 +578,10 @@ export const adminApi = {
     `/organization/departments/${encodeURIComponent(departmentId)}/members/${encodeURIComponent(userId)}${newPrimaryDepartmentId ? `?new_primary_department_id=${encodeURIComponent(newPrimaryDepartmentId)}` : ''}`,
     { method: 'DELETE' },
   ),
+  departmentVisibleResources: (departmentId: string) =>
+    request<{ items: VisibleResource[] }>(`/organization/departments/${encodeURIComponent(departmentId)}/visible-resources`).then(page => page.items),
+  userUsableResources: (userId: string) =>
+    request<{ items: VisibleResource[] }>(`/identity/users/${encodeURIComponent(userId)}/usable-resources`).then(page => page.items),
   setDepartmentManagers: (departmentId: string, userIds: string[]) =>
     request<OrganizationSnapshot>(`/organization/departments/${encodeURIComponent(departmentId)}/managers`, { method: 'PUT', body: JSON.stringify({ userIds }) }),
   setPrimaryDepartment: (departmentId: string, userId: string) => request<OrganizationSnapshot>(

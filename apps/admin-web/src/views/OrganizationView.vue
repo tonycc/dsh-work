@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ArrowDown, ArrowUp, Plus, Search } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { adminApi } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
-import type { OrganizationEmployee, OrganizationSnapshot } from '@/types/domain'
+import VisibleResourceTable from '@/components/VisibleResourceTable.vue'
+import type { OrganizationEmployee, OrganizationSnapshot, VisibleResource } from '@/types/domain'
 
 interface TreeNode {
   id: string
@@ -301,6 +302,29 @@ function openManagers() {
   Object.assign(managerDialog, { open: true, picked: selectedManagers.value.map(employee => employee.id) })
 }
 
+// 可见资源（RO-S4b）：切到页签或换部门时读取，规则由服务端按可见范围实时计算。
+const activeTab = ref<'members' | 'resources'>('members')
+const resources = ref<VisibleResource[]>([])
+const resourcesLoading = ref(false)
+let resourcesRequest = 0
+
+async function loadResources() {
+  const department = selected.value
+  if (activeTab.value !== 'resources' || !department) return
+  const request = ++resourcesRequest
+  resourcesLoading.value = true
+  try {
+    const items = await adminApi.departmentVisibleResources(department.id)
+    if (request === resourcesRequest) resources.value = items
+  } catch (cause) {
+    if (request === resourcesRequest) error.value = cause instanceof Error ? cause.message : '可见资源加载失败'
+  } finally {
+    if (request === resourcesRequest) resourcesLoading.value = false
+  }
+}
+
+watch([activeTab, () => selected.value?.id], () => { void loadResources() })
+
 async function saveManagers() {
   const department = selected.value
   if (!department) return
@@ -380,6 +404,8 @@ onMounted(load)
           </div>
         </section>
 
+        <el-tabs v-model="activeTab" class="organization-tabs">
+          <el-tab-pane :label="`成员（${directMemberIds.size}）`" name="members">
             <section class="content-panel filter-panel">
               <div class="filter-bar">
                 <el-input v-model="memberQuery" :prefix-icon="Search" clearable aria-label="搜索成员" placeholder="搜索姓名或账号" />
@@ -431,6 +457,13 @@ onMounted(load)
                 </el-table-column>
               </el-table>
             </section>
+          </el-tab-pane>
+          <el-tab-pane label="可见资源" name="resources">
+            <section class="content-panel content-panel--flush">
+              <VisibleResourceTable :items="resources" :loading="resourcesLoading" mode="department" :department-id="selected?.id" empty-text="暂无可见资源" />
+            </section>
+          </el-tab-pane>
+        </el-tabs>
       </div>
     </div>
 
@@ -520,6 +553,8 @@ onMounted(load)
 </template>
 
 <style scoped>
+.organization-tabs { width: 100%; }
+.organization-tabs :deep(.el-tab-pane) { display: flex; flex-direction: column; gap: 14px; }
 .table-empty { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; line-height: 1.6; }
 .department-managers { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; color: var(--color-text-secondary); font-size: var(--font-size-caption); }
 .department-managers strong { color: var(--color-text-primary); font-weight: 500; }

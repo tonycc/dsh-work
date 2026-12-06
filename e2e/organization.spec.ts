@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test'
 // ORG-P0-01（e2e/catalog/organization.md）：管理端组织架构页直接进入部门树维护，
 // 可新建部门、批量添加未分配员工、移出主部门时指定新主部门、删除被拦截。
 // ORG-P0-02（RO-S4）：部门负责人的设置、更换与清除；页面不再有部门授权。
+// ORG-P0-03（RO-S4b）：部门的可见资源及理由。
 test.beforeEach(async ({ page }) => {
   await page.request.post('/api/testing/p0/reset')
 })
@@ -121,4 +122,20 @@ test('administrator sets, replaces and clears the department managers', async ({
   await expect(page.getByRole('option', { name: '李娜' })).toBeHidden()
   await dialog.getByRole('button', { name: '保存' }).click()
   await expect(managers).toContainText('负责人：未设置')
+})
+
+test('the department shows which resources its members can see and why', async ({ page }) => {
+  await openOrganization(page)
+  await selectDepartment(page, '采购部')
+  await page.getByRole('tab', { name: '可见资源' }).click()
+  const table = page.getByRole('tabpanel', { name: '可见资源' })
+  await expect(table.getByRole('row').filter({ hasText: '供应链分析助手' })).toContainText('授予上级“供应链中心”（含下级）')
+  await expect(table.getByRole('row').filter({ hasText: '采购制度库' })).toContainText('授予本部门')
+  await expect(table.getByRole('row').filter({ hasText: '员工手册' })).toContainText('全体员工')
+  await expect(table.getByRole('row').filter({ hasText: '供应链分析助手' }).getByRole('link', { name: '修改可见范围' })).toHaveAttribute('href', '/agents/agent-scm')
+
+  await selectDepartment(page, '财务部')
+  await expect(table.getByRole('row').filter({ hasText: '员工手册' })).toBeVisible()
+  await expect(table.getByRole('row').filter({ hasText: '供应链分析助手' })).toHaveCount(0)
+  await expect(table.getByRole('row').filter({ hasText: '采购制度库' })).toHaveCount(0)
 })

@@ -6,6 +6,7 @@ import type {
   OrganizationMember,
   OrganizationSnapshot,
 } from '../../modules/organization/postgres-organization-service.ts'
+import type { VisibleResource } from '../../modules/authorization/visible-resources.ts'
 
 /**
  * P0 冒烟用的组织架构（验收目录 ORG-P0-01）：一棵确定性的部门树与员工，只用于页面冒烟，
@@ -58,6 +59,27 @@ export class MemoryOrganizationStore {
       employees: this.employees.map(employee => ({ ...employee })),
       managers: this.managers.map(manager => ({ ...manager })),
     }
+  }
+
+  /** 固定的可见范围夹具：全体员工的 Skill 与知识库，授给“供应链中心”（含下级）的 Agent，只授给采购部的知识库。 */
+  private readonly visibility: Array<{ type: VisibleResource['type']; id: string; name: string; to: 'all' | { departmentId: string; includeDescendants: boolean } }> = [
+    { type: 'agent', id: 'agent-scm', name: '供应链分析助手', to: { departmentId: 'dept-scm', includeDescendants: true } },
+    { type: 'skill', id: 'skill-score', name: '供应商评分', to: 'all' },
+    { type: 'knowledge_base', id: 'kb-buy', name: '采购制度库', to: { departmentId: 'dept-buy', includeDescendants: false } },
+    { type: 'knowledge_base', id: 'kb-handbook', name: '员工手册', to: 'all' },
+  ]
+
+  async visibleResources(departmentId: string): Promise<VisibleResource[]> {
+    const department = this.require(departmentId)
+    const ancestors = new Set<string>()
+    for (let cursor: OrganizationDepartment | undefined = department; cursor; cursor = this.departments.find(item => item.id === cursor!.parentId)) ancestors.add(cursor.id)
+    return this.visibility.flatMap((item): VisibleResource[] => {
+      if (item.to === 'all') return [{ type: item.type, id: item.id, name: item.name, reasons: [{ kind: 'all' as const }] }]
+      const grant = item.to
+      if (grant.departmentId !== department.id && !(grant.includeDescendants && ancestors.has(grant.departmentId))) return []
+      const name = this.departments.find(entry => entry.id === grant.departmentId)!.name
+      return [{ type: item.type, id: item.id, name: item.name, reasons: [{ kind: 'department' as const, departmentId: grant.departmentId, departmentName: name, includeDescendants: grant.includeDescendants }] }]
+    })
   }
 
   async setManagers(input: { departmentId: string; userIds: unknown; actorId: string }) {

@@ -2,6 +2,7 @@ import { tenantId } from '../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
+import { userUsableResources, type VisibleResource } from '../authorization/visible-resources.ts'
 import { LOCAL_PERMISSIONS } from './types.ts'
 import { ADMIN_MODULE_LABELS, ADMIN_MODULES, adminModulePermission, missingDataScopes, missingPermissions } from '../../domain/admin-permissions.ts'
 import { invalidRequest, notFound, stateConflict } from '../../domain/request-errors.ts'
@@ -73,6 +74,13 @@ export class IdentityAdministrationService {
 
   constructor(database: DatabaseClient) {
     this.database = database
+  }
+
+  /** 员工详情的“可以使用”（RO-S4b）：经全体员工、本人或所在部门可见的 Agent、Skill 与知识库。 */
+  async usableResources(userId: string): Promise<VisibleResource[]> {
+    const [user] = await this.database<{ id: string }[]>`select id from users where tenant_id = ${tenantId} and id = ${userId}`
+    if (!user) throw notFound(`用户不存在：${userId}`)
+    return userUsableResources(this.database, userId)
   }
 
   /** `nameOnly`：跨模块选择器只按姓名搜索，不能用手机号、邮箱或账号反查员工（功能规则第 13 节）。 */
