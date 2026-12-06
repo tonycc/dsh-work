@@ -1426,8 +1426,8 @@ async function seedUser(id: string, displayName: string) {
     )
   `
   await database`
-    insert into user_roles (tenant_id, user_id, role_id, source_key)
-    values (${tenantId}, ${id}, 'role-employee', 'local')
+    insert into user_roles (tenant_id, user_id, role_id)
+    values (${tenantId}, ${id}, 'role-employee')
     on conflict do nothing
   `
 }

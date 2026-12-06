@@ -18,8 +18,6 @@ import { toVisibilityInput, type VisibilityInput } from '../../modules/authoriza
 if (!process.env.DSH_WORK_TEST_DATABASE_URL) throw new Error('DSH_WORK_TEST_DATABASE_URL 未配置')
 
 const tenantId = 'tenant-dsh-work'
-const SCOPE = 'enterprise:authorized'
-const OTHER_SCOPE = 'workspace:authorized'
 let throwaway: ThrowawayDatabase
 let database: DatabaseClient
 let authorization: PostgresAuthorizationService
@@ -49,7 +47,7 @@ async function createUser(name: string, roleIds: string[], business = true) {
     values (${tenantId}, ${id}, ${`${id}@example.invalid`}, 'scrypt$test-only-placeholder')
   `
   for (const roleId of roleIds) {
-    await database`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, ${id}, ${roleId}, 'local') on conflict do nothing`
+    await database`insert into user_roles (tenant_id, user_id, role_id) values (${tenantId}, ${id}, ${roleId}) on conflict do nothing`
   }
   return id
 }
@@ -166,12 +164,9 @@ test('Agent 能力授权：非平台管理员只能批准自己也能使用的�
       agentId, actor, expectedRevision: current.revision,
       visibility: change.visibility ?? toVisibilityInput(current.visibility),
       ...(change.approved ? { approvedCapabilities: change.approved } : {}),
-      roleIds: change.roleIds, dataScopes: change.dataScopes,
     })
   }
 
-  // 旧字段岗位角色、数据范围传入也被忽略。
-  assert.deepEqual((await update(ids.agentAdmin, { roleIds: [roles.modelReader], dataScopes: [SCOPE, OTHER_SCOPE] })).dataScopes, [])
   // Agent 管理员没有知识库查看级别：不能批准“检索企业知识库”。
   await assert.rejects(update(ids.agentAdmin, { approved: ['knowledge'] }), /不能批准自己不可用的企业知识库检索/)
   // 知识库管理员不能改 Agent。
@@ -230,42 +225,41 @@ test('AMP-01 员工与权限模块：授出不超过自身、只读超出自身�
   await assert.rejects(administration.createRole({ name: '平台角色', permissions: ['admin:*'], actorId: hr }), /只有平台管理员可以授出/)
 
   // 平台管理员角色与含超出权限的角色只读。
-  await assert.rejects(administration.updateRole({ roleId: 'role-platform-admin', name: '平台管理员', status: 'active', permissions: ['admin:*'], dataScopes: [], actorId: hr }), /内置角色不能修改/)
-  await assert.rejects(administration.updateRole({ roleId: roles.knowledgeAdmin, name: '知识库管理员', status: 'active', permissions: [], dataScopes: [], actorId: hr }), /这个角色现有的权限超出了你自己的授权/)
-  await administration.updateRole({ roleId: created.id, name: '人事助理（改名）', status: 'active', permissions: ['admin:ops:read'], dataScopes: [], actorId: hr })
+  await assert.rejects(administration.updateRole({ roleId: 'role-platform-admin', name: '平台管理员', status: 'active', permissions: ['admin:*'], actorId: hr }), /内置角色不能修改/)
+  await assert.rejects(administration.updateRole({ roleId: roles.knowledgeAdmin, name: '知识库管理员', status: 'active', permissions: [], actorId: hr }), /这个角色现有的权限超出了你自己的授权/)
+  await administration.updateRole({ roleId: created.id, name: '人事助理（改名）', status: 'active', permissions: ['admin:ops:read'], actorId: hr })
   // 停用的角色重新启用后会恢复权限：含超出权限的停用角色同样只读。
   await database`update roles set status = 'disabled' where tenant_id = ${tenantId} and id = ${roles.sales}`
-  await assert.rejects(administration.updateRole({ roleId: roles.sales, name: '销售（改名）', status: 'disabled', permissions: [], dataScopes: [], actorId: hr }), /这个角色现有的权限超出了你自己的授权/)
+  await assert.rejects(administration.updateRole({ roleId: roles.sales, name: '销售（改名）', status: 'disabled', permissions: [], actorId: hr }), /这个角色现有的权限超出了你自己的授权/)
   await database`update roles set status = 'active' where tenant_id = ${tenantId} and id = ${roles.sales}`
 
   // 减权会让持有人降权（AP13 ④，2026-11-15）：持有人有平台管理员或权限更高的人时只能加权、改名称说明。
   const shared = `role-amp-shared-${randomUUID().slice(0, 8)}`
   await createRole(shared, ['admin:ops:read'])
   const sharedHolder = await createUser('共享角色持有人', [shared])
-  await administration.updateRole({ roleId: shared, name: '共享（改名）', status: 'active', permissions: ['admin:ops:read'], dataScopes: [], actorId: hr })
-  await administration.updateRole({ roleId: shared, name: '共享', status: 'disabled', permissions: ['admin:ops:read'], dataScopes: [], actorId: hr })
-  await administration.updateRole({ roleId: shared, name: '共享', status: 'active', permissions: ['admin:ops:read'], dataScopes: [], actorId: hr })
-  await database`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, ${ids.platformAdmin}, ${shared}, 'local') on conflict do nothing`
-  await database`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, ${strong}, ${shared}, 'local') on conflict do nothing`
-  await administration.updateRole({ roleId: shared, name: '共享（再改名）', status: 'active', permissions: ['admin:ops:read', 'admin:identity:read'], dataScopes: [], actorId: hr })
+  await administration.updateRole({ roleId: shared, name: '共享（改名）', status: 'active', permissions: ['admin:ops:read'], actorId: hr })
+  await administration.updateRole({ roleId: shared, name: '共享', status: 'disabled', permissions: ['admin:ops:read'], actorId: hr })
+  await administration.updateRole({ roleId: shared, name: '共享', status: 'active', permissions: ['admin:ops:read'], actorId: hr })
+  await database`insert into user_roles (tenant_id, user_id, role_id) values (${tenantId}, ${ids.platformAdmin}, ${shared}) on conflict do nothing`
+  await database`insert into user_roles (tenant_id, user_id, role_id) values (${tenantId}, ${strong}, ${shared}) on conflict do nothing`
+  await administration.updateRole({ roleId: shared, name: '共享（再改名）', status: 'active', permissions: ['admin:ops:read', 'admin:identity:read'], actorId: hr })
   // 读改成写只存写码，按包含关系仍是升级，不算减权。
-  await administration.updateRole({ roleId: shared, name: '共享（再改名）', status: 'active', permissions: ['admin:ops:read', 'admin:identity:write'], dataScopes: [], actorId: hr })
-  await assert.rejects(administration.updateRole({ roleId: shared, name: '共享', status: 'active', permissions: ['admin:ops:read'], dataScopes: [], actorId: hr }), /有你不能操作的持有人/)
-  await assert.rejects(administration.updateRole({ roleId: shared, name: '共享', status: 'active', permissions: ['admin:ops:read', 'admin:identity:read'], dataScopes: [], actorId: hr }), /有你不能操作的持有人/)
-  await assert.rejects(administration.updateRole({ roleId: shared, name: '共享', status: 'disabled', permissions: ['admin:ops:read', 'admin:identity:write'], dataScopes: [], actorId: hr }), /有你不能操作的持有人/)
+  await administration.updateRole({ roleId: shared, name: '共享（再改名）', status: 'active', permissions: ['admin:ops:read', 'admin:identity:write'], actorId: hr })
+  await assert.rejects(administration.updateRole({ roleId: shared, name: '共享', status: 'active', permissions: ['admin:ops:read'], actorId: hr }), /有你不能操作的持有人/)
+  await assert.rejects(administration.updateRole({ roleId: shared, name: '共享', status: 'active', permissions: ['admin:ops:read', 'admin:identity:read'], actorId: hr }), /有你不能操作的持有人/)
+  await assert.rejects(administration.updateRole({ roleId: shared, name: '共享', status: 'disabled', permissions: ['admin:ops:read', 'admin:identity:write'], actorId: hr }), /有你不能操作的持有人/)
   await database`delete from user_roles where tenant_id = ${tenantId} and role_id = ${shared} and user_id = ${ids.platformAdmin}`
-  await assert.rejects(administration.updateRole({ roleId: shared, name: '共享', status: 'disabled', permissions: ['admin:ops:read', 'admin:identity:write'], dataScopes: [], actorId: hr }), /有你不能操作的持有人/)
+  await assert.rejects(administration.updateRole({ roleId: shared, name: '共享', status: 'disabled', permissions: ['admin:ops:read', 'admin:identity:write'], actorId: hr }), /有你不能操作的持有人/)
   await database`delete from user_roles where tenant_id = ${tenantId} and role_id = ${shared} and user_id = ${strong}`
-  await administration.updateRole({ roleId: shared, name: '共享', status: 'disabled', permissions: ['admin:ops:read'], dataScopes: [], actorId: hr })
+  await administration.updateRole({ roleId: shared, name: '共享', status: 'disabled', permissions: ['admin:ops:read'], actorId: hr })
   assert.ok(sharedHolder)
   // 平台管理员不受此限。
-  await database`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, ${strong}, ${shared}, 'local') on conflict do nothing`
-  await administration.updateRole({ roleId: shared, name: '共享', status: 'disabled', permissions: [], dataScopes: [], actorId: ids.platformAdmin })
+  await database`insert into user_roles (tenant_id, user_id, role_id) values (${tenantId}, ${strong}, ${shared}) on conflict do nothing`
+  await administration.updateRole({ roleId: shared, name: '共享', status: 'disabled', permissions: [], actorId: ids.platformAdmin })
 
-  // 分配角色。数据范围已停用（RO-S1）：写入被忽略。
+  // 分配角色。
   await administration.grantRole({ userId: plain, roleId: roles.basic, actorId: hr })
   await assert.rejects(administration.grantRole({ userId: plain, roleId: roles.sales, actorId: hr }), /要分配的角色超出了你自己的授权/)
-  await administration.replaceUserScopes({ userId: plain, dataScopes: ['region:east'], actorId: hr })
 
   // 不能操作自己、平台管理员或权限比自己高的账号。
   await assert.rejects(administration.grantRole({ userId: hr, roleId: roles.basic, actorId: hr }), /不能操作自己的账号/)
@@ -297,7 +291,7 @@ test('ORG-07 员工自动持有“员工”，不能分配或撤销；内置角�
   await authorization.authorizeWorkbench({ userId: fresh })
   await assert.rejects(administration.grantRole({ userId: fresh, roleId: 'role-employee', actorId: ids.platformAdmin }), /由系统自动持有/)
   await assert.rejects(administration.revokeRole({ userId: fresh, roleId: 'role-employee', actorId: ids.platformAdmin }), /由系统自动持有/)
-  await assert.rejects(administration.updateRole({ roleId: 'role-employee', name: '员工', status: 'active', permissions: [], dataScopes: [], actorId: ids.platformAdmin }), /内置角色不能修改/)
+  await assert.rejects(administration.updateRole({ roleId: 'role-employee', name: '员工', status: 'active', permissions: [], actorId: ids.platformAdmin }), /内置角色不能修改/)
   await assert.rejects(administration.createRole({ name: '员工端角色', permissions: ['workbench:use'], actorId: ids.platformAdmin }), /未知的本地权限/)
   const system = (await administration.listRoles()).filter(role => role.system).map(role => role.id).sort()
   assert.deepEqual(system, ['role-employee', 'role-platform-admin'])

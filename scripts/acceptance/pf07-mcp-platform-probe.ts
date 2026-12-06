@@ -126,8 +126,8 @@ try {
     values (${actorId}, ${tenantId}, ${`directory:${actorId}`}, 'PF-07 一次性测试用户', null, 'active', 'local', true)
   `
   await database`
-    insert into user_roles (tenant_id, user_id, role_id, source_key)
-    values (${tenantId}, ${actorId}, 'role-employee', 'local') on conflict do nothing
+    insert into user_roles (tenant_id, user_id, role_id)
+    values (${tenantId}, ${actorId}, 'role-employee') on conflict do nothing
   `
   await database`
     insert into workspaces (id, tenant_id, name, description, workspace_type, created_by, status)

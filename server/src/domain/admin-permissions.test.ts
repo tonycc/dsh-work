@@ -15,7 +15,6 @@ import {
   hasAdminModuleAccess,
   hasModuleAdministrationAccess,
   isManagementPermission,
-  missingDataScopes,
   missingPermissions,
 } from './admin-permissions.ts'
 
@@ -153,7 +152,6 @@ test('grant ceiling: implied codes are expanded before comparing', () => {
   assert.deepEqual(missingPermissions(['admin:agent:read'], ['admin:write']), [])
   assert.deepEqual(missingPermissions(['admin:knowledge:write'], ['admin:knowledge:read']), ['admin:knowledge:write'])
   assert.deepEqual(missingPermissions(['anything'], ['admin:*']), [])
-  assert.deepEqual(missingDataScopes(['enterprise:authorized', 'workspace:authorized'], ['enterprise:authorized']), ['workspace:authorized'])
 })
 
 test('management prefixes and Run purposes', () => {

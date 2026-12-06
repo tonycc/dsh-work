@@ -111,7 +111,7 @@ router.get(`${base}/session`, (_request, context) => {
 })
 router.get(`${base}/identity/roles`, async () => envelope('admin', await database.client`
   select id, code, name, description, status, permissions,
-    '[]'::jsonb as "dataScopes", 0 as "userCount", false as system, now() as "updatedAt"
+    0 as "userCount", false as system, now() as "updatedAt"
     from roles where tenant_id = ${tenantId} and status = 'active' order by name
 `, 'postgres'))
 for (const path of ['tasks', 'runtimes', 'workspaces', 'health', 'usage', 'assistant/sessions', 'connectors']) {

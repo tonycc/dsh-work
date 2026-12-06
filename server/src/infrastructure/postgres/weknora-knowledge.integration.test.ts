@@ -187,7 +187,7 @@ test('只检索所选且可见的知识库，按部门授权与“包含下级�
   const [document] = result.manifest.knowledge_context
   assert.equal(document?.excerpt, '可用库存低于安全库存时应进入预警。')
   assert.equal(document?.version, '20260801.0930')
-  assert.equal(document?.dataScope, 'knowledge:供应链制度库')
+  assert.equal(document?.source, 'knowledge:供应链制度库')
 
   assert.match(result.answer, /本次检索到的资料\n- 【1】库存安全水位规范（更新于 2026-08-01）/)
   assert.match(result.answer, /知识库“财务制度库”你已无权查看，本次未使用/)

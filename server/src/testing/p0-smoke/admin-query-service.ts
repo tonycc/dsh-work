@@ -211,7 +211,7 @@ export class AdminQueryService {
   async listAgentSummaries() {
     return (await this.getAgents()).map(agent => ({
       id: agent.id, name: agent.name, description: agent.description, owner: agent.owner, department: agent.department,
-      visibility: agent.visibility, roleIds: agent.roleIds, allowWorkspaceJoin: agent.allowWorkspaceJoin, status: agent.status,
+      visibility: agent.visibility, allowWorkspaceJoin: agent.allowWorkspaceJoin, status: agent.status,
       version: agent.version, activeVersion: agent.activeVersion ?? null, pendingVersionStatus: agent.pendingVersionStatus,
       updatedAt: agent.updatedAt, revision: agent.revision,
     }))
@@ -294,7 +294,6 @@ export class AdminQueryService {
     const agent: AgentDefinition = {
       ...definition,
       capabilities: normalizeCapabilityFlags(configuration),
-      roleIds: [],
       visibility: _visibility ? '已设置' : '未设置',
       status: 'draft',
       version,
@@ -631,7 +630,6 @@ function assertAgentReady(agent: AgentDefinition) {
     ...agent.capabilities,
     changeSummary: '发布校验',
   })
-  if (!agent.roleIds.length) throw invalidRequest('发布前必须配置员工可见角色')
 }
 
 function assertSkillConfiguration(input: SkillConfiguration) {

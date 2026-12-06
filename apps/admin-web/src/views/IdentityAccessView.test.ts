@@ -136,7 +136,7 @@ describe('new account validation', () => {
 describe('数据范围已停用（AMP-RO-01）', () => {
   it('员工列表、角色列表与角色配置中都不再出现数据范围', async () => {
     vi.spyOn(adminApi, 'getIdentityRoles').mockResolvedValue([
-      { id: 'role-sales', code: 'sales', name: '销售部', description: '', status: 'active', permissions: [], dataScopes: ['region:east'], userCount: 1, system: false, updatedAt: '2026-12-04 10:00' },
+      { id: 'role-sales', code: 'sales', name: '销售部', description: '', status: 'active', permissions: [], userCount: 1, system: false, updatedAt: '2026-12-04 10:00' },
     ] as never)
     const wrapper = mount(IdentityAccessView, {
       global: {
@@ -159,14 +159,14 @@ describe('数据范围已停用（AMP-RO-01）', () => {
 
   it('角色列表区分内置与按需新增，员工列表只显示管理权限（RO-S4）', async () => {
     vi.spyOn(adminApi, 'getIdentityRoles').mockResolvedValue([
-      { id: 'role-platform-admin', code: 'platform_admin', name: '平台管理员', description: '', status: 'active', permissions: ['admin:*'], dataScopes: [], userCount: 1, system: true, updatedAt: '2026-12-06 10:00' },
-      { id: 'role-employee', code: 'employee', name: '员工', description: '', status: 'active', permissions: ['workbench:use'], dataScopes: [], userCount: 3, system: true, updatedAt: '2026-12-06 10:00' },
-      { id: 'role-kb', code: 'kb', name: '知识库模块管理员', description: '', status: 'active', permissions: ['admin:knowledge:write'], dataScopes: [], userCount: 1, system: false, updatedAt: '2026-12-06 10:00' },
+      { id: 'role-platform-admin', code: 'platform_admin', name: '平台管理员', description: '', status: 'active', permissions: ['admin:*'], userCount: 1, system: true, updatedAt: '2026-12-06 10:00' },
+      { id: 'role-employee', code: 'employee', name: '员工', description: '', status: 'active', permissions: ['workbench:use'], userCount: 3, system: true, updatedAt: '2026-12-06 10:00' },
+      { id: 'role-kb', code: 'kb', name: '知识库模块管理员', description: '', status: 'active', permissions: ['admin:knowledge:write'], userCount: 1, system: false, updatedAt: '2026-12-06 10:00' },
     ] as never)
     vi.spyOn(adminApi, 'getIdentityUsers').mockResolvedValue({
       items: [
-        { id: 'u1', loginAccount: 'a@example.invalid', name: '陈思远', email: null, department: '采购部', status: 'active', authorizationVersion: 1, roles: [{ id: 'role-employee', code: 'employee', name: '员工', status: 'active' }], dataScopes: [], activeSessionCount: 0, lastSeenAt: null },
-        { id: 'u2', loginAccount: 'b@example.invalid', name: '吴佳怡', email: null, department: '质量部', status: 'active', authorizationVersion: 1, roles: [{ id: 'role-employee', code: 'employee', name: '员工', status: 'active' }, { id: 'role-kb', code: 'kb', name: '知识库模块管理员', status: 'active' }], dataScopes: [], activeSessionCount: 0, lastSeenAt: null },
+        { id: 'u1', loginAccount: 'a@example.invalid', name: '陈思远', email: null, department: '采购部', status: 'active', authorizationVersion: 1, roles: [{ id: 'role-employee', code: 'employee', name: '员工', status: 'active' }], activeSessionCount: 0, lastSeenAt: null },
+        { id: 'u2', loginAccount: 'b@example.invalid', name: '吴佳怡', email: null, department: '质量部', status: 'active', authorizationVersion: 1, roles: [{ id: 'role-employee', code: 'employee', name: '员工', status: 'active' }, { id: 'role-kb', code: 'kb', name: '知识库模块管理员', status: 'active' }], activeSessionCount: 0, lastSeenAt: null },
       ],
       total: 2, page: 1, pageSize: 20, summary: { synchronized: 2, active: 2, authorized: 1 },
     } as never)

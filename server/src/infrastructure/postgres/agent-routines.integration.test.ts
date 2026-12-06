@@ -50,8 +50,8 @@ before(async () => {
     values ('U00002', ${tenantId}, 'directory:routine-recipient-U00002', '主动任务新接收人', 'active', 'local', true)
   `
   await database`
-    insert into user_roles (tenant_id, user_id, role_id, source_key)
-    values (${tenantId}, 'U00002', 'role-employee', 'local') on conflict do nothing
+    insert into user_roles (tenant_id, user_id, role_id)
+    values (${tenantId}, 'U00002', 'role-employee') on conflict do nothing
   `
   authorization = new PostgresAuthorizationService(database)
   runs = new PostgresRunRepository(database)
@@ -79,7 +79,7 @@ test('AE-05 Agent routine pins Agent initiator, recipient, version and budget wi
     (error: unknown) => typeof error === 'object' && error !== null && 'code' in error && error.code === 'state_conflict')
   // 岗位角色已删除（RO-S3）：启用不再批准角色上限，旧客户端传入的角色与数据范围被忽略。
   const enabled = await service.enable('U00008', agentId, routine.id, {
-    expectedRevision: routine.revision, roleIds: ['role-not-granted'], dataScopes: ['enterprise:authorized', 'workspace:authorized'],
+    expectedRevision: routine.revision,
   })
   assert.equal(enabled.status, 'enabled')
   const first = await service.runNow('U00008', agentId, routine.id, 'trigger-1')
@@ -124,8 +124,7 @@ test('AE-05 Agent routine pins Agent initiator, recipient, version and budget wi
   `
   assert.equal(attemptCount?.count, 1)
   await assert.rejects(service.enable('U00008', agentId, routine.id, {
-    expectedRevision: routine.revision, roleIds: ['role-employee'],
-    dataScopes: ['enterprise:authorized', 'workspace:authorized'],
+    expectedRevision: routine.revision,
   }))
 })
 
@@ -139,8 +138,7 @@ test('AE-05 event replay is idempotent and historical results stay with the orig
     inputTemplate: { prompt: '处理库存变化' },
   })
   await service.enable('U00008', agentId, draft.id, {
-    expectedRevision: draft.revision, roleIds: ['role-employee'],
-    dataScopes: ['enterprise:authorized', 'workspace:authorized'],
+    expectedRevision: draft.revision,
   })
   await assert.rejects(service.triggerEvent('U00008', agentId, draft.id, {
     eventType: 'wrong.event', source: 'test', eventId: '1',
@@ -228,8 +226,7 @@ test('AE-05 old scheduled slots are recorded as missed and never backfilled', as
   })
   assert.equal(unchangedSchedule.scheduleRevision, draft.scheduleRevision)
   await service.enable('U00008', agentId, draft.id, {
-    expectedRevision: unchangedSchedule.revision, roleIds: ['role-employee'],
-    dataScopes: ['enterprise:authorized', 'workspace:authorized'],
+    expectedRevision: unchangedSchedule.revision,
   })
   const stale = new Date(Date.now() - 48 * 60 * 60 * 1000)
   await database`update agent_routines set next_slot_utc = ${stale} where id = ${draft.id}`
@@ -258,7 +255,7 @@ test('数据防护预检：主动任务的提示词保存时拦截，触发时�
 
   blocked = false
   const routine = await guarded.create('U00008', draft)
-  await guarded.enable('U00008', agentId, routine.id, { expectedRevision: routine.revision, roleIds: ['role-employee'], dataScopes: ['enterprise:authorized', 'workspace:authorized'] })
+  await guarded.enable('U00008', agentId, routine.id, { expectedRevision: routine.revision })
   blocked = true
   const execution = await guarded.runNow('U00008', agentId, routine.id, 'trigger-blocked')
   assert.equal(execution.admissionStatus, 'skipped')
@@ -290,7 +287,7 @@ test('数据防护预检：真实预检写入主动任务的保存与触发审�
   assert.equal(await blockCount('routine-save'), saveBlocks + 1)
 
   const routine = await guarded.create('U00008', { ...draft, inputTemplate: { prompt: clean } })
-  await guarded.enable('U00008', agentId, routine.id, { expectedRevision: routine.revision, roleIds: ['role-employee'], dataScopes: ['enterprise:authorized', 'workspace:authorized'] })
+  await guarded.enable('U00008', agentId, routine.id, { expectedRevision: routine.revision })
 
   unavailable = true
   await assert.rejects(guarded.runNow('U00008', agentId, routine.id, 'trigger-unavailable'), /policy unavailable/)
@@ -316,8 +313,7 @@ test('无人值守重试：事件触发被服务重启中断后重试一次，�
     inputTemplate: { prompt: '处理事件' },
   })
   await service.enable('U00008', agentId, draft.id, {
-    expectedRevision: draft.revision, roleIds: ['role-employee'],
-    dataScopes: ['enterprise:authorized', 'workspace:authorized'],
+    expectedRevision: draft.revision,
   })
   const interrupt = async (runId: string) => {
     const run = await runs.getRun(tenantId, runId)

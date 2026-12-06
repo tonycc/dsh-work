@@ -301,7 +301,8 @@ export interface RuntimeKnowledgeDocument {
   title: string
   version: string
   effectiveDate: string
-  dataScope: string
+  /** 来源标签，如 `knowledge:<知识库名称>`（RO-S7 前名为 dataScope）。 */
+  source: string
   contentChecksum: string
   excerpt: string
 }

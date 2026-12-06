@@ -64,7 +64,6 @@ function adminIdentity(permissions: string[]): RequestIdentity {
       department: '测试部门',
       avatarText: '测',
       role: 'auditor',
-      dataScopes: [],
     },
     roleIds: ['role-auditor'],
     permissions,

@@ -35,7 +35,7 @@ function tabs(wrapper: Awaited<ReturnType<typeof setup>>['wrapper']) {
 
 async function setup(role: 'employee' | 'platform_admin', path = '/c/chats') {
   vi.mocked(workbenchApi.getSession).mockResolvedValue({
-    user: { id: 'U00001', name: '林岚', title: '', department: '', avatarText: '林', role, dataScopes: [] },
+    user: { id: 'U00001', name: '林岚', title: '', department: '', avatarText: '林', role },
     identityProvider: 'prototype-sso',
     apiAudience: 'workbench',
   } as never)

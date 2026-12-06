@@ -8,7 +8,6 @@ export interface UserProfile {
   department: string
   avatarText: string
   role: UserRole
-  dataScopes: string[]
 }
 
 export type RunStatus =
@@ -45,7 +44,6 @@ export interface TaskSource {
   description: string
   version?: string
   effectiveAt?: string
-  dataScope?: string
   /** 企业知识引用快照：原文件名与所属知识库名称。 */
   fileName?: string
   knowledgeBaseName?: string
@@ -347,7 +345,6 @@ export interface TaskRun {
     reason: string
     nextStep: string
     toolName: string
-    dataScope: string
   }
 }
 
@@ -815,7 +812,6 @@ export interface AgentCandidate {
    */
   skillNames?: string[]
   toolNames?: string[]
-  dataScope?: string
 }
 
 export interface AgentCandidatePage {

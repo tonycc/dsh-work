@@ -14,7 +14,7 @@ const releaseStep = `${adminUrl}/agents/${agentId}/draft?step=release`
 
 const access = {
   agentId, revision: 1, principalId: `principal-agent-${agentId}`, principalStatus: 'active',
-  visibility: { all: true, departments: [], users: [] }, dataScopes: [], scopeOptions: [],
+  visibility: { all: true, departments: [], users: [] },
   capabilities: [{ key: 'knowledge', kind: 'knowledge', label: '检索企业知识库', approved: true, platformDefault: true }],
   routines: [],
 }

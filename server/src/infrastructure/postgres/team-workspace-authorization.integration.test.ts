@@ -690,8 +690,8 @@ async function createUser(id: string, displayName: string) {
   // 读门禁用例要过 authorizeWorkbench 的 workbench:use 检查，因此本人测试用户
   // 需要员工角色（该文件其余用例只查 requireTeamRole，不依赖平台权限）。
   await database`
-    insert into user_roles (tenant_id, user_id, role_id, source_key)
-    values (${tenantId}, ${id}, 'role-employee', 'local')
+    insert into user_roles (tenant_id, user_id, role_id)
+    values (${tenantId}, ${id}, 'role-employee')
     on conflict do nothing
   `
 }

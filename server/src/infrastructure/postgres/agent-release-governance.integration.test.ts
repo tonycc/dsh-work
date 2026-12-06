@@ -89,8 +89,8 @@ async function createAdminUser(id: string) {
     values (${id}, ${tenantId}, ${`directory:${id}`}, '发布管理员', null, 'active', 'local', true)
   `
   await database`
-    insert into user_roles (tenant_id, user_id, role_id, source_key)
-    values (${tenantId}, ${id}, 'role-platform-admin', 'local')
+    insert into user_roles (tenant_id, user_id, role_id)
+    values (${tenantId}, ${id}, 'role-platform-admin')
     on conflict do nothing
   `
 }

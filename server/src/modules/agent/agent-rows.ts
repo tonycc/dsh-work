@@ -47,7 +47,6 @@ export interface AgentRow extends AgentCapabilityFlags {
   version: string
   systemPrompt: string
   /** Agent-level audience: roles that may ask this Agent for work. */
-  roleIds: string[]
   /** 可见范围摘要（RO-S2），由 readAgentRows 填入。 */
   visibilityLabel?: string
   examplePrompts: string[]
@@ -117,7 +116,7 @@ export async function readAgentRows(sql: Sql, filter: postgres.Fragment, tail: p
            a.status as "persistedStatus", a.active_version_id as "activeVersionId",
            a.draft_version_id as "draftVersionId", av.id as "versionId", av.version,
            av.status as "versionStatus", active.version as "activeVersion",
-           '[]'::jsonb as "roleIds" /* 旧可见角色列已删除（RO-S6） */, a.allow_workspace_join as "allowWorkspaceJoin",
+           a.allow_workspace_join as "allowWorkspaceJoin",
            a.revision, a.updated_at as "updatedAt"
       from agents a
       join users owner on owner.tenant_id = a.tenant_id and owner.id = a.owner_user_id
@@ -236,7 +235,6 @@ export function toAgentDefinition(row: AgentRow): AgentDefinition {
     owner: row.owner,
     department: row.department,
     visibility: row.visibilityLabel ?? '未设置',
-    roleIds: row.roleIds,
     allowWorkspaceJoin: row.allowWorkspaceJoin,
     // 管理状态优先于草稿外观：停用中的 Agent 即使有待发布草稿也显示「已停用」，
     // 否则停用被草稿掩盖且无法从列表重新启用。

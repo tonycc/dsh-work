@@ -128,7 +128,6 @@ async function mountWith(
     department: '计划部',
     avatarText: '周',
     role: 'employee',
-    dataScopes: ['订单数据'],
   } as never)
   holders.route.params.id = routeId ?? workspaces[0]!.id
   const wrapper = mount(WorkspaceDetailView, {

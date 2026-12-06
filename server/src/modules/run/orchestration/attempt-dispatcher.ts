@@ -104,7 +104,6 @@ export class AttemptDispatcher {
           skillCreationEnabled: false,
           mcpConnections: [],
           approvalMode: 'risk_based' as const,
-          roleIds: ['role-employee'],
           maxOutputBytes: 65536,
           maxToolCalls: 20,
           timeoutSeconds: 300,
@@ -239,7 +238,8 @@ export class AttemptDispatcher {
       user_context: {
         user_id: input.userId,
         tenant_id: tenantId,
-        role_ids: authorization?.roleIds ?? (trial ? [] : agent.roleIds),
+        // 没有 Agent 服务的替身运行沿用员工角色；Agent 不再持有角色（RO-S3）。
+        role_ids: authorization?.roleIds ?? (trial || this.deps.agents ? [] : ['role-employee']),
       },
       ...(principalContext ? { principal_context: principalContext } : {}),
       permission_policy: {

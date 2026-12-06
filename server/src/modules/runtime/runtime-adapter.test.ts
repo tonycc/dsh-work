@@ -237,7 +237,7 @@ describe('Runtime Manifest compiler', () => {
       input.knowledge_status = 'ok'
       input.knowledge_context = [{
         documentId: `weknora:knowledge-${index}`, title: `规范 ${index}`, version: '20260801.0930', effectiveDate: '2026-08-01',
-        dataScope: 'knowledge:库', contentChecksum: String(index).repeat(64), excerpt: `第 ${index} 轮检索到的片段`,
+        source: 'knowledge:库', contentChecksum: String(index).repeat(64), excerpt: `第 ${index} 轮检索到的片段`,
       }]
       input.memory_context = [{
         memoryVersionId: `memory-version-${index}`, title: `偏好 ${index}`, version: index,
@@ -316,7 +316,7 @@ describe('Runtime Manifest compiler', () => {
       title: '库存管理规范',
       version: '20260801.0930',
       effectiveDate: '2026-08-01',
-      dataScope: 'knowledge:供应链制度库',
+      source: 'knowledge:供应链制度库',
       contentChecksum: 'a'.repeat(64),
       excerpt: '可用库存低于安全库存时应进入预警。',
     }]
@@ -364,7 +364,7 @@ describe('Runtime Manifest compiler', () => {
     input.knowledge_status = 'not_selected'
     input.knowledge_context = [{
       documentId: 'weknora:knowledge-1', title: '规范', version: '20260801.0930', effectiveDate: '2026-08-01',
-      dataScope: 'knowledge:库', contentChecksum: 'a'.repeat(64), excerpt: '片段',
+      source: 'knowledge:库', contentChecksum: 'a'.repeat(64), excerpt: '片段',
     }]
     assert.throws(() => compileRuntimeManifest(input), /knowledge_status ok/)
     const unknown = manifest('run-knowledge-unknown', 'attempt-1')
@@ -397,7 +397,7 @@ describe('Runtime Manifest compiler', () => {
     withContext.tools = [...withContext.tools, { id: 'knowledge_search', version: '1.0.0' }]
     withContext.knowledge_context = [{
       documentId: 'weknora:knowledge-1', title: '规范', version: '20260801.0930', effectiveDate: '2026-08-01',
-      dataScope: 'knowledge:库', contentChecksum: 'a'.repeat(64), excerpt: '片段',
+      source: 'knowledge:库', contentChecksum: 'a'.repeat(64), excerpt: '片段',
     }]
     assert.match(renderTurnContext(compileRuntimeManifest(withContext).manifest), /只能依据以下已授权知识片段与 knowledge_search 返回的结果回答/)
     const without = manifest('run-knowledge-no-tool', 'attempt-1')

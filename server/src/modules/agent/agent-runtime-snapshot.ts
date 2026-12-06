@@ -52,7 +52,6 @@ export interface RuntimeAgentSnapshot {
    */
   approvalMode: 'always' | 'risk_based' | 'never'
   /** Agent-level audience; execution roles come from the authorization decision. */
-  roleIds: string[]
   maxOutputBytes: number
   maxToolCalls: number
   timeoutSeconds: number
@@ -64,7 +63,6 @@ type SnapshotRow = Pick<VersionRow, 'name' | 'description' | 'welcomeMessage' | 
   agentId: string
   principalId: string
   principalAuthorizationVersion: number
-  roleIds: string[]
   versionStatus: AgentVersionStatus
   modelRequirements: AgentSpec['model']['requirements']
 }
@@ -80,7 +78,6 @@ export async function buildRuntimeSnapshot(
     select av.id as "versionId", av.agent_id as "agentId", ep.id as "principalId",
            ep.authorization_version as "principalAuthorizationVersion",
            ${versionDefinitionColumns(database)},
-           '[]'::jsonb as "roleIds" /* 旧可见角色列已删除（RO-S6） */,
            av.status as "versionStatus",
            coalesce(av.agent_spec #> '{model,requirements}', '[]'::jsonb) as "modelRequirements"
       from agent_versions av
