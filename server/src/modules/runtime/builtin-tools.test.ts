@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { platformToolContracts } from './platform-tool-contracts.ts'
 import { test } from 'node:test'
 import {
+  artifactVerificationToolNames,
   knowledgeSearchToolNames,
   agentBuiltinToolNames, agentRecommendationToolNames, builtinTool, builtinToolsWithParameters, executionToolNames, invalidSkillToolReferences, isDshBuiltinTool,
   normalizeDisabledTools, skillCreationToolNames, skillToolName, unavailableSkillTools,
@@ -80,9 +81,21 @@ test('knowledge search tool assembles only for personal conversations whose pre-
   assert.deepEqual(knowledgeSearchToolNames({ personalConversation: false, knowledgeStatus: 'ok' }), [])
   assert.equal(builtinTool('knowledge_search')?.assembly, 'personal-conversation')
   assert.equal(builtinTool('knowledge_search')?.effect, 'read')
+  assert.ok(builtinTool('knowledge_search')?.constraints.includes('每次回答最多 6 次，只读'))
   assert.deepEqual(invalidSkillToolReferences(['knowledge_search@1.0.0']), ['knowledge_search@1.0.0'], 'Skills cannot declare it')
   // 读工具：平台工具桥只为写工具登记 task_operations，检索词与结果不会写入（KS6）。
   assert.equal(platformToolContracts.knowledge_search.effect, 'read')
+})
+
+test('verify_artifact assembles when any artifact writing tool is present and cannot be declared by Skills', () => {
+  assert.deepEqual(artifactVerificationToolNames(['read', 'glob']), [])
+  assert.deepEqual(artifactVerificationToolNames(['read', 'write']), ['verify_artifact'])
+  assert.deepEqual(artifactVerificationToolNames(['bash']), ['verify_artifact'])
+  assert.deepEqual(artifactVerificationToolNames(['python_execute']), ['verify_artifact'])
+  assert.equal(builtinTool('verify_artifact')?.source, 'platform')
+  assert.equal(builtinTool('verify_artifact')?.effect, 'read')
+  assert.equal(builtinTool('verify_artifact')?.assembly, 'runtime')
+  assert.deepEqual(invalidSkillToolReferences(['verify_artifact@1.0.0']), ['verify_artifact@1.0.0'])
 })
 
 // 运行参数 RP-S1（方案 4.6）：内置工具目录的读取网页约束按当前上限填写，其他工具不变。

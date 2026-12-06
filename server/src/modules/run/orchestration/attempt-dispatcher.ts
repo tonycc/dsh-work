@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { assertRuntimeModelRequirements } from '../../runtime/execution-capabilities.ts'
 import type { RuntimeManifest } from '../../runtime/runtime-types.ts'
 import { compileRuntimeManifest } from '../../runtime/manifest-compiler.ts'
-import { agentRecommendationToolNames, builtinToolReference, executionToolNames, knowledgeSearchToolNames, projectTaskToolNames, skillCreationToolNames } from '../../runtime/builtin-tools.ts'
+import { agentRecommendationToolNames, artifactVerificationToolNames, builtinToolReference, executionToolNames, knowledgeSearchToolNames, projectTaskToolNames, skillCreationToolNames } from '../../runtime/builtin-tools.ts'
 import type { PreparedRuntimeFile } from '../../workbench/application/postgres-content-service.ts'
 import type { RuntimeAuthorizationDecision } from '../../authorization/postgres-authorization-service.ts'
 import { authorizationDenied } from '../../../domain/authorization-errors.ts'
@@ -199,6 +199,9 @@ export class AttemptDispatcher {
           })
         : []),
     ].filter(name => !disabledTools.has(name))
+    for (const verificationTool of artifactVerificationToolNames(toolNames)) {
+      if (!toolNames.includes(verificationTool)) toolNames.push(verificationTool)
+    }
     const unavailableTools = [
       ...removeUnsupportedWebSearch(toolNames, route),
       ...removeProxiedWebFetch(toolNames, toolNames.includes('web_fetch') && await dshHomeProxyConfigured()),

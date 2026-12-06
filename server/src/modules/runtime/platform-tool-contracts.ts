@@ -269,6 +269,60 @@ export const platformToolContracts = {
     // Only the application staging is complete here; administrative review and publication are separate actions.
     effect: 'write', retryPolicy: 'safe', concurrencyPolicy: 'serialized', timeoutMs: 30_000,
   }),
+  verify_artifact: contract({
+    inputSchema: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        path: { type: 'string', minLength: 1, maxLength: 220 },
+        renderPreview: { type: 'boolean' },
+        maxPreviewPages: { type: 'integer', minimum: 1, maximum: 12 },
+      },
+    },
+    outputSchema: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        ok: { type: 'boolean' },
+        checkedCount: { type: 'integer', minimum: 0 },
+        totalBytes: { type: 'integer', minimum: 0 },
+        summary: { type: 'string' },
+        files: {
+          type: 'array',
+          items: {
+            type: 'object', additionalProperties: false,
+            properties: {
+              name: { type: 'string' },
+              format: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+              sizeBytes: { type: 'integer', minimum: 0 },
+              status: { type: 'string', enum: ['pass', 'warning', 'error'] },
+              metrics: {
+                type: 'object',
+                additionalProperties: { anyOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }] },
+              },
+              issues: {
+                type: 'array',
+                items: {
+                  type: 'object', additionalProperties: false,
+                  properties: {
+                    severity: { type: 'string', enum: ['error', 'warning'] },
+                    code: { type: 'string' },
+                    message: { type: 'string' },
+                    suggestion: { type: 'string' },
+                  },
+                  required: ['severity', 'code', 'message', 'suggestion'],
+                },
+              },
+              previewImages: { type: 'array', items: { type: 'string' } },
+              previewError: { type: 'string' },
+            },
+            required: ['name', 'format', 'sizeBytes', 'status', 'metrics', 'issues', 'previewImages'],
+          },
+        },
+      },
+      required: ['ok', 'checkedCount', 'totalBytes', 'summary', 'files'],
+    },
+    // 可选调用执行容器 soffice + pdftoppm 渲染视觉预览图，超时需小于 DSH 侧 120s 上限。
+    effect: 'read', retryPolicy: 'safe', concurrencyPolicy: 'serialized', timeoutMs: 115_000, maxOutputBytes: 128 * 1024,
+  }),
 } satisfies Record<string, PlatformToolContract>
 
 export type PlatformToolName = keyof typeof platformToolContracts

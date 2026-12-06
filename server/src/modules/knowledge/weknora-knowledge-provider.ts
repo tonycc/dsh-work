@@ -12,10 +12,10 @@ import type { PostgresKnowledgeConnection } from './knowledge-connection.ts'
 import { WeKnoraRequestError, WeKnoraUnavailableError, type WeKnoraClient, type WeKnoraFailureReason } from './weknora-client.ts'
 import { knowledgeFooterHeading, knowledgeFooterNotes } from '../../domain/citation-footer.ts'
 
-const maxContextDocuments = 3
-const searchMatchCount = 10
+const maxContextDocuments = 6
+const searchMatchCount = 16
 /** Agent 知识检索工具每个 Attempt 最多调用的次数（KS3）。 */
-export const maxKnowledgeToolCalls = 3
+export const maxKnowledgeToolCalls = 6
 /**
  * WeKnora 分值在 0～1 之间（重排序或混合检索）。低于该值的分段不注入，避免每次都带上弱相关内容
  * （4.4 第 1 步）。2026-11-02 在 WeKnora v0.9.0、未配置重排序时校准：命中文档 0.56～0.83，无关提问最高

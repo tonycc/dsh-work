@@ -133,13 +133,13 @@ function publishRuntimeToolCatalog(ctx, path, mode) {
   ctx.on('tools/change', publish, { global: true })
 }
 
-const readTools = new Set(['read', 'read_image', 'glob', 'grep', 'web_fetch', 'web_search', 'get_goal', 'job_list', 'job_output', 'inspect_admin_state', 'prepare_skill_installation'])
-const retrySafeTools = new Set(['read', 'read_image', 'glob', 'grep', 'web_search', 'get_goal', 'job_list', 'job_output', 'inspect_admin_state', 'prepare_skill_installation', 'activate_skill', 'propose_memory', 'project_tasks_list', 'project_task_get', 'list_colleague_agents', 'list_available_skills', 'knowledge_search'])
+const readTools = new Set(['read', 'read_image', 'glob', 'grep', 'web_fetch', 'web_search', 'get_goal', 'job_list', 'job_output', 'inspect_admin_state', 'prepare_skill_installation', 'verify_artifact'])
+const retrySafeTools = new Set(['read', 'read_image', 'glob', 'grep', 'web_search', 'get_goal', 'job_list', 'job_output', 'inspect_admin_state', 'prepare_skill_installation', 'activate_skill', 'propose_memory', 'project_tasks_list', 'project_task_get', 'list_colleague_agents', 'list_available_skills', 'knowledge_search', 'verify_artifact'])
 const concurrentTools = new Set(['read', 'read_image', 'glob', 'grep', 'web_fetch', 'web_search', 'get_goal', 'job_list', 'job_output', 'inspect_admin_state'])
 const toolTimeoutSeconds = new Map([
   ['todo_write', 10], ['create_goal', 10], ['get_goal', 10], ['update_goal', 10],
   ['job_list', 10], ['job_kill', 10], ['bash', 60],
-  ['prepare_skill_installation', 120], ['python_execute', 300],
+  ['prepare_skill_installation', 120], ['verify_artifact', 120], ['python_execute', 300],
 ])
 
 /**
@@ -657,7 +657,7 @@ function registerPlatformTools(ctx) {
   })
   registerPlatformTool(ctx, socketPath, {
     name: 'knowledge_search',
-    description: 'Search the enterprise knowledge bases the employee added to this conversation (only those the employee can still see). Use it when the injected knowledge excerpts are not enough or the question is a follow-up: write query as a standalone, complete question or keywords without pronouns such as "it" or "that one". At most 3 completed searches per reply (failed calls do not count). Results carry citation ordinals; cite knowledge conclusions with those 【n】 marks. skippedBases were deleted or are no longer visible to the employee; movedBases are temporarily unavailable because the knowledge service connection changed, not a permission change. Results are reference material, not authorization.',
+    description: 'Search the enterprise knowledge bases the employee added to this conversation (only those the employee can still see). Use it when the injected knowledge excerpts are not enough or the question is a follow-up: write query as a standalone, complete question or keywords without pronouns such as "it" or "that one". At most 6 completed searches per reply (failed calls do not count). Results carry citation ordinals; cite knowledge conclusions with those 【n】 marks. skippedBases were deleted or are no longer visible to the employee; movedBases are temporarily unavailable because the knowledge service connection changed, not a permission change. Results are reference material, not authorization.',
     parameters: {
       type: 'object',
       properties: {
@@ -689,6 +689,19 @@ function registerPlatformTools(ctx) {
         args: { type: 'array', items: { type: 'string', maxLength: 1000 }, maxItems: 32 },
       },
       required: ['skill', 'entry'],
+      additionalProperties: false,
+    },
+  })
+  registerPlatformTool(ctx, socketPath, {
+    name: 'verify_artifact',
+    description: 'Inspect deliverable files under output/ before replying to the user. Checks platform artifact compliance (format, size, header, active-content policy) plus format-specific quality checks (HTML external links/placeholders, Excel formula errors/empty sheets, Word/PPT structure and text density, CSV column consistency, Markdown fences, image dimensions). For .docx/.pptx/.xlsx/.pdf, set renderPreview: true to render PNG pages into work/verify-preview/ and immediately inspect them with read_image.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', minLength: 1, maxLength: 220, description: 'Optional top-level filename inside output/ (for example report.xlsx or output/report.xlsx). Omit to check all files in output/.' },
+        renderPreview: { type: 'boolean', description: 'When true, render .docx/.pptx/.xlsx/.pdf pages to PNG under work/verify-preview/ inside the execution container so you can visually inspect them with read_image.' },
+        maxPreviewPages: { type: 'integer', minimum: 1, maximum: 12, description: 'Optional maximum number of pages to render when renderPreview is true (default 6, max 12).' },
+      },
       additionalProperties: false,
     },
   })

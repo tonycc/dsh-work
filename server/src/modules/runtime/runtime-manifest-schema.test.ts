@@ -596,6 +596,22 @@ describe('Runtime Manifest Schema / compiler boundary', () => {
     assertBothReject({ ...manifest, project_context: {} } as RuntimeManifest, /project_context|fewer than 1/, 'empty project context')
   })
 
+  it('accepts up to 6 knowledge_context documents and rejects 7 in both schema and compiler', () => {
+    const makeDoc = (index: number) => ({
+      documentId: `weknora:doc-${index}`,
+      title: `制度文档 ${index}`,
+      version: '20260801.0000',
+      effectiveDate: '2026-08-01',
+      source: 'knowledge:供应链制度库',
+      contentChecksum: sha256(`excerpt-${index}`),
+      excerpt: `第 ${index} 篇制度摘要内容。`,
+    })
+    const six = { ...baseManifest(), knowledge_context: Array.from({ length: 6 }, (_, index) => makeDoc(index + 1)) }
+    assertBothAccept(six, '6 knowledge documents')
+    const seven = { ...baseManifest(), knowledge_context: Array.from({ length: 7 }, (_, index) => makeDoc(index + 1)) }
+    assertBothReject(seven, /at most 6|must NOT have more/, '7 knowledge documents')
+  })
+
   it('rejects the removed Agent delegation fields', () => {
     const manifest = { ...baseManifest(), delegation_policy: { allowed_agent_version_ids: [] } } as unknown as RuntimeManifest
     assert.equal(schemaErrors(manifest).valid, false)
