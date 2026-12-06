@@ -1,5 +1,5 @@
 /** Admin API DTOs. They are intentionally owned by the management application. */
-export type AdminRole = 'business_admin' | 'platform_admin' | 'auditor'
+export type AdminRole = 'business_admin' | 'platform_admin'
 
 export interface PersistentApproval {
   id: string

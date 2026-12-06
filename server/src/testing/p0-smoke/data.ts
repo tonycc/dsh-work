@@ -45,14 +45,6 @@ export const prototypeUsers: Record<UserProfile['role'], UserProfile> = {
     avatarText: '陈',
     role: 'platform_admin',
   },
-  auditor: {
-    id: 'U00019',
-    name: '沈清',
-    title: '安全审计员',
-    department: '信息安全部',
-    avatarText: '沈',
-    role: 'auditor',
-  },
 }
 
 // EX-PROGRESS-01：执行中的 Run 带真实形态的事件步骤与服务端时间（相对冒烟服务启动时刻），

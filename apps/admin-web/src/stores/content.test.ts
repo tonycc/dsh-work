@@ -113,8 +113,8 @@ describe('admin content store Skill version state', () => {
       apiAudience: 'admin',
       permissions: ['audit:read'],
       user: {
-        id: 'U00019', name: '安全审计员', title: '审计员', department: '信息安全部',
-        avatarText: '审', role: 'auditor',
+        id: 'U00019', name: '只读管理员', title: '只读管理员', department: '信息安全部',
+        avatarText: '审', role: 'business_admin',
       },
     })
     await authStore.load()
