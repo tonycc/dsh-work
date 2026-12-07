@@ -738,27 +738,44 @@ test('sweep close 完整释放 advisory lock（无重入计数残留）', async 
   const probe = new AutomationTriggerSweep(database, automations, service, defaultAutomationConfig)
   assert.equal(await probe.start(), true)
   await probe.close()
-  // 从池化连接尝试拿锁：若探活曾用 pg_try_advisory_lock 累积重入计数而
+  // 从另一会话尝试拿锁：若探活曾用 pg_try_advisory_lock 累积重入计数而
   // close 只解一次，这里会返回 false（锁仍挂在被归还的会话上）。
-  const [row] = await database<{ ok: boolean }[]>`
-    select pg_try_advisory_lock(hashtext('dsh-work-automation-trigger-sweep')) as ok
-  `
-  assert.equal(row?.ok, true)
-  if (row?.ok) {
-    await database`select pg_advisory_unlock(hashtext('dsh-work-automation-trigger-sweep'))`
+  // 拿锁与解锁必须在同一会话：池化查询会轮换连接，解锁落到别的会话时
+  // 静默无效，锁就泄漏给池里的空闲会话，后续测试的 start() 拿不到所有权。
+  const connection = await database.reserve()
+  try {
+    const [row] = await connection<{ ok: boolean }[]>`
+      select pg_try_advisory_lock(hashtext('dsh-work-automation-trigger-sweep')) as ok
+    `
+    assert.equal(row?.ok, true)
+  } finally {
+    await connection`select pg_advisory_unlock_all()`
+    await connection.release()
   }
 })
 
+const sweepLockKey = 'dsh-work-automation-trigger-sweep'
+
+async function sweepLockHolderPid() {
+  const [row] = await database<{ pid: number | null }[]>`
+    select (select l.pid from pg_locks l
+             where l.locktype = 'advisory' and l.granted and l.objid = hashtext(${sweepLockKey})::oid
+               and l.database = (select oid from pg_database where datname = current_database())
+             limit 1) as pid`
+  return row?.pid ?? null
+}
+
+/** 记录扫描轮次：tick 走到扫描阶段时 processDueSchedules 才会被调用。 */
+function countingScheduleSource() {
+  const source = { passes: 0, async processDueSchedules() { source.passes++ } }
+  return source
+}
+
 test('调度锁连接断开后重新竞争锁，不永久停止扫描', async () => {
-  const lockKey = 'dsh-work-automation-trigger-sweep'
-  const holderPid = async () => {
-    const [row] = await database<{ pid: number | null }[]>`
-      select (select l.pid from pg_locks l
-               where l.locktype = 'advisory' and l.granted and l.objid = hashtext(${lockKey})::oid
-               limit 1) as pid`
-    return row?.pid ?? null
-  }
-  const probe = new AutomationTriggerSweep(database, automations, service, defaultAutomationConfig)
+  const lockKey = sweepLockKey
+  const holderPid = sweepLockHolderPid
+  const schedules = countingScheduleSource()
+  const probe = new AutomationTriggerSweep(database, automations, service, defaultAutomationConfig, undefined, schedules)
   assert.equal(await probe.start(), true)
   try {
     const first = await holderPid()
@@ -770,9 +787,11 @@ test('调度锁连接断开后重新竞争锁，不永久停止扫描', async ()
     await waitFor(async () => (await holderPid()) === null)
     const [taken] = await other<{ ok: boolean }[]>`select pg_try_advisory_lock(hashtext(${lockKey})) as ok`
     assert.equal(taken?.ok, true)
+    const passesBeforeLoss = schedules.passes
     await probe.tick()
     const [otherPid] = await other<{ pid: number }[]>`select pg_backend_pid() as pid`
     assert.equal(await holderPid(), otherPid?.pid)
+    assert.equal(schedules.passes, passesBeforeLoss, 'no pass while another session holds the lock')
 
     // 对方释放后，下一轮重新取得所有权并继续扫描。
     await other`select pg_advisory_unlock_all()`
@@ -780,10 +799,50 @@ test('调度锁连接断开后重新竞争锁，不永久停止扫描', async ()
     await probe.tick()
     const regained = await holderPid()
     assert.ok(regained && regained !== first && regained !== otherPid?.pid, 'the sweep regains the owner lock on a new session')
+    assert.equal(schedules.passes, passesBeforeLoss + 1)
+
+    // 新会话被识别为仍持锁：下一轮直接扫描，不换会话。
+    await probe.tick()
+    assert.equal(await holderPid(), regained)
+    assert.equal(schedules.passes, passesBeforeLoss + 2)
   } finally {
     await probe.close()
   }
   assert.equal(await holderPid(), null, 'close() releases the regained lock')
+})
+
+test('调度锁检查查询出错时保留锁连接，下一轮恢复扫描', async () => {
+  let failPoolQueries = 0
+  // 只让连接池上的直接查询失败（连接打满、超时）；reserve() 与保留连接照常工作。
+  const flakyDatabase = new Proxy(database, {
+    apply(target, thisArg, args) {
+      if (failPoolQueries > 0) {
+        failPoolQueries--
+        return Promise.reject(new Error('simulated pool failure'))
+      }
+      return Reflect.apply(target, thisArg, args)
+    },
+  })
+  const schedules = countingScheduleSource()
+  const probe = new AutomationTriggerSweep(flakyDatabase, automations, service, defaultAutomationConfig, undefined, schedules)
+  assert.equal(await probe.start(), true)
+  try {
+    const holder = await sweepLockHolderPid()
+    assert.ok(holder)
+    const passes = schedules.passes
+
+    failPoolQueries = 1
+    await probe.tick()
+    assert.equal(schedules.passes, passes, 'the pass is skipped while the lock cannot be confirmed')
+    assert.equal(await sweepLockHolderPid(), holder, 'the lock connection is kept')
+
+    await probe.tick()
+    assert.equal(schedules.passes, passes + 1, 'scanning resumes on the next pass')
+    assert.equal(await sweepLockHolderPid(), holder)
+  } finally {
+    await probe.close()
+  }
+  assert.equal(await sweepLockHolderPid(), null, 'close() releases the lock')
 })
 
 async function waitFor(condition: () => Promise<boolean>, timeoutMs = 5000) {
