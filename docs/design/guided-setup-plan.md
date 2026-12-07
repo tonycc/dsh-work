@@ -1,7 +1,7 @@
 # 引导式安装与初始化方案
 
-**状态：** 草案，第 3 节 GS1～GS4 已确认（2026-12-07，原型评审），GS5～GS10 待确认；未实施。<br>
-**更新日期：** 2026-12-07 首版。<br>
+**状态：** 第 3 节 GS1～GS10 已全部确认（2026-12-07）；未实施。<br>
+**更新日期：** 2026-12-07（首版；同日原型评审确认 GS1～GS4，随后按建议确认 GS5～GS10）。<br>
 **依据：** dsh-work 以开源产品发布（2026-12-07 确定），参考 Tencent/LoopForge 的 `./start.sh` 一键安装；本地环境准备脚本 `pnpm dev:setup` / `pnpm dev:doctor`（PR #255）；现有首个管理员初始化 `auth:bootstrap`（[独立登录](../release/local-authentication.md)）；模型治理接口（`server/src/http/admin/model-routes.ts`）；管理助手（`server/src/http/admin/assistant-routes.ts`）。<br>
 **原型：** [dsh-work 初始化向导原型](https://claude.ai/artifact/LMyeNrrQwsG3mNcxSqAJSj)（2026-12-07 确认功能与流程）。
 
@@ -32,12 +32,12 @@
 | GS2 | 配置在哪里完成 | (a) 终端问答；(b) 终端装环境，浏览器完成全部配置；(c) 两处都可以 | **已确认（2026-12-07）：** (b)。终端只做环境，管理员、模型、集成、试运行都在浏览器向导中完成 |
 | GS3 | 浏览器里如何安全地创建第一位管理员 | (a) 第一个注册的账号成为管理员（LoopForge 做法）；(b) 终端打印一次性初始化码，凭码进入；(c) 只允许本机回环地址访问 | **已确认（2026-12-07）：** (b)。取代“没有公开 HTTP 初始化入口”的现行规则（[独立登录](../release/local-authentication.md)，实施时同步修改）。初始化码只在数据库中保存哈希，30 分钟有效，创建管理员时作废；已有管理员后入口永久关闭（沿用现有初始化账本 `local_identity_bootstrap`，只消费一次）。终端 `auth:bootstrap` 保留，供无浏览器或自动化场景使用 |
 | GS4 | 向导步骤与内容 | — | **已确认（2026-12-07，原型）：** ① 运行环境：只读展示数据库、DSH 版本与提交、执行容器、磁盘、密钥加密五项，DSH 不可用时不能继续并提示 `pnpm dev:doctor`；② 管理员：登录账号（手机号或邮箱）、用户名（即现有显示名称）、密码与确认；③ 模型：选厂商预设或 OpenAI 兼容，填 Base URL 与 API Key，测试连接后选默认模型；④ 企业集成：知识库与钉钉均可跳过；⑤ 试运行：发送一条固定消息，展示“创建运行 → DSH 执行 → 模型回复”，成功后才能完成。完成页汇总配置，并提醒备份数据库时同时备份 `.env`。步骤导航在上、内容在下 |
-| GS5 | DSH 如何获得 | (a) 用户按 DSH Runtime 指南手工安装；(b) 脚本按 Runtime Lock 自动 clone、构建、核验 | **建议 (b)，待确认。** clone `deepseek-ai/deepseek-harness`（MIT）到 `.runtime/dsh/<version>/`（已在 `.gitignore`），检出锁定提交、`pnpm install`、`pnpm run build`、核验版本与提交，写入 `.env` 的 `DSH_RUNTIME_HOME`。已设置 `DSH_RUNTIME_HOME` 时跳过；可用 `DSH_GIT_URL` 改用镜像地址。升级时新版本装到新目录，旧目录保留便于回退。安装后约 2 GB |
-| GS6 | 缺少 Node 或 Docker 时 | (a) 只打印安装方法并退出；(b) 询问后自动安装（LoopForge 自动安装 Docker） | **建议 (a)，待确认。** 两者都需要管理员权限，各平台安装方式不同，自动安装失败面大 |
-| GS7 | 初始化码由谁生成 | (a) 服务启动时发现没有管理员就生成并打印到日志；(b) 独立命令生成，安装脚本调用 | **建议 (b)，待确认。** 新增 `pnpm --filter @dsh-work/server auth:setup-code`（发布包为 `node server/dist/modules/identity/setup-code.js`），每次运行作废旧码、生成新码并打印链接；已有管理员时拒绝。服务日志不出现初始化码 |
-| GS8 | 管理员创建后剩余步骤如何保持 | (a) 只在本次浏览器会话内，关掉就丢；(b) 管理员创建即登录，剩余步骤成为管理端 `/setup` 页，记录完成状态，未完成前在概览页提示“继续初始化” | **建议 (b)，待确认。** 管理员创建成功后签发正常的管理端会话；完成试运行后写入平台配置 `setup.completed_at`，之后 `/setup` 只显示完成页 |
-| GS9 | 试运行用哪个对话入口 | (a) 管理助手（管理端现有对话，已走 Run/Attempt）；(b) 以管理员身份在员工工作台开会话，用默认 AI 同事；(c) Agent 发布验证 | **建议 (a)，待确认。** 不依赖管理员是否有员工端权限，执行链路与正式运行一致；向导中显示名称改为“管理助手”。(b) 要求初始管理员同时拥有员工端角色；(c) 的工具调用为试运行模式，不代表正式执行 |
-| GS10 | 模型厂商预设 | — | **建议，待确认：** DeepSeek、通义千问、Kimi 三个预设加“OpenAI 兼容”自定义。现有代码第一期只开放 OpenAI Chat Completions 兼容协议，预设只填名称与 Base URL，模型列表一律从厂商 `/models` 获取，不在前端写死 |
+| GS5 | DSH 如何获得 | (a) 用户按 DSH Runtime 指南手工安装；(b) 脚本按 Runtime Lock 自动 clone、构建、核验 | **已确认（2026-12-07）：** (b)。 clone `deepseek-ai/deepseek-harness`（MIT）到 `.runtime/dsh/<version>/`（已在 `.gitignore`），检出锁定提交、`pnpm install`、`pnpm run build`、核验版本与提交，写入 `.env` 的 `DSH_RUNTIME_HOME`。已设置 `DSH_RUNTIME_HOME` 时跳过；可用 `DSH_GIT_URL` 改用镜像地址。升级时新版本装到新目录，旧目录保留便于回退。安装后约 2 GB |
+| GS6 | 缺少 Node 或 Docker 时 | (a) 只打印安装方法并退出；(b) 询问后自动安装（LoopForge 自动安装 Docker） | **已确认（2026-12-07）：** (a)。 两者都需要管理员权限，各平台安装方式不同，自动安装失败面大 |
+| GS7 | 初始化码由谁生成 | (a) 服务启动时发现没有管理员就生成并打印到日志；(b) 独立命令生成，安装脚本调用 | **已确认（2026-12-07）：** (b)。 新增 `pnpm --filter @dsh-work/server auth:setup-code`（发布包为 `node server/dist/modules/identity/setup-code.js`），每次运行作废旧码、生成新码并打印链接；已有管理员时拒绝。服务日志不出现初始化码 |
+| GS8 | 管理员创建后剩余步骤如何保持 | (a) 只在本次浏览器会话内，关掉就丢；(b) 管理员创建即登录，剩余步骤成为管理端 `/setup` 页，记录完成状态，未完成前在概览页提示“继续初始化” | **已确认（2026-12-07）：** (b)。 管理员创建成功后签发正常的管理端会话；完成试运行后写入平台配置 `setup.completed_at`，之后 `/setup` 只显示完成页 |
+| GS9 | 试运行用哪个对话入口 | (a) 管理助手（管理端现有对话，已走 Run/Attempt）；(b) 以管理员身份在员工工作台开会话，用默认 AI 同事；(c) Agent 发布验证 | **已确认（2026-12-07）：** (a)。 不依赖管理员是否有员工端权限，执行链路与正式运行一致；向导中显示名称改为“管理助手”。(b) 要求初始管理员同时拥有员工端角色；(c) 的工具调用为试运行模式，不代表正式执行 |
+| GS10 | 模型厂商预设 | — | **已确认（2026-12-07）：** DeepSeek、通义千问、Kimi 三个预设加“OpenAI 兼容”自定义。现有代码第一期只开放 OpenAI Chat Completions 兼容协议，预设只填名称与 Base URL，模型列表一律从厂商 `/models` 获取，不在前端写死 |
 
 ## 4. 现状
 
