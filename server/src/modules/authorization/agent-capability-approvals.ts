@@ -120,6 +120,10 @@ export function knowledgeApprovedSql(sql: Sql, agentVersionId: string) {
   `
 }
 
+export async function capabilityLabelsForKeys(sql: Sql, keys: string[]): Promise<Map<string, string>> {
+  return capabilityLabels(sql, keys)
+}
+
 async function capabilityLabels(sql: Sql, keys: string[]): Promise<Map<string, string>> {
   const labels = new Map<string, string>()
   const skillIds = keys.filter(key => key.startsWith('skill:')).map(capabilityRef)

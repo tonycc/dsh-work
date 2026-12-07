@@ -78,7 +78,7 @@ test('platform tools are registered once and injected only for their run purpose
   )
   assert.deepEqual(
     builtinTools.filter(tool => tool.source === 'platform' && tool.assembly === 'runtime').map(tool => tool.name).sort(),
-    ['activate_skill', 'propose_memory', 'python_execute'],
+    ['activate_skill', 'propose_memory', 'python_execute', 'verify_artifact'],
   )
   assert.deepEqual(
     platformToolsForPurpose('admin-assistant').map(tool => tool.id).sort(),

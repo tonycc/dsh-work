@@ -11,6 +11,7 @@ import {
   type AcpSessionUpdate,
 } from './acp-json-rpc-client.ts'
 import { createPlatformToolBridge, type PlatformToolOperationLifecycle } from './platform-tool-bridge.ts'
+import { verifyWorkspaceArtifacts } from './artifact-verifier.ts'
 import { createRemoteSubprocessGateway, type ContainerCommandAudit } from './remote-subprocess-gateway.ts'
 import { assertRealWorkspaceDirectory } from '../../infrastructure/storage/workspace-directory.ts'
 import type { ContainerCommand, ContainerCommandResult } from './execution-backend.ts'
@@ -774,6 +775,14 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
         const propose = this.configuration.proposeMemory
         if (!propose) throw dependencyUnavailable('Agent 经验迭代申请不可用：未配置经验迭代服务')
         registerPlatformTool('propose_memory', (input, signal) => propose(input, record.manifest, signal))
+      }
+      if (record.manifest.tools.some(tool => tool.id === 'verify_artifact')) {
+        registerPlatformTool('verify_artifact', (input, signal) => verifyWorkspaceArtifacts(input, {
+          workspaceDirectory,
+          attemptId: record.manifest.attempt_id,
+          remoteExecution: this.configuration.remoteExecution,
+          signal,
+        }))
       }
       for (const name of ['list_colleague_agents', 'recommend_agents'] as const) {
         if (!record.manifest.tools.some(tool => tool.id === name)) continue

@@ -455,7 +455,7 @@ test('知识检索工具续编引用序号，同一分段沿用原序号，页�
   const output = await provider.searchForTool(toolInput(result, '库存盘点与安全库存的规定'))
   assert.deepEqual(output.documents.map(document => [document.ordinal, document.title]), [[1, '库存安全水位规范'], [2, '盘点规范']])
   assert.equal(output.documents[1]?.updatedDate, '2026-05-01')
-  assert.equal(output.remainingCalls, 2)
+  assert.equal(output.remainingCalls, 5)
   const rows = await database<{ ordinal: number; source: string }[]>`
     select ordinal, source from run_knowledge_citations where tenant_id = ${tenantId} and attempt_id = ${result.attemptId} order by ordinal
   `
@@ -492,7 +492,7 @@ test('执行前检索没有结果、工具检索到时，页脚列出资料而�
 
 test('知识检索工具的次数上限、范围收窄与实时复核（KO9，KS3）', async () => {
   const result = await ask(await session(['kb-supply', 'kb-finance']), '安全库存怎么算？')
-  await assert.rejects(provider.searchForTool(toolInput(result, '安全库存', 4)), toolError('TOOL_PRECONDITION_FAILED'))
+  await assert.rejects(provider.searchForTool(toolInput(result, '安全库存', 7)), toolError('TOOL_PRECONDITION_FAILED'))
   await assert.rejects(provider.searchForTool(toolInput(result, '安全库存', 1, ['不存在的库'])), toolError('TOOL_PRECONDITION_FAILED'))
   // 只能在所选范围内收窄：财务制度库所选但不可见，按名称收窄到它时范围为空。
   await assert.rejects(provider.searchForTool(toolInput(result, '报销', 1, ['财务制度库'])), toolError('TOOL_PRECONDITION_FAILED'))

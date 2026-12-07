@@ -339,7 +339,7 @@
     },
     "knowledge_context": {
       "type": "array",
-      "maxItems": 3,
+      "maxItems": 6,
       "description": "员工在个人空间对话中添加知识库后，由控制面按所选且对员工可见的企业知识库（WeKnora）检索并固化的知识片段；没有检索时为空。",
       "items": {
         "type": "object",

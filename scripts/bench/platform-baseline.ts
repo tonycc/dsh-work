@@ -158,9 +158,8 @@ async function main() {
     await record(`listTasks（${seeded.runCount} 个 Run，${options.sessions} 个会话×${options.runsPerSession} 轮）`, 'GET /tasks 的仓储部分，不含路由层 attachListRoles', () =>
       conversations.listTasks(userId))
     const runId = 'bench-run-0-0'
-    await record('SSE 单次轮询：readEventsAfterEvent + getRun', '每个打开的运行流每 250ms 一次', async () => {
-      await runs.readEventsAfterEvent(tenantId, runId, `${runId}-e5`)
-      await runs.getRun(tenantId, runId)
+    await record('SSE 单次轮询：readRunStreamBatch', '生产运行流单次查询（事件唤醒 + 5s 兜底）', async () => {
+      await runs.readRunStreamBatch(tenantId, runId, `${runId}-e5`)
     })
     await record('getTask（单个 Run 详情）', 'POST /runs 返回 202 前也调一次；未接推荐与 Skill 草稿读取，生产个人会话至少再多 2 条', () => conversations.getTask(runId, userId))
 

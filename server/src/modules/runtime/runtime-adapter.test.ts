@@ -388,7 +388,7 @@ describe('Runtime Manifest compiler', () => {
     withTool.tools = [...withTool.tools, { id: 'knowledge_search', version: '1.0.0' }]
     const compiledWithTool = compileRuntimeManifest(withTool).manifest
     const prompt = `${renderSystemPrompt(compiledWithTool)}\n\n${renderTurnContext(compiledWithTool)}`
-    assert.match(prompt, /# 企业知识检索工具[\s\S]*knowledge_search[\s\S]*最多调用 3 次[\s\S]*不是新的操作授权/)
+    assert.match(prompt, /# 企业知识检索工具[\s\S]*knowledge_search[\s\S]*最多调用 6 次[\s\S]*不是新的操作授权/)
     // 评审 PR 118：执行前没有命中时要求先补查，不再出现“请如实说明没有查到”的直接结论。
     assert.match(prompt, /没有找到相关内容。员工的问题可能是追问[\s\S]*调用 knowledge_search 再查/)
     assert.doesNotMatch(prompt, /已查询用户添加的企业知识库，没有找到相关内容。不得把企业制度/)
@@ -1868,6 +1868,11 @@ describe('DSH ACP Runtime Adapter', () => {
     assert.deepEqual(collected, [{ runId: input.run_id, name: 'report.md', content: '# 测试成果\n' }])
     assert.equal(events.at(-1)?.safe_metadata['artifact_count'], 1)
     assert.match(renderSystemPrompt(input), /output\/<文件名>\.md/)
+    assert.match(renderSystemPrompt(input), /# 复杂任务执行与交付标准/)
+    const withVerify = structuredClone(input)
+    withVerify.tools = [{ id: 'write', version: '1.0.0' }, { id: 'verify_artifact', version: '1.0.0' }]
+    assert.match(renderSystemPrompt(withVerify), /交付前必须调用 verify_artifact/)
+    assert.match(renderSystemPrompt(withVerify), /renderPreview: true/)
   })
 
   it('flags assistant output truncated at the byte cap instead of presenting it as complete', async () => {

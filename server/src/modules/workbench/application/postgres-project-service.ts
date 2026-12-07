@@ -1,3 +1,5 @@
+import { formatIsoDateInTimezone } from '../../../domain/date-format.ts'
+import { notifyWorkspaceActivity } from '../../../infrastructure/events/workspace-activity-notifier.ts'
 import { tenantId } from '../../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
@@ -866,6 +868,9 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
         update workspaces set team_auth_revision = team_auth_revision + 1
          where tenant_id = ${tenantId} and id = ${session.workspaceId}
       `
+      return session.workspaceId
+    }).then((workspaceId) => {
+      notifyWorkspaceActivity(workspaceId)
     })
   }
 
@@ -1491,7 +1496,7 @@ async function assertScheduleQuota(
 
 /** 规则时区下的日历日期 YYYY-MM-DD（截止日期按当地日期比较）。 */
 function localDate(instant: Date, timezone: string): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(instant)
+  return formatIsoDateInTimezone(instant, timezone)
 }
 
 async function hasActiveRun(database: DatabaseClient | DatabaseTransaction, sessionId: string): Promise<boolean> {
