@@ -231,8 +231,7 @@ if (target) {
     const mismatch = dshMismatch(found, target)
     if (!mismatch) report('ok', label, location.home)
     else if (checkOnly || !shouldInstallDsh(root, location, mismatch)) {
-      const managed = !location.configured && mismatch === 'missing'
-      if (mismatch === 'missing') report('fail', `${label}：找不到 DSH checkout ${location.home}`, managed ? '运行 pnpm dev:setup 自动安装' : `检查 DSH_RUNTIME_HOME，${guide}`)
+      if (mismatch === 'missing') report('fail', `${label}：找不到 DSH checkout ${location.home}`, '运行 pnpm dev:setup 自动安装')
       else if (mismatch === 'version') report('fail', `${label}：${location.home} 是 ${found.version}`, checkOnly ? '运行 pnpm dev:setup' : guide)
       else report('fail', `${label}：${location.home} 的提交 ${found.commit?.slice(0, 12) ?? '未知'}`, `需要 ${target.commit.slice(0, 12)}`)
     } else {
@@ -241,8 +240,8 @@ if (target) {
         // 写绝对路径：相对路径会按服务进程的工作目录 server/ 解析。
         writeFileSync(envPath, setEnvValue(readFileSync(envPath, 'utf8'), 'DSH_RUNTIME_HOME', home), { mode: 0o600 })
         report('ok', label, home)
-        if (process.env.DSH_RUNTIME_HOME || (!fileValues.DSH_RUNTIME_HOME && process.env.DSH_REPOSITORY)) {
-          report('warn', '当前 Shell 设置的 DSH_RUNTIME_HOME / DSH_REPOSITORY 优先于 .env', '取消设置后服务才会使用新安装的 DSH')
+        if (process.env.DSH_RUNTIME_HOME !== undefined && process.env.DSH_RUNTIME_HOME !== home) {
+          report('warn', '当前 Shell 设置的 DSH_RUNTIME_HOME 优先于 .env', '取消设置后服务才会使用新安装的 DSH')
         }
       }
     }
@@ -269,7 +268,7 @@ function installDsh(target, home) {
   }
   const free = statfsSync(root)
   if (free.bavail * free.bsize < 3 * 1024 ** 3) {
-    report('fail', `DSH ${target.version}：磁盘剩余 ${formatGiB(free.bavail * free.bsize)}`, '安装需要约 2 GiB')
+    report('fail', `DSH ${target.version}：磁盘剩余 ${formatGiB(free.bavail * free.bsize)}`, '安装占用约 2 GiB，需至少 3 GiB 可用')
     return false
   }
   const url = env.DSH_GIT_URL || DSH_GIT_URL
@@ -299,6 +298,16 @@ function installDsh(target, home) {
   }
   writeFileSync(marker, `${target.version} ${target.commit}\n`)
   return true
+}
+
+// 升级后 .dsh/ 下的旧版本保留以便回退，每个约 2 GiB：列出来，由用户决定何时删除。
+if (target) {
+  const managedRoot = resolve(root, '.dsh')
+  const inUse = env.DSH_RUNTIME_HOME === undefined ? undefined : resolve(root, 'server', env.DSH_RUNTIME_HOME)
+  const stale = existsSync(managedRoot)
+    ? readdirSync(managedRoot).filter(name => name !== target.version && resolve(managedRoot, name) !== inUse)
+    : []
+  if (stale.length > 0) report('info', `.dsh/ 下保留旧版本 ${stale.join('、')}`, `确认不再回退后可删除，例如 rm -rf .dsh/${stale[0]}`)
 }
 
 // 5. 执行镜像

@@ -28,6 +28,10 @@ test('开发 compose 项目名按代码目录区分', () => {
 test('setEnvValue 替换注释行，找不到时追加', () => {
   assert.equal(setEnvValue('# A=old\nB=1\n', 'A', 'new'), 'A=new\nB=1\n')
   assert.equal(setEnvValue('A_ID=v1\n', 'A', 'x'), 'A_ID=v1\nA=x\n')
+  // 已有生效行时改最后一行（与 node --env-file 取值一致），不动注释示例。
+  assert.equal(setEnvValue('# A=/example\nB=1\nA=/old\n', 'A', '/new'), '# A=/example\nB=1\nA=/new\n')
+  assert.equal(setEnvValue('A=1\nA=2\n', 'A', '3'), 'A=1\nA=3\n')
+  assert.equal(parseEnv(setEnvValue('# A=/example\nA=/old\n', 'A', '/new')).A, '/new')
   assert.equal(setEnvValue('B=1', 'A', '$&'), 'B=1\nA=$&\n')
 })
 
@@ -101,6 +105,7 @@ test('locateDsh 与服务端一致：命令优先，显式路径按 server/ 解�
   assert.deepEqual(locateDsh('/r/dsh-work', { DSH_RUNTIME_HOME: '../dsh' }), { home: '/r/dsh-work/dsh', configured: true })
   assert.deepEqual(locateDsh('/r/dsh-work', { DSH_REPOSITORY: '/abs/dsh' }), { home: '/abs/dsh', configured: true })
   assert.deepEqual(locateDsh('/r/dsh-work', {}), { home: '/r/deepseek-harness', configured: false })
+  assert.deepEqual(locateDsh('/r/dsh-work', { DSH_RUNTIME_HOME: '' }), { home: '/r/dsh-work/server', configured: true })
   assert.equal(managedDshHome('/r/dsh-work', '0.1.2-rc.1'), '/r/dsh-work/.dsh/0.1.2-rc.1')
 })
 
@@ -128,16 +133,22 @@ test('shouldInstallDsh：已核验通过不装；未配置或缺失时装；不�
   assert.equal(shouldInstallDsh(r, { command: '/opt/dsh' }, 'missing'), false)
 })
 
-test('dshBuildEnv 去掉 pnpm 传入的变量与本仓库的 node_modules/.bin', () => {
+test('dshBuildEnv 去掉 pnpm 传入的变量与本仓库的 node_modules/.bin，保留镜像源与代理', () => {
   const env = dshBuildEnv({
     PATH: '/r/dsh-work/node_modules/.bin:/r/dsh-work/scripts/node_modules/.bin:/usr/bin:/r/other/node_modules/.bin',
     npm_config_frozen_lockfile: 'true',
     npm_package_name: 'dsh-work',
     PNPM_SCRIPT_SRC_DIR: '/r/dsh-work',
+    npm_config_registry: 'https://registry.npmmirror.com/',
+    'npm_config_@scope:registry': 'https://npm.example.com/',
+    npm_config_https_proxy: 'http://proxy:8080',
     HOME: '/home/u',
   }, '/r/dsh-work')
   assert.deepEqual(env, {
     PATH: '/usr/bin:/r/other/node_modules/.bin',
+    npm_config_registry: 'https://registry.npmmirror.com/',
+    'npm_config_@scope:registry': 'https://npm.example.com/',
+    npm_config_https_proxy: 'http://proxy:8080',
     HOME: '/home/u',
     COREPACK_ENABLE_DOWNLOAD_PROMPT: '0',
   })

@@ -6,9 +6,6 @@ set -euo pipefail
 cd "$(dirname "$0")"
 root=$(pwd)
 log_dir="$root/logs/dev"
-server_port=${DSH_WORK_SERVER_PORT:-4190}
-admin_port=${DSH_WORK_ADMIN_PORT:-4180}
-workbench_port=${DSH_WORK_WORKBENCH_PORT:-4174}
 
 ok() { printf '✓ %s\n' "$*"; }
 step() { printf '+ %s\n' "$*"; }
@@ -29,6 +26,7 @@ node -e '
 ok "Node $(node --version)"
 
 command -v git >/dev/null 2>&1 || fail 'git 未安装' '安装 DSH 需要 git'
+command -v curl >/dev/null 2>&1 || fail 'curl 未安装' '等待服务就绪需要 curl'
 
 command -v docker >/dev/null 2>&1 \
   || fail 'Docker 未安装' '需要 Docker 26+：https://docs.docker.com/get-started/get-docker/'
@@ -42,8 +40,11 @@ export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 pnpm_version=$(node -p 'require("./package.json").packageManager.replace(/^pnpm@/, "")')
 if [ "$(pnpm --version 2>/dev/null || true)" != "$pnpm_version" ]; then
   step "启用 pnpm $pnpm_version（corepack）"
+  # Node 25 起不再自带 corepack。
+  command -v corepack >/dev/null 2>&1 \
+    || fail 'corepack 未安装' 'Node 25 起需单独安装：npm install -g corepack'
   corepack enable >/dev/null 2>&1 \
-    || fail 'corepack enable 失败' '多半是 Node 安装目录没有写权限：用 nvm/fnm 安装的 Node，或运行 sudo corepack enable'
+    || fail 'corepack enable 失败' "多半是 $(dirname "$(command -v corepack)") 没有写权限：用 nvm/fnm 安装的 Node，或运行 sudo corepack enable"
   [ "$(pnpm --version 2>/dev/null || true)" = "$pnpm_version" ] \
     || fail "pnpm 不是 $pnpm_version" "运行 corepack prepare pnpm@$pnpm_version --activate 后重新运行"
 fi
@@ -56,10 +57,25 @@ pnpm install --frozen-lockfile
 # 4. .env、开发数据库、迁移、首位管理员、DSH、执行镜像
 pnpm dev:setup
 
-# 5. 后台启动服务
+# 5. 后台启动服务。端口与各服务读取的一致：后端读 Shell 再读 .env，两个前端只读 Shell。
+port() {
+  node -e '
+    const { readFileSync, existsSync } = require("node:fs")
+    const { parseEnv } = require("node:util")
+    const [key, fallback] = process.argv.slice(1)
+    const file = existsSync(".env") ? parseEnv(readFileSync(".env", "utf8")) : {}
+    console.log(process.env[key] || file[key] || fallback)
+  ' "$1" "$2"
+}
+server_port=$(port DSH_WORK_SERVER_PORT 4190)
+admin_port=${DSH_WORK_ADMIN_PORT:-4180}
+workbench_port=${DSH_WORK_WORKBENCH_PORT:-4174}
 ready() { curl -fsS "http://127.0.0.1:$server_port/health/ready" >/dev/null 2>&1; }
-if ready; then
+running() { [ -f "$log_dir/dev-all.pid" ] && kill -0 "$(cat "$log_dir/dev-all.pid")" 2>/dev/null; }
+if ready && running; then
   ok '服务已在运行'
+elif ready; then
+  printf '! 端口 %s 上已有服务在运行，未再启动  可能是另一个 checkout 或手动运行的 pnpm dev:all\n' "$server_port"
 else
   mkdir -p "$log_dir"
   step '启动服务' "日志 $log_dir/dev-all.log"

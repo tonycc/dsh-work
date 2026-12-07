@@ -89,7 +89,7 @@ e2e/                       # Playwright 冒烟与验收目录
 
 ## 本地启动
 
-需要 Node.js 22.19+ 或 24+、Docker 26+ 和 git。
+需要 Node.js 22.19+ 或 24+、Docker 26+、git 和 curl（Node 25 起需另装 corepack：`npm install -g corepack`）。
 
 ```bash
 ./install.sh
