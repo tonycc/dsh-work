@@ -33,6 +33,8 @@ export class AutomationTriggerSweep {
   private readonly projectTasks?: ProjectTaskScheduleSource
   private timer?: NodeJS.Timeout
   private lockConnection?: ReservedSql
+  /** 锁连接的后端 pid：活性从连接池按 pid 查 pg_locks，不在可能已断开的锁连接上发查询。 */
+  private lockPid?: number
   private processing = false
   private closed = false
   /** start() 取得过调度所有权：此后每轮都要求持锁，锁丢失时重新竞争而不是停止。 */
@@ -56,12 +58,13 @@ export class AutomationTriggerSweep {
 
   /** 返回 false 表示已有其它进程持有调度所有权，本进程不启动扫描。 */
   async start(): Promise<boolean> {
-    const connection = await this.acquireOwnerLock()
-    if (!connection) {
+    const owner = await this.acquireOwnerLock()
+    if (!owner) {
       console.warn('automation trigger sweep not started: another process holds the owner lock')
       return false
     }
-    this.lockConnection = connection
+    this.lockConnection = owner.connection
+    this.lockPid = owner.pid
     this.ownerMode = true
     try {
       const recovered = await this.service.recoverInterruptedPreparations()
@@ -98,23 +101,14 @@ export class AutomationTriggerSweep {
     return true
   }
 
-  /**
-   * 调度锁活性检查：锁绑定在 ReservedSql 会话上，连接静默断开时 PG
-   * 已释放锁而本进程无从感知——每轮 tick 在锁连接上探活，断开即重新
-   * 竞争锁（regainOwnerLock），竞争不到就不扫描，避免与新的持锁实例形成双调度者。
-   * 注意不能用 pg_try_advisory_lock 做探活：会话级 advisory lock 对持有者
-   * 可重入且计数累加，每轮 +1 会让 close() 的单次 unlock 解不干净，锁随
-   * 连接归还连接池而泄漏（其它实例永远拿不到所有权）。select 1 语义等价：
-   * 会话活着锁必仍持有，会话断开锁已被 PG 释放。
-   */
   /** 在独占的会话上尝试取得调度所有者锁；已被其它会话持有时返回 undefined。 */
-  private async acquireOwnerLock(): Promise<ReservedSql | undefined> {
+  private async acquireOwnerLock(): Promise<{ connection: ReservedSql, pid: number } | undefined> {
     const connection = await this.database.reserve()
     try {
-      const [held] = await connection<{ ok: boolean }[]>`
-        select pg_try_advisory_lock(hashtext(${OWNER_LOCK_NAME})) as ok
+      const [held] = await connection<{ ok: boolean, pid: number }[]>`
+        select pg_try_advisory_lock(hashtext(${OWNER_LOCK_NAME})) as ok, pg_backend_pid() as pid
       `
-      if (held?.ok) return connection
+      if (held?.ok) return { connection, pid: held.pid }
     } catch (error) {
       await connection.release()
       throw error
@@ -131,18 +125,20 @@ export class AutomationTriggerSweep {
     // 不要 release() 已断开的锁连接：postgres.js 在连接关闭时已把它收回连接池，
     // 再 release 会把没有 socket 的连接放回可用队列，下一条查询会抛错。
     this.lockConnection = undefined
+    this.lockPid = undefined
     try {
-      const connection = await this.acquireOwnerLock()
-      if (!connection) {
+      const owner = await this.acquireOwnerLock()
+      if (!owner) {
         console.warn('automation trigger sweep owner lock lost and held by another process; skipping this pass')
         return false
       }
       if (this.closed) {
-        await connection`select pg_advisory_unlock_all()`.catch(() => undefined)
-        await connection.release()
+        await owner.connection`select pg_advisory_unlock_all()`.catch(() => undefined)
+        await owner.connection.release()
         return false
       }
-      this.lockConnection = connection
+      this.lockConnection = owner.connection
+      this.lockPid = owner.pid
       console.warn('automation trigger sweep owner lock lost and regained')
       return true
     } catch (error) {
@@ -151,11 +147,29 @@ export class AutomationTriggerSweep {
     }
   }
 
+  /**
+   * 调度锁活性检查：锁绑定在 ReservedSql 会话上，连接断开时 PG 已释放锁而本进程
+   * 无从感知——每轮 tick 探活，锁已不在即重新竞争（regainOwnerLock），竞争不到就
+   * 不扫描，避免与新的持锁实例形成双调度者。
+   * - 不在锁连接上发查询：postgres.js 的保留连接断开后再执行查询，会在 setImmediate
+   *   里对已置空的 socket 写入而抛出无法捕获的异常（进程崩溃、Promise 永不结束）；
+   *   若连接池恰好重连了这条连接，查询还会落在不持锁的新会话上而误报仍持锁。
+   *   因此从连接池按锁连接的 pid 查 pg_locks。
+   * - 不能用 pg_try_advisory_lock 探活：会话级 advisory lock 对持有者可重入且计数
+   *   累加，会让 close() 解不干净，锁随连接归还连接池而泄漏。
+   */
   private async verifyOwnerLock(): Promise<boolean> {
-    if (!this.lockConnection) return false
+    if (!this.lockConnection || this.lockPid === undefined) return false
     try {
-      await this.lockConnection`select 1`
-      return true
+      const [row] = await this.database<{ held: boolean }[]>`
+        select exists (
+          select 1 from pg_locks
+          where locktype = 'advisory' and granted and pid = ${this.lockPid}
+            and objid = hashtext(${OWNER_LOCK_NAME})::oid and objsubid = 1
+            and database = (select oid from pg_database where datname = current_database())
+        ) as held
+      `
+      return row?.held === true
     } catch {
       return false
     }
@@ -225,13 +239,18 @@ export class AutomationTriggerSweep {
     if (this.timer) clearInterval(this.timer)
     this.timer = undefined
     if (this.lockConnection) {
-      try {
-        // 一次释放本会话累计持有的全部 advisory lock，再归还连接——防止
-        // 任何重入计数残留把锁泄漏给池化会话。
-        await this.lockConnection`select pg_advisory_unlock_all()`
-      } catch { /* 连接已断开时锁随会话消亡，无需解锁 */ }
-      await this.lockConnection.release()
+      // 锁连接已断开时锁随会话消亡；此时不能再碰这条连接（见 verifyOwnerLock），
+      // postgres.js 已把它收回连接池。
+      if (await this.verifyOwnerLock()) {
+        try {
+          // 一次释放本会话累计持有的全部 advisory lock，再归还连接——防止
+          // 任何重入计数残留把锁泄漏给池化会话。
+          await this.lockConnection`select pg_advisory_unlock_all()`
+        } catch { /* 检查与解锁之间连接断开：锁同样随会话消亡 */ }
+        await this.lockConnection.release()
+      }
       this.lockConnection = undefined
+      this.lockPid = undefined
     }
   }
 }
