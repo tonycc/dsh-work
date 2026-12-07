@@ -7,6 +7,8 @@ cd "$(dirname "$0")"
 root=$(pwd)
 log_dir="$root/logs/dev"
 server_port=${DSH_WORK_SERVER_PORT:-4190}
+admin_port=${DSH_WORK_ADMIN_PORT:-4180}
+workbench_port=${DSH_WORK_WORKBENCH_PORT:-4174}
 
 ok() { printf '✓ %s\n' "$*"; }
 step() { printf '+ %s\n' "$*"; }
@@ -78,7 +80,7 @@ fi
 
 cat <<EOF
 
-管理端   http://localhost:4180/overview   登录后先在“模型治理”配置模型
-员工端   http://localhost:4174/workbench
+管理端   http://localhost:$admin_port/overview   登录后先在“模型治理”配置模型
+员工端   http://localhost:$workbench_port/workbench
 停止服务 kill -- -\$(cat logs/dev/dev-all.pid)
 EOF
