@@ -1,7 +1,8 @@
 // 本地开发环境准备与自检的纯函数部分：解析 .env、补全生成值、版本比较与 Runtime 目标选择。
 // 不读写文件、不启动进程，便于 local-setup.test.mjs 覆盖。
 
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
+import { parseEnv as nodeParseEnv } from 'node:util'
 
 /** 开发 PostgreSQL（scripts/dev/compose.yaml）的默认参数。 */
 export const DEV_DATABASE = { host: '127.0.0.1', port: 15439, user: 'dsh_work', database: 'dsh_work' }
@@ -18,19 +19,14 @@ export const REQUIRED_KEYS = [
 const ignoredLegacy = /^(?:AI_HUB_[A-Z0-9_]+|DSH_WORK_OIDC_[A-Z0-9_]+|DSH_WORK_DIRECTORY_SYNC_INTERVAL_SECONDS|DSH_WORK_ADMIN_BOOTSTRAP_ENABLED)$/
 const placeholderSecret = /replace-with|change-me|<[^>]+>/
 
-/** 解析 dotenv 文本中未注释的 KEY=VALUE；与 node --env-file 一致，去掉成对引号。 */
+/** 用 Node 自己的 dotenv 解析器，与服务端 node --env-file 读到的值完全一致。 */
 export function parseEnv(text) {
-  const values = {}
-  for (const line of text.split(/\r?\n/)) {
-    const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line)
-    if (!match) continue
-    let value = match[2].trim()
-    const quoted = /^(['"`])(.*)\1$/.exec(value)
-    if (quoted) value = quoted[2]
-    else value = value.replace(/\s+#.*$/, '')
-    values[match[1]] = value
-  }
-  return values
+  return { ...nodeParseEnv(text) }
+}
+
+/** 开发 compose 项目名按代码目录区分，同一台电脑上的多个 checkout 各用各的容器与数据卷。 */
+export function devProjectName(root) {
+  return `dsh-work-dev-${createHash('sha256').update(root).digest('hex').slice(0, 8)}`
 }
 
 /** 把 KEY 设为 value：替换第一处已有或注释掉的同名行，没有就追加到末尾。 */

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
 import {
-  DEV_DATABASE, diskLow, isDevDatabase, majorAtLeast, nodeVersionSupported, parseEnv, pendingMigrations,
+  DEV_DATABASE, devProjectName, diskLow, isDevDatabase, majorAtLeast, nodeVersionSupported, parseEnv, pendingMigrations,
   prepareEnv, reviewEnv, runtimeTarget, setEnvValue,
 } from './local-setup.mjs'
 
@@ -12,8 +12,17 @@ const template = readFileSync(resolve(root, '.env.example'), 'utf8')
 const lock = JSON.parse(readFileSync(resolve(root, 'server/config/dsh/runtime-lock.json'), 'utf8'))
 const secrets = { databasePassword: 'dbpass', sessionSecret: 's'.repeat(64), credentialMasterKey: 'k'.repeat(44) }
 
-test('parseEnv 只读取未注释的赋值并去掉引号', () => {
-  assert.deepEqual(parseEnv('# A=1\nB=2\nC="x y"\nD=3 # note\nexport E=5\n'), { B: '2', C: 'x y', D: '3', E: '5' })
+test('parseEnv 与 node --env-file 读到的值一致', () => {
+  assert.deepEqual(
+    parseEnv('# A=1\nB=2\nC="x y"\nD=3 # note\nexport E=5\nF="x y" # note\nG=abc#def\n'),
+    { B: '2', C: 'x y', D: '3', E: '5', F: 'x y', G: 'abc' },
+  )
+})
+
+test('开发 compose 项目名按代码目录区分', () => {
+  assert.match(devProjectName('/a/dsh-work'), /^dsh-work-dev-[0-9a-f]{8}$/)
+  assert.notEqual(devProjectName('/a/dsh-work'), devProjectName('/b/dsh-work'))
+  assert.equal(devProjectName('/a/dsh-work'), devProjectName('/a/dsh-work'))
 })
 
 test('setEnvValue 替换注释行，找不到时追加', () => {

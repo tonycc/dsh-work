@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import { createConnection } from 'node:net'
 import { resolve } from 'node:path'
 import {
-  DEV_DATABASE, diskLow, formatGiB, isDevDatabase, majorAtLeast, nodeVersionSupported, parseEnv,
+  DEV_DATABASE, devProjectName, diskLow, formatGiB, isDevDatabase, majorAtLeast, nodeVersionSupported, parseEnv,
   pendingMigrations, prepareEnv, reviewEnv, runtimeTarget,
 } from './local-setup.mjs'
 
@@ -98,14 +98,23 @@ async function connect() {
   }
 }
 
-async function startDevDatabase() {
+const devProject = devProjectName(root)
+const devCompose = `docker compose -p ${devProject} -f scripts/dev/compose.yaml`
+
+function composeEnv() {
   const url = new URL(databaseUrl)
-  return runInherited('docker', ['compose', '-f', 'scripts/dev/compose.yaml', 'up', '-d', '--wait'], {
+  return {
     DSH_WORK_DEV_POSTGRES_DB: url.pathname.slice(1) || DEV_DATABASE.database,
     DSH_WORK_DEV_POSTGRES_USER: decodeURIComponent(url.username),
     DSH_WORK_DEV_POSTGRES_PASSWORD: decodeURIComponent(url.password),
     DSH_WORK_DEV_POSTGRES_PORT: url.port,
-  })
+    // compose 不读仓库根目录的 .env，镜像覆盖从合并后的环境传入。
+    ...(env.DSH_WORK_DEV_POSTGRES_IMAGE ? { DSH_WORK_DEV_POSTGRES_IMAGE: env.DSH_WORK_DEV_POSTGRES_IMAGE } : {}),
+  }
+}
+
+function startDevDatabase() {
+  return runInherited('docker', ['compose', '-p', devProject, '-f', 'scripts/dev/compose.yaml', 'up', '-d', '--wait'], composeEnv())
 }
 
 function portInUse(port) {
@@ -119,31 +128,35 @@ function portInUse(port) {
 }
 
 function devContainerRunning() {
-  return Boolean(run('docker', ['compose', '-f', 'scripts/dev/compose.yaml', 'ps', '--status', 'running', '-q', 'postgres'], {
-    env: { ...process.env, DSH_WORK_DEV_POSTGRES_DB: '-', DSH_WORK_DEV_POSTGRES_USER: '-', DSH_WORK_DEV_POSTGRES_PASSWORD: '-' },
+  return Boolean(run('docker', ['compose', '-p', devProject, '-f', 'scripts/dev/compose.yaml', 'ps', '--status', 'running', '-q', 'postgres'], {
+    env: { ...process.env, ...composeEnv() },
   }))
 }
 
 let sql
+let portTaken = false
 if (databaseUrl) {
   let connection = await connect()
   if (connection.error && !checkOnly && docker && isDevDatabase(env)) {
     const port = Number(new URL(databaseUrl).port)
     if (await portInUse(port) && !devContainerRunning()) {
-      report('fail', `端口 ${port} 已被其他服务占用`, '在 .env 的 DSH_WORK_DATABASE_URL 中换一个端口后重新运行')
+      portTaken = true
+      report('fail', `端口 ${port} 已被其他服务占用（可能是另一个 checkout 的开发库）`, '在 .env 的 DSH_WORK_DATABASE_URL 中换一个端口后重新运行')
     } else {
       report('fix', '启动开发 PostgreSQL', `127.0.0.1:${port}`)
       if (await startDevDatabase()) connection = await connect()
     }
   }
-  if (connection.error) {
+  if (connection.error && !portTaken) {
     let hint = isDevDatabase(env) ? (checkOnly ? '运行 pnpm dev:setup' : '') : '检查 DSH_WORK_DATABASE_URL 指向的数据库'
     // Postgres 只在数据卷首次初始化时设置密码：重新生成 .env 后新密码与已有数据卷不一致。
     if (isDevDatabase(env) && connection.error.code === '28P01') {
-      hint = '开发数据卷是用另一个密码建的：恢复原来的 DSH_WORK_DATABASE_URL，或确认不要其中数据后运行 docker compose -f scripts/dev/compose.yaml down -v（会删除开发库全部数据）'
+      hint = devContainerRunning()
+        ? `本目录的开发数据卷是用另一个密码建的：恢复原来的 DSH_WORK_DATABASE_URL，或确认不要其中数据后运行 ${devCompose} down -v（会删除本目录开发库的全部数据）`
+        : `端口 ${new URL(databaseUrl).port} 上是别的数据库（可能属于另一个 checkout）：在 .env 的 DSH_WORK_DATABASE_URL 中换一个端口后重新运行`
     }
     report('fail', `数据库无法连接：${connection.error.message}`, hint)
-  } else {
+  } else if (!connection.error) {
     sql = connection
     const host = new URL(databaseUrl)
     report('ok', `数据库 ${host.hostname}:${host.port}${host.pathname}`)
@@ -166,18 +179,22 @@ async function adminExists() {
 
 if (sql) {
   const files = readdirSync(resolve(root, 'server/migrations'))
-  const applied = await appliedMigrations()
-  const pending = pendingMigrations(files, applied)
+  let applied = await appliedMigrations()
+  let pending = pendingMigrations(files, applied)
   if (pending.length === 0) report('ok', `迁移已是最新（${applied.length} 条）`)
   else if (applied.length === 0 && !checkOnly) {
     report('fix', `新数据库，执行 ${pending.length} 条迁移`)
     if (!runInherited('pnpm', ['--filter', '@dsh-work/server', 'db:migrate'])) report('fail', '迁移失败')
+    applied = await appliedMigrations()
+    pending = pendingMigrations(files, applied)
   } else {
     // 已有数据的库不在这里迁移：服务启动时会自动执行，执行前先自行备份。
     report('warn', `${pending.length} 条迁移待执行`, `最新 ${pending.at(-1)}；启动服务时自动执行，先备份数据库`)
   }
 
-  if (await adminExists().catch(() => false)) report('ok', '已初始化管理员')
+  // 账号表随迁移创建：迁移没完成时无法判断有没有管理员。
+  if (pending.length > 0) report('info', '迁移完成后再检查管理员')
+  else if (await adminExists()) report('ok', '已初始化管理员')
   else if (checkOnly) report('warn', '尚未初始化管理员', '运行 pnpm --filter @dsh-work/server auth:bootstrap')
   else if (!process.stdin.isTTY) report('warn', '尚未初始化管理员', '在终端运行 pnpm --filter @dsh-work/server auth:bootstrap')
   else {
@@ -204,7 +221,9 @@ if (target) {
   }
   if (env.DSH_RUNTIME_COMMAND) report('info', `${label}：使用 DSH_RUNTIME_COMMAND，启动时校验`)
   else {
-    const home = resolve(root, env.DSH_RUNTIME_HOME ?? env.DSH_REPOSITORY ?? '../deepseek-harness')
+    // 与服务端一致：显式路径相对服务进程的工作目录 server/，缺省值相对仓库根目录。
+    const configuredHome = env.DSH_RUNTIME_HOME ?? env.DSH_REPOSITORY
+    const home = configuredHome ? resolve(root, 'server', configuredHome) : resolve(root, '../deepseek-harness')
     const pkgPath = resolve(home, 'package.json')
     const version = existsSync(pkgPath) ? JSON.parse(readFileSync(pkgPath, 'utf8')).version : undefined
     const commit = version ? run('git', ['rev-parse', 'HEAD'], { cwd: home }) : undefined
