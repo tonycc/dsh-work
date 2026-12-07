@@ -1,6 +1,7 @@
 // 本地开发环境：pnpm dev:setup 准备，pnpm dev:doctor（--check）只检查、不做任何修改。
 // 可以重复运行：已有 .env 的值、已有数据库与已初始化的管理员都不会被改动。
 // --no-admin：没有管理员时只提示，不在终端创建（交给浏览器初始化）。
+// --no-next：成功时不打印启动命令与访问地址（install.sh 会自己启动服务并打印）。
 
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from 'node:fs'
@@ -16,6 +17,7 @@ import {
 const root = resolve(import.meta.dirname, '../..')
 const checkOnly = process.argv.includes('--check')
 const noAdmin = process.argv.includes('--no-admin')
+const noNext = process.argv.includes('--no-next')
 const envPath = resolve(root, '.env')
 const failures = []
 
@@ -326,7 +328,7 @@ console.log('')
 if (failures.length > 0) {
   console.log(`${failures.length} 项未通过。处理后重新运行 pnpm ${checkOnly ? 'dev:doctor' : 'dev:setup'}。`)
   process.exitCode = 1
-} else {
+} else if (!noNext) {
   console.log('pnpm dev:all')
   console.log('  员工端 http://localhost:4174/workbench')
   console.log('  管理端 http://localhost:4180/overview')

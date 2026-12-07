@@ -2,6 +2,37 @@
 
 > 面向企业员工的 AI Agent 工作台，基于 DeepSeek Harness（DSH），统一承载企业知识查询、受控工具、文件分析、项目协作、成果交付与运行治理。
 
+## 快速开始
+
+需要 Node.js 22.19+ 或 24+、Docker 26+、git 和 curl（Node 25 起另装 corepack：`npm install -g corepack`）。目前只在 macOS 上验证过。
+
+```bash
+git clone https://github.com/tonycc/dsh-work.git
+cd dsh-work
+./install.sh
+```
+
+`install.sh` 安装依赖、生成 `.env`、启动开发数据库、按锁定版本下载并构建 DSH（首次约 2 GB）、拉取执行镜像，然后在后台启动服务，最后打印一次性初始化链接：
+
+1. 在浏览器打开链接（30 分钟内有效，只能用一次），确认运行环境，创建管理员。
+2. 创建后即已登录，点“前往模型治理”：在“Provider 与模型”中为“DeepSeek 官方”点“密钥”录入 API Key。改用其他模型时新建 Provider，点“添加模型”，再在“模型路由”中把默认路由指向它。
+3. 打开员工端发一条消息，确认整条链路可用。
+
+| 入口 | 地址 |
+| --- | --- |
+| 管理端 | `http://localhost:4180/overview` |
+| 员工端 | `http://localhost:4174/workbench` |
+| 后端健康检查 | `http://localhost:4190/health` |
+
+服务日志在 `logs/dev/`，停止服务：`kill -- -$(cat logs/dev/dev-all.pid)`。`./install.sh` 可重复运行，`.env` 中已有的值与已有数据不会被覆盖（DSH 升级时会更新 `DSH_RUNTIME_HOME`）。请备份 `.env`：模型、知识库和钉钉的密钥用它加密，丢失后无法恢复。
+
+### 常见问题
+
+- **初始化链接过期或丢失：** 重新运行 `./install.sh`，或在仓库根目录运行 `pnpm --dir server run auth:setup-code`，旧链接随即作废。
+- **提示平台已完成初始化：** 已有账号后浏览器初始化永久关闭，请用管理员账号登录。忘记密码由另一位平台管理员重置，见[独立登录](docs/release/local-authentication.md)。
+- **DSH 不可用或下载失败：** 访问 GitHub 慢时在 `.env` 设置 `DSH_GIT_URL` 改用镜像，已有 DSH checkout 时设置 `DSH_RUNTIME_HOME`，然后重新运行 `./install.sh`；`pnpm dev:doctor` 会列出未通过的检查项。
+- **端口被占用：** 服务端口在 Shell 中设置，每次运行都要带上，例如 `DSH_WORK_SERVER_PORT=4191 ./install.sh`；管理端、员工端分别用 `DSH_WORK_ADMIN_PORT`、`DSH_WORK_WORKBENCH_PORT`，改了这两个时同时修改 `.env` 的 `DSH_WORK_ADMIN_ORIGINS`、`DSH_WORK_WORKBENCH_ORIGINS`。数据库端口在 `.env` 中把 `DSH_WORK_DATABASE_URL` 与 `DSH_WORK_TEST_DATABASE_URL` 一起改。详见[开发与测试](docs/development/development.md)。
+
 ## 项目背景
 
 企业知识、业务数据和文件通常分散在知识库、ERP、MES 及员工本地工作环境中。员工需要在多个系统之间查询、整理和重复加工数据，通用 AI 工具又不能在缺少身份、权限、审计和数据边界的情况下直接访问企业资源。
@@ -87,17 +118,9 @@ scripts/                   # 校验、Runtime 探针、CI 与发布部署
 e2e/                       # Playwright 冒烟与验收目录
 ```
 
-## 本地启动
+## 开发
 
-需要 Node.js 22.19+ 或 24+、Docker 26+、git 和 curl（Node 25 起需另装 corepack：`npm install -g corepack`）。
-
-```bash
-./install.sh
-```
-
-`install.sh` 启用 `package.json` 指定版本的 pnpm，安装依赖，运行 `pnpm dev:setup`，在后台启动服务（日志在 `logs/dev/`），最后打印一次性初始化链接：在浏览器中打开，确认运行环境并创建管理员，随后在“模型治理”配置模型。可重复运行。
-
-`pnpm dev:setup` 也可单独运行：没有 `.env` 时从模板生成（随机密钥、本机开发 PostgreSQL），已有值不改；启动开发数据库、为新库执行迁移、在终端里初始化第一位管理员（`--no-admin` 时跳过）、拉取执行镜像。DSH 按 Runtime Lock 核对：已有符合版本的 checkout（`DSH_RUNTIME_HOME`，默认 `../deepseek-harness`）直接使用，否则下载并构建到 `.dsh/<version>/`（约 2 GB）。`pnpm dev:doctor` 只做同样的检查，不改任何东西。手动配置见 [开发与测试](docs/development/development.md)。
+`./install.sh` 内部运行 `pnpm dev:setup`，也可单独运行：没有 `.env` 时从模板生成（随机密钥、本机开发 PostgreSQL），已有值不改；启动开发数据库、为新库执行迁移、在终端里初始化第一位管理员（`--no-admin` 时跳过）、核对或安装 DSH、拉取执行镜像。`pnpm dev:doctor` 只做同样的检查，不改任何东西。
 
 也可分别启动：
 
@@ -106,12 +129,6 @@ pnpm dev:server
 pnpm dev:workbench
 pnpm dev:admin
 ```
-
-默认访问地址：
-
-- 后端：`http://localhost:4190/health`
-- 员工端：`http://localhost:4174/workbench`
-- 管理端：`http://localhost:4180/overview`
 
 常用验证：`pnpm test:e2e`（P0 冒烟）、`pnpm ci:static`、以及 [开发与测试](docs/development/development.md) 中的分层命令。浏览器旅程索引见 [e2e/TEST-CATALOG.md](e2e/TEST-CATALOG.md)。
 

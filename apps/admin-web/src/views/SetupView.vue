@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { AppLogo } from '@dsh-work/ui-core'
 
 /**
- * 浏览器初始化首位管理员（引导式安装 GS4）：凭 ./install.sh 打印的一次性链接进入，两步：运行环境、创建管理员。
+ * 浏览器初始化首位管理员：凭 ./install.sh 打印的一次性链接进入，两步：运行环境、创建管理员。
  * 初始化码在 URL 片段里，读取后立即从地址栏清除，只在请求正文中发送。
  */
 interface SetupEnvironment {

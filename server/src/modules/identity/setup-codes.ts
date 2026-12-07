@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { hashOpaque } from './secure-values.ts'
 
 /**
- * 浏览器初始化首位管理员的一次性初始化码（引导式安装 GS3）：三组四位 Crockford Base32，约 60 位熵。
+ * 浏览器初始化首位管理员的一次性初始化码：三组四位 Crockford Base32，约 60 位熵。
  * 去掉易混的 I、L、O、U；输入时忽略大小写、空格与连字符，并把 O 当 0、I/L 当 1。
  */
 const alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'

@@ -56,7 +56,7 @@ step '安装项目依赖'
 pnpm install --frozen-lockfile
 
 # 4. .env、开发数据库、迁移、DSH、执行镜像；首位管理员在浏览器里创建
-pnpm dev:setup --no-admin
+pnpm dev:setup --no-admin --no-next
 
 # 5. 后台启动服务。端口与各服务读取的一致：后端读 Shell 再读 .env，两个前端只读 Shell。
 port() {

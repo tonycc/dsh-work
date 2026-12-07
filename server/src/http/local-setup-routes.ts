@@ -14,7 +14,7 @@ export interface SetupEnvironment {
 }
 
 /**
- * 浏览器初始化首位管理员（引导式安装 GS3、GS-S2）。无需登录，凭初始化码访问；
+ * 浏览器初始化首位管理员（见 docs/release/local-authentication.md）。无需登录，凭初始化码访问；
  * 初始化码只在请求正文中传递，不进 URL。平台已初始化后一律 409。
  */
 export function registerLocalSetupRoutes(router: Router, authentication: LocalAuthService, environment: () => Promise<SetupEnvironment>) {
