@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import test from 'node:test'
+import {
+  DEV_DATABASE, diskLow, isDevDatabase, majorAtLeast, nodeVersionSupported, parseEnv, pendingMigrations,
+  prepareEnv, reviewEnv, runtimeTarget, setEnvValue,
+} from './local-setup.mjs'
+
+const root = resolve(import.meta.dirname, '../..')
+const template = readFileSync(resolve(root, '.env.example'), 'utf8')
+const lock = JSON.parse(readFileSync(resolve(root, 'server/config/dsh/runtime-lock.json'), 'utf8'))
+const secrets = { databasePassword: 'dbpass', sessionSecret: 's'.repeat(64), credentialMasterKey: 'k'.repeat(44) }
+
+test('parseEnv 只读取未注释的赋值并去掉引号', () => {
+  assert.deepEqual(parseEnv('# A=1\nB=2\nC="x y"\nD=3 # note\nexport E=5\n'), { B: '2', C: 'x y', D: '3', E: '5' })
+})
+
+test('setEnvValue 替换注释行，找不到时追加', () => {
+  assert.equal(setEnvValue('# A=old\nB=1\n', 'A', 'new'), 'A=new\nB=1\n')
+  assert.equal(setEnvValue('A_ID=v1\n', 'A', 'x'), 'A_ID=v1\nA=x\n')
+  assert.equal(setEnvValue('B=1', 'A', '$&'), 'B=1\nA=$&\n')
+})
+
+test('没有 .env 时从模板生成可启动的配置', () => {
+  const { text, created } = prepareEnv(template, null, secrets)
+  const values = parseEnv(text)
+  assert.equal(created, true)
+  assert.equal(values.DSH_WORK_DATABASE_URL, `postgres://dsh_work:dbpass@127.0.0.1:${DEV_DATABASE.port}/dsh_work`)
+  assert.equal(values.DSH_WORK_TEST_DATABASE_URL, `postgres://dsh_work:dbpass@127.0.0.1:${DEV_DATABASE.port}/postgres`)
+  assert.equal(values.DSH_WORK_SESSION_SECRET, secrets.sessionSecret)
+  assert.equal(values.DSH_CREDENTIAL_MASTER_KEY, secrets.credentialMasterKey)
+  assert.equal(values.DSH_CREDENTIAL_MASTER_KEY_ID, 'v1')
+  assert.deepEqual(reviewEnv(values), { errors: [], warnings: [] })
+  assert.equal(values.DSH_WORK_DEV_POSTGRES, 'compose')
+  assert.equal(isDevDatabase(values), true)
+})
+
+test('已有 .env 只追加缺失的密钥，不改已有值', () => {
+  const existing = 'DSH_WORK_DATABASE_URL=postgres://u:p@db:5432/x\nDSH_WORK_SESSION_SECRET=keep-this-secret-value-of-32-chars!!\n'
+  const result = prepareEnv(template, existing, secrets)
+  assert.ok(result.text.startsWith(existing))
+  assert.deepEqual(result.added, ['DSH_CREDENTIAL_MASTER_KEY'])
+  const values = parseEnv(result.text)
+  assert.equal(values.DSH_WORK_SESSION_SECRET, 'keep-this-secret-value-of-32-chars!!')
+  assert.equal(values.DSH_CREDENTIAL_MASTER_KEY_ID, 'v1')
+  const again = prepareEnv(template, result.text, secrets)
+  assert.equal(again.text, result.text)
+  assert.deepEqual(again.added, [])
+})
+
+test('reviewEnv 区分拒绝启动与警告', () => {
+  const { errors, warnings } = reviewEnv({ DSH_WORK_SESSION_SECRET: 'replace-with-at-least-32-random-characters', DSH_WORK_AUTH_MODE: 'prototype', DSH_WORK_ADMIN_BOOTSTRAP_ENABLED: 'false' })
+  assert.ok(errors.includes('缺少 DSH_WORK_DATABASE_URL'))
+  assert.ok(errors.includes('DSH_WORK_SESSION_SECRET 仍是占位值'))
+  assert.ok(errors.includes('删除 DSH_WORK_AUTH_MODE=prototype'))
+  assert.ok(warnings.some(warning => warning.includes('DSH_WORK_ADMIN_BOOTSTRAP_ENABLED')))
+  assert.ok(reviewEnv({ DSH_WORK_SESSION_SECRET: 'short' }).errors.includes('DSH_WORK_SESSION_SECRET 少于 32 个字符'))
+})
+
+test('模板不再包含已移除的变量或开发电脑路径', () => {
+  assert.doesNotMatch(template, /DSH_WORK_ADMIN_BOOTSTRAP_ENABLED/)
+  assert.doesNotMatch(template, /^[^#]*\/Users\//m)
+})
+
+test('版本、Runtime 目标、磁盘与迁移判断', () => {
+  assert.equal(nodeVersionSupported('22.18.0'), false)
+  assert.equal(nodeVersionSupported('22.19.0'), true)
+  assert.equal(nodeVersionSupported('23.9.0'), false)
+  assert.equal(nodeVersionSupported('v24.0.0'), true)
+  assert.equal(majorAtLeast('26.1.4', 26), true)
+  assert.equal(majorAtLeast('25.0.0', 26), false)
+  assert.equal(runtimeTarget(lock, {}).version, lock.version)
+  const [mode, target] = Object.entries(lock.compatibility)[0]
+  assert.equal(runtimeTarget(lock, { DSH_RUNTIME_COMPATIBILITY: mode }).commit, target.commit)
+  assert.throws(() => runtimeTarget(lock, { DSH_RUNTIME_COMPATIBILITY: 'missing' }))
+  const gib = 1024 ** 3
+  assert.equal(diskLow(15 * gib, 228 * gib), true)
+  assert.equal(diskLow(30 * gib, 228 * gib), false)
+  assert.equal(diskLow(9 * gib, 50 * gib), true)
+  assert.deepEqual(pendingMigrations(['0002_b.sql', '0001_a.sql', 'README.md', '0003_c.sql'], ['0001_a.sql']), ['0002_b.sql', '0003_c.sql'])
+  assert.equal(isDevDatabase({ DSH_WORK_DATABASE_URL: 'postgres://u:p@127.0.0.1:15433/x' }), false)
+  assert.equal(isDevDatabase({ DSH_WORK_DEV_POSTGRES: 'compose', DSH_WORK_DATABASE_URL: 'postgres://u:p@db.internal:5432/x' }), false)
+})

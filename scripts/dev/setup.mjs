@@ -1,0 +1,236 @@
+// 本地开发环境：pnpm dev:setup 准备，pnpm dev:doctor（--check）只检查、不做任何修改。
+// 可以重复运行：已有 .env 的值、已有数据库与已初始化的管理员都不会被改动。
+
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, readdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { createConnection } from 'node:net'
+import { resolve } from 'node:path'
+import {
+  DEV_DATABASE, diskLow, formatGiB, isDevDatabase, majorAtLeast, nodeVersionSupported, parseEnv,
+  pendingMigrations, prepareEnv, reviewEnv, runtimeTarget,
+} from './local-setup.mjs'
+
+const root = resolve(import.meta.dirname, '../..')
+const checkOnly = process.argv.includes('--check')
+const envPath = resolve(root, '.env')
+const failures = []
+
+const mark = { ok: '✓', fix: '+', warn: '!', fail: '✗', info: ' ' }
+function report(kind, label, detail = '') {
+  if (kind === 'fail') failures.push(label)
+  console.log(`${mark[kind]} ${label}${detail ? `  ${detail}` : ''}`)
+}
+
+function run(command, args, options = {}) {
+  try {
+    return execFileSync(command, args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...options }).trim()
+  } catch {
+    return undefined
+  }
+}
+
+function runInherited(command, args, env) {
+  return spawnSync(command, args, { cwd: root, stdio: 'inherit', env: { ...process.env, ...env } }).status === 0
+}
+
+// 1. 工具链与磁盘
+const node = process.versions.node
+if (nodeVersionSupported(node)) report('ok', `Node ${node}`)
+else report('fail', `Node ${node}`, '需要 22.19+ 或 24+（更低版本 DSH 会报 no adapter registered for provider）')
+
+const expectedPnpm = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).packageManager?.replace(/^pnpm@/, '')
+const pnpm = run('pnpm', ['--version'])
+if (!pnpm) report('fail', 'pnpm 未安装', `需要 ${expectedPnpm}：corepack enable`)
+else if (pnpm !== expectedPnpm) report('warn', `pnpm ${pnpm}`, `仓库指定 ${expectedPnpm}`)
+else report('ok', `pnpm ${pnpm}`)
+
+const disk = statfsSync(root)
+const freeBytes = disk.bavail * disk.bsize
+const totalBytes = disk.blocks * disk.bsize
+if (diskLow(freeBytes, totalBytes)) {
+  report('warn', `磁盘剩余 ${formatGiB(freeBytes)}`, '低于 max(10 GiB, 10%)，Agent 的命令会被拒绝')
+} else report('ok', `磁盘剩余 ${formatGiB(freeBytes)}`)
+
+const dockerVersion = run('docker', ['version', '--format', '{{.Server.Version}}'])
+const docker = Boolean(dockerVersion)
+if (!run('docker', ['--version'])) report('fail', 'Docker 未安装', '执行容器与开发数据库都需要 Docker 26+')
+else if (!docker) report('fail', 'Docker 未运行', '先启动 Docker Desktop')
+else if (!majorAtLeast(dockerVersion, 26)) report('fail', `Docker ${dockerVersion}`, '需要 26+')
+else report('ok', `Docker ${dockerVersion}`)
+
+// 2. .env
+const template = readFileSync(resolve(root, '.env.example'), 'utf8')
+const existing = existsSync(envPath) ? readFileSync(envPath, 'utf8') : null
+if (checkOnly) {
+  if (existing === null) report('fail', '.env 不存在', '运行 pnpm dev:setup')
+} else {
+  const prepared = prepareEnv(template, existing)
+  if (prepared.created || prepared.added.length > 0) {
+    writeFileSync(envPath, prepared.text, { mode: 0o600, flag: prepared.created ? 'wx' : 'w' })
+    report('fix', prepared.created ? '已创建 .env' : '已补全 .env', prepared.added.join('、'))
+  }
+}
+const fileValues = existsSync(envPath) ? parseEnv(readFileSync(envPath, 'utf8')) : {}
+// 与 node --env-file 一致：已有的进程环境变量优先于文件。
+const env = { ...fileValues, ...process.env }
+if (existsSync(envPath)) {
+  const review = reviewEnv(env)
+  for (const error of review.errors) report('fail', `.env：${error}`)
+  for (const warning of review.warnings) report('warn', `.env：${warning}`)
+  if (review.errors.length === 0) report('ok', '.env 必填项齐全')
+}
+
+// 3. 数据库、迁移与首个管理员
+const serverRequire = createRequire(resolve(root, 'server/package.json'))
+const postgres = serverRequire('postgres')
+const databaseUrl = env.DSH_WORK_DATABASE_URL
+
+async function connect() {
+  const sql = postgres(databaseUrl, { max: 1, connect_timeout: 5, onnotice: () => undefined })
+  try {
+    await sql`select 1`
+    return sql
+  } catch (error) {
+    await sql.end({ timeout: 1 }).catch(() => undefined)
+    return { error }
+  }
+}
+
+async function startDevDatabase() {
+  const url = new URL(databaseUrl)
+  return runInherited('docker', ['compose', '-f', 'scripts/dev/compose.yaml', 'up', '-d', '--wait'], {
+    DSH_WORK_DEV_POSTGRES_DB: url.pathname.slice(1) || DEV_DATABASE.database,
+    DSH_WORK_DEV_POSTGRES_USER: decodeURIComponent(url.username),
+    DSH_WORK_DEV_POSTGRES_PASSWORD: decodeURIComponent(url.password),
+    DSH_WORK_DEV_POSTGRES_PORT: url.port,
+  })
+}
+
+function portInUse(port) {
+  return new Promise(resolvePort => {
+    const socket = createConnection({ host: '127.0.0.1', port })
+    socket.setTimeout(1000)
+    socket.once('connect', () => { socket.destroy(); resolvePort(true) })
+    socket.once('error', () => resolvePort(false))
+    socket.once('timeout', () => { socket.destroy(); resolvePort(false) })
+  })
+}
+
+function devContainerRunning() {
+  return Boolean(run('docker', ['compose', '-f', 'scripts/dev/compose.yaml', 'ps', '--status', 'running', '-q', 'postgres'], {
+    env: { ...process.env, DSH_WORK_DEV_POSTGRES_DB: '-', DSH_WORK_DEV_POSTGRES_USER: '-', DSH_WORK_DEV_POSTGRES_PASSWORD: '-' },
+  }))
+}
+
+let sql
+if (databaseUrl) {
+  let connection = await connect()
+  if (connection.error && !checkOnly && docker && isDevDatabase(env)) {
+    const port = Number(new URL(databaseUrl).port)
+    if (await portInUse(port) && !devContainerRunning()) {
+      report('fail', `端口 ${port} 已被其他服务占用`, '在 .env 的 DSH_WORK_DATABASE_URL 中换一个端口后重新运行')
+    } else {
+      report('fix', '启动开发 PostgreSQL', `127.0.0.1:${port}`)
+      if (await startDevDatabase()) connection = await connect()
+    }
+  }
+  if (connection.error) {
+    const hint = isDevDatabase(env) ? (checkOnly ? '运行 pnpm dev:setup' : '') : '检查 DSH_WORK_DATABASE_URL 指向的数据库'
+    report('fail', `数据库无法连接：${connection.error.message}`, hint)
+  } else {
+    sql = connection
+    const host = new URL(databaseUrl)
+    report('ok', `数据库 ${host.hostname}:${host.port}${host.pathname}`)
+  }
+}
+
+async function appliedMigrations() {
+  const [table] = await sql`select to_regclass('schema_migrations') as name`
+  if (!table.name) return []
+  return (await sql`select version from schema_migrations`).map(row => row.version)
+}
+
+async function adminExists() {
+  const [row] = await sql`
+    select to_regclass('local_identity_bootstrap') is not null
+      and (exists (select 1 from local_identity_bootstrap) or exists (select 1 from local_user_credentials)) as present
+  `
+  return Boolean(row.present)
+}
+
+if (sql) {
+  const files = readdirSync(resolve(root, 'server/migrations'))
+  const applied = await appliedMigrations()
+  const pending = pendingMigrations(files, applied)
+  if (pending.length === 0) report('ok', `迁移已是最新（${applied.length} 条）`)
+  else if (applied.length === 0 && !checkOnly) {
+    report('fix', `新数据库，执行 ${pending.length} 条迁移`)
+    if (!runInherited('pnpm', ['--filter', '@dsh-work/server', 'db:migrate'])) report('fail', '迁移失败')
+  } else {
+    // 已有数据的库不在这里迁移：服务启动时会自动执行，执行前先自行备份。
+    report('warn', `${pending.length} 条迁移待执行`, `最新 ${pending.at(-1)}；启动服务时自动执行，先备份数据库`)
+  }
+
+  if (await adminExists().catch(() => false)) report('ok', '已初始化管理员')
+  else if (checkOnly) report('warn', '尚未初始化管理员', '运行 pnpm --filter @dsh-work/server auth:bootstrap')
+  else if (!process.stdin.isTTY) report('warn', '尚未初始化管理员', '在终端运行 pnpm --filter @dsh-work/server auth:bootstrap')
+  else {
+    report('fix', '初始化第一位管理员')
+    if (!runInherited('pnpm', ['--filter', '@dsh-work/server', 'auth:bootstrap'])) report('fail', '管理员初始化失败')
+  }
+  await sql.end({ timeout: 1 })
+}
+
+// 4. DSH Runtime
+const lock = JSON.parse(readFileSync(resolve(root, 'server/config/dsh/runtime-lock.json'), 'utf8'))
+let target
+try {
+  target = runtimeTarget(lock, env)
+} catch (error) {
+  report('fail', error.message)
+}
+if (target) {
+  const label = `DSH ${target.version}`
+  if (env.DSH_EXPECTED_VERSION && env.DSH_EXPECTED_VERSION !== target.version) {
+    report('fail', `.env 的 DSH_EXPECTED_VERSION=${env.DSH_EXPECTED_VERSION}`, `Runtime Lock（${target.name}）要求 ${target.version}`)
+  }
+  if (env.DSH_EXPECTED_COMMIT && env.DSH_EXPECTED_COMMIT !== target.commit) {
+    report('fail', '.env 的 DSH_EXPECTED_COMMIT 与 Runtime Lock 不一致', target.commit.slice(0, 12))
+  }
+  if (env.DSH_RUNTIME_COMMAND) report('info', `${label}：使用 DSH_RUNTIME_COMMAND，启动时校验`)
+  else {
+    const home = resolve(root, env.DSH_RUNTIME_HOME ?? env.DSH_REPOSITORY ?? '../deepseek-harness')
+    const pkgPath = resolve(home, 'package.json')
+    const version = existsSync(pkgPath) ? JSON.parse(readFileSync(pkgPath, 'utf8')).version : undefined
+    const commit = version ? run('git', ['rev-parse', 'HEAD'], { cwd: home }) : undefined
+    const guide = '见 docs/release/dsh-runtime-delivery.md'
+    if (!version) report('fail', `${label}：找不到 DSH checkout ${home}`, `设置 DSH_RUNTIME_HOME，${guide}`)
+    else if (version !== target.version) report('fail', `${label}：${home} 是 ${version}`, guide)
+    else if (commit !== target.commit) report('fail', `${label}：${home} 的提交 ${commit?.slice(0, 12) ?? '未知'}`, `需要 ${target.commit.slice(0, 12)}`)
+    else report('ok', label, home)
+  }
+}
+
+// 5. 执行镜像
+const image = env.DSH_WORK_EXECUTION_IMAGE
+if (image && docker) {
+  let present = Boolean(run('docker', ['image', 'inspect', '--format', '{{.Id}}', image]))
+  if (!present && !checkOnly) {
+    report('fix', '拉取执行镜像', image)
+    present = runInherited('docker', ['pull', image])
+  }
+  if (present) report('ok', '执行镜像已在本机')
+  else report('fail', '执行镜像不在本机', checkOnly ? `docker pull ${image}` : '')
+}
+
+console.log('')
+if (failures.length > 0) {
+  console.log(`${failures.length} 项未通过。处理后重新运行 pnpm ${checkOnly ? 'dev:doctor' : 'dev:setup'}。`)
+  process.exitCode = 1
+} else {
+  console.log('pnpm dev:all')
+  console.log('  员工端 http://localhost:4174/workbench')
+  console.log('  管理端 http://localhost:4180/overview')
+  console.log('  后端   http://localhost:4190/health')
+}

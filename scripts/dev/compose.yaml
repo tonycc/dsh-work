@@ -1,0 +1,24 @@
+# 本地开发 PostgreSQL，由 pnpm dev:setup 按 .env 的 DSH_WORK_DATABASE_URL 启动。
+# 只用于开发与可丢弃的集成测试库；生产使用 deploy/compose.yaml。
+name: dsh-work-dev
+
+services:
+  postgres:
+    image: postgres:17.11-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
+    environment:
+      POSTGRES_DB: ${DSH_WORK_DEV_POSTGRES_DB:?run pnpm dev:setup}
+      POSTGRES_USER: ${DSH_WORK_DEV_POSTGRES_USER:?run pnpm dev:setup}
+      POSTGRES_PASSWORD: ${DSH_WORK_DEV_POSTGRES_PASSWORD:?run pnpm dev:setup}
+    ports:
+      - "127.0.0.1:${DSH_WORK_DEV_POSTGRES_PORT:-15439}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
