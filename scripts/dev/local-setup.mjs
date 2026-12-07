@@ -2,7 +2,11 @@
 // 不读写文件、不启动进程，便于 local-setup.test.mjs 覆盖。
 
 import { createHash, randomBytes } from 'node:crypto'
+import { delimiter, relative, resolve, sep } from 'node:path'
 import { parseEnv as nodeParseEnv } from 'node:util'
+
+/** pnpm dev:setup 自动安装 DSH 的来源，DSH_GIT_URL 可改用镜像。 */
+export const DSH_GIT_URL = 'https://github.com/deepseek-ai/deepseek-harness.git'
 
 /** 开发 PostgreSQL（scripts/dev/compose.yaml）的默认参数。 */
 export const DEV_DATABASE = { host: '127.0.0.1', port: 15439, user: 'dsh_work', database: 'dsh_work' }
@@ -29,10 +33,19 @@ export function devProjectName(root) {
   return `dsh-work-dev-${createHash('sha256').update(root).digest('hex').slice(0, 8)}`
 }
 
-/** 把 KEY 设为 value：替换第一处已有或注释掉的同名行，没有就追加到末尾。 */
+/**
+ * 把 KEY 设为 value：有生效的同名行时替换最后一行（node --env-file 取最后一行）；
+ * 否则替换第一处注释掉的同名行；都没有就追加到末尾。
+ */
 export function setEnvValue(text, key, value) {
-  const line = new RegExp(`^#?\\s*${key}=.*$`, 'm')
-  if (line.test(text)) return text.replace(line, () => `${key}=${value}`)
+  const active = new RegExp(`^\\s*(?:export\\s+)?${key}=.*$`, 'gm')
+  const matches = [...text.matchAll(active)]
+  if (matches.length > 0) {
+    const last = matches.at(-1)
+    return `${text.slice(0, last.index)}${key}=${value}${text.slice(last.index + last[0].length)}`
+  }
+  const commented = new RegExp(`^#\\s*${key}=.*$`, 'm')
+  if (commented.test(text)) return text.replace(commented, () => `${key}=${value}`)
   return `${text.replace(/\n*$/, '\n')}${key}=${value}\n`
 }
 
@@ -138,4 +151,64 @@ export function isDevDatabase(values) {
 export function pendingMigrations(files, applied) {
   const done = new Set(applied)
   return files.filter(file => /^\d{4}_[a-z0-9_]+\.sql$/.test(file) && !done.has(file)).sort()
+}
+
+/**
+ * 按服务端（resolveDshRuntimeInstallation）的规则找 DSH：DSH_RUNTIME_COMMAND 优先；
+ * 否则 DSH_RUNTIME_HOME / DSH_REPOSITORY（相对路径按服务进程的工作目录 server/ 解析）；
+ * 都没有时是仓库旁的 ../deepseek-harness。
+ */
+export function locateDsh(root, env) {
+  if (env.DSH_RUNTIME_COMMAND) return { command: env.DSH_RUNTIME_COMMAND }
+  // 与服务端一样用 ??：设为空值时解析为 server/ 本身，而不是退回缺省位置。
+  const configured = env.DSH_RUNTIME_HOME ?? env.DSH_REPOSITORY
+  return {
+    home: configured !== undefined ? resolve(root, 'server', configured) : resolve(root, '../deepseek-harness'),
+    configured: configured !== undefined,
+  }
+}
+
+/** dev:setup 自动安装的位置：仓库内 .dsh/<version>，不放平台数据根 .runtime/。 */
+export function managedDshHome(root, version) {
+  return resolve(root, '.dsh', version)
+}
+
+/** 与 Runtime 目标不符的原因：missing、version、commit；一致时返回 undefined。 */
+export function dshMismatch(found, target) {
+  if (!found.version) return 'missing'
+  if (found.version !== target.version) return 'version'
+  if (found.commit !== target.commit) return 'commit'
+  return undefined
+}
+
+/**
+ * 是否由 dev:setup 安装到 .dsh/：没找到、未显式配置，或显式配置指向 .dsh/ 下的旧版本时安装；
+ * 显式配置的其他 checkout 版本不符时不覆盖，由用户处理。
+ */
+export function shouldInstallDsh(root, location, mismatch) {
+  if (!mismatch || location.command) return false
+  if (!location.configured || mismatch === 'missing') return true
+  const fromManaged = relative(resolve(root, '.dsh'), location.home)
+  return fromManaged !== '' && !fromManaged.startsWith('..') && !fromManaged.startsWith(sep)
+}
+
+/** 构建 DSH 时保留的网络设置：镜像源、代理与证书。 */
+const keptNpmConfig = /^npm_config_(?:registry|@[^:]+:registry|proxy|https_proxy|http_proxy|noproxy|no_proxy|strict_ssl|cafile|ca)$/i
+
+/**
+ * 构建 DSH 时的子进程环境：去掉 pnpm 传给 dev:setup 的 npm_* / pnpm_* 变量（保留镜像源、代理与证书）
+ * 与本仓库的 node_modules/.bin，让 DSH 只按它自己的 package.json 与锁文件安装；关闭 corepack 下载确认。
+ */
+export function dshBuildEnv(processEnv, root) {
+  const env = {}
+  for (const [key, value] of Object.entries(processEnv)) {
+    if (/^(?:npm|pnpm)_/i.test(key) && !keptNpmConfig.test(key)) continue
+    env[key] = value
+  }
+  const pathKey = Object.keys(env).find(key => key.toUpperCase() === 'PATH') ?? 'PATH'
+  env[pathKey] = (env[pathKey] ?? '').split(delimiter)
+    .filter(entry => entry && !(entry.startsWith(root + sep) && entry.includes(`${sep}node_modules${sep}`)))
+    .join(delimiter)
+  env.COREPACK_ENABLE_DOWNLOAD_PROMPT = '0'
+  return env
 }

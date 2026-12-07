@@ -114,6 +114,8 @@ DSH_HOME=/Users/deploy/.dsh
 服务端和部署预检都会失败关闭，不能通过修改 `runtime.env` 绕过 Release Lock。
 生产部署预检会明确拒绝 `DSH_RUNTIME_COMPATIBILITY`。
 
+本地开发可以不手工安装：`pnpm dev:setup` 找不到符合 Runtime Lock 的 checkout 时，按本节步骤下载并构建到仓库内 `.dsh/<version>/`，并写入 `DSH_RUNTIME_HOME`（见[开发与测试](../development/development.md)）。
+
 本地现有 checkout 使用以下显式配置：
 
 ```bash

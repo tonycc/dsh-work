@@ -54,8 +54,8 @@
 1. 检查 Node（22.19+ 或 24+）与 Docker（26+，守护进程在运行）；缺失或版本不符时打印安装方法并退出（GS6）。
 2. `corepack enable` 并准备 `package.json` 指定的 pnpm 版本。
 3. `pnpm install --frozen-lockfile`。
-4. `pnpm dev:setup --no-admin`：生成或补全 `.env`、准备数据库、获取 DSH（GS5）、拉取执行镜像；不在终端创建管理员。
-5. 后台启动服务（`pnpm dev:all`，日志写入 `logs/dev/`，已被 `.gitignore` 忽略），等待 `/health/ready`。
+4. `pnpm dev:setup --no-admin`：生成或补全 `.env`、准备数据库、获取 DSH（GS5）、拉取执行镜像；不在终端创建管理员。GS-S1 先调用不带参数的 `pnpm dev:setup`（终端创建管理员），GS-S2 有了初始化码后再改为 `--no-admin`。
+5. 后台启动服务（`pnpm dev:all`，单独的进程组，日志与进程号写入 `logs/dev/`，已被 `.gitignore` 忽略），等待 `/health/ready`。
 6. 平台未初始化时调用 `auth:setup-code`（GS7），打印初始化链接；已初始化时打印管理端地址。
 
 `dev:setup` 的改动：
