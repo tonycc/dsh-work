@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
 import {
-  DEV_DATABASE, devProjectName, diskLow, isDevDatabase, majorAtLeast, nodeVersionSupported, parseEnv, pendingMigrations,
-  prepareEnv, reviewEnv, runtimeTarget, setEnvValue,
+  DEV_DATABASE, devProjectName, diskLow, dshBuildEnv, dshMismatch, isDevDatabase, locateDsh, majorAtLeast, managedDshHome,
+  nodeVersionSupported, parseEnv, pendingMigrations, prepareEnv, reviewEnv, runtimeTarget, setEnvValue, shouldInstallDsh,
 } from './local-setup.mjs'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -94,4 +94,51 @@ test('版本、Runtime 目标、磁盘与迁移判断', () => {
   assert.deepEqual(pendingMigrations(['0002_b.sql', '0001_a.sql', 'README.md', '0003_c.sql'], ['0001_a.sql']), ['0002_b.sql', '0003_c.sql'])
   assert.equal(isDevDatabase({ DSH_WORK_DATABASE_URL: 'postgres://u:p@127.0.0.1:15433/x' }), false)
   assert.equal(isDevDatabase({ DSH_WORK_DEV_POSTGRES: 'compose', DSH_WORK_DATABASE_URL: 'postgres://u:p@db.internal:5432/x' }), false)
+})
+
+test('locateDsh 与服务端一致：命令优先，显式路径按 server/ 解析，缺省为仓库旁的 checkout', () => {
+  assert.deepEqual(locateDsh('/r/dsh-work', { DSH_RUNTIME_COMMAND: '/opt/dsh', DSH_RUNTIME_HOME: '/x' }), { command: '/opt/dsh' })
+  assert.deepEqual(locateDsh('/r/dsh-work', { DSH_RUNTIME_HOME: '../dsh' }), { home: '/r/dsh-work/dsh', configured: true })
+  assert.deepEqual(locateDsh('/r/dsh-work', { DSH_REPOSITORY: '/abs/dsh' }), { home: '/abs/dsh', configured: true })
+  assert.deepEqual(locateDsh('/r/dsh-work', {}), { home: '/r/deepseek-harness', configured: false })
+  assert.equal(managedDshHome('/r/dsh-work', '0.1.2-rc.1'), '/r/dsh-work/.dsh/0.1.2-rc.1')
+})
+
+test('dshMismatch 依次检查是否存在、版本、提交', () => {
+  const target = { version: '1.0.0', commit: 'abc' }
+  assert.equal(dshMismatch({}, target), 'missing')
+  assert.equal(dshMismatch({ version: '0.9.0', commit: 'abc' }, target), 'version')
+  assert.equal(dshMismatch({ version: '1.0.0', commit: 'def' }, target), 'commit')
+  assert.equal(dshMismatch({ version: '1.0.0', commit: 'abc' }, target), undefined)
+})
+
+test('shouldInstallDsh：已核验通过不装；未配置或缺失时装；不覆盖用户自己配置的其他 checkout', () => {
+  const r = '/r/dsh-work'
+  const unconfigured = { home: '/r/deepseek-harness', configured: false }
+  const own = { home: '/opt/dsh', configured: true }
+  const managedOld = { home: '/r/dsh-work/.dsh/0.1.1', configured: true }
+  assert.equal(shouldInstallDsh(r, unconfigured, undefined), false)
+  assert.equal(shouldInstallDsh(r, unconfigured, 'missing'), true)
+  assert.equal(shouldInstallDsh(r, unconfigured, 'version'), true)
+  assert.equal(shouldInstallDsh(r, own, 'missing'), true)
+  assert.equal(shouldInstallDsh(r, own, 'version'), false)
+  assert.equal(shouldInstallDsh(r, own, 'commit'), false)
+  assert.equal(shouldInstallDsh(r, managedOld, 'version'), true)
+  assert.equal(shouldInstallDsh(r, { home: '/r/dsh-work/.dsh-other/x', configured: true }, 'version'), false)
+  assert.equal(shouldInstallDsh(r, { command: '/opt/dsh' }, 'missing'), false)
+})
+
+test('dshBuildEnv 去掉 pnpm 传入的变量与本仓库的 node_modules/.bin', () => {
+  const env = dshBuildEnv({
+    PATH: '/r/dsh-work/node_modules/.bin:/r/dsh-work/scripts/node_modules/.bin:/usr/bin:/r/other/node_modules/.bin',
+    npm_config_frozen_lockfile: 'true',
+    npm_package_name: 'dsh-work',
+    PNPM_SCRIPT_SRC_DIR: '/r/dsh-work',
+    HOME: '/home/u',
+  }, '/r/dsh-work')
+  assert.deepEqual(env, {
+    PATH: '/usr/bin:/r/other/node_modules/.bin',
+    HOME: '/home/u',
+    COREPACK_ENABLE_DOWNLOAD_PROMPT: '0',
+  })
 })

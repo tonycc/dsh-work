@@ -22,13 +22,16 @@ pnpm test:e2e
 
 服务端没有免数据库的内存模式：启动时必须配置 `DSH_WORK_DATABASE_URL`，所有请求都需要登录。旧的 `DSH_WORK_AUTH_MODE=prototype` 已移除，设置后服务会拒绝启动并提示删除。
 
-`pnpm dev:setup` 自动完成下面的第 1、2、4 步，并检查第 3 步；`pnpm dev:doctor` 只检查不修改，可在服务异常时先跑一遍。脚本行为：
+根目录的 `./install.sh` 检查 Node、Docker、git，启用指定版本的 pnpm，安装依赖后运行 `pnpm dev:setup`，再在后台运行 `pnpm dev:all`（日志与进程号在 `logs/dev/`，停止用 `kill -- -$(cat logs/dev/dev-all.pid)`）。
+
+`pnpm dev:setup` 自动完成下面的第 1～4 步；`pnpm dev:doctor` 只检查不修改，可在服务异常时先跑一遍。脚本行为：
 
 - 检查 Node、pnpm、Docker 版本与磁盘余量（低于 max(10 GiB, 10%) 时 Agent 的命令会被拒绝）。
 - 没有 `.env` 时从模板生成：随机的 `DSH_WORK_SESSION_SECRET`、`DSH_CREDENTIAL_MASTER_KEY`，数据库指向 `scripts/dev/compose.yaml` 管理的本机 PostgreSQL（默认 `127.0.0.1:15439`，标记为 `DSH_WORK_DEV_POSTGRES=compose`），`DSH_WORK_TEST_DATABASE_URL` 指向同一实例的 `postgres` 维护库；DSH 目标取 Runtime Lock 的正式版本（不启用开发兼容模式），与 [Runtime 指南](../release/dsh-runtime-delivery.md) 安装的版本一致。已有 `.env` 只补缺失的 Session Secret 与凭据主密钥。
 - 只为空数据库执行迁移；已有数据的库只报告待执行的迁移数，由服务启动时执行，执行前自行备份。
-- 还没有管理员时，在交互终端里调用 `auth:bootstrap`；非交互环境只提示命令。
-- 核对 DSH checkout 的版本与提交是否符合 Runtime Lock，执行镜像不在本机时按摘要拉取。
+- 还没有管理员时，在交互终端里调用 `auth:bootstrap`；非交互环境只提示命令；`--no-admin` 时只提示。
+- 按服务端的规则找 DSH（`DSH_RUNTIME_COMMAND`，否则 `DSH_RUNTIME_HOME` / `DSH_REPOSITORY`，否则 `../deepseek-harness`），核对版本与提交是否符合 Runtime Lock。没找到、未显式配置，或配置指向 `.dsh/` 下的旧版本时，下载锁定提交到 `.dsh/<version>/`，`pnpm install --frozen-lockfile`、`pnpm run build`、核验后把绝对路径写入 `.env` 的 `DSH_RUNTIME_HOME`；显式配置的其他 checkout 版本不符时只报错，不覆盖。GitHub 不通时在 `.env` 设置 `DSH_GIT_URL` 改用镜像。`.dsh/` 不在平台数据根 `.runtime/` 下，不随业务数据备份。
+- 执行镜像不在本机时按摘要拉取。
 
 开发库的 compose 项目名按代码目录生成（`dsh-work-dev-<目录摘要>`），同一台电脑上的多个 checkout 各有自己的容器和数据卷，但默认端口相同：第二个 checkout 运行时会提示端口被占用，在它的 `.env` 中给 `DSH_WORK_DATABASE_URL` 换一个端口即可。改用自己的数据库时删除 `DSH_WORK_DEV_POSTGRES`。拉取固定摘要的 PostgreSQL 镜像太慢时，可在 `.env` 设置 `DSH_WORK_DEV_POSTGRES_IMAGE` 改用本机已有的 PostgreSQL 17 镜像。开发数据卷只在首次创建时设置密码，删除 `.env` 重新生成后会认证失败，脚本会提示恢复原地址或删除本目录的数据卷。`DSH_RUNTIME_HOME` 写相对路径时与服务端一样相对 `server/` 目录解析，建议写绝对路径。
 

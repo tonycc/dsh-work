@@ -1,18 +1,21 @@
 // 本地开发环境：pnpm dev:setup 准备，pnpm dev:doctor（--check）只检查、不做任何修改。
 // 可以重复运行：已有 .env 的值、已有数据库与已初始化的管理员都不会被改动。
+// --no-admin：没有管理员时只提示，不在终端创建（交给浏览器初始化）。
 
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { createConnection } from 'node:net'
 import { resolve } from 'node:path'
 import {
-  DEV_DATABASE, devProjectName, diskLow, formatGiB, isDevDatabase, majorAtLeast, nodeVersionSupported, parseEnv,
-  pendingMigrations, prepareEnv, reviewEnv, runtimeTarget,
+  DEV_DATABASE, DSH_GIT_URL, devProjectName, diskLow, dshBuildEnv, dshMismatch, formatGiB, isDevDatabase, locateDsh,
+  majorAtLeast, managedDshHome, nodeVersionSupported, parseEnv, pendingMigrations, prepareEnv, reviewEnv, runtimeTarget,
+  setEnvValue, shouldInstallDsh,
 } from './local-setup.mjs'
 
 const root = resolve(import.meta.dirname, '../..')
 const checkOnly = process.argv.includes('--check')
+const noAdmin = process.argv.includes('--no-admin')
 const envPath = resolve(root, '.env')
 const failures = []
 
@@ -196,6 +199,7 @@ if (sql) {
   if (pending.length > 0) report('info', '迁移完成后再检查管理员')
   else if (await adminExists()) report('ok', '已初始化管理员')
   else if (checkOnly) report('warn', '尚未初始化管理员', '运行 pnpm --filter @dsh-work/server auth:bootstrap')
+  else if (noAdmin) report('info', '尚未初始化管理员')
   else if (!process.stdin.isTTY) report('warn', '尚未初始化管理员', '在终端运行 pnpm --filter @dsh-work/server auth:bootstrap')
   else {
     report('fix', '初始化第一位管理员')
@@ -219,20 +223,82 @@ if (target) {
   if (env.DSH_EXPECTED_COMMIT && env.DSH_EXPECTED_COMMIT !== target.commit) {
     report('fail', '.env 的 DSH_EXPECTED_COMMIT 与 Runtime Lock 不一致', target.commit.slice(0, 12))
   }
-  if (env.DSH_RUNTIME_COMMAND) report('info', `${label}：使用 DSH_RUNTIME_COMMAND，启动时校验`)
+  const location = locateDsh(root, env)
+  if (location.command) report('info', `${label}：使用 DSH_RUNTIME_COMMAND，启动时校验`)
   else {
-    // 与服务端一致：显式路径相对服务进程的工作目录 server/，缺省值相对仓库根目录。
-    const configuredHome = env.DSH_RUNTIME_HOME ?? env.DSH_REPOSITORY
-    const home = configuredHome ? resolve(root, 'server', configuredHome) : resolve(root, '../deepseek-harness')
-    const pkgPath = resolve(home, 'package.json')
-    const version = existsSync(pkgPath) ? JSON.parse(readFileSync(pkgPath, 'utf8')).version : undefined
-    const commit = version ? run('git', ['rev-parse', 'HEAD'], { cwd: home }) : undefined
     const guide = '见 docs/release/dsh-runtime-delivery.md'
-    if (!version) report('fail', `${label}：找不到 DSH checkout ${home}`, `设置 DSH_RUNTIME_HOME，${guide}`)
-    else if (version !== target.version) report('fail', `${label}：${home} 是 ${version}`, guide)
-    else if (commit !== target.commit) report('fail', `${label}：${home} 的提交 ${commit?.slice(0, 12) ?? '未知'}`, `需要 ${target.commit.slice(0, 12)}`)
-    else report('ok', label, home)
+    const found = inspectDsh(location.home)
+    const mismatch = dshMismatch(found, target)
+    if (!mismatch) report('ok', label, location.home)
+    else if (checkOnly || !shouldInstallDsh(root, location, mismatch)) {
+      const managed = !location.configured && mismatch === 'missing'
+      if (mismatch === 'missing') report('fail', `${label}：找不到 DSH checkout ${location.home}`, managed ? '运行 pnpm dev:setup 自动安装' : `检查 DSH_RUNTIME_HOME，${guide}`)
+      else if (mismatch === 'version') report('fail', `${label}：${location.home} 是 ${found.version}`, checkOnly ? '运行 pnpm dev:setup' : guide)
+      else report('fail', `${label}：${location.home} 的提交 ${found.commit?.slice(0, 12) ?? '未知'}`, `需要 ${target.commit.slice(0, 12)}`)
+    } else {
+      const home = managedDshHome(root, target.version)
+      if (installDsh(target, home)) {
+        // 写绝对路径：相对路径会按服务进程的工作目录 server/ 解析。
+        writeFileSync(envPath, setEnvValue(readFileSync(envPath, 'utf8'), 'DSH_RUNTIME_HOME', home), { mode: 0o600 })
+        report('ok', label, home)
+        if (process.env.DSH_RUNTIME_HOME || (!fileValues.DSH_RUNTIME_HOME && process.env.DSH_REPOSITORY)) {
+          report('warn', '当前 Shell 设置的 DSH_RUNTIME_HOME / DSH_REPOSITORY 优先于 .env', '取消设置后服务才会使用新安装的 DSH')
+        }
+      }
+    }
   }
+}
+
+function inspectDsh(home) {
+  const pkgPath = resolve(home, 'package.json')
+  const version = existsSync(pkgPath) ? JSON.parse(readFileSync(pkgPath, 'utf8')).version : undefined
+  const commit = version ? run('git', ['rev-parse', 'HEAD'], { cwd: home }) : undefined
+  return { version, commit }
+}
+
+/**
+ * 按 Runtime Lock 安装 DSH 到 home：检出锁定提交、安装依赖、构建并核验。
+ * 完成后在 .git 内写标记；没有标记的目录视为上次中断，删除重装。
+ */
+function installDsh(target, home) {
+  const marker = resolve(home, '.git', 'dsh-work-installed')
+  if (existsSync(marker) && !dshMismatch(inspectDsh(home), target)) return true
+  if (!run('git', ['--version'])) {
+    report('fail', `DSH ${target.version}：需要 git 才能自动安装`)
+    return false
+  }
+  const free = statfsSync(root)
+  if (free.bavail * free.bsize < 3 * 1024 ** 3) {
+    report('fail', `DSH ${target.version}：磁盘剩余 ${formatGiB(free.bavail * free.bsize)}`, '安装需要约 2 GiB')
+    return false
+  }
+  const url = env.DSH_GIT_URL || DSH_GIT_URL
+  report('fix', `下载 DSH ${target.version}`, `${url} → ${home}`)
+  rmSync(home, { recursive: true, force: true })
+  mkdirSync(home, { recursive: true })
+  const buildEnv = dshBuildEnv(process.env, root)
+  const step = (command, args) => spawnSync(command, args, { cwd: home, stdio: 'inherit', env: buildEnv }).status === 0
+  const fetched = step('git', ['init', '-q'])
+    && step('git', ['remote', 'add', 'origin', url])
+    // 只取锁定提交；镜像不支持按提交获取时退回完整获取。
+    && (step('git', ['fetch', '--depth', '1', 'origin', target.commit]) || step('git', ['fetch', 'origin']))
+    && step('git', ['-c', 'advice.detachedHead=false', 'checkout', '-q', '--detach', target.commit])
+  if (!fetched) {
+    report('fail', `DSH ${target.version}：下载失败`, '网络不通时在 .env 设置 DSH_GIT_URL 为镜像地址，或设置 DSH_RUNTIME_HOME 指向已有安装')
+    return false
+  }
+  report('fix', `构建 DSH ${target.version}`, '安装依赖与构建需要几分钟')
+  if (!step('pnpm', ['install', '--frozen-lockfile']) || !step('pnpm', ['run', 'build'])) {
+    report('fail', `DSH ${target.version}：构建失败`, `查看上方输出；重新运行 pnpm dev:setup 会重新安装 ${home}`)
+    return false
+  }
+  const mismatch = dshMismatch(inspectDsh(home), target)
+  if (mismatch) {
+    report('fail', `DSH ${target.version}：安装后核验失败（${mismatch}）`, home)
+    return false
+  }
+  writeFileSync(marker, `${target.version} ${target.commit}\n`)
+  return true
 }
 
 // 5. 执行镜像
