@@ -25,12 +25,12 @@ pnpm test:e2e
 `pnpm dev:setup` 自动完成下面的第 1、2、4 步，并检查第 3 步；`pnpm dev:doctor` 只检查不修改，可在服务异常时先跑一遍。脚本行为：
 
 - 检查 Node、pnpm、Docker 版本与磁盘余量（低于 max(10 GiB, 10%) 时 Agent 的命令会被拒绝）。
-- 没有 `.env` 时从模板生成：随机的 `DSH_WORK_SESSION_SECRET`、`DSH_CREDENTIAL_MASTER_KEY`，数据库指向 `scripts/dev/compose.yaml` 管理的本机 PostgreSQL（`127.0.0.1:15439`，标记为 `DSH_WORK_DEV_POSTGRES=compose`），`DSH_WORK_TEST_DATABASE_URL` 指向同一实例的 `postgres` 维护库。已有 `.env` 只补缺失的 Session Secret 与凭据主密钥。
+- 没有 `.env` 时从模板生成：随机的 `DSH_WORK_SESSION_SECRET`、`DSH_CREDENTIAL_MASTER_KEY`，数据库指向 `scripts/dev/compose.yaml` 管理的本机 PostgreSQL（`127.0.0.1:15439`，标记为 `DSH_WORK_DEV_POSTGRES=compose`），`DSH_WORK_TEST_DATABASE_URL` 指向同一实例的 `postgres` 维护库；DSH 目标取 Runtime Lock 的正式版本（不启用开发兼容模式），与 [Runtime 指南](../release/dsh-runtime-delivery.md) 安装的版本一致。已有 `.env` 只补缺失的 Session Secret 与凭据主密钥。
 - 只为空数据库执行迁移；已有数据的库只报告待执行的迁移数，由服务启动时执行，执行前自行备份。
 - 还没有管理员时，在交互终端里调用 `auth:bootstrap`；非交互环境只提示命令。
 - 核对 DSH checkout 的版本与提交是否符合 Runtime Lock，执行镜像不在本机时按摘要拉取。
 
-数据库端口被占用时，修改 `.env` 中 `DSH_WORK_DATABASE_URL` 的端口后重新运行。改用自己的数据库时删除 `DSH_WORK_DEV_POSTGRES`。
+数据库端口被占用时，修改 `.env` 中 `DSH_WORK_DATABASE_URL` 的端口后重新运行。改用自己的数据库时删除 `DSH_WORK_DEV_POSTGRES`。拉取固定摘要的 PostgreSQL 镜像太慢时，可设置 `DSH_WORK_DEV_POSTGRES_IMAGE` 改用本机已有的 PostgreSQL 17 镜像。开发数据卷只在首次创建时设置密码，删除 `.env` 重新生成后会认证失败，脚本会提示恢复原地址或删除数据卷。
 
 手动配置步骤：
 

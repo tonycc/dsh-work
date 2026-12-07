@@ -23,7 +23,7 @@ test('setEnvValue 替换注释行，找不到时追加', () => {
 })
 
 test('没有 .env 时从模板生成可启动的配置', () => {
-  const { text, created } = prepareEnv(template, null, secrets)
+  const { text, created } = prepareEnv(template, null, lock, secrets)
   const values = parseEnv(text)
   assert.equal(created, true)
   assert.equal(values.DSH_WORK_DATABASE_URL, `postgres://dsh_work:dbpass@127.0.0.1:${DEV_DATABASE.port}/dsh_work`)
@@ -31,6 +31,10 @@ test('没有 .env 时从模板生成可启动的配置', () => {
   assert.equal(values.DSH_WORK_SESSION_SECRET, secrets.sessionSecret)
   assert.equal(values.DSH_CREDENTIAL_MASTER_KEY, secrets.credentialMasterKey)
   assert.equal(values.DSH_CREDENTIAL_MASTER_KEY_ID, 'v1')
+  assert.equal(values.DSH_RUNTIME_COMPATIBILITY, undefined)
+  assert.equal(runtimeTarget(lock, values).version, lock.version)
+  assert.equal(values.DSH_EXPECTED_VERSION, lock.version)
+  assert.equal(values.DSH_EXPECTED_COMMIT, lock.commit)
   assert.deepEqual(reviewEnv(values), { errors: [], warnings: [] })
   assert.equal(values.DSH_WORK_DEV_POSTGRES, 'compose')
   assert.equal(isDevDatabase(values), true)
@@ -38,13 +42,13 @@ test('没有 .env 时从模板生成可启动的配置', () => {
 
 test('已有 .env 只追加缺失的密钥，不改已有值', () => {
   const existing = 'DSH_WORK_DATABASE_URL=postgres://u:p@db:5432/x\nDSH_WORK_SESSION_SECRET=keep-this-secret-value-of-32-chars!!\n'
-  const result = prepareEnv(template, existing, secrets)
+  const result = prepareEnv(template, existing, lock, secrets)
   assert.ok(result.text.startsWith(existing))
   assert.deepEqual(result.added, ['DSH_CREDENTIAL_MASTER_KEY'])
   const values = parseEnv(result.text)
   assert.equal(values.DSH_WORK_SESSION_SECRET, 'keep-this-secret-value-of-32-chars!!')
   assert.equal(values.DSH_CREDENTIAL_MASTER_KEY_ID, 'v1')
-  const again = prepareEnv(template, result.text, secrets)
+  const again = prepareEnv(template, result.text, lock, secrets)
   assert.equal(again.text, result.text)
   assert.deepEqual(again.added, [])
 })

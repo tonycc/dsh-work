@@ -60,12 +60,13 @@ else if (!majorAtLeast(dockerVersion, 26)) report('fail', `Docker ${dockerVersio
 else report('ok', `Docker ${dockerVersion}`)
 
 // 2. .env
+const lock = JSON.parse(readFileSync(resolve(root, 'server/config/dsh/runtime-lock.json'), 'utf8'))
 const template = readFileSync(resolve(root, '.env.example'), 'utf8')
 const existing = existsSync(envPath) ? readFileSync(envPath, 'utf8') : null
 if (checkOnly) {
   if (existing === null) report('fail', '.env 不存在', '运行 pnpm dev:setup')
 } else {
-  const prepared = prepareEnv(template, existing)
+  const prepared = prepareEnv(template, existing, lock)
   if (prepared.created || prepared.added.length > 0) {
     writeFileSync(envPath, prepared.text, { mode: 0o600, flag: prepared.created ? 'wx' : 'w' })
     report('fix', prepared.created ? '已创建 .env' : '已补全 .env', prepared.added.join('、'))
@@ -136,7 +137,11 @@ if (databaseUrl) {
     }
   }
   if (connection.error) {
-    const hint = isDevDatabase(env) ? (checkOnly ? '运行 pnpm dev:setup' : '') : '检查 DSH_WORK_DATABASE_URL 指向的数据库'
+    let hint = isDevDatabase(env) ? (checkOnly ? '运行 pnpm dev:setup' : '') : '检查 DSH_WORK_DATABASE_URL 指向的数据库'
+    // Postgres 只在数据卷首次初始化时设置密码：重新生成 .env 后新密码与已有数据卷不一致。
+    if (isDevDatabase(env) && connection.error.code === '28P01') {
+      hint = '开发数据卷是用另一个密码建的：恢复原来的 DSH_WORK_DATABASE_URL，或确认不要其中数据后运行 docker compose -f scripts/dev/compose.yaml down -v（会删除开发库全部数据）'
+    }
     report('fail', `数据库无法连接：${connection.error.message}`, hint)
   } else {
     sql = connection
@@ -183,7 +188,6 @@ if (sql) {
 }
 
 // 4. DSH Runtime
-const lock = JSON.parse(readFileSync(resolve(root, 'server/config/dsh/runtime-lock.json'), 'utf8'))
 let target
 try {
   target = runtimeTarget(lock, env)

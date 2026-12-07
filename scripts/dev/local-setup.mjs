@@ -54,12 +54,15 @@ function devDatabaseUrl(password, database = DEV_DATABASE.database) {
 
 /**
  * 生成或补全 .env。
- * 没有 .env 时从模板创建，数据库指向开发 PostgreSQL，并写入随机生成的密钥；
+ * 没有 .env 时从模板创建，数据库指向开发 PostgreSQL，DSH 目标取 Runtime Lock，并写入随机生成的密钥；
  * 已有 .env 时只追加缺失的 Session Secret 与凭据主密钥，其他已有值一律不改。
  */
-export function prepareEnv(template, existing, secrets = generatedSecrets()) {
+export function prepareEnv(template, existing, lock, secrets = generatedSecrets()) {
   if (existing === null) {
-    let text = template
+    // 新环境按 Runtime Lock 的正式版本（DSH Runtime 指南安装的版本），不沿用模板里的开发兼容模式。
+    let text = template.replace(/^DSH_RUNTIME_COMPATIBILITY=/m, '# DSH_RUNTIME_COMPATIBILITY=')
+    text = setEnvValue(text, 'DSH_EXPECTED_VERSION', lock.version)
+    text = setEnvValue(text, 'DSH_EXPECTED_COMMIT', lock.commit)
     text = setEnvValue(text, 'DSH_WORK_DATABASE_URL', devDatabaseUrl(secrets.databasePassword))
     text = text.replace(/^DSH_WORK_DATABASE_URL=.*$/m, line => `${line}\n# pnpm dev:setup 用 scripts/dev/compose.yaml 管理这个库；改用自己的数据库时删除下一行。\nDSH_WORK_DEV_POSTGRES=compose`)
     text = setEnvValue(text, 'DSH_WORK_TEST_DATABASE_URL', devDatabaseUrl(secrets.databasePassword, 'postgres'))

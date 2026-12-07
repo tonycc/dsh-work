@@ -4,7 +4,7 @@ name: dsh-work-dev
 
 services:
   postgres:
-    image: postgres:17.11-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
+    image: ${DSH_WORK_DEV_POSTGRES_IMAGE:-postgres:17.11-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73}
     environment:
       POSTGRES_DB: ${DSH_WORK_DEV_POSTGRES_DB:?run pnpm dev:setup}
       POSTGRES_USER: ${DSH_WORK_DEV_POSTGRES_USER:?run pnpm dev:setup}
