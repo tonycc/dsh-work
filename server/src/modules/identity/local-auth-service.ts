@@ -14,6 +14,7 @@ import { lockPlatformAdminInvariant, requireAnotherPlatformAdmin } from './admin
 import { hashPassword, normalizeUsername, verifyPassword } from './password.ts'
 import { loginAccountCandidates, normalizeLoginAccount } from './login-account.ts'
 import { hashOpaque, randomOpaque } from './secure-values.ts'
+import { generateSetupCode, hashSetupCode, normalizeSetupCode, SETUP_CODE_TTL_MINUTES } from './setup-codes.ts'
 import { buildLocalAuthorizationContext, IdentitySessionRepository, type RawAuthorizationRow } from './session-repository.ts'
 import { markVerifiedIdentity } from '../../domain/verified-identity.ts'
 import type { ApiAudience, IdentityProvider, LocalIdentityConfiguration, RequestIdentity } from './types.ts'
@@ -465,26 +466,89 @@ export class LocalAuthService {
     }
   }
 
-  /** Operator-only, one-time command. No HTTP bootstrap endpoint or default password. */
+  /**
+   * 首位管理员：终端命令 auth:bootstrap，或浏览器凭初始化码（setupAdmin）。没有默认密码；
+   * 平台已初始化（初始化账本有记录或任一本地账号存在）后两条入口都关闭。
+   */
   async bootstrap(input: LocalAccountInput) {
     const username = normalizeLoginAccount(input.username)
     const passwordHash = await hashPassword(input.password)
     return this.database.begin(async transaction => {
       await lockPlatformAdminInvariant(transaction)
-      const [closed] = await transaction`
-        select tenant_id from local_identity_bootstrap where tenant_id = ${tenantId}
-        union all select tenant_id from local_user_credentials where tenant_id = ${tenantId} limit 1
-      `
-      if (closed) throw new IdentityAccessError(409, 'bootstrap_closed', '独立账号初始化已完成，不能重复初始化或通过此命令恢复权限')
-      const userId = await insertAccount(transaction, input, username, passwordHash, false)
-      await transaction`
-        insert into user_roles (tenant_id, user_id, role_id, granted_by)
-        values (${tenantId}, ${userId}, 'role-platform-admin', ${userId}) on conflict do nothing
-      `
-      await transaction`insert into local_identity_bootstrap (tenant_id, user_id) values (${tenantId}, ${userId})`
+      if (await identityInitialized(transaction)) throw new IdentityAccessError(409, 'bootstrap_closed', '独立账号初始化已完成，不能重复初始化或通过此命令恢复权限')
+      const userId = await insertFirstAdmin(transaction, input, username, passwordHash)
       await localAudit(transaction, userId, 'identity.local.bootstrap', 'success')
       return { userId, username }
     })
+  }
+
+  /** auth:setup-code：作废未用的初始化码并生成新码（30 分钟有效）。平台已初始化时拒绝。 */
+  async issueSetupCode() {
+    const code = generateSetupCode()
+    const expiresAt = await this.database.begin(async transaction => {
+      await lockPlatformAdminInvariant(transaction)
+      if (await identityInitialized(transaction)) throw setupClosed()
+      await transaction`update local_setup_codes set revoked_at = now() where tenant_id = ${tenantId} and revoked_at is null`
+      const [row] = await transaction<{ expiresAt: Date }[]>`
+        insert into local_setup_codes (code_hash, tenant_id, expires_at)
+        values (${hashSetupCode(normalizeSetupCode(code)!)}, ${tenantId}, now() + make_interval(mins => ${SETUP_CODE_TTL_MINUTES}))
+        returning expires_at as "expiresAt"
+      `
+      return row!.expiresAt
+    })
+    return { code, expiresAt }
+  }
+
+  /**
+   * 校验初始化码，不消费。初始化码只有一个，限流用全局键（与登录一致，不按来源地址）：
+   * 连续猜错 10 次锁 15 分钟。
+   */
+  async verifySetupCode(request: IncomingMessage, code: unknown) {
+    validateRequestOrigin(request, this.configuration.audiences.admin)
+    await this.limiter.consume(setupRateLimitKey)
+    const hash = setupCodeHash(code)
+    if (await identityInitialized(this.database)) throw setupClosed()
+    const [row] = await this.database`
+      select 1 from local_setup_codes
+       where tenant_id = ${tenantId} and code_hash = ${hash} and revoked_at is null and expires_at > now()
+    `
+    if (!row) throw setupCodeInvalid()
+    await this.limiter.clear(setupRateLimitKey)
+    return { valid: true as const }
+  }
+
+  /** 浏览器向导第二步：凭初始化码创建首位管理员，同一事务内作废初始化码并签发管理端会话。 */
+  async setupAdmin(request: IncomingMessage, input: { code: unknown; username: unknown; name: unknown; password: unknown }) {
+    const settings = this.configuration.audiences.admin
+    validateRequestOrigin(request, settings)
+    await this.limiter.consume(setupRateLimitKey)
+    const hash = setupCodeHash(input.code)
+    const username = normalizeLoginAccount(input.username)
+    const passwordHash = await hashPassword(input.password)
+    const sessionToken = randomOpaque()
+    const userId = await this.database.begin(async transaction => {
+      await lockPlatformAdminInvariant(transaction)
+      if (await identityInitialized(transaction)) throw setupClosed()
+      const [consumed] = await transaction`
+        update local_setup_codes set revoked_at = now()
+         where tenant_id = ${tenantId} and code_hash = ${hash} and revoked_at is null and expires_at > now()
+        returning code_hash
+      `
+      if (!consumed) throw setupCodeInvalid()
+      const created = await insertFirstAdmin(transaction, { username: input.username as string, name: input.name as string, password: '' }, username, passwordHash)
+      const authorization = await this.repository.resolveAuthorization(created, transaction)
+      assertAudienceAccess('admin', authorization.permissions, false)
+      await this.insertPasswordSession(transaction, created, 'admin', hashOpaque(sessionToken), authorization.authorizationVersion)
+      await localAudit(transaction, created, 'identity.local.bootstrap', 'success', { via: 'setup-code' })
+      return created
+    })
+    await this.limiter.clear(setupRateLimitKey)
+    const origin = resolveRequestOrigin(request, settings)
+    return {
+      userId,
+      location: new URL('/model-governance', origin).toString(),
+      sessionCookie: serializeCookie(settings.sessionCookieName, sessionToken, this.sessionTtl(), this.configuration.cookieSecure),
+    }
   }
 
   async createAccount(input: LocalAccountInput, actorId: string) {
@@ -557,6 +621,41 @@ export class LocalAuthService {
     })
     return { userId, status }
   }
+}
+
+const setupRateLimitKey = 'setup-code'
+
+/** 平台是否已初始化：初始化账本有记录或任一本地账号存在。终端与浏览器两条首位管理员入口共用。 */
+export async function identityInitialized(database: DatabaseClient | DatabaseTransaction) {
+  const [row] = await database`
+    select tenant_id from local_identity_bootstrap where tenant_id = ${tenantId}
+    union all select tenant_id from local_user_credentials where tenant_id = ${tenantId} limit 1
+  `
+  return Boolean(row)
+}
+
+async function insertFirstAdmin(transaction: DatabaseTransaction, input: LocalAccountInput, username: string, passwordHash: string) {
+  const userId = await insertAccount(transaction, input, username, passwordHash, false)
+  await transaction`
+    insert into user_roles (tenant_id, user_id, role_id, granted_by)
+    values (${tenantId}, ${userId}, 'role-platform-admin', ${userId}) on conflict do nothing
+  `
+  await transaction`insert into local_identity_bootstrap (tenant_id, user_id) values (${tenantId}, ${userId})`
+  return userId
+}
+
+function setupCodeHash(code: unknown) {
+  const normalized = normalizeSetupCode(code)
+  if (!normalized) throw setupCodeInvalid()
+  return hashSetupCode(normalized)
+}
+
+function setupClosed() {
+  return new IdentityAccessError(409, 'setup_closed', '平台已完成初始化，请使用管理员账号登录')
+}
+
+function setupCodeInvalid() {
+  return new IdentityAccessError(401, 'setup_code_invalid', '初始化链接无效或已过期，请在服务器上重新运行 ./install.sh 获取新链接')
 }
 
 async function insertAccount(transaction: DatabaseTransaction, input: LocalAccountInput, username: string, passwordHash: string, mustChangePassword: boolean) {

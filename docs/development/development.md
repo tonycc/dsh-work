@@ -22,7 +22,7 @@ pnpm test:e2e
 
 服务端没有免数据库的内存模式：启动时必须配置 `DSH_WORK_DATABASE_URL`，所有请求都需要登录。旧的 `DSH_WORK_AUTH_MODE=prototype` 已移除，设置后服务会拒绝启动并提示删除。
 
-根目录的 `./install.sh` 检查 Node、Docker、git，启用指定版本的 pnpm，安装依赖后运行 `pnpm dev:setup`，再在后台运行 `pnpm dev:all`（后端端口按 Shell、`.env` 的 `DSH_WORK_SERVER_PORT` 取值，端口上已有别的服务时不再启动；日志与进程号在 `logs/dev/`，停止用 `kill -- -$(cat logs/dev/dev-all.pid)`）。
+根目录的 `./install.sh` 检查 Node、Docker、git，启用指定版本的 pnpm，安装依赖后运行 `pnpm dev:setup`，再在后台运行 `pnpm dev:all`，就绪后运行 `auth:setup-code` 打印浏览器初始化链接（平台已初始化时只打印地址）（后端端口按 Shell、`.env` 的 `DSH_WORK_SERVER_PORT` 取值，端口上已有别的服务时不再启动；日志与进程号在 `logs/dev/`，停止用 `kill -- -$(cat logs/dev/dev-all.pid)`）。
 
 `pnpm dev:setup` 自动完成下面的第 1～4 步；`pnpm dev:doctor` 只检查不修改，可在服务异常时先跑一遍。脚本行为：
 

@@ -39,6 +39,7 @@ flowchart LR
 | `users` | 本地用户 | 主键稳定；`identity_provider` 只允许 `local`（迁移 0129 删除 AI Hub 登录）；新用户自动获得唯一默认个人空间与人类 Principal |
 | `local_user_credentials` | 独立账号密码 | 用户名全租户唯一；密码以加盐 scrypt 保存；初始密码必须修改 |
 | `local_identity_bootstrap` | 首个独立管理员的一次性初始化 | 每租户只能消费一次 |
+| `local_setup_codes` | 浏览器初始化首位管理员的一次性初始化码 | 只存哈希，30 分钟有效；每租户最多一个未作废的码，创建管理员时同一事务内作废 |
 | `local_auth_rate_limits` | 登录限流计数 | 键是 HMAC，不保存用户名或地址；多进程与重启共享 |
 | `authentication_sessions` | 服务端 Session | 浏览器只持有不透明 Cookie，数据库只存摘要；来源 `local-password` / `dingtalk`（迁移 0117、0129，必须显式写入），`dingtalk` 会话必须带 `binding_id`、按该绑定有效性校验并按它撤销，密码会话不得带 |
 | `external_account_bindings` | 平台账号与外部渠道账号的绑定（迁移 0117，[钉钉接入方案](dingtalk-integration-plan.md) 4.2；本期 `channel = 'dingtalk'`） | 有效记录中平台账号与外部账号各自唯一（部分唯一索引）；状态只有 `valid` / `invalid`，未绑定即没有有效记录；`self_rebind_locked` 只出现在失效记录上；只存钉钉 userid、姓名与部门，不存手机号 |

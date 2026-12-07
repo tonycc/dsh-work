@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# dsh-work 一键安装：检查依赖 → 安装项目依赖 → pnpm dev:setup（.env、开发数据库、DSH、执行镜像）→ 后台启动服务。
+# dsh-work 一键安装：检查依赖 → 安装项目依赖 → pnpm dev:setup（.env、开发数据库、DSH、执行镜像）→ 后台启动服务
+# → 打印浏览器初始化链接。
 # 可以重复运行：已完成的步骤只做检查。
 set -euo pipefail
 
@@ -54,8 +55,8 @@ ok "pnpm $pnpm_version"
 step '安装项目依赖'
 pnpm install --frozen-lockfile
 
-# 4. .env、开发数据库、迁移、首位管理员、DSH、执行镜像
-pnpm dev:setup
+# 4. .env、开发数据库、迁移、DSH、执行镜像；首位管理员在浏览器里创建
+pnpm dev:setup --no-admin
 
 # 5. 后台启动服务。端口与各服务读取的一致：后端读 Shell 再读 .env，两个前端只读 Shell。
 port() {
@@ -94,9 +95,17 @@ else
   ok '服务已启动'
 fi
 
+echo
+# 6. 平台未初始化时打印一次性初始化链接（退出码 3 表示已初始化）
+status=0
+pnpm --dir server --silent run auth:setup-code || status=$?
+if [ "$status" -ne 0 ] && [ "$status" -ne 3 ]; then
+  fail '生成初始化链接失败' '查看上方输出'
+fi
+
 cat <<EOF
 
-管理端   http://localhost:$admin_port/overview   登录后先在“模型治理”配置模型
+管理端   http://localhost:$admin_port/overview
 员工端   http://localhost:$workbench_port/workbench
 停止服务 kill -- -\$(cat logs/dev/dev-all.pid)
 EOF

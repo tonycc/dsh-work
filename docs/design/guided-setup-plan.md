@@ -1,6 +1,6 @@
 # 引导式安装与初始化方案
 
-**状态：** 第 3 节 GS1～GS8 已全部确认（2026-12-07）；未实施。<br>
+**状态：** 第 3 节 GS1～GS8 已全部确认（2026-12-07）；GS-S1 已合入（#259），GS-S2 实施中。<br>
 **更新日期：** 2026-12-07（首版；同日原型评审确认 GS1～GS4，随后确认 GS5～GS10；同日为减少工作量把向导缩为“运行环境、创建管理员”两步，模型、企业集成由管理员进入系统后在现有页面配置，删除原 GS9 试运行、GS10 模型厂商预设与原 S3 切片；同日按 PR #257 评审修正：DSH 由 `dev:setup` 获取并写入绝对路径、沿用现有 DSH 查找规则、初始化码不进查询串、入口关闭条件与现有判断一致、`dev:setup` 增加跳过管理员开关）。<br>
 **依据：** dsh-work 以开源产品发布（2026-12-07 确定），参考 Tencent/LoopForge 的 `./start.sh` 一键安装；本地环境准备脚本 `pnpm dev:setup` / `pnpm dev:doctor`（PR #255）；现有首个管理员初始化 `auth:bootstrap`（[独立登录](../release/local-authentication.md)）；没有默认模型路由时拒绝运行并提示管理员配置（`server/src/modules/model/model-route-errors.ts`）。<br>
 **原型：** [dsh-work 初始化向导原型](https://claude.ai/artifact/LMyeNrrQwsG3mNcxSqAJSj)（2026-12-07 确认）。
@@ -42,7 +42,7 @@
 - `pnpm dev:setup` / `pnpm dev:doctor`（PR #255）：检查 Node、pnpm、Docker、磁盘；没有 `.env` 时按模板生成（数据库地址、Runtime Lock 目标、随机 Session Secret 与凭据主密钥），已有 `.env` 时只补两个密钥；启动开发 PostgreSQL，为空库执行迁移，在交互终端调用 `auth:bootstrap`，核对 DSH 版本，拉取执行镜像。
 - `auth:bootstrap`：读取 `.env`、执行迁移、交互创建首位管理员；`LocalAuthService.bootstrap` 在事务中检查 `local_identity_bootstrap` 与 `local_user_credentials`，任一有记录即拒绝。
 - 公开的 `/health/ready` 只返回状态；DSH 版本、提交与路径在管理端健康接口后面，没有管理员时无法查看。
-- 没有默认模型路由时运行被拒绝，但报错指向“模型配置 → 模型路由”，实际页面叫“模型治理”（GS-S2 一并修正）。
+- 没有默认模型路由时运行被拒绝，并提示管理员到“模型治理 → 模型路由”配置。
 - 路由约束：所有接口在 `/api/{admin,workbench}/v1` 或 `/auth` 下，管理端接口必须登记权限归属（`route-registration.test.ts`）。生产 nginx 记录访问日志（含查询串）。
 
 ## 5. 方案
@@ -54,9 +54,9 @@
 1. 检查 Node（22.19+ 或 24+）与 Docker（26+，守护进程在运行）；缺失或版本不符时打印安装方法并退出（GS6）。
 2. `corepack enable` 并准备 `package.json` 指定的 pnpm 版本。
 3. `pnpm install --frozen-lockfile`。
-4. `pnpm dev:setup --no-admin`：生成或补全 `.env`、准备数据库、获取 DSH（GS5）、拉取执行镜像；不在终端创建管理员。GS-S1 先调用不带参数的 `pnpm dev:setup`（终端创建管理员），GS-S2 有了初始化码后再改为 `--no-admin`。
+4. `pnpm dev:setup --no-admin`：生成或补全 `.env`、准备数据库、获取 DSH（GS5）、拉取执行镜像；不在终端创建管理员。
 5. 后台启动服务（`pnpm dev:all`，单独的进程组，日志与进程号写入 `logs/dev/`，已被 `.gitignore` 忽略），等待 `/health/ready`。
-6. 平台未初始化时调用 `auth:setup-code`（GS7），打印初始化链接；已初始化时打印管理端地址。
+6. 调用 `auth:setup-code`（GS7）：平台未初始化时打印初始化链接；已初始化时以退出码 3 结束，脚本只打印管理端地址。
 
 `dev:setup` 的改动：
 
@@ -76,7 +76,7 @@
 | `POST /auth/setup/environment` | 返回运行环境五项（数据库、DSH 版本与提交、执行容器、磁盘余量、凭据主密钥是否配置） |
 | `POST /auth/setup/admin` | 创建首位管理员（复用 `LocalAuthService.bootstrap`，同一事务内作废初始化码），成功后签发管理端会话 |
 
-- 初始化码：三组四位、去掉易混字符的 Base32（约 60 位熵），数据库存 SHA-256 哈希与过期时间；每个来源 IP 限速，连续失败锁定。
+- 初始化码：三组四位、去掉易混字符的 Base32（约 60 位熵），数据库存 SHA-256 哈希与过期时间。初始化码只有一个，限流沿用登录的持久化限流器、用一个全局键（连续 10 次错误锁 15 分钟）；与登录一致，应用内不按来源地址限流（反向代理后所有请求同一来源）。
 - 初始化链接：`http://<host>/setup#code=XXXX-XXXX-XXXX`。码在 URL 片段里，浏览器不发给服务器；前端读取后从地址栏清除。
 - 数据：新增迁移建表 `local_setup_codes`（哈希、创建时间、过期时间、作废时间），只保留最新一条有效记录。
 - 前端：管理端新增未登录可访问的 `/setup` 路由，进入两步向导；创建成功后显示备份提醒，进入 `/model-governance`。链接无效或已初始化时显示对应状态页。
