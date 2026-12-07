@@ -10,6 +10,7 @@ const router = createRouter({
   routes: [
     { path: '/login', name: 'local-login', component: () => import('@/views/LocalLoginView.vue'), meta: { title: '登录', public: true } },
     { path: '/change-password', name: 'change-password', component: () => import('@/views/LocalLoginView.vue'), meta: { title: '修改密码', public: true } },
+    { path: '/setup', name: 'setup', component: () => import('@/views/SetupView.vue'), meta: { title: '平台初始化', public: true } },
     { path: '/', redirect: '/overview' },
     { path: '/admin', redirect: '/overview' },
     { path: '/admin/overview', redirect: '/overview' },

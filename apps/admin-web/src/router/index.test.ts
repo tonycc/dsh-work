@@ -28,6 +28,7 @@ describe('admin authentication routes', () => {
 
   it('serves local login and mandatory password changes without an authenticated session', () => {
     expect(router.resolve('/login').meta.public).toBe(true)
+    expect(router.resolve('/setup').meta.public).toBe(true)
     expect(router.resolve('/change-password').meta.public).toBe(true)
   })
 

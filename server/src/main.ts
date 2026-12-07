@@ -40,6 +40,7 @@ import { registerKnowledgeRoutes } from './http/workbench/knowledge-routes.ts'
 import { registerKnowledgeAdminRoutes } from './http/admin/knowledge-admin-routes.ts'
 import { registerWorkspaceTimelineRoutes } from './http/workbench/workspace-timeline-routes.ts'
 import { registerLocalAuthRoutes } from './http/local-auth-routes.ts'
+import { registerLocalSetupRoutes } from './http/local-setup-routes.ts'
 import { registerDingTalkAuthRoutes } from './http/dingtalk-auth-routes.ts'
 import { registerDingTalkAdminRoutes } from './http/admin/dingtalk-admin-routes.ts'
 import { DingTalkAdministrationService } from './modules/identity/dingtalk/dingtalk-admin-service.ts'
@@ -861,6 +862,20 @@ async function start() {
     }
   })
 
+  // 浏览器初始化向导第一步（引导式安装 GS4）：只返回状态与锁定版本，不含路径。
+  registerLocalSetupRoutes(router, localAuthentication, async () => {
+    const databaseInfo = await checkDatabase(database).catch(() => null)
+    const disk = await freeSpace(dataRoot, diskThresholds(platformSettings)).catch(() => null)
+    return {
+      database: databaseInfo ? { status: 'available', version: databaseInfo.serverVersion } : { status: 'unavailable' },
+      dsh: dsh.value && dshCapability.status === 'available'
+        ? { status: 'available', version: dsh.value.version, commit: dsh.value.commit }
+        : { status: dshCapability.status === 'available' ? 'unavailable' : dshCapability.status },
+      executionContainer: { status: (await currentExecutionContainerCapability()).status },
+      disk: disk ? { status: disk.low ? 'low' : 'available', freeBytes: disk.freeBytes } : { status: 'unavailable' },
+      credentialKey: { status: credentialSecrets ? 'configured' : 'missing' },
+    }
+  })
   // Public and unauthenticated (nginx exposes it for release checks): statuses only.
   // Runtime versions, commits, paths and run counts stay behind the admin health API.
   router.get('/health', async () =>
