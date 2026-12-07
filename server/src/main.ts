@@ -862,8 +862,6 @@ async function start() {
     }
   })
 
-  // Public and unauthenticated (nginx exposes it for release checks): statuses only.
-  // Runtime versions, commits, paths and run counts stay behind the admin health API.
   // 浏览器初始化向导第一步（引导式安装 GS4）：只返回状态与锁定版本，不含路径。
   registerLocalSetupRoutes(router, localAuthentication, async () => {
     const databaseInfo = await checkDatabase(database).catch(() => null)
@@ -878,6 +876,8 @@ async function start() {
       credentialKey: { status: credentialSecrets ? 'configured' : 'missing' },
     }
   })
+  // Public and unauthenticated (nginx exposes it for release checks): statuses only.
+  // Runtime versions, commits, paths and run counts stay behind the admin health API.
   router.get('/health', async () =>
     envelope('system', {
       service: 'dsh-work-server',

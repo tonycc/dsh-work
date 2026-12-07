@@ -501,28 +501,34 @@ export class LocalAuthService {
 
   /**
    * 校验初始化码，不消费。初始化码只有一个，限流用全局键（与登录一致，不按来源地址）：
-   * 连续猜错 10 次锁 15 分钟。
+   * 连续猜错 10 次锁 15 分钟；只有初始化码错误计入，表单错误不计。已初始化优先返回 409。
    */
   async verifySetupCode(request: IncomingMessage, code: unknown) {
     validateRequestOrigin(request, this.configuration.audiences.admin)
+    if (await identityInitialized(this.database)) throw setupClosed()
+    await this.checkSetupCode(code)
+    return { valid: true as const }
+  }
+
+  /** 计入限流后核对初始化码（不消费），核对通过即清零计数；返回码的哈希。 */
+  private async checkSetupCode(code: unknown) {
     await this.limiter.consume(setupRateLimitKey)
     const hash = setupCodeHash(code)
-    if (await identityInitialized(this.database)) throw setupClosed()
     const [row] = await this.database`
       select 1 from local_setup_codes
        where tenant_id = ${tenantId} and code_hash = ${hash} and revoked_at is null and expires_at > now()
     `
     if (!row) throw setupCodeInvalid()
     await this.limiter.clear(setupRateLimitKey)
-    return { valid: true as const }
+    return hash
   }
 
   /** 浏览器向导第二步：凭初始化码创建首位管理员，同一事务内作废初始化码并签发管理端会话。 */
   async setupAdmin(request: IncomingMessage, input: { code: unknown; username: unknown; name: unknown; password: unknown }) {
     const settings = this.configuration.audiences.admin
     validateRequestOrigin(request, settings)
-    await this.limiter.consume(setupRateLimitKey)
-    const hash = setupCodeHash(input.code)
+    if (await identityInitialized(this.database)) throw setupClosed()
+    const hash = await this.checkSetupCode(input.code)
     const username = normalizeLoginAccount(input.username)
     const passwordHash = await hashPassword(input.password)
     const sessionToken = randomOpaque()
@@ -542,7 +548,6 @@ export class LocalAuthService {
       await localAudit(transaction, created, 'identity.local.bootstrap', 'success', { via: 'setup-code' })
       return created
     })
-    await this.limiter.clear(setupRateLimitKey)
     const origin = resolveRequestOrigin(request, settings)
     return {
       userId,

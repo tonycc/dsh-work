@@ -128,6 +128,7 @@ test('any existing local account closes setup, not only an admin', async () => {
   const closed = await call('/auth/setup/verify', { code })
   assert.equal(closed.status, 409)
   assert.equal((await admin(code)).status, 409)
+  assert.equal((await call('/auth/setup/verify', { code: code.slice(0, 9) })).status, 409)
 })
 
 test('two concurrent creations with the same code produce exactly one admin', async () => {
@@ -149,4 +150,14 @@ test('setup requests need the admin origin and are rate limited across codes', a
   }
   const limited = await call('/auth/setup/verify', { code })
   assert.equal(limited.status, 429)
+})
+
+test('form mistakes with a valid code do not count towards the setup rate limit', async () => {
+  await resetIdentity()
+  const { code } = await auth.issueSetupCode()
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    assert.equal((await admin(code, 'admin')).status, 422)
+  }
+  assert.equal((await call('/auth/setup/verify', { code })).status, 200)
+  assert.equal((await admin(code)).status, 200)
 })
