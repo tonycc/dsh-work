@@ -56,7 +56,7 @@ export const AGENT_CAPABILITIES = [
   },
   {
     key: 'subagents', apiField: 'subagentsEnabled', label: '委派子任务', switchLabel: '可派子 Agent 处理子任务',
-    description: '开启后，遇到可以独立完成的较大子任务（例如分别通读几份长文件、分别整理几部分内容）时，该 Agent 可自行派出子 Agent 处理，再汇总结果，避免一次对话里堆积过多内容。子 Agent 一次只运行一个、不能再派子 Agent，使用与主 Agent 相同的工具权限，看不到对话内容，也不能向员工提问；运行步骤中只显示委派了哪项子任务。',
+    description: '开启后，遇到可以独立完成的较大子任务（例如分别通读几份长文件、分别整理几部分内容）时，该 Agent 可自行派出子 Agent 处理，再汇总结果，避免一次对话里堆积过多内容。子 Agent 一次只运行一个、不能再派子 Agent，使用与主 Agent 相同的工具权限，看不到对话内容，也不能向员工提问；运行步骤中显示“委派子任务”这一步，子 Agent 内部的操作不单独列出。',
     introducedAfterEvidence: true, builtinTools: ['delegate_task'],
   },
   {

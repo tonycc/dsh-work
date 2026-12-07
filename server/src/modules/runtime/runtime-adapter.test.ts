@@ -915,8 +915,9 @@ describe('DSH ACP Runtime Adapter', () => {
     const input = manifest('run-delegate', 'attempt-delegate')
     input.tools = [...input.tools, { id: 'delegate_task', version: '1.0.0' }]
     const prompt = renderSystemPrompt(input)
-    assert.match(prompt, /# 委派子任务[\s\S]*可以用 delegate_task 派一个子 Agent 去做/)
+    assert.match(prompt, /# 委派子任务[\s\S]*优先用 delegate_task 把每一块交给一个子 Agent/)
     assert.match(prompt, /子 Agent 看不到这次对话，prompt 里要写全它需要的一切/)
+    assert.match(prompt, /委派前不要自己先读这些文件的全文/)
     assert.doesNotMatch(renderSystemPrompt(manifest('run-plain', 'attempt-plain')), /# 委派子任务/)
   })
   it('routes propose_plan through the platform bridge and tells the model to wait for confirmation', async () => {
