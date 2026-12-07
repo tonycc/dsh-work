@@ -67,14 +67,14 @@ describe('ArtifactContentDialog (2b-5)', () => {
     pending.unmount()
   })
 
-  it('offers a retry when loading fails', async () => {
+  it('offers a retry inline without a notification when loading fails', async () => {
     const spy = vi.spyOn(workbenchApi, 'getArtifactText')
       .mockRejectedValueOnce(new Error('network down'))
       .mockResolvedValueOnce({ status: 'available', type: 'docx', text: '季度报告正文', pageCount: null, sheetCount: null, rowCount: null })
     const wrapper = mountDialog({ ...sheet, type: 'docx', name: '季度报告.docx' })
     await flushPromises()
     expect(dialogText()).toContain('成果内容加载失败')
-    expect(notifyActionFailure).toHaveBeenCalledTimes(1)
+    expect(notifyActionFailure).not.toHaveBeenCalled()
     ;(document.querySelector('[data-testid="artifact-preview-retry"]') as HTMLButtonElement).click()
     await flushPromises()
     expect(spy).toHaveBeenCalledTimes(2)

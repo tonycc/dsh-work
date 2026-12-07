@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { AssistantMessageContent } from '@dsh-work/ui-core'
+import { AssistantMessageContent, errorReporter } from '@dsh-work/ui-core'
 
 import { workbenchApi } from '@/api/client'
 import ArtifactTextView from '@/components/ArtifactTextView.vue'
 import { useArtifactImage } from '@/composables/useArtifactImage'
 import type { Artifact, ArtifactTextPreview } from '@/types/domain'
 import { artifactBodyKind, isOfficeArtifact } from '@/utils/artifact-preview'
-import { notifyActionFailure } from '@/utils/feedback'
 
 /**
  * 成果预览的正文，供 HTML 预览对话框、成果预览对话框与对话右栏共用：
@@ -75,7 +74,8 @@ async function load() {
     content.value = ''
     textPreview.value = null
     error.value = true
-    notifyActionFailure('加载成果预览', `成果“${artifact.name}”V${artifact.version}`, cause, '稍后点击「重试」；也可下载后本地打开。')
+    // 失败与“重试”已在正文位置显示，不再弹通知（通知会挡住右栏的“重试”）；仍计入错误记录。
+    errorReporter()?.reportNotice('加载成果预览', cause)
   } finally {
     if (seq === requestSeq) loading.value = false
   }
