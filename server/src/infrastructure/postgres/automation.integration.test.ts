@@ -738,14 +738,19 @@ test('sweep close 完整释放 advisory lock（无重入计数残留）', async 
   const probe = new AutomationTriggerSweep(database, automations, service, defaultAutomationConfig)
   assert.equal(await probe.start(), true)
   await probe.close()
-  // 从池化连接尝试拿锁：若探活曾用 pg_try_advisory_lock 累积重入计数而
+  // 从另一会话尝试拿锁：若探活曾用 pg_try_advisory_lock 累积重入计数而
   // close 只解一次，这里会返回 false（锁仍挂在被归还的会话上）。
-  const [row] = await database<{ ok: boolean }[]>`
-    select pg_try_advisory_lock(hashtext('dsh-work-automation-trigger-sweep')) as ok
-  `
-  assert.equal(row?.ok, true)
-  if (row?.ok) {
-    await database`select pg_advisory_unlock(hashtext('dsh-work-automation-trigger-sweep'))`
+  // 拿锁与解锁必须在同一会话：池化查询会轮换连接，解锁落到别的会话时
+  // 静默无效，锁就泄漏给池里的空闲会话，后续测试的 start() 拿不到所有权。
+  const connection = await database.reserve()
+  try {
+    const [row] = await connection<{ ok: boolean }[]>`
+      select pg_try_advisory_lock(hashtext('dsh-work-automation-trigger-sweep')) as ok
+    `
+    assert.equal(row?.ok, true)
+  } finally {
+    await connection`select pg_advisory_unlock_all()`
+    await connection.release()
   }
 })
 
@@ -755,6 +760,7 @@ test('调度锁连接断开后重新竞争锁，不永久停止扫描', async ()
     const [row] = await database<{ pid: number | null }[]>`
       select (select l.pid from pg_locks l
                where l.locktype = 'advisory' and l.granted and l.objid = hashtext(${lockKey})::oid
+                 and l.database = (select oid from pg_database where datname = current_database())
                limit 1) as pid`
     return row?.pid ?? null
   }
