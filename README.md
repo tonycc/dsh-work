@@ -89,17 +89,15 @@ e2e/                       # Playwright 冒烟与验收目录
 
 ## 本地启动
 
-使用 Node.js 22.19+ 或 24+，以及根目录 `package.json` 指定版本的 pnpm，先在项目根目录安装依赖：
+需要 Node.js 22.19+ 或 24+、`package.json` 指定版本的 pnpm、Docker 26+，以及按 [DSH Runtime](docs/release/dsh-runtime-delivery.md) 准备的 DSH checkout（默认 `../deepseek-harness`）。
 
 ```bash
 pnpm install --frozen-lockfile
-```
-
-服务端始终使用 PostgreSQL 和独立账号登录，没有免数据库的内存模式。按 [开发与测试](docs/development/development.md) 准备数据库、`.env` 和首个管理员账号后执行：
-
-```bash
+pnpm dev:setup
 pnpm dev:all
 ```
+
+`pnpm dev:setup` 可重复运行：没有 `.env` 时从模板生成（随机密钥、本机开发 PostgreSQL），已有值不改；启动开发数据库、为新库执行迁移、在终端里初始化第一位管理员、拉取执行镜像，并核对 DSH 版本。`pnpm dev:doctor` 只做同样的检查，不改任何东西。手动配置见 [开发与测试](docs/development/development.md)。
 
 也可分别启动：
 
