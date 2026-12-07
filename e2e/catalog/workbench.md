@@ -381,6 +381,120 @@ P1/P2 的执行结果须单独记录数据库、身份、Runtime/DSH 版本和�
 
 **验收：** 留存 Run/Attempt 与推荐记录；记录推荐是否相关、是否过度推荐的人工结论。P1 绿灯不能替代本层。
 
+## 向员工提问
+
+规则见[功能规则 2.5](../../docs/development/feature-rules.md#25-向员工提问)。
+
+### ASK-01 提问卡片作答后作为下一条消息发出
+
+**优先级：** P1 · **角色：** 员工 · **运行层级：** 组件测试（不调用模型）<br>
+**前置数据：** 会话详情中某个 Run 带一组提问（单选、多选、自由填写各一）<br>
+**spec：** `apps/workbench-web/src/components/conversation/conversation-components.test.ts`
+
+1. 卡片挂在该 Run 最后一条回复下；未作答时“发送回答”不可用。
+2. 单选再次点选其他选项时取消前一个；多选可选多个；每个问题都可补充说明。
+3. 点“发送回答”：作答按“问题标题：选项、补充说明”逐行整理，作为本对话的下一条消息发出（A 的对话详情与 B 的单聊走各自既有发送入口）。
+4. 当前轮次已不是这一轮，或本人不能继续对话时，卡片只读，没有输入框与发送按钮。
+
+**验收：** 作答文本与界面状态如上；浏览器端到端旅程待补。
+
+### ASK-02 提问工具只在个人对话中装配，只给被提问的员工看
+
+**优先级：** P1 · **角色：** 员工 · **运行层级：** 专用可丢弃 PostgreSQL、受控 Runtime<br>
+**前置数据：** 开启与未开启“可向员工提问”的 Agent 各一<br>
+**spec：** `server/src/infrastructure/postgres/agent-user-question.integration.test.ts`、`server/src/modules/agent/agent-user-question-service.test.ts`、`server/src/modules/runtime/builtin-tools.test.ts`、`server/src/modules/runtime/runtime-adapter.test.ts`
+
+1. 开启开关的 Agent 在个人空间员工对话中装配 `ask_user`；未开启的不装配；带 purpose 的运行调用时拒绝。
+2. `ask_user` 拒绝 0 个或超过 3 个问题、重复 id、空问题、选项少于 2 个或重复；Attempt 已取消时不写入；同一 Attempt 再次调用替换上一组。
+3. 会话详情只给被提问的员工返回各 Run 当前 Attempt 的提问。
+4. 系统提示含“向员工提问”说明，要求提问后结束本轮；未装配时不含。
+
+**验收：** 装配范围、输入校验与可见范围按上述执行。
+
+### ASK-P2 真实 DSH 下的提问
+
+**优先级：** P2 · **角色：** 员工 · **运行层级：** 真实 DSH Run/Attempt、Runtime Adapter<br>
+**前置数据：** 开启“可向员工提问”的 AI 同事<br>
+**spec：** 手工执行并留证
+
+1. 发一个缺少关键信息的要求（如“帮我统计销售额”）：Agent 提问并结束本轮，回复只说明需要确认什么；卡片选项合理。
+2. 作答后：新一轮基于回答继续处理，不重复提问。
+3. 信息完整或简单的问题：直接回答，不提问。
+
+**验收：** 留存 Run/Attempt 与提问记录；记录提问是否必要、是否过度提问的人工结论。
+
+## 先出计划
+
+规则见[功能规则 2.6](../../docs/development/feature-rules.md#26-先出计划)。
+
+### PLAN-01 计划卡片确认或修改后作为下一条消息发出
+
+**优先级：** P1 · **角色：** 员工 · **运行层级：** 组件测试（不调用模型）<br>
+**前置数据：** 会话详情中某个 Run 带一份计划<br>
+**spec：** `apps/workbench-web/src/components/conversation/conversation-components.test.ts`
+
+1. 卡片挂在该 Run 最后一条回复下，显示概述与编号步骤（含说明）。
+2. 点“按此计划执行”发出“按这个计划执行。”；没有修改意见时“调整计划”不可用，填写后发出“请按以下意见调整计划：…”。
+3. 当前轮次已不是这一轮，或本人不能继续对话时，卡片只读，没有按钮与输入框。
+
+**验收：** 发出文本与界面状态如上；浏览器端到端旅程待补。
+
+### PLAN-02 计划工具只在个人对话中装配，只给员工本人看
+
+**优先级：** P1 · **角色：** 员工 · **运行层级：** 专用可丢弃 PostgreSQL、受控 Runtime<br>
+**前置数据：** 开启与未开启“复杂任务先出计划”的 Agent 各一<br>
+**spec：** `server/src/infrastructure/postgres/agent-plan.integration.test.ts`、`server/src/modules/agent/agent-plan-service.test.ts`、`server/src/modules/runtime/builtin-tools.test.ts`、`server/src/modules/runtime/runtime-adapter.test.ts`
+
+1. 开启开关的 Agent 在个人空间员工对话中装配 `propose_plan`；未开启的不装配；带 purpose 的运行调用时拒绝。
+2. `propose_plan` 拒绝空概述、少于 2 个或多于 10 个步骤、超长标题或说明；Attempt 已取消时不写入；同一 Attempt 再次调用替换上一份。
+3. 会话详情只给员工本人返回各 Run 当前 Attempt 的计划。
+4. 系统提示含“先出计划”说明，要求提出后结束本轮、确认后直接执行；未装配时不含。
+
+**验收：** 装配范围、输入校验与可见范围按上述执行。
+
+### PLAN-P2 真实 DSH 下的计划
+
+**优先级：** P2 · **角色：** 员工 · **运行层级：** 真实 DSH Run/Attempt、Runtime Adapter<br>
+**前置数据：** 开启“复杂任务先出计划”的 AI 同事<br>
+**spec：** 手工执行并留证
+
+1. 发一个多步骤任务（如“整理这三份报表并写一份月度分析”）：Agent 提出计划并结束本轮，步骤合理。
+2. 点“按此计划执行”：新一轮按计划执行，不重复提出计划；提修改意见时给出调整后的计划。
+3. 简单问题：直接回答，不出计划。
+
+**验收：** 留存 Run/Attempt 与计划记录；记录计划是否必要、步骤是否合理的人工结论。
+
+## 委派子任务
+
+规则见[功能规则 2.7](../../docs/development/feature-rules.md#27-委派子任务子-agent)。
+
+### SUB-01 委派工具独占调度、只派一层，子 Agent 不能做交互类操作
+
+**优先级：** P1 · **角色：** 员工 · **运行层级：** 单元测试（DSH 上下文替身，不调用模型）<br>
+**前置数据：** 开启与未开启“可派子 Agent 处理子任务”的 Agent 各一<br>
+**spec：** `server/config/dsh/dsh-work-tool-policy.test.js`、`server/src/modules/runtime/builtin-tools.test.ts`、`server/src/modules/runtime/runtime-adapter.test.ts`
+
+1. 开启开关的 Agent 装配 `delegate_task`，未开启的不装配；Runtime 停用后不装配；Skill 不能声明。
+2. DSH 侧总是注册 `delegate_task`（目录核对可见），调度为独占。
+3. 调用时经 `spawn` 前台启动一个子 Agent：`maxDepth` 为 1，隐藏委派、提问、计划等已注册的交互类工具，系统提示追加子任务说明；结束后总是释放子 Agent。
+4. 子 Agent 未正常完成时工具失败并附部分结果；子 Agent 服务不可用或参数为空时拒绝。
+5. 系统提示含“委派子任务”说明；未装配时不含。
+
+**验收：** 装配范围与委派参数按上述执行。
+
+### SUB-P2 真实 DSH 下的委派
+
+**优先级：** P2 · **角色：** 员工 · **运行层级：** 真实 DSH Run/Attempt、执行容器、Runtime Adapter<br>
+**前置数据：** 开启“可派子 Agent 处理子任务”的 AI 同事，三份较长的附件<br>
+**spec：** 手工执行并留证
+
+1. 服务启动检查通过（`delegate_task` 在 DSH 工具目录中且为独占调度），执行容器可用。
+2. 请求“分别总结这三份文件，再对比”：Agent 依次委派、等待结果后汇总；子 Agent 的工具调用受同一放行清单与工作区约束，模型用量计入本次运行。
+3. 简单问题不委派；子 Agent 不提问、不再委派。
+4. 取消运行时子 Agent 随之停止。
+
+**验收：** 留存 Run/Attempt、DSH 会话与用量记录；记录委派是否必要、汇总质量的人工结论。
+
 ## 发往模型的数据防护
 
 ### DLP-01 消息含密钥时不发送给模型（DLP-S2）

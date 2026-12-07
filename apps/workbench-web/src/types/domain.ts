@@ -184,6 +184,30 @@ export interface AgentRecommendation {
   available: boolean
 }
 
+/** Agent 向员工提出的一个问题（功能规则 2.5）：给出选项时可点选，也可另外补充说明。 */
+export interface AgentUserQuestionItem {
+  id: string
+  question: string
+  header?: string
+  options?: Array<{ label: string; description?: string }>
+  multiSelect?: boolean
+}
+
+/** 提问卡片：挂在该 Run 最后一条回复下，员工作答后作为同一对话的下一条消息发出。 */
+export interface AgentUserQuestion {
+  id: string
+  runId: string
+  questions: AgentUserQuestionItem[]
+}
+
+/** 计划卡片（功能规则 2.6）：挂在该 Run 最后一条回复下，员工确认或提出修改意见后作为下一条消息发出。 */
+export interface AgentPlan {
+  id: string
+  runId: string
+  summary: string
+  steps: Array<{ title: string; detail?: string }>
+}
+
 /**
  * Skill 草稿卡片（功能规则 5.6）：某个 Run 当前 Attempt 保存的草稿版本，带所属提交的当前状态。
  * 只给提交人本人看；提交审核只能由员工在卡片上发起。
@@ -327,6 +351,8 @@ export interface TaskRun {
   /** 推荐 AI 同事：个人会话中各 Run 当前 Attempt 的推荐卡片，按 runId 挂到该 Run 的回复下。 */
   recommendations?: AgentRecommendation[]
   skillDrafts?: SkillDraft[]
+  userQuestions?: AgentUserQuestion[]
+  plans?: AgentPlan[]
   /**
    * EX-PROGRESS-01：客户端时钟减服务端事件时间（毫秒），收到实时事件时更新。进行中步骤的
    * 计时据此把服务端时间换算到本机，避免两边时钟不一致；只有快照时缺省，按 0 计。

@@ -28,7 +28,7 @@ import {
   type ToolCallObservation,
   type ToolCallSummary,
 } from './tool-call-summary.ts'
-import { assertPlatformToolPurpose, platformToolContracts, type PlatformToolName } from './platform-tool-contracts.ts'
+import { assertPlatformToolPurpose, platformToolContracts, platformToolDefinitions, type PlatformToolName } from './platform-tool-contracts.ts'
 import {
   PlatformToolError,
   toolPreconditionFailed,
@@ -232,6 +232,18 @@ export interface DshAcpRuntimeAdapterConfiguration {
   /** 功能规则 2.4：dsh-work 助手列出并推荐 AI 同事，只在员工个人对话中装配。 */
   agentRecommendationTool?: (
     name: 'list_colleague_agents' | 'recommend_agents',
+    input: Record<string, unknown>,
+    manifest: RuntimeManifest,
+    signal: AbortSignal,
+  ) => Promise<unknown>
+  /** 功能规则 2.6：Agent 先出计划，只在员工个人对话中装配；只登记计划，确认或修改意见作为下一条消息。 */
+  proposePlanTool?: (
+    input: Record<string, unknown>,
+    manifest: RuntimeManifest,
+    signal: AbortSignal,
+  ) => Promise<unknown>
+  /** 功能规则 2.5：Agent 向员工提问，只在员工个人对话中装配；只登记问题，回答作为下一条消息。 */
+  askUserTool?: (
     input: Record<string, unknown>,
     manifest: RuntimeManifest,
     signal: AbortSignal,
@@ -778,6 +790,16 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
         if (!handle) throw dependencyUnavailable('推荐 AI 同事不可用：未配置推荐服务')
         registerPlatformTool(name, async (input, signal) => handle(name, input, record.manifest, signal))
       }
+      if (record.manifest.tools.some(tool => tool.id === 'propose_plan')) {
+        const handle = this.configuration.proposePlanTool
+        if (!handle) throw dependencyUnavailable('先出计划不可用：未配置计划服务')
+        registerPlatformTool('propose_plan', async (input, signal) => handle(input, record.manifest, signal))
+      }
+      if (record.manifest.tools.some(tool => tool.id === 'ask_user')) {
+        const handle = this.configuration.askUserTool
+        if (!handle) throw dependencyUnavailable('向员工提问不可用：未配置提问服务')
+        registerPlatformTool('ask_user', async (input, signal) => handle(input, record.manifest, signal))
+      }
       if (record.manifest.tools.some(tool => tool.id === 'knowledge_search')) {
         const handle = this.configuration.knowledgeSearchTool
         if (!handle) throw dependencyUnavailable('知识检索工具不可用：未配置企业知识服务')
@@ -847,7 +869,10 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
           shutdownGraceMs: this.configuration.shutdownGraceMs ?? this.configuration.process.shutdownGraceMs,
           env: {
             ...processConfiguration.env,
-            ...(record.bridge ? { DSH_PLATFORM_TOOL_SOCKET: record.bridge.socket } : {}),
+            ...(record.bridge ? {
+              DSH_PLATFORM_TOOL_SOCKET: record.bridge.socket,
+              DSH_PLATFORM_TOOLS_JSON: JSON.stringify(platformToolDefinitions()),
+            } : {}),
             DSH_REQUIRE_CURRENT_AUTHORIZATION: String(Boolean(this.configuration.authorizeExecution || this.configuration.remoteExecution)),
             DSH_PERMISSION_MODE: 'workspace-write',
             DSH_SNAPSHOT: 'record',
@@ -2181,6 +2206,7 @@ function catalogProbeEnvironment(
     'DSH_TOOL_CATALOG_PATH',
     'DSH_WORK_TOOL_CATALOG_MODE',
     'DSH_PLATFORM_TOOL_SOCKET',
+    'DSH_PLATFORM_TOOLS_JSON',
     'DSH_REQUIRE_CURRENT_AUTHORIZATION',
   ])
   if (mode === 'management') {

@@ -801,7 +801,7 @@ export const mockAgents: AgentDefinition[] = [
     maxToolCalls: 20,
     timeoutSeconds: 300,
     skills: ['企业知识问答', '订单分析', '缺料风险分析', '表格分析'],
-    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false },
+    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false, askUserEnabled: false, planningEnabled: false, subagentsEnabled: false },
     updatedAt: '2026-08-27 17:42',
     allowWorkspaceJoin: true,
   },
@@ -821,7 +821,7 @@ export const mockAgents: AgentDefinition[] = [
     maxToolCalls: 20,
     timeoutSeconds: 360,
     skills: ['订单分析', '表格分析'],
-    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false },
+    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false, askUserEnabled: false, planningEnabled: false, subagentsEnabled: false },
     updatedAt: '2026-08-28 09:14',
     allowWorkspaceJoin: true,
   },
@@ -843,7 +843,7 @@ export const mockAgents: AgentDefinition[] = [
     maxToolCalls: 20,
     timeoutSeconds: 300,
     skills: [],
-    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: true, webFetchEnabled: false },
+    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: true, webFetchEnabled: false, askUserEnabled: false, planningEnabled: false, subagentsEnabled: false },
     updatedAt: '2026-10-31 10:00',
     allowWorkspaceJoin: false,
   },
@@ -870,7 +870,7 @@ export const mockAgentVersions: AgentVersionRecord[] = [
     maxToolCalls: 20,
     timeoutSeconds: 300,
     skills: ['企业知识问答', '订单分析', '缺料风险分析', '表格分析'],
-    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false },
+    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false, askUserEnabled: false, planningEnabled: false, subagentsEnabled: false },
   },
   {
     id: 'agent-version-assistant-110',
@@ -892,7 +892,7 @@ export const mockAgentVersions: AgentVersionRecord[] = [
     maxToolCalls: 20,
     timeoutSeconds: 300,
     skills: ['企业知识问答', '订单分析', '表格分析'],
-    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false },
+    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false, askUserEnabled: false, planningEnabled: false, subagentsEnabled: false },
   },
   {
     id: 'agent-version-assistant-100',
@@ -913,7 +913,7 @@ export const mockAgentVersions: AgentVersionRecord[] = [
     maxToolCalls: 20,
     timeoutSeconds: 180,
     skills: ['企业知识问答'],
-    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false },
+    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false, askUserEnabled: false, planningEnabled: false, subagentsEnabled: false },
   },
   {
     id: 'agent-version-operations-040',
@@ -933,7 +933,7 @@ export const mockAgentVersions: AgentVersionRecord[] = [
     maxToolCalls: 20,
     timeoutSeconds: 360,
     skills: ['订单分析', '表格分析'],
-    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false },
+    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false, askUserEnabled: false, planningEnabled: false, subagentsEnabled: false },
   },
   {
     id: 'agent-version-operations-030',
@@ -954,7 +954,7 @@ export const mockAgentVersions: AgentVersionRecord[] = [
     maxToolCalls: 20,
     timeoutSeconds: 300,
     skills: ['订单分析'],
-    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false },
+    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false, askUserEnabled: false, planningEnabled: false, subagentsEnabled: false },
   },
   {
     id: 'agent-version-skill-creator-100',
@@ -975,7 +975,7 @@ export const mockAgentVersions: AgentVersionRecord[] = [
     maxToolCalls: 20,
     timeoutSeconds: 300,
     skills: [],
-    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: true, webFetchEnabled: false },
+    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: true, webFetchEnabled: false, askUserEnabled: false, planningEnabled: false, subagentsEnabled: false },
   },
 ]
 

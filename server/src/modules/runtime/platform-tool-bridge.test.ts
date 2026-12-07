@@ -14,6 +14,7 @@ import {
 } from './platform-tool-contracts.ts'
 
 const baseContract: PlatformToolContract = {
+  description: 'Test tool.',
   inputSchema: {
     type: 'object', additionalProperties: false,
     properties: { value: { type: 'string', minLength: 1 } }, required: ['value'],

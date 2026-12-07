@@ -911,6 +911,52 @@ describe('DSH ACP Runtime Adapter', () => {
     assert.deepEqual(calls.map(call => call.name), ['list_colleague_agents', 'recommend_agents'])
     assert.deepEqual(calls[1]?.input, { recommendations: [{ agentId: 'agent-contract', reason: '这类问题由这位同事负责。' }] })
   })
+  it('explains delegate_task only when the run assembles it', () => {
+    const input = manifest('run-delegate', 'attempt-delegate')
+    input.tools = [...input.tools, { id: 'delegate_task', version: '1.0.0' }]
+    const prompt = renderSystemPrompt(input)
+    assert.match(prompt, /# 委派子任务[\s\S]*优先用 delegate_task 把每一块交给一个子 Agent/)
+    assert.match(prompt, /子 Agent 看不到这次对话，prompt 里要写全它需要的一切/)
+    assert.match(prompt, /委派前不要自己先读这些文件的全文/)
+    assert.doesNotMatch(renderSystemPrompt(manifest('run-plain', 'attempt-plain')), /# 委派子任务/)
+  })
+  it('routes propose_plan through the platform bridge and tells the model to wait for confirmation', async () => {
+    const calls: Array<Record<string, unknown>> = []
+    const adapter = await createAdapter(500, undefined, undefined, {
+      proposePlanTool: async input => {
+        calls.push(input)
+        return { steps: 2, note: 'ok' }
+      },
+    })
+    const input = manifest('run-plan', 'attempt-plan', '帮我做本月销售报表[mock:plan]')
+    input.tools = [...input.tools, { id: 'propose_plan', version: '1.0.0' }]
+    const prompt = renderSystemPrompt(input)
+    assert.match(prompt, /# 先出计划[\s\S]*先用 propose_plan 提出计划，员工确认后再执行/)
+    assert.match(prompt, /调用 propose_plan 后结束本轮：不要开始执行/)
+    assert.match(prompt, /员工确认后（例如“按这个计划执行”）按计划直接执行，不要再次提出同一计划/)
+    assert.doesNotMatch(renderSystemPrompt(manifest('run-plain', 'attempt-plain')), /# 先出计划/)
+    const result = await (await adapter.execute(input)).done
+    assert.equal(result.status, 'completed', result.errorMessage ?? undefined)
+    assert.deepEqual(calls, [{ summary: '汇总本月销售数据并生成报表。', steps: [{ title: '读取销售明细' }, { title: '生成汇总表', detail: '按区域和产品' }] }])
+  })
+  it('routes ask_user through the platform bridge and tells the model to stop after asking', async () => {
+    const calls: Array<Record<string, unknown>> = []
+    const adapter = await createAdapter(500, undefined, undefined, {
+      askUserTool: async input => {
+        calls.push(input)
+        return { asked: ['period'], note: 'ok' }
+      },
+    })
+    const input = manifest('run-ask-user', 'attempt-ask-user', '帮我统计销售额[mock:ask-user]')
+    input.tools = [...input.tools, { id: 'ask_user', version: '1.0.0' }]
+    const prompt = renderSystemPrompt(input)
+    assert.match(prompt, /# 向员工提问[\s\S]*先用 ask_user 提问，不要自行假设后直接做完/)
+    assert.match(prompt, /调用 ask_user 后结束本轮：不要再调用其他工具/)
+    assert.doesNotMatch(renderSystemPrompt(manifest('run-plain', 'attempt-plain')), /# 向员工提问/)
+    const result = await (await adapter.execute(input)).done
+    assert.equal(result.status, 'completed', result.errorMessage ?? undefined)
+    assert.deepEqual(calls, [{ questions: [{ id: 'period', question: '要统计哪个时间范围？', options: [{ label: '本月（推荐）' }, { label: '本季度' }] }] }])
+  })
   it('routes the Skill creation tools with the Attempt workspace and explains saving drafts in the prompt', async () => {
     const calls: Array<{ name: string; input: Record<string, unknown>; skillMd?: string }> = []
     const adapter = await createAdapter(500, undefined, undefined, {
