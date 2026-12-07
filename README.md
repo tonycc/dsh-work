@@ -15,7 +15,7 @@ cd dsh-work
 `install.sh` 安装依赖、生成 `.env`、启动开发数据库、按锁定版本下载并构建 DSH（首次约 2 GB）、拉取执行镜像，然后在后台启动服务，最后打印一次性初始化链接：
 
 1. 在浏览器打开链接（30 分钟内有效，只能用一次），确认运行环境，创建管理员。
-2. 创建后自动登录并进入“模型治理”：在“Provider 与模型”中为“DeepSeek 官方”点“密钥”录入 API Key；改用其他模型时新建 Provider，再在“模型路由”中修改默认路由。
+2. 创建后即已登录，点“前往模型治理”：在“Provider 与模型”中为“DeepSeek 官方”点“密钥”录入 API Key。改用其他模型时新建 Provider，点“添加模型”，再在“模型路由”中把默认路由指向它。
 3. 打开员工端发一条消息，确认整条链路可用。
 
 | 入口 | 地址 |
@@ -24,14 +24,14 @@ cd dsh-work
 | 员工端 | `http://localhost:4174/workbench` |
 | 后端健康检查 | `http://localhost:4190/health` |
 
-服务日志在 `logs/dev/`，停止服务：`kill -- -$(cat logs/dev/dev-all.pid)`。`./install.sh` 可重复运行，已有配置与数据不会被改动。请备份 `.env`：模型、知识库和钉钉的密钥用它加密，丢失后无法恢复。
+服务日志在 `logs/dev/`，停止服务：`kill -- -$(cat logs/dev/dev-all.pid)`。`./install.sh` 可重复运行，`.env` 中已有的值与已有数据不会被覆盖（DSH 升级时会更新 `DSH_RUNTIME_HOME`）。请备份 `.env`：模型、知识库和钉钉的密钥用它加密，丢失后无法恢复。
 
 ### 常见问题
 
 - **初始化链接过期或丢失：** 重新运行 `./install.sh`，或在仓库根目录运行 `pnpm --dir server run auth:setup-code`，旧链接随即作废。
 - **提示平台已完成初始化：** 已有账号后浏览器初始化永久关闭，请用管理员账号登录。忘记密码由另一位平台管理员重置，见[独立登录](docs/release/local-authentication.md)。
 - **DSH 不可用或下载失败：** 访问 GitHub 慢时在 `.env` 设置 `DSH_GIT_URL` 改用镜像，已有 DSH checkout 时设置 `DSH_RUNTIME_HOME`，然后重新运行 `./install.sh`；`pnpm dev:doctor` 会列出未通过的检查项。
-- **端口被占用：** 后端端口改 `.env` 的 `DSH_WORK_SERVER_PORT`，数据库端口改 `DSH_WORK_DATABASE_URL`，详见[开发与测试](docs/development/development.md)。
+- **端口被占用：** 服务端口在 Shell 中设置，每次运行都要带上，例如 `DSH_WORK_SERVER_PORT=4191 ./install.sh`；管理端、员工端分别用 `DSH_WORK_ADMIN_PORT`、`DSH_WORK_WORKBENCH_PORT`，改了这两个时同时修改 `.env` 的 `DSH_WORK_ADMIN_ORIGINS`、`DSH_WORK_WORKBENCH_ORIGINS`。数据库端口在 `.env` 中把 `DSH_WORK_DATABASE_URL` 与 `DSH_WORK_TEST_DATABASE_URL` 一起改。详见[开发与测试](docs/development/development.md)。
 
 ## 项目背景
 
