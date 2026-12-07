@@ -6,6 +6,8 @@ import { workbenchApi } from '@/api/client'
 import ArtifactContentDialog from './ArtifactContentDialog.vue'
 
 const notifyActionFailure = vi.hoisted(() => vi.fn())
+const reportNotice = vi.hoisted(() => vi.fn())
+vi.mock('@dsh-work/ui-core', async original => ({ ...await original<typeof import('@dsh-work/ui-core')>(), errorReporter: () => ({ reportNotice }) }))
 const downloadArtifactFile = vi.hoisted(() => vi.fn())
 vi.mock('@/utils/feedback', () => ({ notifyActionFailure, downloadArtifactFile }))
 
@@ -28,6 +30,7 @@ function dialogText() {
 describe('ArtifactContentDialog (2b-5)', () => {
   beforeEach(() => {
     notifyActionFailure.mockReset()
+    reportNotice.mockReset()
   })
   afterEach(() => {
     vi.restoreAllMocks()
@@ -75,6 +78,7 @@ describe('ArtifactContentDialog (2b-5)', () => {
     await flushPromises()
     expect(dialogText()).toContain('成果内容加载失败')
     expect(notifyActionFailure).not.toHaveBeenCalled()
+    expect(reportNotice).toHaveBeenCalledTimes(1)
     ;(document.querySelector('[data-testid="artifact-preview-retry"]') as HTMLButtonElement).click()
     await flushPromises()
     expect(spy).toHaveBeenCalledTimes(2)

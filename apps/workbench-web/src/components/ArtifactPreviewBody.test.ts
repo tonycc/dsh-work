@@ -60,10 +60,22 @@ describe('ArtifactPreviewBody', () => {
     expect(notifyActionFailure).not.toHaveBeenCalled()
     expect(reportNotice).toHaveBeenCalledTimes(1)
     expect(reportNotice.mock.calls[0]![0]).toBe('加载成果预览')
+    expect(wrapper.get('[data-testid="artifact-preview-error-detail"]').text()).toBe('network down')
     await wrapper.get('[data-testid="artifact-preview-retry"]').trigger('click')
     await flushPromises()
     expect(downloadArtifact).toHaveBeenCalledTimes(2)
     expect(wrapper.text()).toContain('恢复后的正文')
+  })
+
+  it('shows the server reason and trace id under the failure, and records image failures too', async () => {
+    const denied = Object.assign(new Error('无权访问该成果'), { traceId: 'trace-http-abc' })
+    downloadArtifact.mockRejectedValue(denied)
+    const wrapper = mountBody({ id: 'a-png', version: 1, name: '图.png', type: 'png' })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="artifact-preview-error-detail"]').text()).toBe('无权访问该成果 · 链路编号 trace-http-abc')
+    expect(reportNotice).toHaveBeenCalledTimes(1)
+    expect(reportNotice).toHaveBeenCalledWith('加载成果预览', denied)
+    expect(notifyActionFailure).not.toHaveBeenCalled()
   })
 
   it('shows Office text with sheet tabs when asked, and only the extracted text', async () => {
