@@ -29,7 +29,7 @@ pnpm test:e2e
 - 检查 Node、pnpm、Docker 版本与磁盘余量（低于 max(10 GiB, 10%) 时 Agent 的命令会被拒绝）。
 - 没有 `.env` 时从模板生成：随机的 `DSH_WORK_SESSION_SECRET`、`DSH_CREDENTIAL_MASTER_KEY`，数据库指向 `scripts/dev/compose.yaml` 管理的本机 PostgreSQL（默认 `127.0.0.1:15439`，标记为 `DSH_WORK_DEV_POSTGRES=compose`），`DSH_WORK_TEST_DATABASE_URL` 指向同一实例的 `postgres` 维护库；DSH 目标取 Runtime Lock 的正式版本（不启用开发兼容模式），与 [Runtime 指南](../release/dsh-runtime-delivery.md) 安装的版本一致。已有 `.env` 只补缺失的 Session Secret 与凭据主密钥。
 - 只为空数据库执行迁移；已有数据的库只报告待执行的迁移数，由服务启动时执行，执行前自行备份。
-- 还没有管理员时，在交互终端里调用 `auth:bootstrap`；非交互环境只提示命令；`--no-admin` 时只提示。
+- 还没有管理员时，在交互终端里调用 `auth:bootstrap`；非交互环境只提示命令；`--no-admin` 时只提示。`--no-next` 成功时不打印启动命令与访问地址（`install.sh` 以 `--no-admin --no-next` 调用，自己启动服务并打印）。
 - 按服务端的规则找 DSH（`DSH_RUNTIME_COMMAND`，否则 `DSH_RUNTIME_HOME` / `DSH_REPOSITORY`，否则 `../deepseek-harness`），核对版本与提交是否符合 Runtime Lock。没找到、未显式配置，或配置指向 `.dsh/` 下的旧版本时，下载锁定提交到 `.dsh/<version>/`，`pnpm install --frozen-lockfile`、`pnpm run build`、核验后把绝对路径写入 `.env` 的 `DSH_RUNTIME_HOME`；显式配置的其他 checkout 版本不符时只报错，不覆盖。GitHub 不通时在 `.env` 设置 `DSH_GIT_URL` 改用镜像。`.dsh/` 不在平台数据根 `.runtime/` 下，不随业务数据备份。升级后旧版本保留在 `.dsh/` 下以便回退，脚本会列出，确认不再回退后手动删除。
 - 执行镜像不在本机时按摘要拉取。
 

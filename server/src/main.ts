@@ -862,7 +862,7 @@ async function start() {
     }
   })
 
-  // 浏览器初始化向导第一步（引导式安装 GS4）：只返回状态与锁定版本，不含路径。
+  // 浏览器初始化向导第一步（见 docs/release/local-authentication.md）：只返回状态与锁定版本，不含路径。
   registerLocalSetupRoutes(router, localAuthentication, async () => {
     const databaseInfo = await checkDatabase(database).catch(() => null)
     const disk = await freeSpace(dataRoot, diskThresholds(platformSettings)).catch(() => null)
