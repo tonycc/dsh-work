@@ -193,8 +193,10 @@ async function onPublished(version: string) {
   let audience = ''
   let includesActor = false
   try {
-    const current = await adminApi.getAgentAccess(agentId.value)
-    if (hasVisibility(current.visibility)) {
+    const [current] = await Promise.all([adminApi.getAgentAccess(agentId.value), refreshAgent()])
+    if (agent.value?.status === 'disabled' || current.principalStatus === 'disabled') {
+      audience = 'Agent 已停用，员工端暂时看不到它，可在详情页启用。'
+    } else if (hasVisibility(current.visibility)) {
       const preview = await adminApi.previewVisibilityAudience(toVisibilityInput(current.visibility))
       includesActor = preview.includesActor
       audience = preview.includesActor
@@ -207,7 +209,9 @@ async function onPublished(version: string) {
   publishedResult.value = { version, audience, includesActor }
 }
 
+/** 关闭发布结果（按钮、关闭图标或 Esc 都走这里）后回到详情页的版本历史；只跳转一次。 */
 function closePublished() {
+  if (!publishedResult.value) return
   publishedResult.value = undefined
   void router.push({ name: 'agent-detail', params: { agentId: agentId.value }, query: { section: 'versions' } })
 }

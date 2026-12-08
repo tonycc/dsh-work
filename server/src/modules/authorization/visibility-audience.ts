@@ -10,11 +10,12 @@ export interface VisibilityAudience {
 
 /**
  * 预览可见范围覆盖的员工，口径与员工端“可以使用”的判定一致（`grantMatchesUserSql`）：
- * 全体员工、指定人员、所在有效部门（或其上级且含下级）。只统计在职账号；只读，不保存任何设置。
+ * 全体员工、指定人员、所在有效部门（或其上级且含下级）。只统计在职账号；
+ * 已删除的部门、已停用的人员略去不计。只读，不保存任何设置。
  * 管理端选择可见范围时据此提示“多少人可以使用、是否包含你”，避免管理员自己看不到刚发布的资源。
  */
 export async function previewVisibilityAudience(database: DatabaseClient, input: unknown, actor: string): Promise<VisibilityAudience> {
-  const visibility = await normalizeVisibility(database, input)
+  const visibility = await normalizeVisibility(database, input, '可见范围', { dropInactive: true })
   if (isEmptyVisibility(visibility)) return { userCount: 0, includesActor: false }
   const departments = JSON.stringify(visibility.departments)
   const [row] = await database<VisibilityAudience[]>`

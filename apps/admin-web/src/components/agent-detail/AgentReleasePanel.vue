@@ -387,7 +387,7 @@ defineExpose({ reload: loadAll })
           <el-alert v-else-if="pendingCapabilities.length" type="warning" :closable="false" :title="`待批准：${pendingCapabilities.map(item => item.label).join('、')}`" data-testid="release-pending-capabilities" />
         </section>
 
-        <AgentReleaseChecks v-if="working" :version="working.version" :checks="overview.checks" :uses-mcp="overview.usesMcp" :knowledge-enabled="knowledgeEnabled" />
+        <AgentReleaseChecks v-if="working" :checks="overview.checks" :uses-mcp="overview.usesMcp" :knowledge-enabled="knowledgeEnabled" />
 
         <section v-if="working" class="content-panel validation-card" aria-label="验证案例">
           <div class="card-head">

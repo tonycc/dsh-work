@@ -114,5 +114,9 @@ test('可见范围预览：人数与员工端判定一致（部门含下级、�
   assert.equal((await previewVisibilityAudience(database, { departments: [{ id: 'dept-vis-sales' }] }, EMPLOYEE)).includesActor, true)
   assert.equal((await previewVisibilityAudience(database, { all: true }, ADMIN)).includesActor, true)
   assert.deepEqual(await previewVisibilityAudience(database, { all: false }, ADMIN), { userCount: 0, includesActor: false })
-  await assert.rejects(previewVisibilityAudience(database, { departments: [{ id: 'dept-missing' }] }, ADMIN), /不存在或已删除的部门/)
+  // 已删除的部门、已停用的人员不计入，也不让预览失败（保存时仍会拒绝）。
+  assert.deepEqual(
+    await previewVisibilityAudience(database, { departments: [{ id: 'dept-vis-sales' }, { id: 'dept-missing' }], userIds: ['user-missing'] }, EMPLOYEE),
+    { userCount: 1, includesActor: true },
+  )
 })

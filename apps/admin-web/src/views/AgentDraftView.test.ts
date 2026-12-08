@@ -157,6 +157,22 @@ it('下一步写入地址；验证与发布中调整权限在抽屉中完成，�
   }
 })
 
+it('Agent 已停用时，发布结果说明员工端看不到它，不给人数和员工端入口', async () => {
+  const disabled: AgentDefinition = { ...draftAgent, status: 'disabled' }
+  const { wrapper } = await mountDraft({ agent: disabled, step: 'release' })
+  const preview = vi.spyOn(adminApi, 'previewVisibilityAudience')
+  try {
+    await wrapper.get('[data-test="publish"]').trigger('click')
+    await flushPromises()
+    const result = wrapper.get('.dialog-stub')
+    expect(result.text()).toContain('Agent 已停用，员工端暂时看不到它')
+    expect(result.find('a').exists()).toBe(false)
+    expect(preview).not.toHaveBeenCalled()
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 it('发布成功后说明谁能使用、给出员工端入口，再回到详情页的版本历史；退出编辑回到概览', async () => {
   const published = await mountDraft({ step: 'release' })
   const preview = vi.spyOn(adminApi, 'previewVisibilityAudience').mockResolvedValue({ userCount: 23, includesActor: true })

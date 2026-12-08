@@ -5,7 +5,6 @@ import type { AgentReleaseCheck } from '@/types/domain'
 
 /** 验证前检查：逐项显示是否通过，以及不阻断验证的提示（MCP、企业知识）。 */
 const props = defineProps<{
-  version: string
   checks: AgentReleaseCheck[]
   usesMcp: boolean
   knowledgeEnabled: boolean
