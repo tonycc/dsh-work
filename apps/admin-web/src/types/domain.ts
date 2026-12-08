@@ -495,7 +495,7 @@ export interface VisibilityInput {
 /** 可见范围选择器的候选部门与在职员工。 */
 export interface VisibilityOptions {
   departments: Array<{ id: string; parentId: string | null; name: string }>
-  employees: Array<{ id: string; name: string; departmentName: string | null }>
+  employees: Array<{ id: string; name: string; departmentId?: string | null; departmentName: string | null }>
 }
 
 /** 权限分区中的一项能力（RO-S3）：版本声明的 Skill、MCP、开关，或平台默认的知识库检索。 */
@@ -1160,7 +1160,7 @@ export interface AgentValidation {
 }
 
 export interface AgentReleaseCheck {
-  id: 'audience' | 'roles' | 'principal' | 'dependencies' | 'authorization' | 'mcp' | 'cases'
+  id: 'audience' | 'capabilities' | 'principal' | 'dependencies' | 'authorization' | 'mcp' | 'cases'
   label: string
   passed: boolean
   detail: string

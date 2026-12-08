@@ -19,10 +19,8 @@ const props = defineProps<{
   active?: boolean
 }>()
 const emit = defineEmits<{
-  /** 打开权限（草稿流程中以抽屉打开，不离开验证与发布）。 */
-  'open-access': []
-  /** 回到职责与人格步骤编辑草稿。 */
-  edit: []
+  /** 去配置页修改（谁能用、能力或基本信息），不离开同一页面。 */
+  goto: [section: 'basic' | 'capabilities' | 'access']
   /** 发布成功，参数为新的当前版本。 */
   published: [version: string]
   /** Agent 的版本指针或修订已变化（开始验证、放弃草稿），父组件据此重新读取定义。 */
@@ -61,7 +59,6 @@ const caseFilter = ref<CaseFilter>('all')
 const caseItems = ref<Record<string, InstanceType<typeof AgentValidationCaseItem> | null>>({})
 
 const access = ref<AgentAccess>()
-const approvedCount = computed(() => access.value?.capabilities.filter(item => item.approved).length ?? 0)
 const pendingCapabilities = computed(() => access.value?.capabilities.filter(item => !item.approved && !item.platformDefault) ?? [])
 const accessLoadError = ref('')
 
@@ -71,7 +68,6 @@ const liveValidation = computed(() =>
     ? validation.value : undefined)
 const working = computed(() => overview.value?.draft ?? null)
 const checksPassed = computed(() => Boolean(overview.value?.checks.length) && overview.value!.checks.every(check => check.passed))
-const failedChecks = computed(() => overview.value?.checks.filter(check => !check.passed) ?? [])
 const canStart = computed(() => canEdit.value && Boolean(working.value) && checksPassed.value
   && !promptsDirty.value && busy.value === '')
 const passedCount = computed(() => liveValidation.value?.cases.filter(item => item.verdict === 'passed').length ?? 0)
@@ -323,121 +319,128 @@ defineExpose({ reload: loadAll })
     </section>
 
     <section v-else-if="loadError && !overview" class="content-panel validation-card">
-      <el-result icon="warning" title="无法读取验证与发布" :sub-title="loadError">
+      <el-result icon="warning" title="无法读取发布状态" :sub-title="loadError">
         <template #extra><el-button type="primary" @click="loadOverview">重新读取</el-button></template>
       </el-result>
     </section>
 
     <template v-else-if="overview">
-      <el-alert v-if="publishedVersion" class="section-alert" type="success" show-icon :closable="false" title="发布完成" :description="`v${publishedVersion} 已成为当前版本；验证结果与判定已随版本保存，可在详情页版本历史中回滚。`" />
       <el-alert v-if="polling.error.value" class="section-alert" type="warning" show-icon :closable="false" :title="polling.error.value">
         <el-button link type="primary" @click="polling.retry">重试读取</el-button>
       </el-alert>
 
-      <section v-if="!working && !liveValidation" class="content-panel validation-card">
-        <el-empty description="当前没有待发布的草稿；在职责与人格或能力步骤中修改会生成新的草稿版本" :image-size="72">
-          <el-button v-if="canEdit" type="primary" data-action="edit-agent" @click="emit('edit')">编辑配置</el-button>
-        </el-empty>
+      <section v-if="!working && !liveValidation" class="content-panel validation-card release-empty" data-testid="release-empty">
+        <strong>{{ publishedVersion ? `v${publishedVersion} 已发布` : `v${overview.activeVersion?.version ?? ''} 是当前版本` }}</strong>
+        <span>没有待发布的修改</span>
+        <el-button v-if="canEdit" data-action="edit-agent" @click="emit('goto', 'basic')">修改配置</el-button>
       </section>
 
-      <template v-if="working || liveValidation">
-        <section v-if="canDiscard" class="content-panel validation-card draft-bar" aria-label="草稿">
-          <span>正在编辑 v{{ working!.version }}（{{ working!.status === 'candidate' ? '已冻结' : '草稿' }}），当前版本 v{{ overview.activeVersion!.version }} 不受影响。</span>
-          <el-button size="small" :loading="busy === 'discard'" :disabled="busy !== '' && busy !== 'discard'" data-action="discard-draft" @click="discardDraft">放弃草稿</el-button>
-        </section>
-
-        <section
-          v-if="overview.catalogOnlyChangeOf && working && canEdit"
-          class="content-panel validation-card catalog-card"
-          aria-label="直接发布展示内容"
-          data-testid="catalog-only-change"
-        >
-          <div class="card-head">
-            <div class="card-head__title"><h3>只修改了欢迎语、示例问题</h3></div>
-            <el-button type="primary" :loading="busy === 'publish-catalog'" :disabled="busy !== '' && busy !== 'publish-catalog'" data-action="publish-catalog-change" @click="publishCatalogChange">沿用 v{{ overview.catalogOnlyChangeOf }} 的验证直接发布</el-button>
-          </div>
-        </section>
-
-        <section class="content-panel validation-card" aria-label="权限摘要">
-          <div class="card-head">
-            <div class="card-head__title"><h3>权限</h3><span>{{ access ? `${describeVisibility(access.visibility)} · ${approvedCount} 项能力已批准` : '读取中' }}</span></div>
-            <el-button v-if="canEdit && access" size="small" data-action="edit-agent-access" @click="emit('open-access')">调整</el-button>
-          </div>
-          <el-alert v-if="accessLoadError" type="error" :closable="false" :title="accessLoadError">
-            <el-button link type="primary" @click="loadAccess">重新读取</el-button>
-          </el-alert>
-          <el-alert v-else-if="access && !hasAudience" type="warning" :closable="false" title="还没有设置谁能用它" />
-          <el-alert v-else-if="pendingCapabilities.length" type="warning" :closable="false" :title="`待批准：${pendingCapabilities.map(item => item.label).join('、')}`" data-testid="release-pending-capabilities" />
-        </section>
-
-        <AgentReleaseChecks v-if="working" :checks="overview.checks" :uses-mcp="overview.usesMcp" :knowledge-enabled="knowledgeEnabled" />
-
-        <section v-if="working" class="content-panel validation-card" aria-label="验证案例">
-          <div class="card-head">
-            <div class="card-head__title"><h3>验证案例</h3></div>
-            <el-button
-              v-if="canEdit"
-              type="primary"
-              :loading="busy === 'start'"
-              :disabled="!canStart"
-              data-action="start-validation"
-              @click="startValidation"
-            >{{ liveValidation ? (overview.draftChanged ? '验证修改后的草稿' : '重新开始验证') : '开始验证' }}</el-button>
-          </div>
-          <el-alert v-if="overview.draftChanged" class="section-alert" type="warning" :closable="false" show-icon title="草稿已修改" :description="`下方结果属于 v${liveValidation?.version ?? overview.candidate?.version}，不能代表修改后的草稿；重新验证后才能发布新内容。`" />
-          <el-alert v-if="failedChecks.length" class="section-alert" type="warning" :closable="false" show-icon :title="`验证前检查未通过：${failedChecks.map(check => check.label).join('、')}`" />
-          <p v-if="promptsDirty" class="hint">自定义问题有未保存的修改，保存后才能开始验证。</p>
-
-          <ol class="planned-cases" aria-label="本次将运行的案例">
-            <li v-for="(item, index) in overview.plannedCases" :key="`${item.source}:${item.sourceRef ?? ''}:${index}`">
-              <el-tag size="small" effect="plain">{{ sourceLabel[item.source] }}</el-tag>
-              <span>{{ item.prompt }}</span>
-            </li>
-          </ol>
-          <p v-if="!overview.plannedCases.length" class="hint">还没有可运行的案例：添加示例问题、主动任务或下面的自定义问题。</p>
-
-          <AgentCustomPrompts v-model:dirty="promptsDirty" :agent-id="agentId" :saved="overview.testCases" :can-edit="canEdit" @saved="applyOverview" />
-        </section>
-
-        <section v-if="liveValidation" class="content-panel validation-card" aria-label="验证结果">
-          <div class="card-head">
-            <div class="card-head__title">
-              <h3>验证结果</h3>
-              <span>v{{ liveValidation.version }} · {{ finishedCount }}/{{ liveValidation.cases.length }} 项运行结束 · {{ passedCount }} 项判定通过</span>
+      <div v-else class="release-layout">
+        <div class="release-main">
+          <section
+            v-if="overview.catalogOnlyChangeOf && working && canEdit"
+            class="content-panel validation-card catalog-card"
+            aria-label="直接发布展示内容"
+            data-testid="catalog-only-change"
+          >
+            <div class="card-head">
+              <div class="card-head__title"><h3>只改了欢迎语、示例问题</h3></div>
+              <el-button type="primary" :loading="busy === 'publish-catalog'" :disabled="busy !== '' && busy !== 'publish-catalog'" data-action="publish-catalog-change" @click="publishCatalogChange">沿用 v{{ overview.catalogOnlyChangeOf }} 的验证直接发布</el-button>
             </div>
-            <StatusTag :status="liveValidation.status === 'running' ? 'running' : 'completed'" :label="liveValidation.status === 'running' ? '运行中' : '运行结束'" />
-          </div>
+          </section>
 
-          <div class="result-toolbar">
-            <el-radio-group v-model="caseFilter" size="small" aria-label="按状态筛选案例">
-              <el-radio-button v-for="option in filterOptions" :key="option.value" :value="option.value" :data-filter="option.value">
-                {{ option.label }} {{ filterCounts[option.value] }}
-              </el-radio-button>
-            </el-radio-group>
-          </div>
+          <section v-if="liveValidation" class="content-panel validation-card" aria-label="验证结果">
+            <div class="card-head">
+              <div class="card-head__title">
+                <h3>验证</h3>
+                <span>v{{ liveValidation.version }} · {{ finishedCount }}/{{ liveValidation.cases.length }} 运行结束 · {{ passedCount }} 通过</span>
+              </div>
+              <div class="card-head__actions">
+                <StatusTag :status="liveValidation.status === 'running' ? 'running' : 'completed'" :label="liveValidation.status === 'running' ? '运行中' : '运行结束'" />
+                <el-button v-if="canEdit && working" size="small" :loading="busy === 'start'" :disabled="!canStart" data-action="start-validation" @click="startValidation">{{ overview.draftChanged ? '验证修改后的草稿' : '重新验证' }}</el-button>
+              </div>
+            </div>
+            <el-progress :percentage="liveValidation.cases.length ? Math.round(finishedCount / liveValidation.cases.length * 100) : 0" :show-text="false" :stroke-width="4" class="release-progress" />
+            <el-alert v-if="overview.draftChanged" class="section-alert" type="warning" :closable="false" show-icon :title="`草稿已修改，下方结果属于 v${liveValidation.version}`" />
 
-          <AgentValidationCaseItem
-            v-for="item in filteredCases"
-            :key="item.id"
-            :ref="(component) => { caseItems[item.id] = component as InstanceType<typeof AgentValidationCaseItem> | null }"
-            :item="item"
-            :can-edit="canEdit"
-            :busy="busy"
-            @judge="(verdict, note) => judge(item, verdict, note)"
-            @rerun="rerunCase(item)"
-          />
-          <p v-if="!filteredCases.length" class="hint">没有符合筛选条件的案例。</p>
-        </section>
+            <div class="result-toolbar">
+              <el-radio-group v-model="caseFilter" size="small" aria-label="按状态筛选案例">
+                <el-radio-button v-for="option in filterOptions" :key="option.value" :value="option.value" :data-filter="option.value">
+                  {{ option.label }} {{ filterCounts[option.value] }}
+                </el-radio-button>
+              </el-radio-group>
+            </div>
 
-        <section v-if="liveValidation && canEdit" class="content-panel validation-card" aria-label="确认发布">
-          <div class="card-head"><div class="card-head__title"><h3>确认发布</h3><span>v{{ liveValidation.version }}</span></div></div>
-          <el-input v-model="publishNote" type="textarea" :rows="2" :maxlength="AGENT_RELEASE_LIMITS.maxNoteChars" aria-label="发布说明" placeholder="发布说明（选填）" />
-          <div class="publish-actions">
-            <el-button type="primary" :loading="busy === 'publish'" :disabled="!liveValidation.publishable || busy !== ''" data-action="publish-agent" @click="publish">确认发布</el-button>
-            <small v-if="!liveValidation.publishable" class="hint">还有 {{ liveValidation.cases.length - passedCount }} 项未判定通过。</small>
-          </div>
-        </section>
-      </template>
+            <AgentValidationCaseItem
+              v-for="item in filteredCases"
+              :key="item.id"
+              :ref="(component) => { caseItems[item.id] = component as InstanceType<typeof AgentValidationCaseItem> | null }"
+              :item="item"
+              :can-edit="canEdit"
+              :busy="busy"
+              @judge="(verdict, note) => judge(item, verdict, note)"
+              @rerun="rerunCase(item)"
+            />
+            <p v-if="!filteredCases.length" class="hint">没有符合筛选条件的案例。</p>
+          </section>
+
+          <section v-if="working" class="content-panel validation-card" aria-label="验证案例">
+            <div class="card-head">
+              <div class="card-head__title"><h3>验证案例</h3><span>{{ overview.plannedCases.length }}</span></div>
+              <el-button
+                v-if="canEdit && !liveValidation"
+                type="primary"
+                :loading="busy === 'start'"
+                :disabled="!canStart"
+                data-action="start-validation"
+                @click="startValidation"
+              >开始验证</el-button>
+            </div>
+            <p v-if="promptsDirty" class="hint">自定义问题有未保存的修改，保存后才能开始验证。</p>
+            <ol class="planned-cases" aria-label="本次将运行的案例">
+              <li v-for="(item, index) in overview.plannedCases" :key="`${item.source}:${item.sourceRef ?? ''}:${index}`">
+                <el-tag size="small" effect="plain">{{ sourceLabel[item.source] }}</el-tag>
+                <span>{{ item.prompt }}</span>
+              </li>
+            </ol>
+            <p v-if="!overview.plannedCases.length" class="hint">还没有可运行的案例：添加示例问题、主动任务或自定义问题。</p>
+            <AgentCustomPrompts v-model:dirty="promptsDirty" :agent-id="agentId" :saved="overview.testCases" :can-edit="canEdit" @saved="applyOverview" />
+          </section>
+        </div>
+
+        <aside class="release-aside">
+          <section class="content-panel validation-card release-checklist" aria-label="发布清单">
+            <div class="card-head">
+              <div class="card-head__title"><h3>发布清单</h3><span v-if="working">v{{ working.version }}</span></div>
+            </div>
+            <div class="release-row" aria-label="谁能用" role="group">
+              <span class="release-row__mark" :class="hasAudience ? 'is-ok' : 'is-bad'" aria-hidden="true">{{ hasAudience ? '✓' : '!' }}</span>
+              <div class="release-row__text">
+                <strong>谁能用</strong>
+                <small>{{ accessLoadError || (access ? (hasAudience ? describeVisibility(access.visibility) : '还没有设置') : '读取中') }}</small>
+              </div>
+              <el-button v-if="canEdit && access" link type="primary" size="small" data-action="edit-agent-access" @click="emit('goto', 'access')">调整</el-button>
+            </div>
+            <div v-if="pendingCapabilities.length" class="release-row" data-testid="release-pending-capabilities">
+              <span class="release-row__mark is-bad" aria-hidden="true">!</span>
+              <div class="release-row__text">
+                <strong>待批准</strong>
+                <small>{{ pendingCapabilities.map(item => item.label).join('、') }}</small>
+              </div>
+              <el-button v-if="canEdit" link type="primary" size="small" @click="emit('goto', 'capabilities')">查看</el-button>
+            </div>
+            <AgentReleaseChecks v-if="working" :checks="overview.checks.filter(check => check.id !== 'audience')" :uses-mcp="overview.usesMcp" :knowledge-enabled="knowledgeEnabled" @fix="id => emit('goto', id === 'audience' ? 'access' : 'capabilities')" />
+          </section>
+
+          <section v-if="liveValidation && canEdit" class="content-panel validation-card" aria-label="确认发布">
+            <el-input v-model="publishNote" type="textarea" :rows="2" :maxlength="AGENT_RELEASE_LIMITS.maxNoteChars" aria-label="发布说明" placeholder="发布说明（选填）" />
+            <el-button class="publish-button" type="primary" :loading="busy === 'publish'" :disabled="!liveValidation.publishable || busy !== ''" data-action="publish-agent" @click="publish">发布 v{{ liveValidation.version }}</el-button>
+            <small v-if="!liveValidation.publishable" class="hint">还有 {{ liveValidation.cases.length - passedCount }} 项未通过</small>
+          </section>
+
+          <el-button v-if="canDiscard" class="discard-button" link :loading="busy === 'discard'" :disabled="busy !== '' && busy !== 'discard'" data-action="discard-draft" @click="discardDraft">放弃 v{{ working!.version }} 的修改</el-button>
+        </aside>
+      </div>
     </template>
   </div>
 </template>
@@ -445,11 +448,30 @@ defineExpose({ reload: loadAll })
 <style scoped src="./release/release-card.css"></style>
 <style scoped>
 .release-panel { width: 100%; }
-.draft-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px 18px; color: var(--color-text-secondary); font-size: var(--font-size-caption); }
+.release-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; align-items: start; gap: 16px; }
+.release-main { min-width: 0; }
+.release-aside { position: sticky; top: calc(var(--dsh-topbar-height) + 128px); display: flex; flex-direction: column; }
+.release-empty { display: flex; align-items: center; gap: 12px; }
+.release-empty strong { color: var(--color-text-heading); }
+.release-empty span { flex: 1; color: var(--color-text-muted); font-size: var(--font-size-caption); }
+.card-head__actions { display: flex; align-items: center; gap: 8px; }
+.release-progress { margin-bottom: 6px; }
 .catalog-card { border: 1px solid var(--color-primary-light); }
-.planned-cases { display: grid; gap: 6px; margin: 12px 0 0; padding-left: 20px; }
+.planned-cases { display: grid; gap: 6px; margin: 4px 0 0; padding-left: 20px; }
 .planned-cases li { font-size: var(--font-size-caption); line-height: 1.55; }
 .planned-cases li .el-tag { margin-right: 8px; }
-.result-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
-.publish-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+.result-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin: 10px 0; }
+.release-row { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--color-border); }
+.release-row__mark { display: inline-grid; width: 18px; height: 18px; flex: 0 0 auto; place-items: center; margin-top: 1px; border-radius: 50%; font-size: var(--font-size-micro); font-weight: var(--font-weight-heading); }
+.release-row__mark.is-ok { color: var(--color-success-strong); background: var(--color-success-light); }
+.release-row__mark.is-bad { color: var(--color-danger-strong); background: var(--color-danger-light); }
+.release-row__text { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 2px; }
+.release-row__text strong { color: var(--color-text-primary); font-size: var(--font-size-caption); font-weight: var(--font-weight-title); }
+.release-row__text small { color: var(--color-text-muted); font-size: var(--font-size-badge); line-height: 1.5; overflow-wrap: anywhere; }
+.publish-button { width: 100%; margin-top: 10px; }
+.discard-button { align-self: center; color: var(--color-text-muted); }
+@media (max-width: 1100px) {
+  .release-layout { grid-template-columns: 1fr; }
+  .release-aside { position: static; }
+}
 </style>

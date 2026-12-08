@@ -132,7 +132,8 @@ async function createDraftAgent(id: string, options: {
     changeSummary: '创建初始草稿版本',
     actor: ADMIN,
   })
-  if (options.approve ?? true) await setAccess(id, { approve: 'all' })
+  // 创建人是平台管理员：开启即批准已批准全部声明的能力。approve=false 模拟编辑人无权使用、仍待批准的情况。
+  if (options.approve === false) await setAccess(id, { approve: [] })
   return created
 }
 
@@ -561,9 +562,15 @@ test('联网搜索按 Agent 版本开关装配；Skill 需要联网搜索时须�
   // 编辑时省略开关保留当前设置。
   const kept = await agents.updateAgent({ ...enabled.agent, agentId, actor: ADMIN, webSearchEnabled: undefined, changeSummary: '只改说明' })
   assert.equal(kept.agent.capabilities.webSearchEnabled, true)
-  // 新声明的 Skill 与开关须先批准（RO-S3）。
-  await assert.rejects(validation.startValidation(agentId, ADMIN), /能力授权（待批准：.*联网搜索）/)
-  await setAccess(agentId, { approve: 'all' })
+  // 开启即批准：编辑人能用的新 Skill 与开关在保存时直接批准，并写审计。
+  const approved = (await access.getAccess(agentId)).capabilities.filter(item => item.approved).map(item => item.key)
+  assert.ok(approved.includes('switch:webSearch') && approved.includes(`skill:${skillId}`))
+  const [audit] = await database<{ context: { added: string[] } }[]>`
+    select safe_context as context from audit_events
+     where tenant_id = ${tenantId} and action = 'agent.access.auto_approve' and object_id = ${agentId}
+     order by occurred_at desc limit 1
+  `
+  assert.deepEqual(audit?.context.added, [`skill:${skillId}`, 'switch:webSearch'])
   const done = await runValidation(agentId)
   assert.ok(trialRuntime.manifest(done.cases[0]!.runId!)?.tools.some(tool => tool.id === 'web_search'))
 })
@@ -708,7 +715,8 @@ test('基础 Agent 不继承创建者权限；没有声明能力时不需要批�
     skills: [], changeSummary: '创建基础草稿', actor: ADMIN,
   })
   const capabilities = (await access.getAccess(agentId)).capabilities
-  assert.deepEqual(capabilities.map(item => [item.key, item.approved]), [['knowledge', false]])
+  // 只有平台默认的“检索企业知识库”，创建人自己能检索，开启即批准。
+  assert.deepEqual(capabilities.map(item => [item.key, item.approved]), [['knowledge', true]])
   const done = await runValidation(agentId)
   const manifest = trialRuntime.manifest(done.cases[0]!.runId!)
   assert.deepEqual(manifest?.user_context.role_ids, [])

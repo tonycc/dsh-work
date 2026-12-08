@@ -115,7 +115,7 @@ export async function seedSkillCreatorDraft(
         mcpScope: { mode: 'none', connectorIds: [] },
         changeSummary: '平台预置的 Skill 创建专家草稿',
         actor: admin.id,
-      })
+      }, { autoApprove: false })
     } catch (error) {
       // 多实例同时启动：另一实例已建成（agents 主键冲突），本实例按已存在处理。
       if ((error as { code?: unknown } | null)?.code === '23505') return { status: 'skipped', reason: 'exists' }

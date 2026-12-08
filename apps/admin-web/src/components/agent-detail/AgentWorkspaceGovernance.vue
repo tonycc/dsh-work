@@ -59,12 +59,9 @@ onMounted(load)
 </script>
 
 <template>
-  <section class="content-panel workspace-governance" aria-label="项目空间">
+  <section class="workspace-governance" aria-label="项目空间">
     <div class="governance-row">
-      <div>
-        <strong>允许加入项目空间</strong>
-        <p>关闭后该 Agent 不再出现在项目空间的「添加 Agent」搜索结果中，也不能被加入；已加入的空间、成员关联与既有授权不受影响。</p>
-      </div>
+      <strong>允许加入项目空间</strong>
       <el-switch
         v-if="canManage"
         :model-value="agent.allowWorkspaceJoin"
@@ -92,10 +89,9 @@ onMounted(load)
 </template>
 
 <style scoped>
-.workspace-governance { margin-top: 14px; padding: 18px; }
-.workspace-governance h3 { margin: 16px 0 9px; color: var(--color-text-heading); font-size: var(--font-size-body); }
-.governance-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding: 14px; border: 1px solid var(--color-border); border-radius: var(--radius-button); background: var(--color-bg-subtle); }
+.workspace-governance { display: flex; flex-direction: column; }
+.workspace-governance h3 { margin: 14px 0 8px; color: var(--color-text-heading); font-size: var(--font-size-body); }
+.governance-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
 .governance-row strong { color: var(--color-text-heading); font-size: var(--font-size-caption); }
-.governance-row p { margin: 5px 0 0; color: var(--color-text-secondary); font-size: var(--font-size-badge); line-height: 1.6; }
 .mono { font-family: monospace; }
 </style>

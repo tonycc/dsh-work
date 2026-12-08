@@ -91,7 +91,7 @@ defineExpose({ reload: load })
 <template>
   <section class="detail-section" aria-label="版本历史">
     <header class="detail-section__head">
-      <div><h3>版本历史</h3><p>每次发布生成不可变版本。回滚只移动当前版本指针，不需要重新验证；启用/停用状态和进行中的草稿保持不变。</p></div>
+      <div><h3>版本历史</h3></div>
     </header>
     <el-alert v-if="error" type="error" :closable="false" :title="error">
       <el-button link type="primary" @click="load">重新读取</el-button>

@@ -106,7 +106,7 @@ export function createSmokeRouter() {
       employees: snapshot.employees.filter(employee => employee.status === 'active').map(employee => {
         const primary = snapshot.members.find(member => member.userId === employee.id && member.primary)
         const department = primary ? names.get(primary.departmentId) : undefined
-        return { id: employee.id, name: employee.name, departmentName: department?.parentId ? department.name : null }
+        return { id: employee.id, name: employee.name, departmentId: department?.parentId ? department.id : null, departmentName: department?.parentId ? department.name : null }
       }),
     }
   } }, 'prototype-memory')

@@ -16,9 +16,9 @@ test('AE-05 administrator approves and pauses an Agent-owned routine, preserving
 
   await page.goto('/agents')
   await page.getByRole('row').filter({ hasText: 'dsh-work' }).first().click()
-  await expect(page).toHaveURL(new RegExp(`/agents/${agentId}$`))
+  await expect(page).toHaveURL(new RegExp(`/agents/${agentId}\\?section=\\w+$`))
   await page.getByRole('tab', { name: '主动任务' }).click()
-  const routines = page.getByRole('tabpanel', { name: '主动任务' })
+  const routines = page.getByRole('region', { name: '主动任务' })
   const row = routines.getByRole('row').filter({ hasText: 'P1 主动巡检' })
   await expect(row).toContainText('草稿')
   await row.getByRole('button', { name: '确认并启用' }).click()

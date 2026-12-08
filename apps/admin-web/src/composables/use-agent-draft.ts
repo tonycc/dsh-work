@@ -117,6 +117,14 @@ export function draftFormFromAgent(agent: AgentDefinition): AgentDraftForm {
   }
 }
 
+/** 新建 Agent 的能力开关默认全部开启（按服务端注册表）。 */
+export function allCapabilitiesOn(registry: Array<{ apiField: string }>): AgentCapabilityFlags {
+  return Object.fromEntries(registry.map(item => [item.apiField, true])) as AgentCapabilityFlags
+}
+
+/** 第一步（基本信息）的字段：新建时离开这一步前只校验这些。 */
+export const BASIC_FIELDS: AgentDraftField[] = ['name', 'description', 'welcomeMessage', 'examplePrompts']
+
 /** 返回每个字段的第一条校验错误；空对象表示可以保存。 */
 export function validateAgentDraft(form: AgentDraftForm): Partial<Record<AgentDraftField, string>> {
   const bounds = AGENT_DRAFT_BOUNDS
@@ -274,7 +282,8 @@ export function provideAgentDraftEditor(agent: Ref<AgentDefinition | undefined>,
   }, { immediate: true })
 
   watch(form, () => {
-    if (!options.canEdit.value || state.value === 'conflict') return
+    // 新建时还没有 Agent：表单只在本地，创建后才开始自动保存。
+    if (!agent.value || !options.canEdit.value || state.value === 'conflict') return
     const changed = serialize(form) !== snapshot
     if (!changed) {
       if (state.value !== 'saving') state.value = 'saved'

@@ -129,8 +129,9 @@ async function publishedAgent(executionRoleIds: string[]) {
      where tenant_id = ${tenantId} and id = ${created.agent.id}
   `
   await grantRoleVisibility(database, 'agent', created.agent.id, ['role-employee'])
-  // 能力授权（RO-S3）：Agent 须已批准“检索企业知识库”；不传角色时模拟未批准。
+  // 能力授权（RO-S3）：Agent 须已批准“检索企业知识库”。创建人能检索时开启即批准；不传角色时撤销，模拟未批准。
   if (executionRoleIds.length) await approveAgentCapabilities(database, created.agent.id)
+  else await database`delete from agent_capability_approvals where tenant_id = ${tenantId} and agent_id = ${created.agent.id}`
   return created.version.id
 }
 

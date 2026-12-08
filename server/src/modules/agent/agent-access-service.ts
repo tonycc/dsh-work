@@ -150,23 +150,56 @@ export class PostgresAgentAccessService {
 /**
  * 授出不超过自身（功能规则第 8、13 节）：非平台管理员只能批准自己也能使用的能力。
  * Skill 须在操作人的可见范围内；“检索企业知识库”须操作人自己能检索（有员工端准入，RO-S5b）。平台管理员不受约束。
+ * 返回操作人可以批准的那部分能力键。
  */
+export async function grantableCapabilityKeys(
+  sql: DatabaseClient | DatabaseTransaction,
+  actorId: string,
+  keys: string[],
+): Promise<string[]> {
+  if (!keys.length) return []
+  const ceiling = await loadGrantCeiling(sql, actorId)
+  if (ceiling.platformAdmin) return [...keys]
+  const allowed: string[] = []
+  for (const key of keys) {
+    if (key.startsWith('skill:') && !await isVisibleToUser(sql, 'skill', capabilityRef(key), actorId)) continue
+    if (key === KNOWLEDGE_CAPABILITY && !ceiling.permissions.includes(LOCAL_PERMISSIONS.workbenchUse)) continue
+    allowed.push(key)
+  }
+  return allowed
+}
+
 export async function assertCapabilitiesWithinActor(
   sql: DatabaseClient | DatabaseTransaction,
   actorId: string,
   keys: string[],
 ) {
-  if (!keys.length) return
-  const ceiling = await loadGrantCeiling(sql, actorId)
-  if (ceiling.platformAdmin) return
-  for (const key of keys) {
-    if (key.startsWith('skill:') && !await isVisibleToUser(sql, 'skill', capabilityRef(key), actorId)) {
-      throw authorizationDenied('不能批准自己不可用的 Skill')
-    }
-    if (key === KNOWLEDGE_CAPABILITY && !ceiling.permissions.includes(LOCAL_PERMISSIONS.workbenchUse)) {
-      throw authorizationDenied('不能批准自己不可用的企业知识库检索')
-    }
-  }
+  const allowed = new Set(await grantableCapabilityKeys(sql, actorId, keys))
+  const denied = keys.find(key => !allowed.has(key))
+  if (!denied) return
+  throw authorizationDenied(denied === KNOWLEDGE_CAPABILITY ? '不能批准自己不可用的企业知识库检索' : '不能批准自己不可用的 Skill')
+}
+
+/**
+ * 开启即批准（RO6，2026-12-08 修订）：编辑人保存草稿时，新声明的能力中自己也能使用的直接批准；
+ * 自己无权使用的保持待批准，由平台管理员在能力页批准。只新增批准、不撤销，写 `agent.access.auto_approve` 审计。
+ */
+export async function autoApproveCapabilities(
+  transaction: DatabaseTransaction,
+  agentId: string,
+  actorId: string,
+  keys: string[],
+): Promise<string[]> {
+  if (!keys.length) return []
+  const current = new Set(await approvedCapabilityKeys(transaction, agentId))
+  const missing = keys.filter(key => !current.has(key))
+  const added = (await grantableCapabilityKeys(transaction, actorId, missing)).sort()
+  if (!added.length) return []
+  await replaceCapabilityApprovals(transaction, agentId, [...current, ...added].sort(), actorId)
+  await appendAgentAudit(transaction, {
+    actorId, action: 'agent.access.auto_approve', agentId, detail: '开启即批准', context: { added },
+  })
+  return added
 }
 
 /** Agent 已批准的全部能力（用于主动任务接收人、发布与启用等开放 Agent 能力的操作复核）。 */
