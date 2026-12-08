@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import AgentAccessPanel from './AgentAccessPanel.vue'
 import { adminApi } from '../api/client'
+import { useAuthStore } from '../stores/auth'
 import type { AgentAccess } from '../types/domain'
 
 beforeEach(() => {
@@ -46,6 +47,7 @@ function accessFixture(): AgentAccess {
 function mountPanel(embedded = false) {
   const pinia = createPinia()
   setActivePinia(pinia)
+  useAuthStore().$patch({ initialized: true })
   vi.spyOn(adminApi, 'getVisibilityOptions').mockResolvedValue({ departments: [], employees: [] })
   const wrapper = mount(AgentAccessPanel, {
     props: { agentId: 'purchase-analyst', canManage: true, embedded },

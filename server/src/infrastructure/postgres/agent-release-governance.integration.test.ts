@@ -240,16 +240,17 @@ test('S3 验证冻结草稿、后台运行案例并在全部判定通过后发�
   assert.equal(manifest?.purpose, 'agent-release-trial')
   assert.equal(manifest?.workspace_id, '')
   assert.ok(manifest?.tools.some(tool => tool.id === 'read'), '试运行装配平台内置工具')
-  // 三项机器检查全部通过：自动判为通过，判定人记为发起验证的管理员。
+  // 三项机器检查全部通过：系统自动判为通过，没有判定人。
   assert.equal(first?.verdict, 'passed')
   assert.equal(first?.verdictNote, '机器检查全部通过，自动判定')
-  assert.equal(first?.verdictBy, '发布管理员')
+  assert.equal(first?.verdictBy, null)
   assert.equal(done.publishable, true)
   // 管理员仍可改判为不通过，改判后不能发布。
   const rejected = await validation.setVerdict(agentId, done.id, first!.id, ADMIN, { verdict: 'failed', note: '回答不对' })
   assert.equal(rejected.publishable, false)
   await assert.rejects(validation.publish(agentId, ADMIN, { validationId: done.id }), /全部案例判定通过后才能发布/)
   const approved = await validation.setVerdict(agentId, done.id, first!.id, ADMIN, { verdict: 'passed' })
+  assert.equal(approved.cases[0]?.verdictBy, '发布管理员')
   assert.equal(approved.publishable, true)
   const published = await validation.publish(agentId, ADMIN, { validationId: done.id, note: '验证通过' })
   assert.equal(published.activeVersion?.version, '0.1.0')
@@ -886,10 +887,11 @@ test('只有三项机器检查全部通过的案例自动判为通过，并写�
   }
   assert.deepEqual(done.cases.map(item => [item.prompt, item.verdict]), [['正常回答的问题', 'passed'], ['会失败的问题', null]])
   assert.equal(done.publishable, false)
-  const audits = await database<{ detail: string }[]>`
-    select safe_context->>'detail' as detail from audit_events where tenant_id = ${tenantId} and object_id = ${agentId} and action = 'agent.validation.verdict'
+  const audits = await database<{ actorType: string; detail: string }[]>`
+    select actor_type as "actorType", safe_context->>'detail' as detail from audit_events
+     where tenant_id = ${tenantId} and object_id = ${agentId} and action = 'agent.validation.auto_verdict'
   `
-  assert.deepEqual(audits.map(item => item.detail), ['案例 1 机器检查全部通过，自动判为通过'])
+  assert.deepEqual(audits.map(item => [item.actorType, item.detail]), [['system', '案例 1 机器检查全部通过，自动判为通过']])
 })
 
 test('只改欢迎语与示例问题时沿用当前版本的验证直接发布；改了其他配置则必须验证', async () => {

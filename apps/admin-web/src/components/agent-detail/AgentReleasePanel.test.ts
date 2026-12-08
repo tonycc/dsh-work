@@ -305,6 +305,7 @@ it('按状态筛选案例：机器检查全部通过的案例已自动判定通�
     await wrapper.get('[data-filter="passed"] input').setValue(true)
     await flushPromises()
     expect(wrapper.findAll('article.case-item').map(item => item.attributes('aria-label'))).toEqual(['案例 1', '案例 2'])
+    expect(wrapper.text()).toContain('自动判定通过')
   } finally {
     wrapper.unmount()
   }

@@ -211,7 +211,7 @@ defineExpose({ reload: load, access, dirty, save, complete, validateRequired })
           <template #label>
             <span class="agent-access__cap-head">
               <span>谁能用它</span>
-              <el-button v-if="embedded && canManage" link type="primary" :disabled="onlyMe" data-action="visibility-only-me" @click="useOnlyMe">只给我试用</el-button>
+              <el-button v-if="embedded && canManage" link type="primary" :disabled="onlyMe || !authStore.initialized" data-action="visibility-only-me" @click="useOnlyMe">只给我试用</el-button>
             </span>
           </template>
           <VisibilityPicker v-model="form.visibility" :saved="access.visibility" :disabled="!canManage" label="谁能用它" audience />

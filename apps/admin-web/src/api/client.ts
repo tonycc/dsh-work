@@ -327,7 +327,6 @@ export const adminApi = {
     request<AgentValidation>(`/agents/${encodeURIComponent(agentId)}/validations/${encodeURIComponent(validationId)}/cases/${encodeURIComponent(caseId)}/verdict`, {
       method: 'POST', body: JSON.stringify(input),
     }),
-  /** 把所有自动检查通过、尚未判定的案例一次判为通过。 */
   /** 只改了欢迎语、示例问题的草稿：沿用当前版本的验证结果直接发布。 */
   publishAgentCatalogChange: (agentId: string, input: { note?: string } = {}) =>
     request<AgentReleaseOverview>(`/agents/${encodeURIComponent(agentId)}/publish-catalog`, {

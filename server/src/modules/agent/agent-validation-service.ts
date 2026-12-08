@@ -171,7 +171,7 @@ function iso(value: Date | null): string | null {
   return value ? value.toISOString() : null
 }
 
-/** 自动判定通过时写入的判定说明，员工端和审计都能看出不是人工判定。 */
+/** 自动判定通过时写入的判定说明；判定人为空，管理端和审计都能看出不是人工判定。 */
 const AUTO_PASS_NOTE = '机器检查全部通过，自动判定'
 const FAILED_CHECKS = { runRecorded: false, executionSucceeded: false, outputNonEmpty: false }
 
@@ -694,28 +694,28 @@ export class PostgresAgentValidationService {
       }
       const outcome = caseOutcome(result)
       if (!outcome) continue
-      // 三项机器检查全部通过的案例自动判定为通过，判定人记为发起验证的管理员；管理员仍可改判为不通过。
+      // 三项机器检查全部通过的案例自动判定为通过（系统判定，判定人为空）；管理员仍可改判为不通过。
       const autoPass = outcome.status === 'succeeded' && allChecksPassed(outcome)
       await this.database.begin(async tx => {
-        const [updated] = await tx<{ position: number; actorId: string; agentId: string }[]>`
+        const [updated] = await tx<{ position: number; agentId: string }[]>`
           update agent_validation_cases c
              set status = ${outcome.status}, attempt_id = ${result.attemptId},
                  checks = ${tx.json(outcome.checks as never)},
                  output = ${result.output.slice(0, MAX_OUTPUT_CHARS)}, error = ${outcome.error},
                  finished_at = now(),
-                 verdict = case when ${autoPass}::boolean then 'passed' end,
-                 verdict_note = case when ${autoPass}::boolean then ${AUTO_PASS_NOTE} end,
-                 verdict_by = case when ${autoPass}::boolean then v.created_by end,
-                 verdict_at = case when ${autoPass}::boolean then now() end
+                 verdict = case when ${autoPass}::boolean then 'passed' else c.verdict end,
+                 verdict_note = case when ${autoPass}::boolean then ${AUTO_PASS_NOTE} else c.verdict_note end,
+                 verdict_by = case when ${autoPass}::boolean then null else c.verdict_by end,
+                 verdict_at = case when ${autoPass}::boolean then now() else c.verdict_at end
             from agent_validations v
            where c.tenant_id = ${tenantId} and c.id = ${row.id} and c.run_id = ${row.runId}
              and c.run_count = ${row.runCount} and c.status = 'running'
              and v.tenant_id = c.tenant_id and v.id = c.validation_id
-          returning c.position, v.created_by as "actorId", v.agent_id as "agentId"
+          returning c.position, v.agent_id as "agentId"
         `
         if (updated && autoPass) {
           await appendAgentAudit(tx, {
-            actorId: updated.actorId, action: 'agent.validation.verdict', agentId: updated.agentId,
+            actorType: 'system', actorId: 'system', action: 'agent.validation.auto_verdict', agentId: updated.agentId,
             detail: `案例 ${updated.position + 1} 机器检查全部通过，自动判为通过`,
           })
         }
