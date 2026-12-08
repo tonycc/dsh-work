@@ -157,7 +157,6 @@ onMounted(load)
     <header class="detail-section__head">
       <div>
         <h3>经验</h3>
-        <p>Agent 在成功的运行中提出可复用的做法，经你审核后发布为不可变经验版本，供后续运行检索参考。经验不会修改 SOUL.md、Skill、工具或权限，也不是业务事实的来源。</p>
       </div>
       <div class="experience-head__actions">
         <router-link class="global-link" to="/experience-iterations">所有 Agent 的经验审核</router-link>

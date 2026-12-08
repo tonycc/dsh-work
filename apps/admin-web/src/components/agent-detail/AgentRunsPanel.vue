@@ -49,7 +49,7 @@ onMounted(load)
 <template>
   <section class="detail-section" aria-label="运行记录">
     <header class="detail-section__head">
-      <div><h3>运行记录</h3><p>以该 Agent 身份运行的最近 20 个 Run，包括员工对话、主动任务、自动任务与验证；排队中尚未开始的 Run 不在此列。</p></div>
+      <div><h3>运行记录</h3></div>
       <el-button size="small" :loading="loading" @click="load">刷新</el-button>
     </header>
     <el-alert v-if="loadError" type="error" :closable="false" :title="loadError">

@@ -117,6 +117,14 @@ export function draftFormFromAgent(agent: AgentDefinition): AgentDraftForm {
   }
 }
 
+/** 新建 Agent 的能力开关默认全部开启（按服务端注册表）。 */
+export function allCapabilitiesOn(registry: Array<{ apiField: string }>): AgentCapabilityFlags {
+  return Object.fromEntries(registry.map(item => [item.apiField, true])) as AgentCapabilityFlags
+}
+
+/** 第一步（基本信息）的字段：新建时离开这一步前只校验这些。 */
+export const BASIC_FIELDS: AgentDraftField[] = ['name', 'description', 'welcomeMessage', 'examplePrompts']
+
 /** 返回每个字段的第一条校验错误；空对象表示可以保存。 */
 export function validateAgentDraft(form: AgentDraftForm): Partial<Record<AgentDraftField, string>> {
   const bounds = AGENT_DRAFT_BOUNDS
@@ -185,6 +193,18 @@ export function provideAgentDraftEditor(agent: Ref<AgentDefinition | undefined>,
     snapshot = serialize(form)
     revision = source.revision
     loadedId = source.id
+    state.value = 'saved'
+    message.value = ''
+  }
+
+  function reset() {
+    if (timer) clearTimeout(timer)
+    timer = undefined
+    Object.assign(form, emptyAgentDraftForm())
+    for (const key of Object.keys(errors) as AgentDraftField[]) delete errors[key]
+    snapshot = serialize(form)
+    revision = undefined
+    loadedId = ''
     state.value = 'saved'
     message.value = ''
   }
@@ -269,12 +289,17 @@ export function provideAgentDraftEditor(agent: Ref<AgentDefinition | undefined>,
 
   // 切换 Agent 时载入；没有本地修改时跟随服务端的新修订（例如发布、验证冻结、其他页面保存）。
   watch(agent, value => {
-    if (!value) return
+    if (!value) {
+      // 从某个 Agent 切到新建：清空表单，不带上一个 Agent 的内容。
+      if (loadedId) reset()
+      return
+    }
     if (value.id !== loadedId || (state.value === 'saved' && !running && value.revision !== revision)) load(value)
   }, { immediate: true })
 
   watch(form, () => {
-    if (!options.canEdit.value || state.value === 'conflict') return
+    // 新建时还没有 Agent：表单只在本地，创建后才开始自动保存。
+    if (!agent.value || !options.canEdit.value || state.value === 'conflict') return
     const changed = serialize(form) !== snapshot
     if (!changed) {
       if (state.value !== 'saving') state.value = 'saved'

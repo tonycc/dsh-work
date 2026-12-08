@@ -132,7 +132,7 @@ test('the department shows which resources its members can see and why', async (
   await expect(table.getByRole('row').filter({ hasText: '供应链分析助手' })).toContainText('授予上级“供应链中心”（含下级）')
   await expect(table.getByRole('row').filter({ hasText: '采购制度库' })).toContainText('授予本部门')
   await expect(table.getByRole('row').filter({ hasText: '员工手册' })).toContainText('全体员工')
-  await expect(table.getByRole('row').filter({ hasText: '供应链分析助手' }).getByRole('link', { name: '修改可见范围' })).toHaveAttribute('href', '/agents/agent-scm')
+  await expect(table.getByRole('row').filter({ hasText: '供应链分析助手' }).getByRole('link', { name: '修改可见范围' })).toHaveAttribute('href', '/agents/agent-scm?section=access')
 
   await selectDepartment(page, '财务部')
   await expect(table.getByRole('row').filter({ hasText: '员工手册' })).toBeVisible()

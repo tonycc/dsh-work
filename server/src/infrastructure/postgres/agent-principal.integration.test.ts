@@ -106,9 +106,13 @@ test('new Agent has a stable principal distinct from its governance owner, and d
   await authorization.requireActiveAgentPrincipal(versionId)
   assert.equal((await agents.listWorkbenchAgents(actor)).some(agent => agent.id === agentId), true)
   const access = new PostgresAgentAccessService(database)
-  const ungranted = await access.getAccess(agentId)
-  assert.deepEqual(ungranted.visibility, { all: true, departments: [], users: [] })
-  // 没有声明能力时只列出平台默认的知识库检索，创建时不自动批准（RO-S3）。
+  const initial = await access.getAccess(agentId)
+  assert.deepEqual(initial.visibility, { all: true, departments: [], users: [] })
+  // 没有声明能力时只列出平台默认的知识库检索；创建人自己能检索，开启即批准（RO6 修订）。
+  assert.deepEqual(initial.capabilities.map(item => [item.key, item.approved, item.platformDefault]), [['knowledge', true, true]])
+  const ungranted = await access.updateAccess({ agentId, actor, expectedRevision: initial.revision,
+    visibility: { all: true }, approvedCapabilities: [],
+  })
   assert.deepEqual(ungranted.capabilities.map(item => [item.key, item.approved, item.platformDefault]), [['knowledge', false, true]])
   const basicDecision = await authorization.authorizeRuntime({ userId: actor, agentVersionId: versionId })
   assert.deepEqual(basicDecision.roleIds, [])

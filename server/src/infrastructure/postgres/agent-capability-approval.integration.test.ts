@@ -116,33 +116,39 @@ test('声明的能力未批准时拒绝执行；撤销批准推进授权版本�
   const access = new PostgresAgentAccessService(sql)
   const principalVersion = async () => (await agents.getAgentPrincipal(agentId)).authorizationVersion
 
+  // 开启即批准：创建人自己能用的能力（开启的开关与“检索企业知识库”）在创建时直接批准，并写审计。
   const initial = await access.getAccess(agentId)
   assert.deepEqual(initial.capabilities.map(item => `${item.key} ${item.label} ${item.approved}`), [
-    'switch:webSearch 联网搜索 false',
-    'knowledge 检索企业知识库 false',
+    'switch:webSearch 联网搜索 true',
+    'knowledge 检索企业知识库 true',
   ])
-  await assert.rejects(authorization.authorizeRuntime({ userId: actor, agentVersionId: versionId }), /Agent 有未批准的能力：联网搜索/)
+  const [autoApproved] = await sql<{ context: { added: string[] } }[]>`
+    select safe_context as context from audit_events
+     where tenant_id = ${tenantId} and action = 'agent.access.auto_approve' and object_id = ${agentId}
+  `
+  assert.deepEqual(autoApproved?.context.added, ['knowledge', 'switch:webSearch'])
+  await authorization.authorizeRuntime({ userId: actor, agentVersionId: versionId })
 
   const before = await principalVersion()
-  const approved = await access.updateAccess({
-    agentId, actor, expectedRevision: initial.revision, visibility: { all: true }, approvedCapabilities: ['switch:webSearch'],
-  })
-  // 只新增批准不推进授权版本；“检索企业知识库”未批准不阻断执行。
-  assert.equal(await principalVersion(), before)
-  const decision = await authorization.authorizeRuntime({ userId: actor, agentVersionId: versionId })
-  assert.deepEqual([decision.roleIds, decision.permissions], [[], []])
-
   const revoked = await access.updateAccess({
-    agentId, actor, expectedRevision: approved.revision, visibility: { all: true }, approvedCapabilities: [],
+    agentId, actor, expectedRevision: initial.revision, visibility: { all: true }, approvedCapabilities: [],
   })
   assert.equal(await principalVersion(), before + 1)
-  await assert.rejects(authorization.authorizeRuntime({ userId: actor, agentVersionId: versionId }), /未批准的能力/)
+  await assert.rejects(authorization.authorizeRuntime({ userId: actor, agentVersionId: versionId }), /Agent 有未批准的能力：联网搜索/)
   const [audit] = await sql<{ context: { capabilities: { added: string[]; removed: string[] } } }[]>`
     select safe_context as context from audit_events
      where tenant_id = ${tenantId} and action = 'agent.access.update' and object_id = ${agentId}
      order by occurred_at desc limit 1
   `
-  assert.deepEqual(audit?.context.capabilities, { added: [], removed: ['switch:webSearch'] })
+  assert.deepEqual(audit?.context.capabilities, { added: [], removed: ['knowledge', 'switch:webSearch'] })
+
+  const approved = await access.updateAccess({
+    agentId, actor, expectedRevision: revoked.revision, visibility: { all: true }, approvedCapabilities: ['switch:webSearch'],
+  })
+  // 只新增批准不推进授权版本；“检索企业知识库”未批准不阻断执行。
+  assert.equal(await principalVersion(), before + 1)
+  const decision = await authorization.authorizeRuntime({ userId: actor, agentVersionId: versionId })
+  assert.deepEqual([decision.roleIds, decision.permissions], [[], []])
 
   // 只覆盖清单中列出的能力：旧版本声明过的批准保留。
   await sql`
@@ -150,7 +156,7 @@ test('声明的能力未批准时拒绝执行；撤销批准推进授权版本�
     values (${tenantId}, ${agentId}, 'skill:retired-skill', ${actor})
   `
   await access.updateAccess({
-    agentId, actor, expectedRevision: revoked.revision, visibility: { all: true }, approvedCapabilities: ['switch:webSearch', 'knowledge'],
+    agentId, actor, expectedRevision: approved.revision, visibility: { all: true }, approvedCapabilities: ['switch:webSearch', 'knowledge'],
   })
   const kept = await sql<{ key: string }[]>`
     select capability_key as key from agent_capability_approvals

@@ -167,6 +167,9 @@ test('Agent 能力授权：非平台管理员只能批准自己也能使用的�
     })
   }
 
+  // 开启即批准：平台管理员创建时直接批准了“检索企业知识库”；先撤销，再验证授出上限。
+  assert.deepEqual((await access.getAccess(agentId)).capabilities.map(item => [item.key, item.approved]), [['knowledge', true]])
+  await update(ids.platformAdmin, { approved: [] })
   // Agent 管理员没有知识库查看级别：不能批准“检索企业知识库”。
   await assert.rejects(update(ids.agentAdmin, { approved: ['knowledge'] }), /不能批准自己不可用的企业知识库检索/)
   // 知识库管理员不能改 Agent。
@@ -188,7 +191,7 @@ test('Agent 能力授权：非平台管理员只能批准自己也能使用的�
 test('Agent 创建与重新启用：创建不带执行授权，重新启用时已批准的能力不超过操作人', async () => {
   const agents = new PostgresAgentService(database)
   const allowedId = `agent-amp-c-${randomUUID().slice(0, 16)}`
-  // 旧客户端传入的执行角色被忽略，不再因此拒绝；创建后没有任何批准。
+  // 旧客户端传入的执行角色被忽略，不再因此拒绝；Agent 管理员自己不能检索知识库，开启即批准也不会批准它。
   await agents.createAgent({
     id: allowedId, name: '创建授权测试', description: '验证创建与重新启用时的授权上限。', owner: 'Agent 管理员', department: '平台治理',
     visibility: { all: true }, welcomeMessage: '', examplePrompts: ['整理这段文字'],

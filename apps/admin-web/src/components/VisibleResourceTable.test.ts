@@ -28,7 +28,7 @@ describe('VisibleResourceTable（RO-S4b）', () => {
     expect(text).toContain('授予本部门')
     expect(text).toContain('授予本人；全体员工')
     const links = wrapper.findAllComponents(RouterLinkStub).map(link => link.props('to'))
-    expect(links).toEqual(['/agents/agent-scm', '/skills', '/knowledge'])
+    expect(links).toEqual(['/agents/agent-scm?section=access', '/skills', '/knowledge'])
   })
 
   it('explains each resource from the employee without edit links', async () => {

@@ -53,7 +53,7 @@
 
 **优先级：** P0 · **角色：** 平台管理员、普通员工（冒烟测试身份） · **运行层级：** P0 冒烟服务、内存数据；服务端行为另由集成测试覆盖<br>
 **前置数据：** 冒烟服务的员工、角色、一个已发布 Agent 与一个项目空间<br>
-**spec：** `apps/admin-web/src/views/IdentityAccessView.test.ts`、`apps/admin-web/src/components/AgentAccessPanel.test.ts`、`apps/workbench-web/src/views/SettingsView.test.ts`、`apps/workbench-web/src/components/WorkspaceInfoPanel.team.test.ts`、`e2e/project-space.integration.spec.ts`、服务端集成测试（`agent-principal`、`m4-authorization`、`m5-revocation-pipeline`、`workspace-agent-member-api`）
+**spec：** `apps/admin-web/src/views/IdentityAccessView.test.ts`、`apps/admin-web/src/components/agent-editor/AudienceTree.test.ts`、`apps/workbench-web/src/views/SettingsView.test.ts`、`apps/workbench-web/src/components/WorkspaceInfoPanel.team.test.ts`、`e2e/project-space.integration.spec.ts`、服务端集成测试（`agent-principal`、`m4-authorization`、`m5-revocation-pipeline`、`workspace-agent-member-api`）
 
 1. “员工与权限”员工列表没有“数据范围”列；员工详情抽屉没有“用户数据范围”区块与“保存数据范围”按钮；新建或编辑角色时没有“角色数据范围”。
 2. Agent 详情「权限」、草稿流程「权限」与主动任务启用中都没有数据范围选择。

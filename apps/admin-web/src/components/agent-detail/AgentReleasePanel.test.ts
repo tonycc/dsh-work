@@ -116,10 +116,9 @@ it('全部案例判定通过后才能发布，发布提交当前验证', async (
 
   const wrapper = await mountView()
   try {
-    expect(wrapper.text()).toContain('验证前检查')
-    expect(wrapper.text()).toContain('全体员工 · 1 项能力已批准')
+    expect(wrapper.get('[aria-label="发布清单"]').text()).toContain('谁能用全体员工')
     expect(wrapper.text()).toContain('自定义：列出风险')
-    expect(wrapper.text()).toContain('2/2 项运行结束 · 0 项判定通过')
+    expect(wrapper.text()).toContain('2/2 运行结束 · 0 通过')
     expect(wrapper.get('[data-action="publish-agent"]').attributes('disabled')).toBeDefined()
 
     const passButtons = () => wrapper.findAll('button').filter(item => item.text() === '通过')
@@ -134,7 +133,7 @@ it('全部案例判定通过后才能发布，发布提交当前验证', async (
     await wrapper.get('[data-action="publish-agent"]').trigger('click')
     await flushPromises()
     expect(publish).toHaveBeenCalledWith(agentId, { validationId: 'validation-1', note: '' })
-    expect(wrapper.text()).toContain('发布完成')
+    expect(wrapper.text()).toContain('v0.1.0 已发布')
     // 草稿流程据此回到详情页；版本历史与回滚不在验证与发布中。
     expect(wrapper.emitted('published')).toEqual([['0.1.0']])
     expect(wrapper.find('[aria-label="版本历史"]').exists()).toBe(false)
@@ -219,7 +218,7 @@ it('验证前检查展示不阻断的提示', async () => {
   vi.spyOn(adminApi, 'getAgentRelease').mockResolvedValue({ agent, release })
   const wrapper = await mountView()
   try {
-    expect(wrapper.text()).toContain('3/3 项通过')
+    expect(wrapper.findAll('[aria-label="验证前检查"] li.is-passed')).toHaveLength(2)
     expect(wrapper.get('[data-testid="release-check-warning"]').text()).toContain('验证中不执行 MCP 调用')
   } finally {
     wrapper.unmount()
@@ -326,7 +325,7 @@ it('已发布的 Agent 可以放弃草稿，回传修订号', async () => {
     expect(discard).toHaveBeenCalledWith(agentId, '3')
     expect(wrapper.emitted('changed')).toHaveLength(1)
     expect(wrapper.find('[data-action="discard-draft"]').exists()).toBe(false)
-    expect(wrapper.text()).toContain('当前没有待发布的草稿')
+    expect(wrapper.get('[data-testid="release-empty"]').text()).toContain('没有待发布的修改')
   } finally {
     wrapper.unmount()
   }
@@ -358,7 +357,7 @@ it('只改了展示内容时可沿用当前版本的验证直接发布', async (
     await flushPromises()
     expect(publishCatalog).toHaveBeenCalledWith(agentId, { note: undefined })
     expect(wrapper.emitted('published')).toEqual([['0.1.0']])
-    expect(wrapper.text()).toContain('发布完成')
+    expect(wrapper.text()).toContain('v0.1.0 已发布')
   } finally {
     wrapper.unmount()
   }
@@ -437,9 +436,7 @@ it('进入验证与发布时，草稿检查全部通过且还没有验证就自�
   try {
     expect(start).toHaveBeenCalledTimes(1)
     expect(wrapper.emitted('changed')).toHaveLength(1)
-    // 检查全部通过时收起为一行，可以展开查看。
-    expect(wrapper.find('.check-list').exists()).toBe(false)
-    await wrapper.get('[data-action="toggle-release-checks"]').trigger('click')
+    // 检查在右侧发布清单中逐项列出。
     expect(wrapper.find('.check-list').exists()).toBe(true)
     // 切走再回来：同一草稿不会再次自动开始。
     vi.mocked(adminApi.getAgentRelease).mockResolvedValue({ agent, release: fresh })

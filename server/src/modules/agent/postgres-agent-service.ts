@@ -17,7 +17,8 @@ import type { PostgresSkillService } from '../skill/postgres-skill-service.ts'
 import type { McpScopePort } from '../tool/postgres-mcp-connector-service.ts'
 import { authorizationDenied } from '../../domain/authorization-errors.ts'
 import { requireAdminModuleActor } from '../authorization/admin-actor.ts'
-import { assertAgentCapabilityWithinActor } from './agent-access-service.ts'
+import { assertAgentCapabilityWithinActor, autoApproveCapabilities } from './agent-access-service.ts'
+import { KNOWLEDGE_CAPABILITY, declaredCapabilityKeys } from '../authorization/agent-capability-approvals.ts'
 import { agentSpecFromConfiguration } from './agent-spec.ts'
 import { normalizeAgentMcpScope } from '../tool/agent-mcp-scope.ts'
 import { agentVersionOrderDesc, nextAgentVersion } from './agent-version-number.ts'
@@ -152,7 +153,10 @@ export class PostgresAgentService {
     return record ? toVersionRecord(record) : undefined
   }
 
-  async createAgent(input: CreateAgentDraftInput) {
+  /**
+   * autoApprove=false 用于系统预置（例如 Skill 创建专家）：没有人“开启”这些能力，仍由平台管理员批准。
+   */
+  async createAgent(input: CreateAgentDraftInput, options: { autoApprove?: boolean } = {}) {
     const actor = await this.requireActor(input.actor)
     const configuration = normalizeConfiguration(input, actor.displayName, actor.department)
     assertConfiguration(configuration)
@@ -186,6 +190,11 @@ export class PostgresAgentService {
          where tenant_id = ${tenantId} and id = ${configuration.id}
       `
       await appendAgentAudit(transaction, { actorId: actor.id, action: 'agent.create', agentId: configuration.id, detail: `创建 Agent ${version}` })
+      // 开启即批准：创建人自己能用的能力（含默认开启的开关与“检索企业知识库”）直接批准。
+      if (options.autoApprove !== false) {
+        await autoApproveCapabilities(transaction, configuration.id, actor.id,
+          [...declaredCapabilityKeys({ agentSpec: spec, mcpScope: configuration.mcpScope ?? null }), KNOWLEDGE_CAPABILITY])
+      }
     })
     return this.requireAgentResult(configuration.id, versionId)
   }
@@ -275,6 +284,16 @@ export class PostgresAgentService {
          where tenant_id = ${tenantId} and id = ${input.agentId}
       `
       await appendAgentAudit(transaction, { actorId: actor.id, action: 'agent.draft.update', agentId: input.agentId, detail: '保存 Agent 待发布版本' })
+      // 开启即批准：只看本次保存新开启的能力（相对保存前的工作版本），其中编辑人自己能用的直接批准；
+      // 之前已声明但未批准或被撤销的能力保持原状，不因无关的保存被重新批准。一次确认的草稿修改不改变能力，不涉及。
+      if (!options.draftCopyOnly) {
+        const before = new Set(declaredCapabilityKeys({ agentSpec: locked.agentSpec, mcpScope: locked.mcpScope ?? null }))
+        const enabled = declaredCapabilityKeys({
+          agentSpec: agentSpecFromConfiguration(configuration, locked.version, locked.agentSpec),
+          mcpScope: configuration.mcpScope ?? null,
+        }).filter(key => !before.has(key))
+        await autoApproveCapabilities(transaction, input.agentId, actor.id, enabled)
+      }
     })
     if (!draftVersionId) throw new Error('Agent 草稿版本创建失败')
     return this.requireAgentResult(input.agentId, draftVersionId)

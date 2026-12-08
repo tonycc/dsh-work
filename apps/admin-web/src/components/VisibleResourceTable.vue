@@ -24,7 +24,7 @@ function reasonText(reason: VisibleResourceReason) {
 }
 
 function editLink(item: VisibleResource) {
-  if (item.type === 'agent') return `/agents/${encodeURIComponent(item.id)}`
+  if (item.type === 'agent') return `/agents/${encodeURIComponent(item.id)}?section=access`
   if (item.type === 'skill') return '/skills'
   return '/knowledge'
 }

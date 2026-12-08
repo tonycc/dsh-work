@@ -664,9 +664,9 @@ RP-S1 时页面名为“运行参数”。
 
 **优先级：** P1 · **角色：** 有 Agent 修改权限的管理员 · **运行层级：** 前端组件测试 + 路由单元测试<br>
 **前置数据：** 一个 Runtime 的单次执行超时短于 Agent 的运行超时<br>
-**spec：** `apps/admin-web/src/components/agent-detail/AgentCapabilitySection.test.ts`、`server/src/domain/admin-permissions.test.ts`
+**spec：** `apps/admin-web/src/components/agent-editor/AgentCapabilityStep.test.ts`、`server/src/domain/admin-permissions.test.ts`
 
-1. Agent 详情 › 能力中运行超时大于接受调度的 Runtime 中最短的单次执行超时时，旁边提示“实际生效 N 秒”与原因；不大于时不提示。
+1. Agent 配置页 › 能力 › 高级配置中运行超时大于接受调度的 Runtime 中最短的单次执行超时时，旁边提示“实际 N 秒（Runtime“X”上限）”；不大于时不提示。
 2. 只有 Agent 权限的管理员也能读到 Runtime 的单次执行超时（只读选择器，不含其他平台配置）。
 
 ### RP-E2E-03 修改后的参数在运行中生效
