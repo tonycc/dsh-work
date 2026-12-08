@@ -210,7 +210,7 @@ async function adminWith(permission: string) {
     insert into users (id, tenant_id, external_subject, display_name, status, identity_provider, business_user)
     values (${userId}, ${tenantId}, ${`directory:${userId}`}, '平台配置管理员', 'active', 'local', true)
   `
-  await database`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, ${userId}, ${roleId}, 'local')`
+  await database`insert into user_roles (tenant_id, user_id, role_id) values (${tenantId}, ${userId}, ${roleId}) on conflict do nothing`
   return userId
 }
 

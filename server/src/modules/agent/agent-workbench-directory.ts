@@ -2,11 +2,11 @@ import { tenantId } from '../../domain/tenant.ts'
 import type { DatabaseClient } from '../../infrastructure/postgres/database.ts'
 import type { AgentSpec } from './agent-spec.ts'
 import type { PublishStatus } from '../../domain/types.ts'
-import { unique } from './agent-rows.ts'
+import { visibleToUserSql } from '../authorization/resource-visibility.ts'
 
 /**
  * 员工侧的 Agent 目录：工作台可用 Agent、项目空间「添加 Agent」候选。两者共用同一可见口径：
- * Agent 已发布、当前版本已发布、执行身份有效、请求人有效且持有至少一个可见角色。
+ * Agent 已发布、当前版本已发布、执行身份有效、请求人有效且在 Agent 的可见范围内。
  */
 
 /** Platform-seeded default assistant (0003 seed): ordered first and auto-joined by new team workspaces. */
@@ -41,30 +41,15 @@ export interface WorkspaceAgentCandidate {
   }
 }
 
-/** 请求人当前的角色：会话已带角色时直接使用，否则读取有效期内的授予。 */
-async function requesterRoleIds(database: DatabaseClient, userId: string, sessionRoleIds?: string[]): Promise<string[]> {
-  if (sessionRoleIds !== undefined) return unique(sessionRoleIds)
-  const rows = await database<{ roleId: string }[]>`
-    select role_id as "roleId" from user_roles
-     where tenant_id = ${tenantId} and user_id = ${userId}
-       and (valid_until is null or valid_until > now())
-  `
-  return rows.map(row => row.roleId)
-}
-
-/** 员工可用 Agent 的公共条件（别名 a = agents、av = 当前版本）。 */
-function availableToRoles(database: DatabaseClient, userId: string, roleIds: string[]) {
+/** 员工可用 Agent 的公共条件（别名 a = agents、av = 当前版本）：可见范围按部门与人员实时计算（RO-S2）。 */
+function availableToUser(database: DatabaseClient, userId: string) {
   return database`
     join execution_principals ep on ep.tenant_id = a.tenant_id and ep.agent_id = a.id
       and ep.kind = 'agent' and ep.status = 'active'
     join users u on u.tenant_id = a.tenant_id and u.id = ${userId} and u.status = 'active'
    where a.tenant_id = ${tenantId} and a.status = 'published'
      and av.status = 'published'
-     and exists (
-       select 1 from roles r
-        where r.tenant_id = a.tenant_id and r.id in ${database(roleIds)}
-          and a.visible_role_ids ? r.id
-     )
+     and ${visibleToUserSql(database, 'agent', 'a.id', userId)}
   `
 }
 
@@ -73,8 +58,7 @@ export async function listWorkbenchAgentEntries(
   userId: string,
   sessionRoleIds?: string[],
 ): Promise<WorkbenchAgentEntry[]> {
-  const roleIds = await requesterRoleIds(database, userId, sessionRoleIds)
-  if (roleIds.length === 0) return []
+  void sessionRoleIds
   return database<WorkbenchAgentEntry[]>`
     select a.id, av.agent_spec #>> '{metadata,name}' as name, av.agent_spec #>> '{metadata,description}' as description,
            av.agent_spec #>> '{catalog,welcomeMessage}' as "welcomeMessage",
@@ -83,7 +67,7 @@ export async function listWorkbenchAgentEntries(
            av.id as "activeVersionId", av.agent_spec -> 'capabilities' as "capabilities"
       from agents a
       join agent_versions av on av.tenant_id = a.tenant_id and av.id = a.active_version_id
-      ${availableToRoles(database, userId, roleIds)}
+      ${availableToUser(database, userId)}
      order by case when a.id = ${DEFAULT_WORKBENCH_AGENT_ID} then 0 else 1 end,
               a.updated_at desc, a.id
   `
@@ -100,8 +84,7 @@ export async function listWorkspaceAgentCandidates(
   requesterUserId: string,
   sessionRoleIds?: string[],
 ): Promise<WorkspaceAgentCandidate[]> {
-  const roleIds = await requesterRoleIds(database, requesterUserId, sessionRoleIds)
-  if (roleIds.length === 0) return []
+  void sessionRoleIds
   const rows = await database<{
     id: string
     name: string
@@ -114,7 +97,7 @@ export async function listWorkspaceAgentCandidates(
            av.id as "versionId", av.version, av.status as "versionStatus"
       from agents a
       join agent_versions av on av.tenant_id = a.tenant_id and av.id = a.active_version_id
-      ${availableToRoles(database, requesterUserId, roleIds)}
+      ${availableToUser(database, requesterUserId)}
        and a.allow_workspace_join = true
        and not exists (
          select 1 from workspace_agent_members wam

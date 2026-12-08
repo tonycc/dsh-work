@@ -43,12 +43,12 @@ test('new Agent has a stable principal distinct from its governance owner, and d
     values (${actor}, ${tenantId}, ${`directory:${actor}`}, '治理负责人', 'active', 'local', true)
   `
   await database`
-    insert into user_roles (tenant_id, user_id, role_id, source_key)
-    values (${tenantId}, ${actor}, 'role-platform-admin', 'local')
+    insert into user_roles (tenant_id, user_id, role_id)
+    values (${tenantId}, ${actor}, 'role-platform-admin') on conflict do nothing
   `
   await database`
-    insert into user_roles (tenant_id, user_id, role_id, source_key)
-    values (${tenantId}, ${actor}, 'role-employee', 'local')
+    insert into user_roles (tenant_id, user_id, role_id)
+    values (${tenantId}, ${actor}, 'role-employee') on conflict do nothing
   `
   const agents = new PostgresAgentService(database)
   const created = await agents.createAgent({
@@ -57,7 +57,7 @@ test('new Agent has a stable principal distinct from its governance owner, and d
     description: '验证 Agent 执行身份和治理负责人是不同的主体。',
     owner: '治理负责人',
     department: '平台治理',
-    visibleRoleIds: ['role-employee'],
+    visibility: { all: true },
     welcomeMessage: '',
     examplePrompts: ['整理这段文字'],
     systemPrompt: '你是文本整理 Agent，只使用当前输入，不能推断缺失的事实。',
@@ -105,59 +105,54 @@ test('new Agent has a stable principal distinct from its governance owner, and d
   await authorization.assertAgentDependencyClosure(versionId)
   await authorization.requireActiveAgentPrincipal(versionId)
   assert.equal((await agents.listWorkbenchAgents(actor)).some(agent => agent.id === agentId), true)
-  await database`
-    insert into data_scope_grants (id, tenant_id, subject_type, subject_id, scope_code, scope_value)
-    values (${`grant-${randomUUID()}`}, ${tenantId}, 'user', ${actor}, 'capability', 'workspace:authorized')
-  `
   const access = new PostgresAgentAccessService(database)
   const ungranted = await access.getAccess(agentId)
-  assert.deepEqual({ visible: ungranted.visibleRoleIds, roles: ungranted.roleIds, scopes: ungranted.dataScopes },
-    { visible: ['role-employee'], roles: [], scopes: [] })
-  // 角色选项标出含管理/审计权限的角色，页面据此提示风险。
-  assert.equal(ungranted.roleOptions.find(role => role.id === 'role-platform-admin')?.privileged, true)
-  assert.equal(ungranted.roleOptions.find(role => role.id === 'role-employee')?.privileged, false)
+  assert.deepEqual(ungranted.visibility, { all: true, departments: [], users: [] })
+  // 没有声明能力时只列出平台默认的知识库检索，创建时不自动批准（RO-S3）。
+  assert.deepEqual(ungranted.capabilities.map(item => [item.key, item.approved, item.platformDefault]), [['knowledge', false, true]])
   const basicDecision = await authorization.authorizeRuntime({ userId: actor, agentVersionId: versionId })
   assert.deepEqual(basicDecision.roleIds, [])
+  assert.deepEqual(basicDecision.permissions, [])
   assert.deepEqual(basicDecision.dataScopes, [])
-  // S2: no version ceiling — the Agent's own grant is enough, bounded by the employee's scopes.
   const granted = await access.updateAccess({ agentId, actor, expectedRevision: ungranted.revision,
-    visibleRoleIds: ['role-employee'], roleIds: ['role-employee'], dataScopes: ['workspace:authorized'],
+    visibility: { all: true }, approvedCapabilities: ['knowledge'],
   })
   assert.equal(granted.revision, ungranted.revision + 1)
+  assert.equal(granted.capabilities.find(item => item.key === 'knowledge')?.approved, true)
   const initialDecision = await authorization.authorizeRuntime({ userId: actor, agentVersionId: versionId })
   assert.equal(initialDecision.executorPrincipalId, principal.id)
-  assert.deepEqual(initialDecision.dataScopes, ['workspace:authorized'])
-  assert.deepEqual(await authorization.resolveAgentPrincipalTrialScope(versionId),
-    { roleIds: ['role-employee'], dataScopes: ['workspace:authorized'] })
+  assert.deepEqual(initialDecision.roleIds, [])
+  assert.deepEqual(initialDecision.dataScopes, [])
+  assert.deepEqual(await authorization.resolveAgentPrincipalTrialScope(versionId), { roleIds: [], dataScopes: [] })
   const revoked = await access.updateAccess({ agentId, actor, expectedRevision: granted.revision,
-    visibleRoleIds: ['role-employee'], roleIds: ['role-employee'], dataScopes: [],
+    visibility: { all: true }, approvedCapabilities: [],
   })
-  assert.equal(revoked.dataScopes.length, 0)
-  assert.deepEqual((await authorization.authorizeRuntime({ userId: actor, agentVersionId: versionId })).dataScopes, [])
-  assert.deepEqual(await authorization.resolveAgentPrincipalTrialScope(versionId),
-    { roleIds: ['role-employee'], dataScopes: [] })
+  assert.equal(revoked.capabilities.find(item => item.key === 'knowledge')?.approved, false)
   await assert.rejects(access.updateAccess({ agentId, actor, expectedRevision: granted.revision,
-    visibleRoleIds: ['role-employee'], roleIds: ['role-employee'], dataScopes: ['workspace:authorized'],
-  }), /岗位权限已被修改/)
+    visibility: { all: true },
+  }), /权限已被修改/)
   await assert.rejects(access.updateAccess({ agentId, actor, expectedRevision: revoked.revision,
-    visibleRoleIds: ['role-employee', 'role-does-not-exist'], roleIds: [], dataScopes: [],
-  }), /无效或已停用的角色/)
+    visibility: { all: true }, approvedCapabilities: ['skill:not-declared'],
+  }), /未声明的能力/)
+  await assert.rejects(access.updateAccess({ agentId, actor, expectedRevision: revoked.revision,
+    visibility: { userIds: [actor, 'user-does-not-exist'] },
+  }), /不存在或已停用的人员/)
   // Removing the audience takes effect immediately for the published version.
   const hidden = await access.updateAccess({ agentId, actor, expectedRevision: revoked.revision,
-    visibleRoleIds: [], roleIds: ['role-employee'], dataScopes: [],
+    visibility: { all: false },
   })
   assert.equal((await agents.listWorkbenchAgents(actor)).some(agent => agent.id === agentId), false)
-  await assert.rejects(authorization.authorizeRuntime({ userId: actor, agentVersionId: versionId }), /不可使用所选 Agent/)
+  await assert.rejects(authorization.authorizeRuntime({ userId: actor, agentVersionId: versionId }), /不在所选 Agent 的可见范围内/)
   const restored = await access.updateAccess({ agentId, actor, expectedRevision: hidden.revision,
-    visibleRoleIds: ['role-employee'], roleIds: ['role-employee'], dataScopes: ['workspace:authorized'],
+    visibility: { all: true },
   })
   assert.equal((await agents.listWorkbenchAgents(actor)).some(agent => agent.id === agentId), true)
-  const [audit] = await database<{ context: { visibleRoleIds: { added: string[] } } }[]>`
+  const [audit] = await database<{ context: { visibility: { all?: { from: boolean; to: boolean } } } }[]>`
     select safe_context as context from audit_events
      where tenant_id = ${tenantId} and action = 'agent.access.update' and object_id = ${agentId}
      order by occurred_at desc limit 1
   `
-  assert.deepEqual(audit?.context.visibleRoleIds.added, ['role-employee'])
+  assert.deepEqual(audit?.context.visibility.all, { from: false, to: true })
   assert.equal(restored.principalStatus, 'active')
 
   const tasks = new PostgresTaskRepository(database)
@@ -225,47 +220,4 @@ test('new Agent has a stable principal distinct from its governance owner, and d
   await assert.rejects(authorization.assertAgentDependencyClosure(versionId), /执行身份已停用/)
   await assert.rejects(authorization.requireActiveAgentPrincipal(versionId), /执行身份不存在或已停用/)
   assert.equal((await agents.listWorkbenchAgents(actor)).some(agent => agent.id === agentId), false)
-})
-
-test('audience preview counts distinct active members of the visible roles and tells whether the actor is one of them', async () => {
-  const actor = `user-audience-${randomUUID()}`
-  const member = `user-audience-member-${randomUUID()}`
-  const expired = `user-audience-expired-${randomUUID()}`
-  for (const [id, name] of [[actor, '可见范围管理员'], [member, '可见范围员工'], [expired, '授予已过期员工']] as const) {
-    await database`
-      insert into users (id, tenant_id, external_subject, display_name, status, identity_provider, business_user)
-      values (${id}, ${tenantId}, ${`directory:${id}`}, ${name}, 'active', 'local', true)
-    `
-  }
-  await database`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, ${actor}, 'role-platform-admin', 'local')`
-  const access = new PostgresAgentAccessService(database)
-  const before = await access.previewAudience({ actor, visibleRoleIds: ['role-employee'] })
-  assert.equal(before.includesActor, false)
-
-  await database`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, ${member}, 'role-employee', 'local')`
-  await database`
-    insert into user_roles (tenant_id, user_id, role_id, source_key, valid_until)
-    values (${tenantId}, ${expired}, 'role-employee', 'local', now() - interval '1 day')
-  `
-  const employees = await access.previewAudience({ actor, visibleRoleIds: ['role-employee'] })
-  // 授予已过期的员工不计入，与员工端目录的判定一致。
-  assert.deepEqual(employees, { userCount: before.userCount + 1, includesActor: false })
-
-  // 同一个人持有多个可见角色只算一次；加上管理员角色后包含操作人本人。
-  await database`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, ${actor}, 'role-employee', 'local')`
-  const both = await access.previewAudience({ actor, visibleRoleIds: ['role-employee', 'role-platform-admin'] })
-  assert.equal(both.includesActor, true)
-  const employeesOnly = await access.previewAudience({ actor, visibleRoleIds: ['role-employee'] })
-  assert.equal(employeesOnly.userCount, before.userCount + 2)
-  const adminsOnly = await access.previewAudience({ actor, visibleRoleIds: ['role-platform-admin'] })
-  assert.ok(both.userCount < employeesOnly.userCount + adminsOnly.userCount)
-
-  assert.deepEqual(await access.previewAudience({ actor, visibleRoleIds: [] }), { userCount: 0, includesActor: false })
-  await assert.rejects(access.previewAudience({ actor, visibleRoleIds: 'role-employee' }), /可见角色参数无效/)
-
-  // 岗位权限读取带上每个角色的人数与读取人本人的角色。
-  const [agent] = await database<{ id: string }[]>`select id from agents where tenant_id = ${tenantId} limit 1`
-  const current = await access.getAccess(agent!.id, actor)
-  assert.deepEqual(current.actorRoleIds, ['role-employee', 'role-platform-admin'])
-  assert.equal(current.roleOptions.find(role => role.id === 'role-employee')?.memberCount, employeesOnly.userCount)
 })

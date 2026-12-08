@@ -28,6 +28,7 @@ import { registerWorkspaceLifecycleRoutes } from './workbench/workspace-lifecycl
 import { registerWorkspaceMemberRoutes } from './workbench/workspace-member-routes.ts'
 import { LocalObjectStorage } from '../infrastructure/storage/local-object-storage.ts'
 import { fixtureAgentSpec } from '../testing/agent-spec-fixture.ts'
+import { grantRoleVisibility } from '../testing/visibility-fixture.ts'
 
 const databaseUrl = process.env.DSH_WORK_TEST_DATABASE_URL
 if (!databaseUrl) throw new Error('DSH_WORK_TEST_DATABASE_URL 未配置')
@@ -826,8 +827,8 @@ async function seedUser(id: string, displayName: string) {
     )
   `
   await database`
-    insert into user_roles (tenant_id, user_id, role_id, source_key)
-    values (${tenantId}, ${id}, 'role-employee', 'local')
+    insert into user_roles (tenant_id, user_id, role_id)
+    values (${tenantId}, ${id}, 'role-employee')
     on conflict do nothing
   `
 }
@@ -864,18 +865,10 @@ async function seedAgent(workspacePrefix: string, versionId: string) {
       ${versionId}, ${tenantId}, ${agentId}, '1.0.0', 'published', 'U00008', 'T2 测试版本', ${database.json(fixtureAgentSpec({ agentId: agentId, version: '1.0.0', name: 'T2 归档测试 Agent', description: 'T2 归档测试版本。', welcomeMessage: '', examplePrompts: [] as string[], systemPrompt: '你是 T2 集成测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [] as string[] }))}
     )
   `
-  await database`update agents set visible_role_ids = ${database.json(['role-employee'] as string[])} where tenant_id = ${tenantId} and id = ${agentId}`
+  await grantRoleVisibility(database, 'agent', agentId, ['role-employee'])
   await database`
     update agents set active_version_id = ${versionId}
      where tenant_id = ${tenantId} and id = ${agentId}
-  `
-  await database`
-    insert into agent_principal_role_grants (tenant_id, principal_id, role_id)
-    values (${tenantId}, ${`principal-agent-${agentId}`}, 'role-employee')
-  `
-  await database`
-    insert into agent_principal_scope_grants (tenant_id, principal_id, scope_value)
-    values (${tenantId}, ${`principal-agent-${agentId}`}, 'enterprise:authorized')
   `
 }
 

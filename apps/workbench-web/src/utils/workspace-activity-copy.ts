@@ -23,7 +23,7 @@ export interface WorkspaceActivityDescriptor {
 
 const ROLE_LABELS: Record<string, string> = {
   owner: '负责人',
-  admin: '管理员',
+  admin: '协管人',
   member: '成员',
   viewer: '只读成员',
 }
@@ -77,8 +77,8 @@ export function describeWorkspaceActivity(input: WorkspaceActivityDescriptor): s
       const from = roleLabel(metadata['from'])
       const to = roleLabel(metadata['to'])
       return from && to
-        ? `${actor} 将成员角色从${from}改为${to}`
-        : `${actor} 调整了成员角色`
+        ? `${actor} 将空间身份从${from}改为${to}`
+        : `${actor} 调整了空间身份`
     }
     case 'owner_transferred':
       return `${actor} 转交了负责人`

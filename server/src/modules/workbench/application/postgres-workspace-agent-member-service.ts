@@ -252,7 +252,8 @@ export class PostgresWorkspaceAgentMemberService {
     if (!agents.length || !members.length) return []
     if (agents.length > 10 || members.length > maxNewSpaceMembers) throw invalidRequest('所选 AI 同事或同事数量超出上限')
     // 只对创建人能加入的 Agent 给出预览（与创建同一校验），不借预览探查其他 Agent 的授权。
-    for (const agentId of agents) await this.prepareAgentJoin(agentId, actorRoleIds)
+    void actorRoleIds
+    for (const agentId of agents) await this.prepareAgentJoin(agentId, actorUserId)
     const rows = await this.database<{ id: string; name: string }[]>`
       select id, name from agents where tenant_id = ${tenantId} and id in ${this.database(agents)}
     `
@@ -282,21 +283,10 @@ export class PostgresWorkspaceAgentMemberService {
 
   /** Agent 自身授权中落在成员共同数据范围内的部分（即可交付范围）。 */
   private async deliverableScopesWithin(common: Set<string>, agentIds: string[]): Promise<Map<string, string[]>> {
-    if (!agentIds.length) return new Map()
-    const rows = await this.database<{ agentId: string; scopeValue: string }[]>`
-      select ep.agent_id as "agentId", g.scope_value as "scopeValue"
-        from execution_principals ep
-        join agent_principal_scope_grants g on g.tenant_id = ep.tenant_id and g.principal_id = ep.id
-       where ep.tenant_id = ${tenantId} and ep.kind = 'agent' and ep.status = 'active'
-         and ep.agent_id in ${this.database(agentIds)}
-       order by g.scope_value
-    `
-    const result = new Map<string, string[]>()
-    for (const row of rows) {
-      if (!common.has(row.scopeValue)) continue
-      result.set(row.agentId, [...(result.get(row.agentId) ?? []), row.scopeValue])
-    }
-    return result
+    // 数据范围已删除（RO1，RO-S6 删除 agent_principal_scope_grants）：Agent 没有可交付的数据范围。
+    void common
+    void agentIds
+    return new Map()
   }
 
   /**
@@ -315,7 +305,8 @@ export class PostgresWorkspaceAgentMemberService {
   ): Promise<AgentMemberRecord> {
     await this.assertTeamWorkspace(workspaceId)
     await this.requireActorRole(workspaceId, actorUserId, ['owner'])
-    const prepared = await this.prepareAgentJoin(agentId, actorRoleIds)
+    void actorRoleIds
+    const prepared = await this.prepareAgentJoin(agentId, actorUserId)
 
     let memberId = ''
     await this.database.begin(async transaction => {
@@ -344,7 +335,8 @@ export class PostgresWorkspaceAgentMemberService {
     if (members.length < normalizeIds(memberUserIds).length) throw invalidRequest('创建人会自动成为负责人，无需选择自己')
     if (members.length > maxNewSpaceMembers) throw invalidRequest(`新建项目空间时最多选择 ${maxNewSpaceMembers} 位同事`)
     const prepared: Array<Awaited<ReturnType<PostgresWorkspaceAgentMemberService['prepareAgentJoin']>>> = []
-    for (const agentId of unique) prepared.push(await this.prepareAgentJoin(agentId, actorRoleIds))
+    void actorRoleIds
+    for (const agentId of unique) prepared.push(await this.prepareAgentJoin(agentId, actorUserId))
     const workspaceId = `ws-${randomUUID()}`
     await this.database.begin(async transaction => {
       await insertTeamWorkspaceRows(transaction, workspaceId, input, actorUserId)
@@ -357,13 +349,13 @@ export class PostgresWorkspaceAgentMemberService {
     return workspaceId
   }
 
-  /** 加入前的校验（事务外，只读）：启用版本、依赖闭包与添加人当前角色可见。 */
-  private async prepareAgentJoin(agentId: string, actorRoleIds: string[]) {
+  /** 加入前的校验（事务外，只读）：启用版本、依赖闭包与添加人在可见范围内。 */
+  private async prepareAgentJoin(agentId: string, actorUserId: string) {
     const active = await this.requireActivePublishedVersion(agentId, true)
     const { skillVersions } = await this.authorization.assertAgentDependencyClosure(active.versionId)
-    // P2-1：候选列表按 visible_role_ids 过滤只是展示；直接提交 ID 也必须按添加人
-    // 当前有效角色复核允许范围，不能依赖候选查询承担鉴权。
-    await this.authorization.assertAgentVersionVisibleToRoles(active.versionId, actorRoleIds, '所选 Agent')
+    // P2-1：候选列表按可见范围过滤只是展示；直接提交 ID 也必须按添加人当前可见范围复核，
+    // 不能依赖候选查询承担鉴权。
+    await this.authorization.assertAgentVersionVisibleToUser(active.versionId, actorUserId)
     return { agentId, active, skillVersions }
   }
 
@@ -742,7 +734,7 @@ export class PostgresWorkspaceAgentMemberService {
   ) {
     const role = await this.memberRoleOf(workspaceId, actorUserId, executor)
     if (!role) throw authorizationDenied('当前用户不是该空间的成员')
-    if (!allowedRoles.includes(role)) throw authorizationDenied('当前用户角色没有权限执行此操作')
+    if (!allowedRoles.includes(role)) throw authorizationDenied('当前空间身份没有权限执行此操作')
     return role
   }
 

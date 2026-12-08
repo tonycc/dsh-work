@@ -75,7 +75,7 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     api.workspaceSessionEventsUrl.mockImplementation((id: string) => `/events/${id}`)
     api.runEventsUrl.mockImplementation((id: string) => `/runs/${id}/events`)
     router.push.mockReset()
-    vi.spyOn(useAuthStore(), 'user', 'get').mockReturnValue({ id: 'U1', name: '林岚', title: '', department: '', avatarText: '林', role: 'employee', dataScopes: [] })
+    vi.spyOn(useAuthStore(), 'user', 'get').mockReturnValue({ id: 'U1', name: '林岚', title: '', department: '', avatarText: '林', role: 'employee'})
     Element.prototype.scrollTo = vi.fn()
   })
 

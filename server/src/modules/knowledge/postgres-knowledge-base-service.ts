@@ -20,7 +20,7 @@ import {
 import type { PostgresKnowledgeConnection } from './knowledge-connection.ts'
 import { WeKnoraRequestError, WeKnoraUnavailableError, type WeKnoraClient, type WeKnoraDocument } from './weknora-client.ts'
 
-const levelRank: Record<KnowledgeLevel, number> = { none: 0, view: 1, docs: 2, bases: 3 }
+const levelRank: Record<KnowledgeLevel, number> = { none: 0, view: 1, bases: 2 }
 const maxPreviewBytes = 200 * 1024
 
 interface BaseRow {
@@ -31,6 +31,7 @@ interface BaseRow {
   ownerDepartmentId: string
   ownerDepartmentName: string
   ownedByMe: boolean
+  maintainedByMe: boolean
 }
 
 interface GrantRow extends KnowledgeGrantView {
@@ -115,6 +116,11 @@ export class PostgresKnowledgeBaseService implements KnowledgeBaseService {
         await transaction`
           insert into external_knowledge_base_grants (id, tenant_id, knowledge_base_id, department_id, include_descendants, granted_by, granted_via)
           values (${`knowledge-grant-${randomUUID()}`}, ${tenantId}, ${id}, ${department.id}, ${input.includeDescendants ?? true}, ${userId}, 'employee')
+        `
+        // 员工端新建的知识库由创建人维护文档（RO-S5b），之后由管理员在管理端调整维护人。
+        await transaction`
+          insert into external_knowledge_base_maintainers (tenant_id, knowledge_base_id, user_id, assigned_by)
+          values (${tenantId}, ${id}, ${userId}, ${userId})
         `
       })
     } catch (error) {
@@ -334,7 +340,11 @@ export class PostgresKnowledgeBaseService implements KnowledgeBaseService {
                select 1 from org_department_members m
                  join org_departments md on md.tenant_id = m.tenant_id and md.id = m.department_id and md.status = 'active'
                 where m.tenant_id = kb.tenant_id and m.user_id = ${userId} and m.department_id = kb.owner_department_id
-             ) as "ownedByMe"
+             ) as "ownedByMe",
+             exists (
+               select 1 from external_knowledge_base_maintainers mt
+                where mt.tenant_id = kb.tenant_id and mt.knowledge_base_id = kb.id and mt.user_id = ${userId}
+             ) as "maintainedByMe"
         from external_knowledge_bases kb
         join org_departments d on d.tenant_id = kb.tenant_id and d.id = kb.owner_department_id
        where kb.tenant_id = ${tenantId} and kb.status = 'active' and kb.connection_id = ${this.connection.connectionId}
@@ -350,15 +360,18 @@ export class PostgresKnowledgeBaseService implements KnowledgeBaseService {
     return row
   }
 
-  /** 管理只对归属部门是本人直接所属部门的知识库生效，不沿部门树继承（5.2）。 */
+  /**
+   * 文档管理只属于该知识库的维护人（RO8）；知识库管理（改名、可见部门、删除）属于知识库模块管理员，
+   * 员工端只对归属本人直接所属部门的知识库开放，其余在管理端“企业知识库”处理（5.2）。
+   */
   private async requireManage(userId: string, knowledgeBaseId: string, minimum: 'docs' | 'bases'): Promise<BaseRow> {
     const level = await this.requireLevel(userId, 'view')
     const row = await this.requireVisible(userId, knowledgeBaseId)
-    if (levelRank[level] < levelRank[minimum] || !row.ownedByMe) {
-      throw accessDenied(minimum === 'docs' ? '只能管理归属你所在部门的知识库中的文档' : '只能管理归属你所在部门的知识库')
-    }
+    if (minimum === 'docs' && !row.maintainedByMe) throw accessDenied('只有该知识库的维护人可以管理文档')
+    if (minimum === 'bases' && (level !== 'bases' || !row.ownedByMe)) throw accessDenied('只能管理归属你所在部门的知识库')
     return row
   }
+
 
   /**
    * 文档必须属于这个知识库：先向 WeKnora 查询文档所属知识库，再执行操作（第 11 节）。用文档元数据批量
@@ -431,7 +444,7 @@ export class PostgresKnowledgeBaseService implements KnowledgeBaseService {
       description: row.description,
       ownerDepartmentId: row.ownerDepartmentId,
       ownerDepartmentName: row.ownerDepartmentName,
-      canManageDocuments: row.ownedByMe && levelRank[level] >= levelRank.docs,
+      canManageDocuments: row.maintainedByMe,
       canManageBase: row.ownedByMe && level === 'bases',
       documentCount: stats?.knowledgeCount ?? 0,
       processingCount: stats?.processingCount ?? 0,

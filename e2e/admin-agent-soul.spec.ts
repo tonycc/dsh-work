@@ -15,7 +15,7 @@ test('administrator creates an Agent with only a name and description, then refi
   const dialog = page.getByRole('dialog', { name: '创建 Agent' })
   await dialog.getByRole('textbox', { name: 'Agent 名称' }).fill(name)
   await dialog.getByRole('textbox', { name: 'Agent 说明' }).fill('根据用户直接提供的文本整理摘要和待确认信息。')
-  // 创建只填名称与说明；SOUL.md、可见角色、Skill 与 MCP 都在草稿编辑流程中按步骤配置。
+  // 创建只填名称与说明；SOUL.md、可见范围、能力批准、Skill 与 MCP 都在草稿编辑流程中按步骤配置。
   await expect(dialog.getByRole('textbox')).toHaveCount(2)
   await expect(dialog.getByRole('combobox')).toHaveCount(0)
   await expect(dialog.getByRole('radiogroup')).toHaveCount(0)
@@ -24,9 +24,9 @@ test('administrator creates an Agent with only a name and description, then refi
   await expect(page).toHaveURL(/\/agents\/agent-[0-9a-f]+\/draft\?step=profile$/)
   await expect(page.getByRole('heading', { name })).toBeVisible()
   const steps = page.getByRole('navigation', { name: '编辑步骤' })
-  await expect(steps.getByRole('button')).toHaveText([/职责与人格/, /能力/, /角色与权限/, /验证与发布/])
+  await expect(steps.getByRole('button')).toHaveText([/职责与人格/, /能力/, /权限/, /验证与发布/])
   await expect(steps.getByRole('button', { name: /职责与人格/ })).toHaveAttribute('aria-current', 'step')
-  await expect(steps.getByRole('button', { name: /角色与权限/ })).toHaveAccessibleName('3. 角色与权限，待设置')
+  await expect(steps.getByRole('button', { name: /3\. 权限/ })).toHaveAccessibleName('3. 权限，待设置')
   await expect(page.getByTestId('draft-save-status')).toHaveText('草稿与服务端一致')
   // SOUL.md 已按名称与说明生成初稿，在第一步直接修改。
   const soul = page.getByRole('textbox', { name: /SOUL\.md/ })

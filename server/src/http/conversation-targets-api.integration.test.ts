@@ -10,6 +10,7 @@ import { PostgresConversationTargetService } from '../modules/workbench/applicat
 import { Router } from './router.ts'
 import { registerConversationTargetRoutes } from './workbench/conversation-target-routes.ts'
 import { fixtureAgentSpec } from '../testing/agent-spec-fixture.ts'
+import { grantRoleVisibility } from '../testing/visibility-fixture.ts'
 
 // MODE-API-02（e2e/TEST-CATALOG.md）：协作模式对话对象——单聊按 AI 同事聚合本人的个人会话，
 // 群组只含本人所在的活动项目空间；续写判断由服务端给出。
@@ -263,8 +264,8 @@ async function seedUser(userId: string, name: string) {
     values (${userId}, ${tenantId}, ${`local:${userId}`}, ${name}, 'active', 'local', true)
   `
   await database`
-    insert into user_roles (tenant_id, user_id, role_id, source_key)
-    values (${tenantId}, ${userId}, 'role-employee', 'local')
+    insert into user_roles (tenant_id, user_id, role_id)
+    values (${tenantId}, ${userId}, 'role-employee') on conflict do nothing
   `
   const [workspace] = await database<{ id: string }[]>`
     select id from workspaces where tenant_id = ${tenantId} and workspace_type = 'personal' and created_by = ${userId}
@@ -286,10 +287,10 @@ async function seedAgent(agentId: string, versions: Array<{ id: string; version:
   }
   await database`
     update agents set active_version_id = ${versions.at(-1)!.id},
-           name = ${agentId === 's5c-agent-x' ? '库存助手' : '排产助手'},
-           visible_role_ids = ${database.json(visible ? ['role-employee'] : [])}
+           name = ${agentId === 's5c-agent-x' ? '库存助手' : '排产助手'}
      where tenant_id = ${tenantId} and id = ${agentId}
   `
+  await grantRoleVisibility(database, 'agent', agentId, visible ? ['role-employee'] : [])
 }
 
 async function seedSession(id: string, workspaceId: string, createdBy: string, agentVersionId: string | null, lastActiveAt: string) {

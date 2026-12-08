@@ -18,6 +18,7 @@ import type {
 } from '../../domain/types.ts'
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
 import { requireAdminModuleActor } from '../authorization/admin-actor.ts'
+import type { ResourceVisibility } from '../../domain/types.ts'
 import type { AuditTrail } from '../../domain/audit-trail.ts'
 import { invalidSkillToolReferences } from '../runtime/builtin-tools.ts'
 import type { SkillArtifactStore } from './skill-artifact-store.ts'
@@ -25,6 +26,7 @@ import { DEFAULT_SKILL_TEST_PROMPT, lockInstallationKey } from './skill-identity
 import { missingPythonDependencies } from './skill-installation-plan.ts'
 import type { PythonModuleIndex } from '../runtime/execution-backend.ts'
 import { normalizeBuiltinSkillScenarios } from './builtin-skills.ts'
+import { describeVisibility, emptyVisibility, isEmptyVisibility, normalizeVisibility, readOneVisibility, readVisibility, replaceVisibility, visibleToUserSql } from '../authorization/resource-visibility.ts'
 
 
 interface SkillRow {
@@ -53,7 +55,7 @@ interface SkillRow {
   toolIds: string[]
   testPrompt: string
   coveredBuiltinScenarios: string[]
-  visibleRoleIds: string[] | null
+  visibility?: ResourceVisibility
   /** 待发布版本来自员工提交（功能规则 5.6）：只能经“待审核”通过发布。 */
   submissionDraft: boolean
   updatedAt: Date
@@ -255,8 +257,8 @@ export class PostgresSkillService {
     return (await this.readSkillRows()).map(toSkillDefinition)
   }
 
-  /** 员工在 Skill 广场可选用的 Skill：已发布、为安装根节点，且可见范围为全员或包含员工当前角色之一。 */
-  async listWorkbenchSkills(roleIds: string[]): Promise<WorkbenchSkillDefinition[]> {
+  /** 员工在 Skill 广场可选用的 Skill：已发布、为安装根节点，且员工在可见范围内（RO-S2）。 */
+  async listWorkbenchSkills(userId: string): Promise<WorkbenchSkillDefinition[]> {
     const rows = await this.database<WorkbenchSkillRow[]>`
       select s.id, sv.name, sv.version, sv.category, sv.description,
              owner.display_name as owner, sv.test_prompt as "testPrompt",
@@ -273,7 +275,7 @@ export class PostgresSkillService {
                 and installation.status = 'installed'
            )
          )
-         and ${this.visibleTo(roleIds)}
+         and ${visibleToUserSql(this.database, 'skill', 's.id', userId)}
        order by s.updated_at desc, sv.name asc
     `
     // 安装与员工提交的 Skill 默认带平台的试运行提示语，它面向管理员验证，不作为员工的“推荐提问”。
@@ -284,11 +286,11 @@ export class PostgresSkillService {
     }))
   }
 
-  /** 会话选择 Skill：同 Skill 广场的口径；Skill 存在但不对员工当前角色可见时按无权限拒绝。 */
-  async resolveWorkbenchSkillVersion(skillId: string, roleIds: string[]) {
+  /** 会话选择 Skill：同 Skill 广场的口径；Skill 存在但员工不在可见范围内时按无权限拒绝。 */
+  async resolveWorkbenchSkillVersion(skillId: string, userId: string) {
     assertSkillId(skillId)
     const [row] = await this.database<{ id: string; skillId: string; version: string; visible: boolean }[]>`
-      select sv.id, sv.skill_id as "skillId", sv.version, ${this.visibleTo(roleIds)} as visible
+      select sv.id, sv.skill_id as "skillId", sv.version, ${visibleToUserSql(this.database, 'skill', 's.id', userId)} as visible
         from skills s
         join skill_versions sv on sv.tenant_id = s.tenant_id and sv.id = s.active_version_id
        where s.tenant_id = ${tenantId} and s.id = ${skillId}
@@ -303,7 +305,7 @@ export class PostgresSkillService {
          )
     `
     if (!row) throw skillNotFound('Skill 不存在、未发布或已停用')
-    if (!row.visible) throw authorizationDenied('当前用户角色不可使用所选 Skill')
+    if (!row.visible) throw authorizationDenied('你不在所选 Skill 的可见范围内，不可使用')
     return { id: row.id, reference: `${row.skillId}@${row.version}` }
   }
 
@@ -312,45 +314,35 @@ export class PostgresSkillService {
    * Skill 广场与之后的执行前复核。`roleIds` 为 null 表示全员；否则须为非空、现存且启用的角色。
    * 只约束员工选用，Agent 固定引用不受限。
    */
-  async setVisibleRoles(input: { skillId: string; roleIds: unknown; reason: unknown; actor: string }) {
+  /**
+   * 管理员设置 Skill 可见范围（功能规则 5.3，RO-S2）：Skill 级配置，不随版本固定，立即作用于
+   * Skill 广场与之后的执行前复核。须为全体员工或非空的部门与人员。只约束员工选用，Agent 固定引用不受限。
+   */
+  async setVisibility(input: { skillId: string; visibility: unknown; reason: unknown; actor: string }) {
     const actor = await this.requireActor(input.actor)
     assertSkillId(input.skillId)
     const reason = typeof input.reason === 'string' ? input.reason.trim() : ''
     if (!reason || reason.length > 500) throw skillInvalid('请填写 1～500 字的调整原因')
-    const roleIds = await this.normalizeVisibleRoles(input.roleIds)
-    const updated = await this.database<{ id: string }[]>`
-      update skills set visible_role_ids = ${roleIds ? this.database.json(roleIds) : null}, updated_at = now()
-       where tenant_id = ${tenantId} and id = ${input.skillId}
-       returning id
-    `
-    if (!updated.length) throw skillNotFound(`Skill 不存在：${input.skillId}`)
+    const visibility = await this.normalizeSkillVisibility(input.visibility)
+    await this.database.begin(async transaction => {
+      const [found] = await transaction<{ id: string }[]>`
+        select id from skills where tenant_id = ${tenantId} and id = ${input.skillId} for update
+      `
+      if (!found) throw skillNotFound(`Skill 不存在：${input.skillId}`)
+      await replaceVisibility(transaction, 'skill', input.skillId, visibility, actor.id)
+      await transaction`update skills set updated_at = now() where tenant_id = ${tenantId} and id = ${input.skillId}`
+    })
+    const saved = await readOneVisibility(this.database, 'skill', input.skillId)
     await this.audit(actor.id, 'skill.visibility.update', input.skillId, 'success',
-      `可见范围：${roleIds ? roleIds.join('、') : '全员'}；原因：${reason}`)
+      `可见范围：${describeVisibility(saved)}；原因：${reason}`)
     return this.requireSkill(input.skillId)
   }
 
-  /** 可见角色：null 为全员；否则须为非空、现存且启用的角色 ID 列表。 */
-  async normalizeVisibleRoles(value: unknown): Promise<string[] | null> {
-    if (value === null) return null
-    if (!Array.isArray(value) || !value.length || value.some(role => typeof role !== 'string' || !role.trim())) {
-      throw skillInvalid('可见角色须为非空的角色 ID 列表；全员可见时传 null')
-    }
-    const roleIds = unique(value as string[])
-    const found = await this.database<{ id: string }[]>`
-      select id from roles where tenant_id = ${tenantId} and status = 'active' and id in ${this.database(roleIds)}
-    `
-    const missing = roleIds.filter(role => !found.some(row => row.id === role))
-    if (missing.length) throw skillInvalid(`角色不存在或已停用：${missing.join('、')}`)
-    return roleIds
-  }
-
-  /** SQL 条件：Skill（别名 s）对这些角色可见。空角色列表只能看到全员可见的 Skill。 */
-  private visibleTo(roleIds: string[]) {
-    if (!roleIds.length) return this.database`s.visible_role_ids is null`
-    return this.database`(s.visible_role_ids is null or exists (
-      select 1 from jsonb_array_elements_text(s.visible_role_ids) visible(role_id)
-       where visible.role_id in ${this.database(roleIds)}
-    ))`
+  /** Skill 可见范围：全体员工，或非空的部门与人员。 */
+  async normalizeSkillVisibility(value: unknown) {
+    const visibility = await normalizeVisibility(this.database, value, 'Skill 可见范围')
+    if (isEmptyVisibility(visibility)) throw skillInvalid('请选择全体员工，或至少一个部门或人员')
+    return visibility
   }
 
   async getSkillVersions(): Promise<SkillVersionRecord[]> {
@@ -1131,7 +1123,7 @@ export class PostgresSkillService {
                   and installation.status = 'installed'
              ) as "isInstallationRoot",
              (sv.manifest ? 'installationId') as "strictTest", sv.test_prompt as "testPrompt",
-             s.covered_builtin_scenarios as "coveredBuiltinScenarios", s.visible_role_ids as "visibleRoleIds",
+             s.covered_builtin_scenarios as "coveredBuiltinScenarios",
              (sv.id = s.draft_version_id and sv.manifest ? 'submissionVersionId') as "submissionDraft",
              active.manifest->'artifact' as "activeArtifact",
              s.updated_at as "updatedAt"
@@ -1147,6 +1139,8 @@ export class PostgresSkillService {
        order by s.updated_at desc
     `
     for (const row of rows) if (row.artifact) row.instructions = (await this.requireArtifactStore().read(row.artifact)).instructions
+    const visibility = await readVisibility(this.database, 'skill', rows.map(row => row.id))
+    for (const row of rows) row.visibility = visibility.get(row.id)
     for (const row of rows) {
       if (row.activeVersion) row.missingPythonDependencies = await this.pythonDependencyGaps(`${row.id}@${row.activeVersion}`, row.activeArtifact)
     }
@@ -1232,7 +1226,7 @@ function toSkillDefinition(row: SkillRow): SkillDefinition {
     ...(row.dependencies?.length ? { dependencies: row.dependencies } : {}),
     testPrompt: row.testPrompt,
     coveredBuiltinScenarios: row.coveredBuiltinScenarios,
-    visibleRoleIds: row.visibleRoleIds,
+    visibility: row.visibility ?? emptyVisibility(),
     ...(row.submissionDraft ? { submissionDraft: true } : {}),
     ...(row.missingPythonDependencies?.length ? { missingPythonDependencies: row.missingPythonDependencies } : {}),
     updatedAt: formatDateTime(row.updatedAt),

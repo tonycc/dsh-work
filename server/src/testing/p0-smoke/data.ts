@@ -20,7 +20,6 @@ export const prototypeUsers: Record<UserProfile['role'], UserProfile> = {
     department: '供应链中心',
     avatarText: '林',
     role: 'employee',
-    dataScopes: ['工厂一', '华东仓'],
   },
   department_manager: {
     id: 'U10021',
@@ -29,7 +28,6 @@ export const prototypeUsers: Record<UserProfile['role'], UserProfile> = {
     department: '供应链中心',
     avatarText: '周',
     role: 'department_manager',
-    dataScopes: ['供应链中心', '工厂一', '工厂二'],
   },
   business_admin: {
     id: 'U00009',
@@ -38,7 +36,6 @@ export const prototypeUsers: Record<UserProfile['role'], UserProfile> = {
     department: '数字化中心',
     avatarText: '唐',
     role: 'business_admin',
-    dataScopes: ['业务配置'],
   },
   platform_admin: {
     id: 'U00008',
@@ -47,16 +44,6 @@ export const prototypeUsers: Record<UserProfile['role'], UserProfile> = {
     department: '数字化中心',
     avatarText: '陈',
     role: 'platform_admin',
-    dataScopes: ['平台配置'],
-  },
-  auditor: {
-    id: 'U00019',
-    name: '沈清',
-    title: '安全审计员',
-    department: '信息安全部',
-    avatarText: '沈',
-    role: 'auditor',
-    dataScopes: ['授权审计记录'],
   },
 }
 
@@ -805,7 +792,6 @@ export const mockAgents: AgentDefinition[] = [
     owner: '陈默',
     department: '数字化中心',
     visibility: '全体试点员工',
-    roleIds: ['role-employee', 'role-supply', 'role-manager'],
     status: 'published',
     version: '1.2.0',
     welcomeMessage: '你好，我可以帮助你查询企业知识、分析业务数据和处理文件。',
@@ -815,7 +801,7 @@ export const mockAgents: AgentDefinition[] = [
     maxToolCalls: 20,
     timeoutSeconds: 300,
     skills: ['企业知识问答', '订单分析', '缺料风险分析', '表格分析'],
-    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false },
+    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false, askUserEnabled: false, planningEnabled: false, subagentsEnabled: false },
     updatedAt: '2026-08-27 17:42',
     allowWorkspaceJoin: true,
   },
@@ -826,7 +812,6 @@ export const mockAgents: AgentDefinition[] = [
     owner: '周衡',
     department: '供应链中心',
     visibility: '供应链中心',
-    roleIds: ['role-supply', 'role-manager'],
     status: 'draft',
     version: '0.4.0',
     welcomeMessage: '请告诉我需要分析的经营主题、统计范围和时间周期。',
@@ -836,7 +821,7 @@ export const mockAgents: AgentDefinition[] = [
     maxToolCalls: 20,
     timeoutSeconds: 360,
     skills: ['订单分析', '表格分析'],
-    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false },
+    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false, askUserEnabled: false, planningEnabled: false, subagentsEnabled: false },
     updatedAt: '2026-08-28 09:14',
     allowWorkspaceJoin: true,
   },
@@ -849,7 +834,6 @@ export const mockAgents: AgentDefinition[] = [
     owner: '陈默',
     department: '数字化中心',
     visibility: '全体试点员工',
-    roleIds: ['role-employee', 'role-supply', 'role-manager'],
     status: 'disabled',
     version: '1.0.0',
     welcomeMessage: '你好，我可以帮你把常用的工作方法做成 Skill。说说你想让它帮你做什么、平时怎么做，最好附一个示例。',
@@ -859,7 +843,7 @@ export const mockAgents: AgentDefinition[] = [
     maxToolCalls: 20,
     timeoutSeconds: 300,
     skills: [],
-    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: true, webFetchEnabled: false },
+    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: true, webFetchEnabled: false, askUserEnabled: false, planningEnabled: false, subagentsEnabled: false },
     updatedAt: '2026-10-31 10:00',
     allowWorkspaceJoin: false,
   },
@@ -886,7 +870,7 @@ export const mockAgentVersions: AgentVersionRecord[] = [
     maxToolCalls: 20,
     timeoutSeconds: 300,
     skills: ['企业知识问答', '订单分析', '缺料风险分析', '表格分析'],
-    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false },
+    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false, askUserEnabled: false, planningEnabled: false, subagentsEnabled: false },
   },
   {
     id: 'agent-version-assistant-110',
@@ -908,7 +892,7 @@ export const mockAgentVersions: AgentVersionRecord[] = [
     maxToolCalls: 20,
     timeoutSeconds: 300,
     skills: ['企业知识问答', '订单分析', '表格分析'],
-    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false },
+    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false, askUserEnabled: false, planningEnabled: false, subagentsEnabled: false },
   },
   {
     id: 'agent-version-assistant-100',
@@ -929,7 +913,7 @@ export const mockAgentVersions: AgentVersionRecord[] = [
     maxToolCalls: 20,
     timeoutSeconds: 180,
     skills: ['企业知识问答'],
-    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false },
+    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false, askUserEnabled: false, planningEnabled: false, subagentsEnabled: false },
   },
   {
     id: 'agent-version-operations-040',
@@ -949,7 +933,7 @@ export const mockAgentVersions: AgentVersionRecord[] = [
     maxToolCalls: 20,
     timeoutSeconds: 360,
     skills: ['订单分析', '表格分析'],
-    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false },
+    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false, askUserEnabled: false, planningEnabled: false, subagentsEnabled: false },
   },
   {
     id: 'agent-version-operations-030',
@@ -970,7 +954,7 @@ export const mockAgentVersions: AgentVersionRecord[] = [
     maxToolCalls: 20,
     timeoutSeconds: 300,
     skills: ['订单分析'],
-    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false },
+    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: false, webFetchEnabled: false, askUserEnabled: false, planningEnabled: false, subagentsEnabled: false },
   },
   {
     id: 'agent-version-skill-creator-100',
@@ -991,7 +975,7 @@ export const mockAgentVersions: AgentVersionRecord[] = [
     maxToolCalls: 20,
     timeoutSeconds: 300,
     skills: [],
-    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: true, webFetchEnabled: false },
+    capabilities: { webSearchEnabled: false, projectTasksEnabled: false, agentRecommendationEnabled: false, skillCreationEnabled: true, webFetchEnabled: false, askUserEnabled: false, planningEnabled: false, subagentsEnabled: false },
   },
 ]
 
@@ -1008,7 +992,7 @@ export const mockSkills: SkillDefinition[] = [
     toolIds: ['read@1.0.0'],
     testPrompt: '差旅报销需要哪些审批材料？',
     coveredBuiltinScenarios: [],
-    visibleRoleIds: null,
+    visibility: { all: true, departments: [], users: [] },
     updatedAt: '2026-08-26',
   },
   {
@@ -1023,7 +1007,7 @@ export const mockSkills: SkillDefinition[] = [
     toolIds: ['read@1.0.0', 'grep@1.0.0'],
     testPrompt: '分析本月订单交付风险。',
     coveredBuiltinScenarios: [],
-    visibleRoleIds: null,
+    visibility: { all: true, departments: [], users: [] },
     updatedAt: '2026-08-27',
   },
   {
@@ -1038,7 +1022,7 @@ export const mockSkills: SkillDefinition[] = [
     toolIds: ['read@1.0.0'],
     testPrompt: '检查未来两周的缺料风险。',
     coveredBuiltinScenarios: [],
-    visibleRoleIds: null,
+    visibility: { all: true, departments: [], users: [] },
     updatedAt: '2026-08-24',
   },
   {
@@ -1053,7 +1037,7 @@ export const mockSkills: SkillDefinition[] = [
     toolIds: [],
     testPrompt: '分析上传表格中的异常订单。',
     coveredBuiltinScenarios: [],
-    visibleRoleIds: null,
+    visibility: { all: true, departments: [], users: [] },
     updatedAt: '2026-08-28',
   },
 ]

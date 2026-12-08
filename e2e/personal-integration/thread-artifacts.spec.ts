@@ -57,6 +57,8 @@ test('P1: each round keeps its artifact under its own reply and previews it in t
   })
   await latest.getByRole('button', { name: '预览成果 P1-登记成果.txt' }).click()
   await expect(panel.getByText('成果内容加载失败')).toBeVisible()
+  // 失败只在右栏提示，不弹通知（通知会挡住“重试”）。
+  await expect(page.locator('.el-notification')).toHaveCount(0)
   await panel.getByRole('button', { name: '重试' }).click()
   await expect(panel.getByText(`P1 registered artifact, not a real DSH output: ${second}`)).toBeVisible()
   await expect(panel.getByText('成果内容加载失败')).toHaveCount(0)

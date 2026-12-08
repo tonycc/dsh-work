@@ -33,7 +33,7 @@ export function registerAgentRoutes(router: Router, service: PostgresAgentServic
     if (typeof expectedRevision !== 'string' || !expectedRevision.trim()) {
       throw routeValidationFailed('缺少草稿修订，请刷新 Agent 后重新编辑')
     }
-    // 访问授权（可见角色、执行角色、数据范围）不属于草稿，只能经 /agents/:agentId/access 修改。
+    // 访问授权（可见范围、能力批准）不属于草稿，只能经 /agents/:agentId/access 修改。
     return envelope('admin', await service.updateAgent({
       ...input,
       agentId: context.params.agentId ?? '',
@@ -73,21 +73,13 @@ export function registerAgentRoutes(router: Router, service: PostgresAgentServic
     envelope('admin', {
       items: await service.listAgentJoinedWorkspaces(context.params.agentId ?? ''),
     }, 'postgres'))
-  // S2 岗位权限：可见角色、岗位角色、数据范围属于 Agent，修改立即生效并记审计。
+  // 权限（RO-S2、RO-S3）：可见范围与能力批准属于 Agent，修改立即生效并记审计。
   router.get(`${basePath}/agents/:agentId/access`, async (_request, context) =>
-    envelope('admin', await access.getAccess(context.params.agentId ?? '', requireRequestIdentity(context, 'admin').userId), 'postgres'))
-  // 选择可见角色时预览覆盖的员工人数及操作人本人是否在内；只读。
-  router.post(`${basePath}/agents/:agentId/access/audience-preview`, async (request, context) => {
-    const input = await readJsonBody<{ visibleRoleIds?: unknown }>(request)
-    return envelope('admin', await access.previewAudience({
-      actor: requireRequestIdentity(context, 'admin').userId,
-      visibleRoleIds: input?.visibleRoleIds,
-    }), 'postgres')
-  })
+    envelope('admin', await access.getAccess(context.params.agentId ?? ''), 'postgres'))
   router.patch(`${basePath}/agents/:agentId/access`, async (request, context) => {
     const input = await readJsonBody<Omit<UpdateAgentAccessInput, 'agentId' | 'actor'>>(request)
     if (typeof input?.expectedRevision !== 'number') {
-      throw routeValidationFailed('缺少岗位权限修订号，请刷新后重试')
+      throw routeValidationFailed('缺少权限修订号，请刷新后重试')
     }
     return envelope('admin', await access.updateAccess({
       ...input,

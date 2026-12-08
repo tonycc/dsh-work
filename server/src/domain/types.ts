@@ -2,7 +2,14 @@
 import type { AgentCapabilityFlags } from './agent-capabilities.ts'
 import type { TaskResult } from './task-result.ts'
 
-export type UserRole = 'employee' | 'department_manager' | 'business_admin' | 'platform_admin' | 'auditor'
+/** 可见范围（RO-S2）：全体员工，或部门（含下级与否）与指定人员。已删除的部门、停用的人员标为 active=false。 */
+export interface ResourceVisibility {
+  all: boolean
+  departments: Array<{ id: string; name: string; includeDescendants: boolean; active: boolean }>
+  users: Array<{ id: string; name: string; active: boolean }>
+}
+
+export type UserRole = 'employee' | 'department_manager' | 'business_admin' | 'platform_admin'
 
 /** Versioned Agent policy; Connector administration and credentials stay tenant-owned. */
 export type AgentMcpScope =
@@ -16,7 +23,6 @@ export interface UserProfile {
   department: string
   avatarText: string
   role: UserRole
-  dataScopes: string[]
 }
 
 export type RunStatus =
@@ -53,7 +59,6 @@ export interface TaskSource {
   description: string
   version?: string
   effectiveAt?: string
-  dataScope?: string
   /** 企业知识引用快照：原文件名与所属知识库名称。 */
   fileName?: string
   knowledgeBaseName?: string
@@ -164,6 +169,10 @@ export interface TaskRun {
   recommendations?: AgentRecommendationView[]
   /** 功能规则 5.6：各 Run 当前 Attempt 保存的 Skill 草稿，只给提交人本人看。 */
   skillDrafts?: SkillDraftView[]
+  /** 功能规则 2.5：各 Run 当前 Attempt 向员工提出的问题，只给被提问的员工本人看。 */
+  userQuestions?: AgentUserQuestionView[]
+  /** 功能规则 2.6：各 Run 当前 Attempt 提出的执行计划，只给发起员工本人看。 */
+  plans?: AgentPlanView[]
   attachments: string[]
   skill?: {
     id: string
@@ -181,7 +190,6 @@ export interface TaskRun {
     reason: string
     nextStep: string
     toolName: string
-    dataScope: string
   }
 }
 
@@ -302,7 +310,7 @@ export type AgentVersionStatus = PublishStatus | 'candidate'
 /** 能力开关字段见 agent-capabilities.ts 注册表。 */
 /** 管理端 Agent 列表行：不带 SOUL.md、AGENTS.md 等正文；详情与编辑读取 GET /agents/:agentId。 */
 export type AgentSummary = Pick<AgentDefinition,
-  | 'id' | 'name' | 'description' | 'owner' | 'department' | 'visibility' | 'roleIds' | 'allowWorkspaceJoin'
+  | 'id' | 'name' | 'description' | 'owner' | 'department' | 'visibility' | 'allowWorkspaceJoin'
   | 'status' | 'version' | 'activeVersion' | 'pendingVersionStatus' | 'updatedAt' | 'revision'>
 
 export interface AgentDefinition {
@@ -311,10 +319,8 @@ export interface AgentDefinition {
   description: string
   owner: string
   department: string
-  /** 员工可见范围的摘要文字，由 roleIds 派生。 */
+  /** 员工可见范围的摘要文字（RO-S2）。 */
   visibility: string
-  /** Agent 级可见角色：哪些角色可以向它请求工作；随时可改、立即生效，不属于版本。 */
-  roleIds: string[]
   /** 平台治理开关：关闭后不再出现在团队空间「添加 Agent」候选，也不能被加入（convergence §1）。 */
   allowWorkspaceJoin: boolean
   status: PublishStatus
@@ -361,8 +367,8 @@ export interface AgentDraftConfiguration extends Partial<AgentCapabilityFlags> {
 
 export interface CreateAgentDraftInput extends AgentDraftConfiguration {
   actor: string
-  /** 初始访问授权（选填）；之后通过 Agent 访问授权接口调整。 */
-  visibleRoleIds?: string[]
+  /** 初始可见范围（选填，RO-S2）；之后通过 Agent 访问授权接口调整。 */
+  visibility?: unknown
   executionRoleIds?: string[]
   executionDataScopes?: string[]
 }
@@ -417,8 +423,8 @@ export interface SkillDefinition {
   testPrompt: string
   /** 管理员设置的“覆盖内置场景”：运行中有该 Skill 时去掉对应场景的平台内置 Skill。 */
   coveredBuiltinScenarios: string[]
-  /** Skill 可见范围：null 为全员；否则只有这些角色的员工能在 Skill 广场选用（Agent 固定引用不受限）。 */
-  visibleRoleIds: string[] | null
+  /** Skill 可见范围（RO-S2）：只有范围内的员工能在 Skill 广场选用（Agent 固定引用不受限）。 */
+  visibility: ResourceVisibility
   /** 待发布版本来自员工提交：只能在“待审核”中审核发布，详情页不提供发布。 */
   submissionDraft?: boolean
   /** 当前执行镜像缺少的、活动版本需要的 Python 依赖（包名或“模块 X”）；为空时不返回。 */
@@ -441,9 +447,9 @@ export interface SkillSubmissionReviewItem {
   versionId: string
   versionNumber: number
   scriptCount: number
-  /** 通过后的修订：已发布 Skill 的 ID 与当前可见范围（null 为全员），审核时默认沿用。 */
+  /** 通过后的修订：已发布 Skill 的 ID 与当前可见范围，审核时默认沿用。 */
   publishedSkillId?: string
-  publishedVisibleRoleIds?: string[] | null
+  publishedVisibility?: ResourceVisibility
   trial: { status: SkillSubmissionTrialStatus; runId?: string; testedAt?: string }
   submittedAt: string
 }
@@ -488,6 +494,36 @@ export interface AgentRecommendationView {
   suggestedPrompt?: string
   /** 查看时该同事是否仍对查看者可用。 */
   available: boolean
+}
+
+/** Agent 向员工提出的一个问题（功能规则 2.5）：给出选项时员工可点选，也可另外补充说明。 */
+export interface AgentUserQuestionItem {
+  id: string
+  question: string
+  header?: string
+  options?: Array<{ label: string; description?: string }>
+  multiSelect?: boolean
+}
+
+/** 会话详情中的一张提问卡片：挂在该 Run 最后一条回复下，员工作答后作为下一条消息发出。 */
+export interface AgentUserQuestionView {
+  id: string
+  runId: string
+  questions: AgentUserQuestionItem[]
+}
+
+/** 执行计划中的一步（功能规则 2.6）。 */
+export interface AgentPlanStep {
+  title: string
+  detail?: string
+}
+
+/** 会话详情中的一张计划卡片：挂在该 Run 最后一条回复下，员工确认或提出修改意见后作为下一条消息发出。 */
+export interface AgentPlanView {
+  id: string
+  runId: string
+  summary: string
+  steps: AgentPlanStep[]
 }
 
 export interface SkillDependencySummary {

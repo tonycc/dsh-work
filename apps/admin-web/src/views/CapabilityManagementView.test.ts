@@ -42,6 +42,7 @@ async function render(canManage = true, initial = '/skills') {
           template: '<div class="el-select-stub"><slot /></div>',
         },
         ElOption: true,
+        ElTreeSelect: { template: '<div class="el-tree-select-stub" />' },
         ElDropdown: { template: '<div class="el-dropdown-stub"><slot /><slot name="dropdown" /></div>' },
         ElDropdownMenu: { template: '<div class="el-dropdown-menu-stub"><slot /></div>' },
         ElDropdownItem: { template: '<button type="button"><slot /></button>' },
@@ -191,14 +192,13 @@ describe('Skill installation sibling tab', () => {
     expect(save).toHaveBeenCalledWith('skill-strict-test', ['html-page'])
   })
 
-  it('restores a role-limited Skill to everyone only with a reason', async () => {
-    vi.spyOn(adminApi, 'getIdentityRoles').mockResolvedValue([
-      { id: 'role-sales', code: 'sales', name: '销售部', description: '', status: 'active', permissions: [], dataScopes: [], userCount: 3, system: false, updatedAt: '2026-10-30 10:00' },
-    ])
+  it('restores a department-limited Skill to everyone only with a reason (VIS-02)', async () => {
+    vi.spyOn(adminApi, 'getVisibilityOptions').mockResolvedValue({ departments: [{ id: 'dept-sales', parentId: null, name: '销售部' }], employees: [] })
     const { wrapper, content } = await render()
-    content.skills.push({ ...strictDraftSkill(), status: 'published', visibleRoleIds: ['role-sales'] })
-    const save = vi.spyOn(content, 'setSkillVisibility').mockImplementation(async (_skillId, roleIds) => {
-      const skill = { ...content.skills[0]!, visibleRoleIds: roleIds }
+    const sales = { all: false, departments: [{ id: 'dept-sales', name: '销售部', includeDescendants: true, active: true }], users: [] }
+    content.skills.push({ ...strictDraftSkill(), status: 'published', visibility: sales })
+    const save = vi.spyOn(content, 'setSkillVisibility').mockImplementation(async (_skillId, visibility) => {
+      const skill = { ...content.skills[0]!, visibility: { all: visibility.all, departments: [], users: [] } }
       content.skills.splice(0, 1, skill)
       return skill
     })
@@ -208,14 +208,15 @@ describe('Skill installation sibling tab', () => {
 
     const section = wrapper.get('[aria-labelledby="skill-visibility-title"]')
     const button = () => section.get('[data-action="save-skill-visibility"]')
+    expect(section.text()).not.toContain('角色')
     expect(button().attributes('disabled')).toBeDefined()
-    await section.findAll('input[type="radio"]')[0]!.setValue(true)
+    await section.get('[data-testid="visibility-all"] input').setValue(true)
     await flushPromises()
     expect(button().attributes('disabled'), '没有原因不能保存').toBeDefined()
     await section.get('input[aria-label="调整原因"]').setValue('改为全员试用')
     await button().trigger('click')
     await flushPromises()
-    expect(save).toHaveBeenCalledWith('skill-strict-test', null, '改为全员试用')
+    expect(save).toHaveBeenCalledWith('skill-strict-test', { all: true, departments: [{ id: 'dept-sales', includeDescendants: true }], userIds: [] }, '改为全员试用')
   })
 
   it('keeps offline status ahead of a retained legacy MCP review state', async () => {

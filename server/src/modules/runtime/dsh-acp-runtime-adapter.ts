@@ -11,6 +11,7 @@ import {
   type AcpSessionUpdate,
 } from './acp-json-rpc-client.ts'
 import { createPlatformToolBridge, type PlatformToolOperationLifecycle } from './platform-tool-bridge.ts'
+import { verifyWorkspaceArtifacts } from './artifact-verifier.ts'
 import { createRemoteSubprocessGateway, type ContainerCommandAudit } from './remote-subprocess-gateway.ts'
 import { assertRealWorkspaceDirectory } from '../../infrastructure/storage/workspace-directory.ts'
 import type { ContainerCommand, ContainerCommandResult } from './execution-backend.ts'
@@ -27,7 +28,7 @@ import {
   type ToolCallObservation,
   type ToolCallSummary,
 } from './tool-call-summary.ts'
-import { assertPlatformToolPurpose, platformToolContracts, type PlatformToolName } from './platform-tool-contracts.ts'
+import { assertPlatformToolPurpose, platformToolContracts, platformToolDefinitions, type PlatformToolName } from './platform-tool-contracts.ts'
 import {
   PlatformToolError,
   toolPreconditionFailed,
@@ -73,6 +74,11 @@ export {
 
 const execFileAsync = promisify(execFile)
 export const DEFAULT_SETUP_TIMEOUT_MS = 120_000
+/**
+ * 终态 Attempt 的内存记录在收尾完成后再保留这么久（供稍晚的 status()/subscribe() 读取），之后删除。
+ * 记录含 Manifest、全部事件、回答正文与 Skill 正文；不删除会随运行次数一直增长到服务重启。
+ */
+export const DEFAULT_TERMINAL_RECORD_RETENTION_MS = 60_000
 /** Within the policy's 6 s authorization probe; cleanup normally takes 0.1–0.4 s (plan 3.7). */
 const EXECUTION_CONTAINER_IDLE_WAIT_MS = 3_000
 /** End-of-Attempt or checkpoint reads have no probe deadline; a killed command plus a sweep fit well within this. */
@@ -180,6 +186,8 @@ export interface DshAcpRuntimeAdapterConfiguration {
    * Loop deadline (and a hung spawn still fails fast).
    */
   setupTimeoutMs?: number
+  /** 终态记录在收尾完成后保留的毫秒数，默认 DEFAULT_TERMINAL_RECORD_RETENTION_MS。 */
+  terminalRecordRetentionMs?: number
   /** Supplied by the production composition root; isolated adapter tests may omit it. */
   authorizeExecution?: (manifest: RuntimeManifest) => Promise<void>
   /**
@@ -224,6 +232,18 @@ export interface DshAcpRuntimeAdapterConfiguration {
   /** 功能规则 2.4：dsh-work 助手列出并推荐 AI 同事，只在员工个人对话中装配。 */
   agentRecommendationTool?: (
     name: 'list_colleague_agents' | 'recommend_agents',
+    input: Record<string, unknown>,
+    manifest: RuntimeManifest,
+    signal: AbortSignal,
+  ) => Promise<unknown>
+  /** 功能规则 2.6：Agent 先出计划，只在员工个人对话中装配；只登记计划，确认或修改意见作为下一条消息。 */
+  proposePlanTool?: (
+    input: Record<string, unknown>,
+    manifest: RuntimeManifest,
+    signal: AbortSignal,
+  ) => Promise<unknown>
+  /** 功能规则 2.5：Agent 向员工提问，只在员工个人对话中装配；只登记问题，回答作为下一条消息。 */
+  askUserTool?: (
     input: Record<string, unknown>,
     manifest: RuntimeManifest,
     signal: AbortSignal,
@@ -449,9 +469,26 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
     this.emit(record, 'run.queued', '任务已进入 Runtime 队列', { manifest_sha256: compiled.sha256 })
     const task = this.run(record, workspaceDirectory)
     this.runTasks.add(task)
-    void task.finally(() => this.runTasks.delete(task))
+    void task.finally(() => {
+      this.runTasks.delete(task)
+      this.releaseTerminalRecord(record)
+    })
 
     return { runId: manifest.run_id, attemptId: manifest.attempt_id, acceptedAt, done }
+  }
+
+  /** 收尾完成后延时删除终态记录；同一 Run 已被新的 Attempt 记录替换时不动新记录。 */
+  private releaseTerminalRecord(record: ExecutionRecord): void {
+    const runId = record.manifest.run_id
+    const release = () => {
+      if (this.executions.get(runId) === record && record.terminal) this.executions.delete(runId)
+    }
+    const retentionMs = this.configuration.terminalRecordRetentionMs ?? DEFAULT_TERMINAL_RECORD_RETENTION_MS
+    if (retentionMs <= 0) {
+      release()
+      return
+    }
+    setTimeout(release, retentionMs).unref()
   }
 
   subscribe(runId: string, listener: RuntimeEventListener): () => void {
@@ -739,11 +776,29 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
         if (!propose) throw dependencyUnavailable('Agent 经验迭代申请不可用：未配置经验迭代服务')
         registerPlatformTool('propose_memory', (input, signal) => propose(input, record.manifest, signal))
       }
+      if (record.manifest.tools.some(tool => tool.id === 'verify_artifact')) {
+        registerPlatformTool('verify_artifact', (input, signal) => verifyWorkspaceArtifacts(input, {
+          workspaceDirectory,
+          attemptId: record.manifest.attempt_id,
+          remoteExecution: this.configuration.remoteExecution,
+          signal,
+        }))
+      }
       for (const name of ['list_colleague_agents', 'recommend_agents'] as const) {
         if (!record.manifest.tools.some(tool => tool.id === name)) continue
         const handle = this.configuration.agentRecommendationTool
         if (!handle) throw dependencyUnavailable('推荐 AI 同事不可用：未配置推荐服务')
         registerPlatformTool(name, async (input, signal) => handle(name, input, record.manifest, signal))
+      }
+      if (record.manifest.tools.some(tool => tool.id === 'propose_plan')) {
+        const handle = this.configuration.proposePlanTool
+        if (!handle) throw dependencyUnavailable('先出计划不可用：未配置计划服务')
+        registerPlatformTool('propose_plan', async (input, signal) => handle(input, record.manifest, signal))
+      }
+      if (record.manifest.tools.some(tool => tool.id === 'ask_user')) {
+        const handle = this.configuration.askUserTool
+        if (!handle) throw dependencyUnavailable('向员工提问不可用：未配置提问服务')
+        registerPlatformTool('ask_user', async (input, signal) => handle(input, record.manifest, signal))
       }
       if (record.manifest.tools.some(tool => tool.id === 'knowledge_search')) {
         const handle = this.configuration.knowledgeSearchTool
@@ -814,7 +869,10 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
           shutdownGraceMs: this.configuration.shutdownGraceMs ?? this.configuration.process.shutdownGraceMs,
           env: {
             ...processConfiguration.env,
-            ...(record.bridge ? { DSH_PLATFORM_TOOL_SOCKET: record.bridge.socket } : {}),
+            ...(record.bridge ? {
+              DSH_PLATFORM_TOOL_SOCKET: record.bridge.socket,
+              DSH_PLATFORM_TOOLS_JSON: JSON.stringify(platformToolDefinitions()),
+            } : {}),
             DSH_REQUIRE_CURRENT_AUTHORIZATION: String(Boolean(this.configuration.authorizeExecution || this.configuration.remoteExecution)),
             DSH_PERMISSION_MODE: 'workspace-write',
             DSH_SNAPSHOT: 'record',
@@ -2148,6 +2206,7 @@ function catalogProbeEnvironment(
     'DSH_TOOL_CATALOG_PATH',
     'DSH_WORK_TOOL_CATALOG_MODE',
     'DSH_PLATFORM_TOOL_SOCKET',
+    'DSH_PLATFORM_TOOLS_JSON',
     'DSH_REQUIRE_CURRENT_AUTHORIZATION',
   ])
   if (mode === 'management') {

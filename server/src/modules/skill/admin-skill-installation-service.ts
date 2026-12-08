@@ -21,6 +21,7 @@ import { buildSkillInstallationPlan, externalizeSkillInstallationPlan, installat
 import { acquireSkillSource, continueSkillSource, parseSkillSource, parseSkillLink, type SkillSource } from './skill-source.ts'
 import type { SkillArtifactStore } from './skill-artifact-store.ts'
 import { RequestError, accessDenied, invalidRequest, notFound, stateConflict } from '../../domain/request-errors.ts'
+import { replaceVisibility } from '../authorization/resource-visibility.ts'
 
 type SkillTestRunStatus = 'queued' | 'running' | 'waiting' | 'cancel_requested' | 'succeeded' | 'failed' | 'cancelled'
 export interface SkillTestProgressStep {
@@ -530,6 +531,8 @@ export class AdminSkillInstallationService {
         insert into skills (id, tenant_id, key, installation_key, name, category, description, owner_user_id, created_by, status)
         values (${identity.skillId}, ${tenant}, ${identity.skillId}, ${key}, ${pkg.name}, '已安装 Skill', ${pkg.description}, ${userId}, ${userId}, 'draft')
       `
+      // 新安装的 Skill 默认全体员工可见（功能规则 5.3），之后由管理员在 Skill 详情调整。
+      await replaceVisibility(tx, 'skill', identity.skillId, { all: true, departments: [], userIds: [] }, userId)
       return identity
     }
     const [sameVersion] = await tx<{ versionId: string; version: string }[]>`
@@ -662,7 +665,7 @@ async function requireAdminInTransaction(tx: DatabaseTransaction, userId: string
   const [actor] = await tx`
     select u.id from users u join user_roles ur on ur.tenant_id = u.tenant_id and ur.user_id = u.id
     join roles r on r.tenant_id = ur.tenant_id and r.id = ur.role_id
-    where u.tenant_id = ${tenant} and u.id = ${userId} and u.status = 'active' and ur.source_key = 'local' and r.status = 'active'
+    where u.tenant_id = ${tenant} and u.id = ${userId} and u.status = 'active' and r.status = 'active'
       and (ur.valid_until is null or ur.valid_until > now()) and r.permissions ?| ${acceptedAdminPermissions('skill', 'write')}::text[]
     for share of u, ur, r
   `

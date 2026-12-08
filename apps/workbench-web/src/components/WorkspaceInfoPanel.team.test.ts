@@ -54,7 +54,6 @@ function mountPanel(props: Record<string, unknown> = {}) {
   return mount(WorkspaceInfoPanel, {
     props: {
       workspace: teamWorkspace,
-      dataScopes: ['订单数据'],
       currentUserRole: 'owner',
       agentMembers,
       ...props,
@@ -64,6 +63,10 @@ function mountPanel(props: Record<string, unknown> = {}) {
 }
 
 describe('WorkspaceInfoPanel 团队分支', () => {
+  it('不再展示企业数据范围（AMP-RO-01）', () => {
+    expect(mountPanel().text()).not.toContain('数据范围')
+  })
+
   it('splits employees and Agents with separate counts (AC-18)', () => {
     const wrapper = mountPanel()
 

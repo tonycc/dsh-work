@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test'
 // KB-P0-01、KB-P0-02（e2e/catalog/knowledge.md）：P0 冒烟服务的内存知识库，测试身份属于计划组（主）与采购组。
 // 可见范围、WeKnora 转发与审计由 server/src/http/knowledge-api.integration.test.ts 覆盖。
 
-async function useLevel(page: Page, level: 'view' | 'docs' | 'bases') {
+async function useLevel(page: Page, level: 'view' | 'maintainer' | 'bases') {
   const response = await page.request.post('/api/testing/p0/knowledge-level', { data: { level } })
   expect(response.ok()).toBe(true)
 }
@@ -44,7 +44,7 @@ test('KB-P0-01: 知识库列表与详情按项目空间布局展示', async ({ p
   await expect(page.getByRole('cell', { name: '补货会议规则', exact: true })).toHaveCount(0)
 })
 
-test('KB-P0-01: 三种权限看到不同的操作', async ({ page }) => {
+test('KB-P0-01: 仅查看、维护人与知识库管理员看到不同的操作', async ({ page }) => {
   await useLevel(page, 'view')
   await page.goto('/knowledge')
   await expect(page.getByRole('heading', { name: '知识库', exact: true })).toBeVisible()
@@ -56,7 +56,7 @@ test('KB-P0-01: 三种权限看到不同的操作', async ({ page }) => {
   await expect(page.getByRole('button', { name: '管理可见部门' })).toHaveCount(0)
   await expect(page.getByRole('complementary', { name: '知识库信息' }).getByText('仅查看')).toBeVisible()
 
-  await useLevel(page, 'docs')
+  await useLevel(page, 'maintainer')
   await page.reload()
   await expect(page.getByRole('button', { name: '上传文件' })).toBeVisible()
   await expect(page.getByRole('button', { name: '管理可见部门' })).toHaveCount(0)

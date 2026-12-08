@@ -44,6 +44,10 @@ export interface RuntimeAgentSnapshot {
   agentRecommendationEnabled: boolean
   /** Agent 版本是否可创建 Skill（功能规则 5.6）；实际工具由派发时按运行场景装配。 */
   skillCreationEnabled: boolean
+  /** Agent 版本是否可向员工提问（功能规则 2.5）；实际工具由派发时按运行场景装配。 */
+  askUserEnabled: boolean
+  /** Agent 版本是否复杂任务先出计划（功能规则 2.6）；实际工具由派发时按运行场景装配。 */
+  planningEnabled: boolean
   /** PF-03 currently usable tenant MCP Connectors, fixed in the Attempt snapshot. */
   mcpConnections: McpConnectionSnapshot[]
   /**
@@ -52,7 +56,6 @@ export interface RuntimeAgentSnapshot {
    */
   approvalMode: 'always' | 'risk_based' | 'never'
   /** Agent-level audience; execution roles come from the authorization decision. */
-  roleIds: string[]
   maxOutputBytes: number
   maxToolCalls: number
   timeoutSeconds: number
@@ -64,7 +67,6 @@ type SnapshotRow = Pick<VersionRow, 'name' | 'description' | 'welcomeMessage' | 
   agentId: string
   principalId: string
   principalAuthorizationVersion: number
-  roleIds: string[]
   versionStatus: AgentVersionStatus
   modelRequirements: AgentSpec['model']['requirements']
 }
@@ -80,7 +82,6 @@ export async function buildRuntimeSnapshot(
     select av.id as "versionId", av.agent_id as "agentId", ep.id as "principalId",
            ep.authorization_version as "principalAuthorizationVersion",
            ${versionDefinitionColumns(database)},
-           a.visible_role_ids as "roleIds",
            av.status as "versionStatus",
            coalesce(av.agent_spec #> '{model,requirements}', '[]'::jsonb) as "modelRequirements"
       from agent_versions av

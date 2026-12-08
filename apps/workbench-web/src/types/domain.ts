@@ -1,5 +1,5 @@
 /** Workbench API DTOs. They are intentionally owned by the employee application. */
-export type UserRole = 'employee' | 'department_manager' | 'business_admin' | 'platform_admin' | 'auditor'
+export type UserRole = 'employee' | 'department_manager' | 'business_admin' | 'platform_admin'
 
 export interface UserProfile {
   id: string
@@ -8,7 +8,6 @@ export interface UserProfile {
   department: string
   avatarText: string
   role: UserRole
-  dataScopes: string[]
 }
 
 export type RunStatus =
@@ -45,7 +44,6 @@ export interface TaskSource {
   description: string
   version?: string
   effectiveAt?: string
-  dataScope?: string
   /** 企业知识引用快照：原文件名与所属知识库名称。 */
   fileName?: string
   knowledgeBaseName?: string
@@ -184,6 +182,30 @@ export interface AgentRecommendation {
   /** 推荐时写给该同事的问题（员工口吻）；“去聊天”优先预填它，没有时预填该轮员工的原问题。 */
   suggestedPrompt?: string
   available: boolean
+}
+
+/** Agent 向员工提出的一个问题（功能规则 2.5）：给出选项时可点选，也可另外补充说明。 */
+export interface AgentUserQuestionItem {
+  id: string
+  question: string
+  header?: string
+  options?: Array<{ label: string; description?: string }>
+  multiSelect?: boolean
+}
+
+/** 提问卡片：挂在该 Run 最后一条回复下，员工作答后作为同一对话的下一条消息发出。 */
+export interface AgentUserQuestion {
+  id: string
+  runId: string
+  questions: AgentUserQuestionItem[]
+}
+
+/** 计划卡片（功能规则 2.6）：挂在该 Run 最后一条回复下，员工确认或提出修改意见后作为下一条消息发出。 */
+export interface AgentPlan {
+  id: string
+  runId: string
+  summary: string
+  steps: Array<{ title: string; detail?: string }>
 }
 
 /**
@@ -329,6 +351,8 @@ export interface TaskRun {
   /** 推荐 AI 同事：个人会话中各 Run 当前 Attempt 的推荐卡片，按 runId 挂到该 Run 的回复下。 */
   recommendations?: AgentRecommendation[]
   skillDrafts?: SkillDraft[]
+  userQuestions?: AgentUserQuestion[]
+  plans?: AgentPlan[]
   /**
    * EX-PROGRESS-01：客户端时钟减服务端事件时间（毫秒），收到实时事件时更新。进行中步骤的
    * 计时据此把服务端时间换算到本机，避免两边时钟不一致；只有快照时缺省，按 0 计。
@@ -347,7 +371,6 @@ export interface TaskRun {
     reason: string
     nextStep: string
     toolName: string
-    dataScope: string
   }
 }
 
@@ -603,6 +626,8 @@ export interface ProjectTaskEvent {
     reason?: string
     runId?: string | null
     slot?: string
+    /** 服务重启中断后的自动重试：被重试的那次执行的 Run。 */
+    retryOf?: string
     title?: string
     description?: string
     dueDate?: string | null
@@ -813,7 +838,6 @@ export interface AgentCandidate {
    */
   skillNames?: string[]
   toolNames?: string[]
-  dataScope?: string
 }
 
 export interface AgentCandidatePage {
@@ -1057,7 +1081,7 @@ export interface Automation {
   lastExecution?: AutomationLastExecution | null
 }
 
-export type AutomationExecutionKind = 'scheduled' | 'manual' | 'missed'
+export type AutomationExecutionKind = 'scheduled' | 'manual' | 'missed' | 'retry'
 export type AutomationAdmissionStatus = 'accepted' | 'skipped' | 'interrupted'
 
 export interface AutomationExecution {

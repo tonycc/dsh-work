@@ -1,5 +1,5 @@
 import { createPlatformToolBridge } from '../../src/modules/runtime/platform-tool-bridge.ts'
-import { platformToolContracts } from '../../src/modules/runtime/platform-tool-contracts.ts'
+import { platformToolContracts, platformToolDefinitions } from '../../src/modules/runtime/platform-tool-contracts.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
@@ -8,7 +8,10 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { afterEach, test } from 'node:test'
 
-import { apply, disabledToolReason, TRIAL_ONLY_MCP_REASON } from './dsh-work-tool-policy.js'
+import { apply, DELEGATE_TASK_TOOL, disabledToolReason, parsePlatformToolDefinitions, runDelegatedTask, TRIAL_ONLY_MCP_REASON } from './dsh-work-tool-policy.js'
+
+// Runtime Adapter 在有平台桥时总是一并下发契约生成的工具定义（见 dsh-acp-runtime-adapter.ts）。
+process.env.DSH_PLATFORM_TOOLS_JSON = JSON.stringify(platformToolDefinitions())
 
 const originalEnvironment = {
   currentAuthorization: process.env.DSH_REQUIRE_CURRENT_AUTHORIZATION,
@@ -251,16 +254,101 @@ test('DSH tool policy enforces the immutable Attempt tool-call budget', async ()
   assert.equal((await capturePolicy().preExecute(execution, next)).kind, 'deny')
 })
 
-test('DSH registers only the fixed governed platform tool contracts when an Attempt bridge exists', () => {
+test('DSH registers exactly the platform tool contracts, with their descriptions, when an Attempt bridge exists', () => {
   process.env.DSH_PLATFORM_TOOL_SOCKET = '/tmp/attempt-only.sock'
-  const { registered } = capturePolicy()
-  assert.deepEqual(registered.map(tool => tool.name), ['prepare_skill_installation', 'inspect_admin_state', 'propose_admin_task', 'prepare_admin_action', 'propose_memory', 'project_tasks_list', 'project_task_get', 'project_task_create', 'project_task_update', 'list_colleague_agents', 'recommend_agents', 'list_available_skills', 'skill_draft_save', 'knowledge_search', 'activate_skill', 'python_execute'])
+  const { registered: all } = capturePolicy()
+  const registered = all.filter(tool => tool.name !== DELEGATE_TASK_TOOL)
+  // 注册清单由契约生成：每个契约都在 DSH 侧注册，名称、说明与输入 Schema 与契约一致。
+  assert.deepEqual(registered.map(tool => tool.name), Object.keys(platformToolContracts))
+  for (const tool of registered) {
+    const contract = platformToolContracts[tool.name]
+    assert.equal(tool.description, contract.description)
+    assert.deepEqual(tool.parameters, contract.inputSchema)
+    assert.equal(typeof tool.execute, 'function')
+  }
   assert.match(registered.find(tool => tool.name === 'inspect_admin_state').parameters.properties.query.description, /literal object name or ID/)
-  assert.deepEqual(registered.find(tool => tool.name === 'propose_admin_task').parameters.required, ['kind', 'summary', 'impact'])
-  assert.deepEqual(registered.find(tool => tool.name === 'prepare_admin_action').parameters.properties.actionType.enum, ['agent-update-draft', 'agent-set-status', 'runtime-update-configuration'])
-  assert.deepEqual(registered.find(tool => tool.name === 'activate_skill').parameters.required, ['name'])
-  assert.equal(registered.find(tool => tool.name === 'python_execute').parameters.additionalProperties, false)
-  for (const tool of registered) assert.deepEqual(stripDescriptions(tool.parameters), stripDescriptions(platformToolContracts[tool.name].inputSchema))
+  assert.match(registered.find(tool => tool.name === 'ask_user').description, /end this turn without calling other tools/)
+})
+
+test('delegate_task is registered even without a platform bridge and is always scheduled exclusively', () => {
+  delete process.env.DSH_PLATFORM_TOOL_SOCKET
+  const { registered } = capturePolicy()
+  const tool = registered.find(item => item.name === DELEGATE_TASK_TOOL)
+  assert.ok(tool, '目录探测与正式 Attempt 都能看到 delegate_task')
+  // 执行容器静止保证（执行隔离 3.7）：委派工具不能与其他工具同时运行。
+  assert.equal(tool.isConcurrencySafe({ description: 'x', prompt: 'y' }), false)
+  assert.deepEqual(tool.parameters.required, ['description', 'prompt'])
+})
+
+test('delegate_task starts one foreground spawn child limited to one level and hides interactive tools', async () => {
+  const previousPrompt = process.env.DSH_AGENT_SYSTEM_PROMPT
+  process.env.DSH_AGENT_SYSTEM_PROMPT = '你是销售助手。'
+  try {
+    const starts = []
+    let disposed = 0
+    const registeredNames = new Set(['delegate_task', 'ask_user', 'propose_plan', 'read'])
+    const ctx = {
+      tools: { get: name => registeredNames.has(name) ? {} : undefined },
+      get: name => name === 'subagents' ? {
+        start: async (provider, request) => {
+          starts.push({ provider, request })
+          return { result: Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: '华东区 120 万。' }, { type: 'image' }] }), dispose: async () => { disposed += 1 } }
+        },
+      } : undefined,
+    }
+    const signal = new globalThis.AbortController().signal
+    const parent = { id: 'parent' }
+    const text = await runDelegatedTask(ctx, { description: ' 统计华东 ', prompt: ' 读取 input/sales.csv 统计华东区销售额 ' }, { agent: parent, signal })
+    assert.equal(text, '华东区 120 万。')
+    assert.equal(disposed, 1)
+    assert.equal(starts.length, 1)
+    const { provider, request } = starts[0]
+    assert.equal(provider, 'spawn')
+    assert.equal(request.parent, parent)
+    assert.equal(request.signal, signal)
+    assert.equal(request.label, '统计华东')
+    assert.deepEqual(request.prompt, [{ type: 'text', text: '读取 input/sales.csv 统计华东区销售额' }])
+    assert.equal(request.maxDepth, 1)
+    // 只隐藏当前确实注册了的工具（DSH 对未知名称报错）。
+    assert.deepEqual(request.toolFilter, { deny: ['delegate_task', 'ask_user', 'propose_plan'] })
+    assert.match(request.persona, /^你是销售助手。/)
+    assert.match(request.persona, /被委派的子任务/)
+  } finally {
+    restoreEnvironment('DSH_AGENT_SYSTEM_PROMPT', previousPrompt)
+  }
+})
+
+test('delegate_task reports an unfinished child as an error with its partial output, still disposing it', async () => {
+  let disposed = 0
+  const ctx = {
+    tools: { get: () => undefined },
+    get: () => ({ start: async () => ({ result: Promise.resolve({ stopReason: 'max-tokens', output: [{ type: 'text', text: '已读完前两份' }] }), dispose: async () => { disposed += 1 } }) }),
+  }
+  await assert.rejects(
+    runDelegatedTask(ctx, { description: 'a', prompt: 'b' }, { agent: {}, signal: new globalThis.AbortController().signal }),
+    /未正常完成（max-tokens）。中断前的部分结果：\n已读完前两份/,
+  )
+  assert.equal(disposed, 1)
+  await assert.rejects(runDelegatedTask({ tools: { get: () => undefined } }, { description: 'a', prompt: 'b' }, { agent: {}, signal: new globalThis.AbortController().signal }), /子 Agent 当前不可用/)
+  await assert.rejects(runDelegatedTask(ctx, { description: ' ', prompt: 'b' }, { agent: {}, signal: new globalThis.AbortController().signal }), /不能为空/)
+})
+
+test('platform tool definitions fail closed: malformed input registers no tool', () => {
+  const valid = { name: 'ask_user', description: 'Ask.', parameters: { type: 'object', properties: {} } }
+  assert.deepEqual(parsePlatformToolDefinitions(JSON.stringify([valid])), [valid])
+  for (const value of [undefined, '', 'not json', '{}', JSON.stringify([valid, valid]),
+    JSON.stringify([{ ...valid, name: 'Bad-Name' }]), JSON.stringify([{ ...valid, description: ' ' }]),
+    JSON.stringify([{ ...valid, parameters: { type: 'string' } }]), JSON.stringify([valid, null])]) {
+    assert.deepEqual(parsePlatformToolDefinitions(value), [], String(value))
+  }
+  process.env.DSH_PLATFORM_TOOL_SOCKET = '/tmp/attempt-only.sock'
+  const saved = process.env.DSH_PLATFORM_TOOLS_JSON
+  try {
+    delete process.env.DSH_PLATFORM_TOOLS_JSON
+    assert.deepEqual(capturePolicy().registered.map(tool => tool.name), [DELEGATE_TASK_TOOL], '只剩 dsh-work 自己的委派工具')
+  } finally {
+    process.env.DSH_PLATFORM_TOOLS_JSON = saved
+  }
 })
 
 test('DSH platform tools reject non-success responses with the stable bridge error', async () => {
@@ -442,13 +530,6 @@ function restoreEnvironment(key, value) {
   else process.env[key] = value
 }
 
-function stripDescriptions(value) {
-  if (Array.isArray(value)) return value.map(stripDescriptions)
-  if (value && typeof value === 'object') return Object.fromEntries(
-    Object.entries(value).filter(([key]) => key !== 'description').map(([key, item]) => [key, stripDescriptions(item)]),
-  )
-  return value
-}
 
 function stableJson(value) {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`

@@ -113,8 +113,8 @@ describe('admin content store Skill version state', () => {
       apiAudience: 'admin',
       permissions: ['audit:read'],
       user: {
-        id: 'U00019', name: '安全审计员', title: '审计员', department: '信息安全部',
-        avatarText: '审', role: 'auditor', dataScopes: [],
+        id: 'U00019', name: '只读管理员', title: '只读管理员', department: '信息安全部',
+        avatarText: '审', role: 'business_admin',
       },
     })
     await authStore.load()
@@ -311,7 +311,6 @@ function makeAgent(overrides: Partial<AgentDefinition> = {}): AgentDefinition {
     owner: '平台管理员',
     department: '数字化中心',
     visibility: '全体试点员工',
-    roleIds: ['role-employee'],
     allowWorkspaceJoin: true,
     status: 'published',
     version: '1.0.0',

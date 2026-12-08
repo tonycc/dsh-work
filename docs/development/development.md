@@ -22,6 +22,21 @@ pnpm test:e2e
 
 服务端没有免数据库的内存模式：启动时必须配置 `DSH_WORK_DATABASE_URL`，所有请求都需要登录。旧的 `DSH_WORK_AUTH_MODE=prototype` 已移除，设置后服务会拒绝启动并提示删除。
 
+根目录的 `./install.sh` 检查 Node、Docker、git，启用指定版本的 pnpm，安装依赖后运行 `pnpm dev:setup`，再在后台运行 `pnpm dev:all`，就绪后运行 `auth:setup-code` 打印浏览器初始化链接（平台已初始化时只打印地址）（后端端口按 Shell、`.env` 的 `DSH_WORK_SERVER_PORT` 取值，端口上已有别的服务时不再启动；日志与进程号在 `logs/dev/`，停止用 `kill -- -$(cat logs/dev/dev-all.pid)`）。
+
+`pnpm dev:setup` 自动完成下面的第 1～4 步；`pnpm dev:doctor` 只检查不修改，可在服务异常时先跑一遍。脚本行为：
+
+- 检查 Node、pnpm、Docker 版本与磁盘余量（低于 max(10 GiB, 10%) 时 Agent 的命令会被拒绝）。
+- 没有 `.env` 时从模板生成：随机的 `DSH_WORK_SESSION_SECRET`、`DSH_CREDENTIAL_MASTER_KEY`，数据库指向 `scripts/dev/compose.yaml` 管理的本机 PostgreSQL（默认 `127.0.0.1:15439`，标记为 `DSH_WORK_DEV_POSTGRES=compose`），`DSH_WORK_TEST_DATABASE_URL` 指向同一实例的 `postgres` 维护库；DSH 目标取 Runtime Lock 的正式版本（不启用开发兼容模式），与 [Runtime 指南](../release/dsh-runtime-delivery.md) 安装的版本一致。已有 `.env` 只补缺失的 Session Secret 与凭据主密钥。
+- 只为空数据库执行迁移；已有数据的库只报告待执行的迁移数，由服务启动时执行，执行前自行备份。
+- 还没有管理员时，在交互终端里调用 `auth:bootstrap`；非交互环境只提示命令；`--no-admin` 时只提示。`--no-next` 成功时不打印启动命令与访问地址（`install.sh` 以 `--no-admin --no-next` 调用，自己启动服务并打印）。
+- 按服务端的规则找 DSH（`DSH_RUNTIME_COMMAND`，否则 `DSH_RUNTIME_HOME` / `DSH_REPOSITORY`，否则 `../deepseek-harness`），核对版本与提交是否符合 Runtime Lock。没找到、未显式配置，或配置指向 `.dsh/` 下的旧版本时，下载锁定提交到 `.dsh/<version>/`，`pnpm install --frozen-lockfile`、`pnpm run build`、核验后把绝对路径写入 `.env` 的 `DSH_RUNTIME_HOME`；显式配置的其他 checkout 版本不符时只报错，不覆盖。GitHub 不通时在 `.env` 设置 `DSH_GIT_URL` 改用镜像。`.dsh/` 不在平台数据根 `.runtime/` 下，不随业务数据备份。升级后旧版本保留在 `.dsh/` 下以便回退，脚本会列出，确认不再回退后手动删除。
+- 执行镜像不在本机时按摘要拉取。
+
+开发库的 compose 项目名按代码目录生成（`dsh-work-dev-<目录摘要>`），同一台电脑上的多个 checkout 各有自己的容器和数据卷，但默认端口相同：第二个 checkout 运行时会提示端口被占用，在它的 `.env` 中给 `DSH_WORK_DATABASE_URL` 换一个端口即可。改用自己的数据库时删除 `DSH_WORK_DEV_POSTGRES`。拉取固定摘要的 PostgreSQL 镜像太慢时，可在 `.env` 设置 `DSH_WORK_DEV_POSTGRES_IMAGE` 改用本机已有的 PostgreSQL 17 镜像。开发数据卷只在首次创建时设置密码，删除 `.env` 重新生成后会认证失败，脚本会提示恢复原地址或删除本目录的数据卷。`DSH_RUNTIME_HOME` 写相对路径时与服务端一样相对 `server/` 目录解析，建议写绝对路径。
+
+手动配置步骤：
+
 1. 准备独立的开发 PostgreSQL 数据库。
 2. 若没有 `.env`，从 [配置模板](../../.env.example) 创建；已有配置只修改所需字段。设置实际 `DSH_WORK_DATABASE_URL`。
 3. 按 [Runtime 指南](../release/dsh-runtime-delivery.md) 配置独立 DSH checkout、精确版本与模型凭据；模板里的开发电脑路径需替换。
@@ -74,12 +89,7 @@ pnpm test:e2e
 | Agent 独立执行身份 P1 浏览器集成 | `pnpm exec playwright test --project=agent-principal`（专用可丢弃 PostgreSQL 与受控服务，不并入 P0 冒烟） |
 | Agent 定义与默认工具、MCP 范围 | `pnpm test:unit src/modules/agent src/modules/tool`、`pnpm test:integration src/infrastructure/postgres/agent-release-governance.integration.test.ts`、`pnpm test:mcp:integration`、`pnpm exec playwright test --project=agent-capabilities`（后者使用专用可丢弃 PostgreSQL 与合成 MCP） |
 
-`pnpm verify` 统一运行四组静态检查，也可用 `pnpm verify contracts runtime` 选择范围：
-
-- `project`：必要文件、文档链接、测试命令及 CI 接线。
-- `contracts`：API 路径、错误字段、Runtime Schema 和合成测试数据结构。
-- `runtime`：版本锁、环境模板、生产兼容限制与探针入口。
-- `security`：身份与授权边界、子进程凭据隔离及安全迁移约束。
+`pnpm verify` 运行全部静态检查，`pnpm verify --help` 列出分组，也可用 `pnpm verify contracts runtime` 选择范围。
 
 历史 `verify:m*` 命令已替换为这个入口；函数名、页面文案等重复字符串校验由对应行为测试覆盖。里程碑与评审批次的具名测试命令（`test:m4:*`、`test:m5:*`、`test:review:*` 等）已于 2026-11-29 删除，针对性运行改用 `pnpm test:unit <目录或文件>`、`pnpm test:integration <目录或文件>`；只保留 PF-07 能力矩阵引用的 `test:m1`、`test:m2:integration`、`test:m3:integration`、`test:mcp:integration`、`test:pf05:integration`、`test:e2e:mcp-admin`。CI 统一使用按文件名归类的 `test:unit` 与 `test:integration`，不再逐个登记。静态检查不代表行为测试成功；`pnpm test:scripts` 验证检查器的拒绝场景和探针流程，不连接数据库或真实模型。
 

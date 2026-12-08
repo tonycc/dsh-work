@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { assertRuntimeModelRequirements } from '../../runtime/execution-capabilities.ts'
 import type { RuntimeManifest } from '../../runtime/runtime-types.ts'
 import { compileRuntimeManifest } from '../../runtime/manifest-compiler.ts'
-import { agentRecommendationToolNames, builtinToolReference, executionToolNames, knowledgeSearchToolNames, projectTaskToolNames, skillCreationToolNames } from '../../runtime/builtin-tools.ts'
+import { agentRecommendationToolNames, artifactVerificationToolNames, askUserToolNames, proposePlanToolNames, builtinToolReference, executionToolNames, knowledgeSearchToolNames, projectTaskToolNames, skillCreationToolNames } from '../../runtime/builtin-tools.ts'
 import type { PreparedRuntimeFile } from '../../workbench/application/postgres-content-service.ts'
 import type { RuntimeAuthorizationDecision } from '../../authorization/postgres-authorization-service.ts'
 import { authorizationDenied } from '../../../domain/authorization-errors.ts'
@@ -102,9 +102,10 @@ export class AttemptDispatcher {
           projectTasksEnabled: false,
           agentRecommendationEnabled: false,
           skillCreationEnabled: false,
+          askUserEnabled: false,
+          planningEnabled: false,
           mcpConnections: [],
           approvalMode: 'risk_based' as const,
-          roleIds: ['role-employee'],
           maxOutputBytes: 65536,
           maxToolCalls: 20,
           timeoutSeconds: 300,
@@ -145,7 +146,6 @@ export class AttemptDispatcher {
           userId: input.userId,
           workspaceId: input.workspaceId,
           agentVersionId: input.agentVersionId,
-          roleIds: authorization?.roleIds ?? agent.roleIds,
         })
       : []
     const preparedFiles = input.preparedFiles ?? (this.deps.content && run.sessionId
@@ -194,6 +194,18 @@ export class AttemptDispatcher {
           })
         : []),
       ...(!input.purpose
+        ? proposePlanToolNames({
+            enabled: agent.planningEnabled,
+            personalConversation: input.personalConversation === true,
+          })
+        : []),
+      ...(!input.purpose
+        ? askUserToolNames({
+            enabled: agent.askUserEnabled,
+            personalConversation: input.personalConversation === true,
+          })
+        : []),
+      ...(!input.purpose
         ? skillCreationToolNames({
             enabled: agent.skillCreationEnabled,
             personalConversation: input.personalConversation === true,
@@ -201,6 +213,9 @@ export class AttemptDispatcher {
           })
         : []),
     ].filter(name => !disabledTools.has(name))
+    for (const verificationTool of artifactVerificationToolNames(toolNames)) {
+      if (!toolNames.includes(verificationTool)) toolNames.push(verificationTool)
+    }
     const unavailableTools = [
       ...removeUnsupportedWebSearch(toolNames, route),
       ...removeProxiedWebFetch(toolNames, toolNames.includes('web_fetch') && await dshHomeProxyConfigured()),
@@ -240,7 +255,8 @@ export class AttemptDispatcher {
       user_context: {
         user_id: input.userId,
         tenant_id: tenantId,
-        role_ids: authorization?.roleIds ?? (trial ? [] : agent.roleIds),
+        // 没有 Agent 服务的替身运行沿用员工角色；Agent 不再持有角色（RO-S3）。
+        role_ids: authorization?.roleIds ?? (trial || this.deps.agents ? [] : ['role-employee']),
       },
       ...(principalContext ? { principal_context: principalContext } : {}),
       permission_policy: {

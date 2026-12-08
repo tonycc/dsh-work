@@ -49,6 +49,21 @@ export const AGENT_CAPABILITIES = [
     description: '开启后 Agent 可打开公网网页读取正文，但只能打开员工在对话中给出的网址，以及联网搜索结果中的网址；网址含密钥、个人信息或保密词时不会打开，每次运行的读取次数有上限，在管理端“平台配置”中设定（默认 10 次）。内网页面与需要登录的页面打不开，请改用附件或知识库。',
     introducedAfterEvidence: true, builtinTools: ['web_fetch'],
   },
+  {
+    key: 'planning', apiField: 'planningEnabled', label: '先出计划', switchLabel: '复杂任务先出计划',
+    description: '开启后，员工在个人对话中交给该 Agent 步骤较多、耗时较长或要生成文件的任务时，它会先在回复下给出计划卡片，员工确认后再执行，也可以提修改意见让它调整；简单问题直接回答。团队空间、定时任务与发布验证不装配。',
+    introducedAfterEvidence: true, builtinTools: [],
+  },
+  {
+    key: 'subagents', apiField: 'subagentsEnabled', label: '委派子任务', switchLabel: '可派子 Agent 处理子任务',
+    description: '开启后，遇到可以独立完成的较大子任务（例如分别通读几份长文件、分别整理几部分内容）时，该 Agent 可自行派出子 Agent 处理，再汇总结果，避免一次对话里堆积过多内容。子 Agent 一次只运行一个、不能再派子 Agent，使用与主 Agent 相同的工具权限，看不到对话内容，也不能向员工提问；运行步骤中显示“委派子任务”这一步，子 Agent 内部的操作不单独列出。',
+    introducedAfterEvidence: true, builtinTools: ['delegate_task'],
+  },
+  {
+    key: 'askUser', apiField: 'askUserEnabled', label: '向员工提问', switchLabel: '可向员工提问',
+    description: '开启后，员工在个人对话中提出的要求缺少关键信息或有几种做法可选时，该 Agent 可在回复下给出提问卡片（单选、多选或补充说明），而不是自行假设；员工作答后作为下一条消息发出，Agent 接着处理。团队空间、定时任务与发布验证不装配。',
+    introducedAfterEvidence: true, builtinTools: [],
+  },
 ] as const satisfies readonly AgentCapabilityDefinition[]
 
 type Registry = typeof AGENT_CAPABILITIES

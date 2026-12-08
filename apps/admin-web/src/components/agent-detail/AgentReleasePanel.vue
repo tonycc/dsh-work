@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { describeVisibility, hasVisibility } from '@/utils/visibility'
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
@@ -18,7 +19,7 @@ const props = defineProps<{
   active?: boolean
 }>()
 const emit = defineEmits<{
-  /** 打开岗位权限（草稿流程中以抽屉打开，不离开验证与发布）。 */
+  /** 打开权限（草稿流程中以抽屉打开，不离开验证与发布）。 */
   'open-access': []
   /** 回到职责与人格步骤编辑草稿。 */
   edit: []
@@ -60,6 +61,8 @@ const caseFilter = ref<CaseFilter>('all')
 const caseItems = ref<Record<string, InstanceType<typeof AgentValidationCaseItem> | null>>({})
 
 const access = ref<AgentAccess>()
+const approvedCount = computed(() => access.value?.capabilities.filter(item => item.approved).length ?? 0)
+const pendingCapabilities = computed(() => access.value?.capabilities.filter(item => !item.approved && !item.platformDefault) ?? [])
 const accessLoadError = ref('')
 
 /** 只有最新的、未被取代且未发布的验证可以继续判定和发布。 */
@@ -73,7 +76,7 @@ const canStart = computed(() => canEdit.value && Boolean(working.value) && check
   && !promptsDirty.value && busy.value === '')
 const passedCount = computed(() => liveValidation.value?.cases.filter(item => item.verdict === 'passed').length ?? 0)
 const finishedCount = computed(() => liveValidation.value?.cases.filter(caseFinished).length ?? 0)
-const hasAudience = computed(() => Boolean(access.value?.visibleRoleIds.length))
+const hasAudience = computed(() => hasVisibility(access.value?.visibility))
 /** 机器检查全部通过、还没有判定的案例：可以一键判为通过。 */
 const passableCount = computed(() => liveValidation.value?.cases
   .filter(item => !item.verdict && caseFinished(item) && machineChecksPassed(item)).length ?? 0)
@@ -137,7 +140,7 @@ async function loadAccess() {
     accessLoadError.value = ''
   } catch {
     access.value = undefined
-    accessLoadError.value = '无法读取 Agent 岗位权限，请重新读取后再验证。'
+    accessLoadError.value = '无法读取 Agent 权限，请重新读取后再验证。'
   }
 }
 
@@ -310,7 +313,7 @@ async function loadAll() {
 }
 
 watch(agentId, loadAll)
-// 分区保持挂载后，重新显示时必须重新读取：草稿、岗位权限可能在其它分区被改过；
+// 分区保持挂载后，重新显示时必须重新读取：草稿、权限可能在其它分区被改过；
 // 隐藏时停止轮询，避免不可见面板继续请求。
 watch(() => props.active, (isActive) => {
   polling.setEnabled(isActive !== false)
@@ -326,7 +329,7 @@ onMounted(() => {
 })
 
 onMounted(loadAll)
-/** 岗位权限在抽屉中修改后，由父组件触发重新读取摘要与验证前检查。 */
+/** 权限在抽屉中修改后，由父组件触发重新读取摘要与验证前检查。 */
 defineExpose({ reload: loadAll })
 </script>
 
@@ -372,15 +375,16 @@ defineExpose({ reload: loadAll })
           </div>
         </section>
 
-        <section class="content-panel validation-card" aria-label="岗位权限摘要">
+        <section class="content-panel validation-card" aria-label="权限摘要">
           <div class="card-head">
-            <div class="card-head__title"><h3>岗位权限</h3><span>{{ access ? `${access.visibleRoleIds.length} 个可见角色 · ${access.roleIds.length} 个岗位角色 · ${access.dataScopes.length} 个数据范围` : '读取中' }}</span></div>
+            <div class="card-head__title"><h3>权限</h3><span>{{ access ? `${describeVisibility(access.visibility)} · ${approvedCount} 项能力已批准` : '读取中' }}</span></div>
             <el-button v-if="canEdit && access" size="small" data-action="edit-agent-access" @click="emit('open-access')">调整</el-button>
           </div>
           <el-alert v-if="accessLoadError" type="error" :closable="false" :title="accessLoadError">
             <el-button link type="primary" @click="loadAccess">重新读取</el-button>
           </el-alert>
-          <el-alert v-else-if="access && !hasAudience" type="warning" :closable="false" title="还没有设置可见角色" description="先在岗位权限中选择可以向它请求工作的员工角色，再开始验证。" />
+          <el-alert v-else-if="access && !hasAudience" type="warning" :closable="false" title="还没有设置谁能用它" />
+          <el-alert v-else-if="pendingCapabilities.length" type="warning" :closable="false" :title="`待批准：${pendingCapabilities.map(item => item.label).join('、')}`" data-testid="release-pending-capabilities" />
         </section>
 
         <AgentReleaseChecks v-if="working" :version="working.version" :checks="overview.checks" :uses-mcp="overview.usesMcp" :knowledge-enabled="knowledgeEnabled" />

@@ -129,8 +129,6 @@ const IMPLIED_PERMISSIONS: Record<string, string[]> = {
   [ALL_MODULES_READ_PERMISSION]: ADMIN_MODULES.map(module => adminModulePermission(module, 'read')),
   ...Object.fromEntries(ADMIN_MODULES.filter(module => !READ_ONLY_MODULES.has(module))
     .map(module => [adminModulePermission(module, 'write'), [adminModulePermission(module, 'read')]])),
-  'knowledge:bases': ['knowledge:docs', 'knowledge:view'],
-  'knowledge:docs': ['knowledge:view'],
 }
 
 /** 展开包含关系后的权限集合。 */
@@ -155,12 +153,6 @@ export function missingPermissions(granted: Iterable<string>, held: Iterable<str
   if (heldSet.has(PLATFORM_ADMIN_PERMISSION)) return []
   const heldExpanded = expandPermissions(heldSet)
   return [...new Set(granted)].filter(code => !heldExpanded.has(code)).sort()
-}
-
-/** 数据范围按值逐项比较；返回操作人没有的范围值。 */
-export function missingDataScopes(granted: Iterable<string>, held: Iterable<string>): string[] {
-  const heldSet = toSet(held)
-  return [...new Set(granted)].filter(scope => !heldSet.has(scope)).sort()
 }
 
 /** 管理端专用 Run 的用途与所需模块写权限（功能规则第 13 节）。`admin-assistant` 只需能使用管理助手。 */
@@ -235,6 +227,8 @@ const ROUTE_SEGMENT_RULES: Record<string, AdminRouteRule> = {
   'usage-analytics': { kind: 'module', module: 'ops' },
   // 系统健康（含知识库检索、执行容器等组件状态）供各模块页面提示可用性，任一模块管理员可读。
   health: { kind: 'any-admin-read' },
+  // 可见范围选择器的候选部门与员工（RO-S2）：Agent、Skill、知识库的表单共用，任一模块管理员可读。
+  'visibility-options': { kind: 'any-admin-read' },
   'platform-status': { kind: 'module', module: 'ops' },
   // 平台配置（运行参数配置方案 RP12）：查看与保存按“平台配置”模块；安全类参数由服务层在事务内逐项复核平台管理员（RP16）。
   'platform-config': { kind: 'module', module: 'config' },
@@ -264,7 +258,7 @@ export function adminRouteRule(path: string): AdminRouteRule | null {
   return ROUTE_SEGMENT_RULES[segment ?? ''] ?? null
 }
 
-/** 已登记的一级路径段，供覆盖测试断言 OpenAPI 每条路径都有归属。 */
+/** 已登记的一级路径段，供路由注册测试断言没有失去路由的权限条目。 */
 export function registeredAdminRouteSegments(): string[] {
   return Object.keys(ROUTE_SEGMENT_RULES)
 }

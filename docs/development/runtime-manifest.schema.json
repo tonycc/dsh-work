@@ -339,7 +339,7 @@
     },
     "knowledge_context": {
       "type": "array",
-      "maxItems": 3,
+      "maxItems": 6,
       "description": "员工在个人空间对话中添加知识库后，由控制面按所选且对员工可见的企业知识库（WeKnora）检索并固化的知识片段；没有检索时为空。",
       "items": {
         "type": "object",
@@ -348,7 +348,7 @@
           "title",
           "version",
           "effectiveDate",
-          "dataScope",
+          "source",
           "contentChecksum",
           "excerpt"
         ],
@@ -366,8 +366,9 @@
             "type": "string",
             "format": "date"
           },
-          "dataScope": {
-            "type": "string"
+          "source": {
+            "type": "string",
+            "description": "来源标签，如 knowledge:<知识库名称>；RO-S7 前名为 dataScope。"
           },
           "contentChecksum": {
             "type": "string",

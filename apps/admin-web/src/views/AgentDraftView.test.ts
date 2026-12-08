@@ -15,7 +15,7 @@ afterEach(() => vi.restoreAllMocks())
 
 const draftAgent: AgentDefinition = {
   id: 'agent-draft-ui', name: '草稿流程 Agent', description: '用于验证草稿编辑流程的步骤与发布跳转。', owner: '陈默',
-  department: 'platform', visibility: '未设置', roleIds: [], allowWorkspaceJoin: false,
+  department: 'platform', visibility: '未设置', allowWorkspaceJoin: false,
   status: 'draft', version: '0.1.0', activeVersion: null,
   welcomeMessage: '', examplePrompts: ['请介绍你能提供哪些帮助'], systemPrompt: '你是测试 Agent，只处理当前输入并说明依据。',
   workInstructions: '', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300,
@@ -46,7 +46,7 @@ const ReleasePanelStub = defineComponent({
   },
 })
 
-// 角色与权限一步由流程在离开时检查必填并调用 save；测试控制结果。
+// 权限一步由流程在离开时检查必填并调用 save；测试控制结果。
 const accessSave = vi.fn<(options?: { confirm?: boolean }) => Promise<boolean>>(async () => true)
 const accessValidate = vi.fn<() => boolean>(() => true)
 const AccessPanelStub = defineComponent({
@@ -61,8 +61,8 @@ const AccessPanelStub = defineComponent({
 function accessFixture(overrides: Partial<AgentAccess> = {}): AgentAccess {
   return {
     agentId: draftAgent.id, revision: 2, principalId: `principal-agent-${draftAgent.id}`, principalStatus: 'active',
-    visibleRoleIds: ['role-employee'], roleIds: ['role-employee'], dataScopes: [],
-    roleOptions: [{ id: 'role-employee', name: '普通员工', status: 'active' }], scopeOptions: [],
+    visibility: { all: true, departments: [], users: [] },
+    capabilities: [{ key: 'knowledge', kind: 'knowledge', label: '检索企业知识库', approved: false, platformDefault: true }],
     routines: [],
     ...overrides,
   }
@@ -109,22 +109,22 @@ function stepLabels(wrapper: Awaited<ReturnType<typeof mountDraft>>['wrapper']) 
   return wrapper.findAll('nav[aria-label="编辑步骤"] .draft-step strong').map(item => item.text())
 }
 
-it('从未发布的 Agent 按四步编辑：职责与人格、能力、角色与权限、验证与发布', async () => {
+it('从未发布的 Agent 按四步编辑：职责与人格、能力、权限、验证与发布', async () => {
   const { wrapper } = await mountDraft()
   try {
-    expect(stepLabels(wrapper)).toEqual(['职责与人格', '能力', '角色与权限', '验证与发布'])
+    expect(stepLabels(wrapper)).toEqual(['职责与人格', '能力', '权限', '验证与发布'])
     expect(wrapper.get('[aria-current="step"]').text()).toContain('职责与人格')
     expect(wrapper.get('[data-testid="draft-version-label"]').text()).toBe('草稿 v0.1.0 · 尚未发布')
     expect(wrapper.get('[data-testid="draft-save-status"]').text()).toBe('草稿与服务端一致')
-    // 已选择可见角色与岗位角色时步骤显示已完成。
-    expect(wrapper.get('[aria-label^="3. 角色与权限"]').attributes('aria-label')).toBe('3. 角色与权限，已完成')
+    // 已设置可见范围且没有待批准的能力时步骤显示已完成。
+    expect(wrapper.get('[aria-label^="3. 权限"]').attributes('aria-label')).toBe('3. 权限，已完成')
   } finally {
     wrapper.unmount()
   }
 })
 
-it('已发布的 Agent 不显示角色与权限步骤，岗位权限留在详情页', async () => {
-  const published: AgentDefinition = { ...draftAgent, status: 'published', version: '0.2.0', activeVersion: '0.1.0', roleIds: ['role-employee'] }
+it('已发布的 Agent 不显示权限步骤，权限留在详情页', async () => {
+  const published: AgentDefinition = { ...draftAgent, status: 'published', version: '0.2.0', activeVersion: '0.1.0'}
   const { wrapper } = await mountDraft({
     agent: published, versions: [versionRecord(published, '0.2.0', 'draft'), versionRecord(published, '0.1.0', 'published')],
   })
@@ -136,7 +136,7 @@ it('已发布的 Agent 不显示角色与权限步骤，岗位权限留在详情
   }
 })
 
-it('下一步写入地址；验证与发布中调整岗位权限在抽屉中完成，不离开流程', async () => {
+it('下一步写入地址；验证与发布中调整权限在抽屉中完成，不离开流程', async () => {
   const { wrapper, router } = await mountDraft()
   try {
     await wrapper.get('[data-action="next-step"]').trigger('click')
@@ -159,11 +159,11 @@ it('下一步写入地址；验证与发布中调整岗位权限在抽屉中完�
 
 it('发布成功后说明谁能使用、给出员工端入口，再回到详情页的版本历史；退出编辑回到概览', async () => {
   const published = await mountDraft({ step: 'release' })
-  const preview = vi.spyOn(adminApi, 'previewAgentAudience').mockResolvedValue({ userCount: 23, includesActor: true })
+  const preview = vi.spyOn(adminApi, 'previewVisibilityAudience').mockResolvedValue({ userCount: 23, includesActor: true })
   try {
     await published.wrapper.get('[data-test="publish"]').trigger('click')
     await flushPromises()
-    expect(preview).toHaveBeenCalledWith(draftAgent.id, accessFixture().visibleRoleIds)
+    expect(preview).toHaveBeenCalledWith({ all: true, departments: [], userIds: [] })
     const result = published.wrapper.get('.dialog-stub')
     expect(result.text()).toContain('v0.1.0 已成为当前版本')
     expect(result.text()).toContain('23 人可以在员工端使用它，包含你')
@@ -187,7 +187,7 @@ it('发布成功后说明谁能使用、给出员工端入口，再回到详情�
   }
 })
 
-it('安全审计员以只读方式查看待发布版本：没有保存状态，字段只读', async () => {
+it('只读管理员以只读方式查看待发布版本：没有保存状态，字段只读', async () => {
   const { wrapper } = await mountDraft({ permissions: ['admin:read'] })
   try {
     expect(wrapper.text()).toContain('查看待发布版本')
@@ -199,7 +199,7 @@ it('安全审计员以只读方式查看待发布版本：没有保存状态，�
   }
 })
 
-it('角色与权限没有单独的保存按钮：必填未完成或保存失败时停留在本步，返回上一步不拦截', async () => {
+it('权限没有单独的保存按钮：必填未完成或保存失败时停留在本步，返回上一步不拦截', async () => {
   const { wrapper, router } = await mountDraft({ step: 'audience' })
   try {
     expect(wrapper.get('.access-stub').attributes('data-embedded')).toBe('true')
@@ -225,15 +225,15 @@ it('角色与权限没有单独的保存按钮：必填未完成或保存失败�
   }
 })
 
-it('从未发布的 Agent 未选岗位角色时不能直接进入验证与发布，也不自动授予', async () => {
+it('从未发布的 Agent 未设置可见范围时不能直接进入验证与发布，也不自动批准', async () => {
   const { wrapper, router } = await mountDraft({ step: 'capabilities' })
-  vi.mocked(adminApi.getAgentAccess).mockResolvedValue(accessFixture({ roleIds: [] }))
+  vi.mocked(adminApi.getAgentAccess).mockResolvedValue(accessFixture({ visibility: { all: false, departments: [], users: [] } }))
   const update = vi.spyOn(adminApi, 'updateAgentAccess')
   try {
     await wrapper.findAll('.draft-step').find(item => item.text().includes('验证与发布'))!.trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.query.step).toBe('audience')
-    expect(wrapper.get('[aria-label^="3. 角色与权限"]').attributes('aria-label')).toBe('3. 角色与权限，待设置')
+    expect(wrapper.get('[aria-label^="3. 权限"]').attributes('aria-label')).toBe('3. 权限，待设置')
     expect(update).not.toHaveBeenCalled()
   } finally {
     wrapper.unmount()

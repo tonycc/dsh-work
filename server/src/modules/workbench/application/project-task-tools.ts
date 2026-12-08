@@ -4,6 +4,7 @@
  * 每次调用按发起人（Manifest.user_context.user_id）复核权限，经既有项目任务服务写入；
  * 归因写入 created_via / 事件 metadata.via（经某 Agent）。不另建任务逻辑。
  */
+import { formatIsoDateInTimezone } from '../../../domain/date-format.ts'
 import { tenantId } from '../../../domain/tenant.ts'
 import type { DatabaseClient } from '../../../infrastructure/postgres/database.ts'
 import { authorizationDenied, requestInvalid } from '../../../domain/authorization-errors.ts'
@@ -233,10 +234,7 @@ function assertDueDateNotPast(value: unknown, manifest: RuntimeManifest, now: Da
 }
 
 function localDate(instant: Date, timezone: string): string {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
-    timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(instant).map(part => [part.type, part.value]))
-  return `${parts['year']}-${parts['month']}-${parts['day']}`
+  return formatIsoDateInTimezone(instant, timezone)
 }
 
 function fieldLabel(key: string): string {

@@ -75,7 +75,7 @@ test('Agent draft flow autosaves AGENTS.md and MCP scope; detail shows it read-o
   await expect(overview).toContainText('请核对本周的待办事项')
   await expect(overview.getByRole('textbox')).toHaveCount(0)
   await expect(page.getByTestId('draft-save-status')).toHaveCount(0)
-  await expect(page.getByRole('tab')).toHaveText(['概览', '岗位权限', '主动任务', '经验', '版本历史', '运行记录'])
+  await expect(page.getByRole('tab')).toHaveText(['概览', '权限', '主动任务', '经验', '版本历史', '运行记录'])
 
   // 从列表继续编辑，保存结果回显。
   await page.getByRole('button', { name: '返回列表' }).click()

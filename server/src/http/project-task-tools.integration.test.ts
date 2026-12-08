@@ -27,6 +27,8 @@ import { PostgresWorkspaceAgentMemberService } from '../modules/workbench/applic
 import { RequestError } from '../domain/request-errors.ts'
 import { PlatformToolError } from '../modules/runtime/platform-tool-contract.ts'
 import { fixtureAgentSpec } from '../testing/agent-spec-fixture.ts'
+import { approveAgentCapabilities } from '../testing/capability-fixture.ts'
+import { grantRoleVisibility } from '../testing/visibility-fixture.ts'
 
 const tenantId = 'tenant-dsh-work'
 const signal = new AbortController().signal
@@ -354,8 +356,8 @@ async function seed() {
       values (${userId}, ${tenantId}, ${`local:${userId}`}, ${name}, 'active', 'local', true)
     `
     await database`
-      insert into user_roles (tenant_id, user_id, role_id, source_key)
-      values (${tenantId}, ${userId}, 'role-employee', 'local')
+      insert into user_roles (tenant_id, user_id, role_id)
+      values (${tenantId}, ${userId}, 'role-employee') on conflict do nothing
     `
   }
   await database`
@@ -373,9 +375,10 @@ async function seed() {
   const agentVersionId = `${agentId}-v1`
   const agentName = 'S6 助手'
   await database`
-    insert into agents (id, tenant_id, name, description, welcome_message, owner_user_id, created_by, status, active_version_id, allow_workspace_join, visible_role_ids)
-    values (${agentId}, ${tenantId}, ${agentName}, 'S6 集成测试助手。', '', ${owner}, ${owner}, 'published', null, true, ${database.json(['role-employee'])})
+    insert into agents (id, tenant_id, name, description, welcome_message, owner_user_id, created_by, status, active_version_id, allow_workspace_join)
+    values (${agentId}, ${tenantId}, ${agentName}, 'S6 集成测试助手。', '', ${owner}, ${owner}, 'published', null, true)
   `
+  await grantRoleVisibility(database, 'agent', agentId, ['role-employee'])
   await database`
     insert into agent_versions (
       id, tenant_id, agent_id, version, status, created_by, change_summary, agent_spec
@@ -384,11 +387,8 @@ async function seed() {
     )
   `
   await database`update agents set active_version_id = ${agentVersionId} where tenant_id = ${tenantId} and id = ${agentId}`
-  await database`
-    insert into agent_principal_role_grants (tenant_id, principal_id, role_id)
-    values (${tenantId}, ${`principal-agent-${agentId}`}, 'role-employee')
-    on conflict do nothing
-  `
+  // 能力授权（RO-S3）：相当于管理员「全部批准」。
+  await approveAgentCapabilities(database, agentId)
   const agentMemberId = `wam-s6-${randomUUID().slice(0, 8)}`
   await database`
     insert into workspace_agent_members (id, tenant_id, workspace_id, agent_id, agent_version_id, status, added_by)

@@ -193,7 +193,7 @@ async function mountView(options: { item?: TaskRun | null; workspace?: Workspace
   api.getSession.mockResolvedValue({
     user: {
       id: 'U00001', name: '林岚', title: '', department: '', avatarText: '林',
-      role: 'employee', dataScopes: [],
+      role: 'employee',
     },
     identityProvider: 'local',
   })

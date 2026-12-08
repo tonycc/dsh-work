@@ -5,6 +5,7 @@ import type { DatabaseClient } from '../../infrastructure/postgres/database.ts'
 import type { AuditTrail } from '../../domain/audit-trail.ts'
 import { dependencyUnavailable, invalidRequest, notFound, RequestError, stateConflict } from '../../domain/request-errors.ts'
 import { requireAdminModuleActor } from '../authorization/admin-actor.ts'
+import { describeVisibility, normalizeVisibility, readNormalizedVisibility, readOneVisibility, readVisibility, replaceVisibility } from '../authorization/resource-visibility.ts'
 import type { PostgresEncryptedCredentialStore } from '../tool/postgres-encrypted-credential-store.ts'
 import { knowledgeCredentialRefId, normalizeApiKey, normalizeBaseUrl, sameBaseUrl, type PostgresKnowledgeConnection } from './knowledge-connection.ts'
 import { WeKnoraRequestError, WeKnoraUnavailableError, type WeKnoraClient } from './weknora-client.ts'
@@ -52,6 +53,12 @@ export interface KnowledgeAdminBase {
   ownerDepartmentName: string
   ownerDepartmentActive: boolean
   grants: KnowledgeAdminGrant[]
+  /** 授给全体员工（RO-S2，VIS-03）。部门授权仍在 grants 中。 */
+  allEmployees: boolean
+  /** 直接授给的人员（RO-S2，VIS-03）。 */
+  users: Array<{ id: string; name: string; active: boolean }>
+  /** 维护人（RO-S5b，RO8）：在员工端管理本知识库的文档；本人总能看到所维护的知识库。 */
+  maintainers: Array<{ id: string; name: string; active: boolean }>
   /** WeKnora 不可用时为 null。 */
   documentCount: number | null
   updatedAt: string | null
@@ -339,7 +346,7 @@ export class PostgresKnowledgeAdminService {
   }
 
   async listBases(): Promise<KnowledgeAdminBaseList> {
-    const rows = await this.database<(Omit<KnowledgeAdminBase, 'grants' | 'documentCount' | 'updatedAt' | 'needsRebuild' | 'summaryModelConfigured'> & { externalId: string })[]>`
+    const rows = await this.database<(Omit<KnowledgeAdminBase, 'grants' | 'allEmployees' | 'users' | 'maintainers' | 'documentCount' | 'updatedAt' | 'needsRebuild' | 'summaryModelConfigured'> & { externalId: string })[]>`
       select kb.id, kb.external_id as "externalId", kb.name, kb.description,
              kb.owner_department_id as "ownerDepartmentId", d.name as "ownerDepartmentName",
              d.status = 'active' as "ownerDepartmentActive", kb.embedding_model_id as "embeddingModelId", kb.status
@@ -356,6 +363,14 @@ export class PostgresKnowledgeAdminService {
         join org_departments d on d.tenant_id = g.tenant_id and d.id = g.department_id and d.status = 'active'
        where g.tenant_id = ${tenantId} and g.status = 'active' and g.knowledge_base_id in ${this.database(rows.map(row => row.id))}
        order by g.created_at, g.id
+    ` : []
+    const audience = await readVisibility(this.database, 'knowledge_base', rows.map(row => row.id))
+    const maintainers = rows.length ? await this.database<{ knowledgeBaseId: string; id: string; name: string; active: boolean }[]>`
+      select mt.knowledge_base_id as "knowledgeBaseId", u.id, u.display_name as name, u.status = 'active' as active
+        from external_knowledge_base_maintainers mt
+        join users u on u.tenant_id = mt.tenant_id and u.id = mt.user_id
+       where mt.tenant_id = ${tenantId} and mt.knowledge_base_id in ${this.database(rows.map(row => row.id))}
+       order by mt.assigned_at, u.display_name
     ` : []
     const currentModel = await this.connection.embeddingModelId()
     let stats = new Map<string, { knowledgeCount: number; updatedAt: string | null; summaryModelId: string | null }>()
@@ -377,6 +392,9 @@ export class PostgresKnowledgeAdminService {
         return {
           ...row,
           grants: grants.filter(grant => grant.knowledgeBaseId === row.id).map(({ knowledgeBaseId: _id, ...grant }) => grant),
+          allEmployees: audience.get(row.id)?.all ?? false,
+          users: audience.get(row.id)?.users ?? [],
+          maintainers: maintainers.filter(item => item.knowledgeBaseId === row.id).map(({ knowledgeBaseId: _id, ...item }) => item),
           documentCount: statsAvailable ? stat?.knowledgeCount ?? 0 : null,
           updatedAt: statsAvailable ? stat?.updatedAt ?? null : null,
           summaryModelConfigured: statsAvailable && stat ? stat.summaryModelId !== null : null,
@@ -464,6 +482,66 @@ export class PostgresKnowledgeAdminService {
     if (changed.count) {
       await this.record(actorId, 'knowledge.grant.add', base.id,
         `管理员把知识库“${base.name}”授给${department.label}${input.includeDescendants === false || department.root ? '' : '（含下级）'}`)
+    }
+    return this.listBases()
+  }
+
+  /**
+   * 全体员工与指定人员（RO-S2，VIS-03）。部门授权仍走 addGrant / revokeGrant，存在原表中；
+   * 这里只存“全体员工”和“人员”两类，员工端不能修改。
+   */
+  async setAudience(actorId: string, knowledgeBaseId: string, input: { allEmployees: boolean; userIds: string[] }): Promise<KnowledgeAdminBaseList> {
+    await requireAdminModuleActor(this.database, actorId, 'knowledge', 'write')
+    const base = await this.requireBase(knowledgeBaseId)
+    const next = await normalizeVisibility(this.database, { all: input.allEmployees, userIds: input.userIds }, '知识库可见范围')
+    const changed = await this.database.begin(async transaction => {
+      const before = await readNormalizedVisibility(transaction, 'knowledge_base', base.id)
+      if (JSON.stringify(before) === JSON.stringify(next)) return false
+      await replaceVisibility(transaction, 'knowledge_base', base.id, next, actorId)
+      return true
+    })
+    if (changed) {
+      const label = describeVisibility(await readOneVisibility(this.database, 'knowledge_base', base.id))
+      await this.record(actorId, 'knowledge.audience.set', base.id,
+        `管理员把知识库“${base.name}”的全员与人员授权设为：${label === '无人' ? '无' : label}`)
+    }
+    return this.listBases()
+  }
+
+  /** 整体替换维护人（RO-S5b）：最多 20 人，须为在职业务员工。 */
+  async setMaintainers(actorId: string, knowledgeBaseId: string, userIds: string[]): Promise<KnowledgeAdminBaseList> {
+    await requireAdminModuleActor(this.database, actorId, 'knowledge', 'write')
+    const base = await this.requireBase(knowledgeBaseId)
+    const ids = [...new Set(userIds.map(id => id.trim()).filter(Boolean))].sort()
+    if (ids.length > 20) throw invalidRequest('维护人最多 20 人')
+    if (ids.length) {
+      const found = await this.database<{ id: string }[]>`
+        select id from users where tenant_id = ${tenantId} and status = 'active' and business_user and id in ${this.database(ids)}
+      `
+      if (found.length !== ids.length) throw invalidRequest('维护人包含不存在、已停用或非业务员工的账号')
+    }
+    const names = await this.database.begin(async transaction => {
+      const before = await transaction<{ userId: string }[]>`
+        select user_id as "userId" from external_knowledge_base_maintainers
+         where tenant_id = ${tenantId} and knowledge_base_id = ${base.id} order by user_id
+      `
+      if (JSON.stringify(before.map(row => row.userId)) === JSON.stringify(ids)) return null
+      await transaction`delete from external_knowledge_base_maintainers where tenant_id = ${tenantId} and knowledge_base_id = ${base.id}`
+      if (ids.length) {
+        await transaction`
+          insert into external_knowledge_base_maintainers ${transaction(ids.map(id => ({
+            tenant_id: tenantId, knowledge_base_id: base.id, user_id: id, assigned_by: actorId,
+          })))}
+        `
+        return (await transaction<{ name: string }[]>`
+          select display_name as name from users where tenant_id = ${tenantId} and id in ${transaction(ids)} order by display_name
+        `).map(row => row.name)
+      }
+      return []
+    })
+    if (names) {
+      await this.record(actorId, 'knowledge.maintainers.set', base.id,
+        `管理员把知识库“${base.name}”的维护人设为：${names.length ? names.join('、') : '无'}`)
     }
     return this.listBases()
   }

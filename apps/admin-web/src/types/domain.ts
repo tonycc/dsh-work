@@ -1,5 +1,5 @@
 /** Admin API DTOs. They are intentionally owned by the management application. */
-export type AdminRole = 'business_admin' | 'platform_admin' | 'auditor'
+export type AdminRole = 'business_admin' | 'platform_admin'
 
 export interface PersistentApproval {
   id: string
@@ -83,7 +83,6 @@ export interface AdminUserProfile {
   department: string
   avatarText: string
   role: AdminRole
-  dataScopes: string[]
 }
 
 export interface AdminSession {
@@ -103,24 +102,13 @@ export interface IdentityRoleSummary {
   description: string
   status: 'active' | 'disabled'
   permissions: string[]
-  dataScopes: string[]
   userCount: number
   system: boolean
   updatedAt: string
 }
 
-export interface AgentAccessRoleOption {
-  id: string
-  name: string
-  status: 'active' | 'disabled'
-  /** 角色带有管理端或审计权限；授予 Agent 时提示风险。旧服务端未返回时视为 false。 */
-  privileged?: boolean
-  /** 当前持有该角色的有效员工人数；旧服务端未返回时不显示。 */
-  memberCount?: number
-}
-
-/** 一组可见角色覆盖的员工（去重）及操作人本人是否在内。 */
-export interface AgentAudiencePreview {
+/** 一个可见范围覆盖的在职员工人数，以及操作人本人是否在内。 */
+export interface VisibilityAudiencePreview {
   userCount: number
   includesActor: boolean
 }
@@ -147,36 +135,30 @@ export interface OrganizationEmployee {
   status: 'active' | 'disabled'
 }
 
-export interface OrganizationGrant {
-  id: string
+/** 部门负责人（RO-S4）：部门树上的属性，不是角色。 */
+export interface OrganizationManager {
   departmentId: string
-  departmentName: string
-  roleId: string
-  includeDescendants: boolean
-  status: 'active' | 'invalid'
-}
-
-export interface OrganizationRole {
-  id: string
-  code: string
-  name: string
-  status: 'active' | 'disabled'
-  assignable: boolean
-}
-
-export interface OrganizationRoleAssignment {
   userId: string
-  roleId: string
-  source: 'direct' | { grantId: string }
+}
+
+/** 可见资源 / 可以使用（RO-S4b）：从部门或员工反查可见的 Agent、Skill、知识库及经由哪条可见范围。 */
+export type VisibleResourceReason =
+  | { kind: 'all' }
+  | { kind: 'department'; departmentId: string; departmentName: string; includeDescendants: boolean }
+  | { kind: 'user' }
+
+export interface VisibleResource {
+  type: 'agent' | 'skill' | 'knowledge_base'
+  id: string
+  name: string
+  reasons: VisibleResourceReason[]
 }
 
 export interface OrganizationSnapshot {
   departments: OrganizationDepartment[]
   members: OrganizationMember[]
   employees: OrganizationEmployee[]
-  grants: OrganizationGrant[]
-  roles: OrganizationRole[]
-  roleAssignments: OrganizationRoleAssignment[]
+  managers: OrganizationManager[]
 }
 
 export interface IdentityUserSummary {
@@ -189,9 +171,6 @@ export interface IdentityUserSummary {
   status: 'active' | 'disabled'
   authorizationVersion: number
   roles: Array<Pick<IdentityRoleSummary, 'id' | 'code' | 'name' | 'status'>>
-  /** 来自部门授权的角色，只能在“组织架构”中修改。 */
-  departmentRoles?: Array<Pick<IdentityRoleSummary, 'id' | 'code' | 'name' | 'status'> & { departmentName: string; grantId: string }>
-  dataScopes: string[]
   activeSessionCount: number
   lastSeenAt: string | null
   /** 钉钉绑定（钉钉接入 DT-S1）。 */
@@ -441,10 +420,8 @@ export interface AgentDefinition {
   description: string
   owner: string
   department: string
-  /** 员工可见范围的摘要文字，由 roleIds 派生。 */
+  /** Agent 可见范围的一句话描述（如“全体员工”“销售部（含下级）”），立即生效。 */
   visibility: string
-  /** Agent 级可见角色：哪些角色可以向它请求工作；在岗位权限中修改，立即生效。 */
-  roleIds: string[]
   allowWorkspaceJoin: boolean
   status: PublishStatus
   version: string
@@ -471,7 +448,7 @@ export interface AgentDefinition {
 
 /** Agent 列表（GET /agents）只返回列表需要的字段；详情与编辑页按 id 读取完整定义。 */
 export type AgentSummary = Pick<AgentDefinition,
-  | 'id' | 'name' | 'description' | 'owner' | 'department' | 'visibility' | 'roleIds' | 'allowWorkspaceJoin'
+  | 'id' | 'name' | 'description' | 'owner' | 'department' | 'visibility' | 'allowWorkspaceJoin'
   | 'status' | 'version' | 'activeVersion' | 'pendingVersionStatus' | 'updatedAt' | 'revision'>
 
 /** GET /agent-limits：Agent Spec 字段边界与验证限额，前端表单校验与服务端共用。 */
@@ -501,20 +478,45 @@ export interface AgentJoinedWorkspaceRecord {
   createdAt: string
 }
 
-/** S2 岗位权限：谁可以向 Agent 请求工作、它持有哪些岗位角色、能接触哪些数据。属于 Agent，修改立即生效。 */
+/** 可见范围（RO-S2）：全体员工，或部门（可含下级）与人员。Agent、Skill、知识库共用。 */
+export interface ResourceVisibility {
+  all: boolean
+  departments: Array<{ id: string; name: string; includeDescendants: boolean; active: boolean }>
+  users: Array<{ id: string; name: string; active: boolean }>
+}
+
+/** 保存可见范围时提交的形状。 */
+export interface VisibilityInput {
+  all: boolean
+  departments: Array<{ id: string; includeDescendants: boolean }>
+  userIds: string[]
+}
+
+/** 可见范围选择器的候选部门与在职员工。 */
+export interface VisibilityOptions {
+  departments: Array<{ id: string; parentId: string | null; name: string }>
+  employees: Array<{ id: string; name: string; departmentName: string | null }>
+}
+
+/** 权限分区中的一项能力（RO-S3）：版本声明的 Skill、MCP、开关，或平台默认的知识库检索。 */
+export interface AgentCapabilityItem {
+  key: string
+  kind: 'skill' | 'mcp' | 'switch' | 'knowledge'
+  label: string
+  approved: boolean
+  /** 平台默认能力：未批准只是不装配，不阻断验证与执行。 */
+  platformDefault: boolean
+}
+
+/** Agent 的权限：谁能用它（可见范围）、它能用哪些能力（逐项批准）。属于 Agent，修改立即生效。 */
 export interface AgentAccess {
   agentId: string
   /** 乐观并发修订号，保存时回传为 expectedRevision。 */
   revision: number
   principalId: string
   principalStatus: 'active' | 'disabled'
-  visibleRoleIds: string[]
-  roleIds: string[]
-  dataScopes: string[]
-  roleOptions: AgentAccessRoleOption[]
-  /** 读取人本人当前持有的角色；旧服务端未返回时为空。 */
-  actorRoleIds?: string[]
-  scopeOptions: string[]
+  visibility: ResourceVisibility
+  capabilities: AgentCapabilityItem[]
   routines: Array<{
     id: string; name: string; status: string; schedule: Partial<AgentRoutineSchedule>
     recipientUserId: string; recipientName: string
@@ -523,9 +525,9 @@ export interface AgentAccess {
 
 export interface UpdateAgentAccessInput {
   expectedRevision: number
-  visibleRoleIds: string[]
-  roleIds: string[]
-  dataScopes: string[]
+  visibility: VisibilityInput
+  /** 批准的能力键；只覆盖清单中列出的能力。 */
+  approvedCapabilities?: string[]
   principalStatus?: 'active' | 'disabled'
 }
 
@@ -545,8 +547,6 @@ export interface AgentRoutine {
   scheduleRevision: number
   nextSlotUtc: string | null
   inputTemplate: { prompt: string; budget: { timeoutSeconds?: number; maxToolCalls?: number; maxOutputBytes?: number } }
-  approvedRoleIds: string[]
-  approvedDataScopes: string[]
   revision: number
   status: 'draft' | 'enabled' | 'paused' | 'disabled'
   lastAdmissionStatus?: 'accepted' | 'skipped' | 'interrupted' | null
@@ -562,7 +562,7 @@ export interface AgentRoutineExecution {
   id: string
   routineId: string
   triggerId: string
-  kind: 'scheduled' | 'manual' | 'event' | 'missed'
+  kind: 'scheduled' | 'manual' | 'event' | 'missed' | 'retry'
   plannedSlotUtc: string | null
   missedFromUtc: string | null
   missedToUtc: string | null
@@ -672,8 +672,8 @@ export interface SkillDefinition {
   testPrompt: string
   /** 管理员设置的“覆盖内置场景”：运行中有该 Skill 时去掉对应场景的平台内置 Skill。 */
   coveredBuiltinScenarios?: BuiltinSkillScenario[]
-  /** Skill 可见范围：null 为全员；否则只有这些角色的员工能在 Skill 广场选用（Agent 固定引用不受限）。 */
-  visibleRoleIds?: string[] | null
+  /** Skill 可见范围：谁能在 Skill 广场选用（Agent 固定引用不受限）。 */
+  visibility?: ResourceVisibility
   /** 待发布版本来自员工提交：只能在“待审核”中审核发布。 */
   submissionDraft?: boolean
   /** 当前执行镜像缺少的、活动版本需要的 Python 依赖；为空时不返回。 */
@@ -696,8 +696,8 @@ export interface SkillSubmissionReviewItem {
   versionNumber: number
   scriptCount: number
   publishedSkillId?: string
-  /** 修订的已发布 Skill 当前可见范围（null 为全员），通过时默认沿用。 */
-  publishedVisibleRoleIds?: string[] | null
+  /** 修订的已发布 Skill 当前可见范围，通过时默认沿用。 */
+  publishedVisibility?: ResourceVisibility
   trial: { status: SkillSubmissionTrialStatus; runId?: string; testedAt?: string }
   submittedAt: string
 }
@@ -1312,6 +1312,10 @@ export interface ErrorExplanation {
   advice: string
   links: Array<{ label: string; path: string }>
   health: boolean
+  /** 失败分层：平台原因、模型或工具原因、权限审批或人为操作；不分层的为 null。 */
+  layer: 'platform' | 'model_tool' | 'policy' | null
+  /** 平台会自动重试时的说明；不会自动重试的为 null。 */
+  autoRetry: string | null
 }
 
 /** 当前系统健康摘要（执行与运行时类错误的详情中附上；当前状态，不代表发生时）。 */
@@ -1390,6 +1394,26 @@ export interface RunProblemDetail extends RunProblem {
   diagnostic: RunDiagnostic | null
   ruleExplanation: ErrorExplanation | null
   health?: RuntimeHealthSummary
+  /** 上下文回执；还没有 Attempt 时为 null。 */
+  contextReceipt: ContextReceipt | null
+}
+
+/** 上下文回执（与服务端 domain/context-receipt.ts 同构）：只有元数据，不含正文。 */
+export interface ContextReceiptItem {
+  kind: 'system_prompt' | 'message' | 'history' | 'summary' | 'file' | 'knowledge' | 'memory'
+    | 'project_brief' | 'project_archive' | 'skill' | 'mcp' | 'resume'
+  label: string | null
+  detail: string | null
+  size: number | null
+  hash: string | null
+  delivery: 'prompt' | 'file' | 'on_demand' | 'tool'
+  loaded: boolean | null
+}
+
+export interface ContextReceipt {
+  attemptId: string
+  manifestHash: string | null
+  items: ContextReceiptItem[]
 }
 
 export interface ErrorLookupResult {

@@ -1,3 +1,5 @@
+import { formatIsoDateInTimezone } from '../../../domain/date-format.ts'
+import { notifyWorkspaceActivity } from '../../../infrastructure/events/workspace-activity-notifier.ts'
 import { tenantId } from '../../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
@@ -12,6 +14,7 @@ import {
 import { RequestError } from '../../../domain/request-errors.ts'
 import type { DatabaseClient, DatabaseTransaction } from '../../../infrastructure/postgres/database.ts'
 import { sha256 } from '../../runtime/canonical-json.ts'
+import { interruptedByRestartSql, noRecordedExternalEffectsSql, RESTART_RETRY_WINDOW_MS } from '../../../domain/restart-retry.ts'
 import type { RuntimeManifest } from '../../runtime/runtime-types.ts'
 import type { SessionAuthorizationContext } from '../../authorization/postgres-authorization-service.ts'
 import type { PostgresProjectArchiveService } from './postgres-project-archive-service.ts'
@@ -501,7 +504,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
       const role = await this.requireRole(transaction, workspaceId, actorUserId, writerRoles)
       const task = await this.lockTask(transaction, workspaceId, taskId)
       if (task.createdBy !== actorUserId && !governanceRoles.includes(role)) {
-        throw authorizationDenied('只有任务创建人、负责人或管理员可以编辑任务')
+        throw authorizationDenied('只有任务创建人、负责人或协管人可以编辑任务')
       }
       const title = input.title === undefined ? task.title : requireText(input.title, '任务标题', 120)
       const description = input.description === undefined ? task.description : optionalText(input.description, '任务说明', 4000)
@@ -642,7 +645,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
       const role = await this.requireRole(transaction, workspaceId, actorUserId, writerRoles)
       const task = await this.lockTask(transaction, workspaceId, taskId)
       if (task.createdBy !== actorUserId && !governanceRoles.includes(role)) {
-        throw authorizationDenied('只有任务创建人、负责人或管理员可以移除任务')
+        throw authorizationDenied('只有任务创建人、负责人或协管人可以移除任务')
       }
       if (task.sessionId && await hasActiveRun(transaction, task.sessionId)) {
         throw workspaceStateConflict('Agent 正在执行该任务，请等待完成或停止后再移除')
@@ -679,7 +682,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
       const role = await this.requireRole(transaction, workspaceId, actorUserId, writerRoles)
       const task = await this.lockTask(transaction, workspaceId, taskId)
       if (![task.assigneeUserId, task.createdBy].includes(actorUserId) && !governanceRoles.includes(role)) {
-        throw authorizationDenied('只有任务负责人、任务创建人、空间负责人或管理员可以更新任务状态')
+        throw authorizationDenied('只有任务负责人、任务创建人、空间负责人或协管人可以更新任务状态')
       }
       if (task.assigneeType === 'agent' && status === 'done' && task.sessionId && await hasActiveRun(transaction, task.sessionId)) {
         throw workspaceStateConflict('Agent 正在执行该任务，请等待完成或停止后再标记完成')
@@ -760,7 +763,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
       const role = await this.requireRole(transaction, workspaceId, actorUserId, writerRoles)
       const task = await this.lockTask(transaction, workspaceId, taskId)
       if (task.createdBy !== actorUserId && !governanceRoles.includes(role)) {
-        throw authorizationDenied('只有任务创建人、空间负责人或管理员可以恢复定时执行')
+        throw authorizationDenied('只有任务创建人、空间负责人或协管人可以恢复定时执行')
       }
       if (task.assigneeType !== 'agent' || !task.schedule) throw workspaceStateConflict('员工任务没有执行规则')
       if (task.scheduleState !== 'paused') throw workspaceStateConflict('定时执行未暂停')
@@ -865,6 +868,9 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
         update workspaces set team_auth_revision = team_auth_revision + 1
          where tenant_id = ${tenantId} and id = ${session.workspaceId}
       `
+      return session.workspaceId
+    }).then((workspaceId) => {
+      notifyWorkspaceActivity(workspaceId)
     })
   }
 
@@ -1030,6 +1036,63 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
     }
   }
 
+  /**
+   * 无人值守重试（domain/restart-retry.ts）：定时执行被服务重启中断、或还没开始就中断时，重启后
+   * 在同一任务对话里重新执行一次（新的 Run 与 Attempt，从头执行）。定时规则须仍在启用、任务未完成；
+   * 执行中或被拒绝时只记一条跳过，不再重试。每次定时执行最多重试一次（`retryOf` 登记在执行记录上）。
+   */
+  async retryAfterRestart(): Promise<number> {
+    if (!this.runs) return 0
+    const since = new Date(Date.now() - RESTART_RETRY_WINDOW_MS)
+    const candidates = await this.database<{
+      taskId: string; sessionId: string; agentMemberId: string; setBy: string; runId: string; slot: string | null
+    }[]>`
+      select t.id as "taskId", t.session_id as "sessionId", t.assignee_agent_member_id as "agentMemberId",
+             t.schedule_set_by as "setBy", r.id as "runId", e.metadata->>'slot' as slot
+        from project_task_events e
+        join project_tasks t on t.tenant_id = e.tenant_id and t.id = e.task_id
+        join runs r on r.tenant_id = e.tenant_id and r.id = e.metadata->>'runId'
+       where e.tenant_id = ${tenantId} and e.kind = 'scheduled_run' and e.metadata->>'retryOf' is null
+         and t.removed_at is null and t.assignee_type = 'agent' and t.status <> 'done'
+         and t.schedule_state = 'active' and t.schedule_set_by is not null
+         and t.session_id is not null and t.assignee_agent_member_id is not null
+         and r.session_id = t.session_id and r.created_at >= ${since}
+         and ${this.database.unsafe(interruptedByRestartSql('r'))}
+         and ${this.database.unsafe(noRecordedExternalEffectsSql('r'))}
+         and not exists (
+           select 1 from project_task_events x
+            where x.tenant_id = e.tenant_id and x.task_id = e.task_id
+              and x.kind in ('scheduled_run', 'execution_skipped') and x.metadata->>'retryOf' = r.id)
+       order by e.created_at asc
+    `
+    let retried = 0
+    for (const item of candidates) {
+      const metadata = { slot: item.slot, retryOf: item.runId }
+      const record = (kind: ProjectTaskEvent['kind'], extra: Record<string, unknown>) => this.database.begin(transaction =>
+        this.recordTaskEvent(transaction, {
+          taskId: item.taskId, sessionId: item.sessionId, kind, actorUserId: item.setBy, metadata: { ...metadata, ...extra },
+        }))
+      try {
+        const run = await this.runs.startRun({
+          userId: item.setBy,
+          sessionId: item.sessionId,
+          prompt: SCHEDULED_RUN_PROMPT,
+          idempotencyKey: `project-task-schedule-retry-${item.runId}`,
+          fileIds: await this.taskFileIds(item.taskId, 'input'),
+          workspaceAgentMemberId: item.agentMemberId,
+          scheduled: true,
+        })
+        await record('scheduled_run', { runId: run?.id ?? null })
+        retried += 1
+      } catch (error) {
+        const busy = (error as { status?: unknown }).status === 409
+        await record('execution_skipped', { reason: busy ? 'busy' : 'start_failed' }).catch(() => undefined)
+        if (!busy) console.error(`project task ${item.taskId} restart retry was not accepted`, error)
+      }
+    }
+    return retried
+  }
+
   private async processScheduledSlot(taskId: string, now: Date): Promise<void> {
     if (!this.runs) throw new Error('项目任务执行未接线')
     const plan = await this.database.begin(async (transaction) => {
@@ -1166,7 +1229,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
       throw authorizationDenied('工作空间不存在、已归档或当前用户不是成员')
     }
     if (row.type !== 'team') throw requestInvalid('仅项目空间支持简报与任务')
-    if (!allowed.includes(row.role)) throw authorizationDenied('当前角色无权执行该操作')
+    if (!allowed.includes(row.role)) throw authorizationDenied('当前空间身份无权执行该操作')
     return row.role
   }
 
@@ -1433,7 +1496,7 @@ async function assertScheduleQuota(
 
 /** 规则时区下的日历日期 YYYY-MM-DD（截止日期按当地日期比较）。 */
 function localDate(instant: Date, timezone: string): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(instant)
+  return formatIsoDateInTimezone(instant, timezone)
 }
 
 async function hasActiveRun(database: DatabaseClient | DatabaseTransaction, sessionId: string): Promise<boolean> {

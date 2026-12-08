@@ -247,7 +247,7 @@ describe('EA-S1 P1：受控真实 DSH 下发调用上下文请求头', { skip, t
       insert into users (id, tenant_id, external_subject, display_name, department_id, status, identity_provider, business_user)
       values (${employee}, ${tenantId}, ${`directory:${employee}`}, 'EA P1 员工', null, 'active', 'local', true)
     `
-    await database`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, ${employee}, 'role-employee', 'local')`
+    await database`insert into user_roles (tenant_id, user_id, role_id) values (${tenantId}, ${employee}, 'role-employee') on conflict do nothing`
     await database`
       insert into local_user_credentials (tenant_id, user_id, username, password_hash, must_change_password)
       values (${tenantId}, ${employee}, '+8613800138008', 'test-hash', false)
@@ -302,11 +302,11 @@ describe('EA-S1 P1：受控真实 DSH 下发调用上下文请求头', { skip, t
     if (directory) await rm(directory, { recursive: true, force: true })
   })
 
-  async function publishedAgent(suffix: string, visibleRoleIds = ['role-employee']) {
+  async function publishedAgent(suffix: string) {
     const id = `agent-ea-${suffix}-${nonce}`
     const created = await agents.createAgent({
       id, name: `EA P1 ${suffix}`, description: '一次性核对外部应用调用上下文。', owner: employee, department: '验收',
-      visibleRoleIds, executionRoleIds: ['role-employee'], executionDataScopes: ['workspace:authorized'],
+      visibility: { all: true }, executionRoleIds: ['role-employee'], executionDataScopes: ['workspace:authorized'],
       welcomeMessage: '', examplePrompts: ['查一下我的应收'],
       systemPrompt: '你是一次性验收助手。按用户要求调用应收工具并简短回答。', workInstructions: '', skills: [], mcpScope: scope,
       maxOutputBytes: 65536, maxToolCalls: 12, timeoutSeconds: 180, changeSummary: 'EA P1', actor: 'U00008',
@@ -474,7 +474,7 @@ describe('EA-S1 P1：受控真实 DSH 下发调用上下文请求头', { skip, t
       name: 'EA P1 主动任务', schedule: { kind: 'manual', timezone: 'Asia/Shanghai' }, inputTemplate: { prompt: '查一下应收并提醒接收人。' },
     })
     await routines.enable('U00008', agent.agent.id, routine.id, {
-      expectedRevision: routine.revision, roleIds: ['role-employee'], dataScopes: ['workspace:authorized'],
+      expectedRevision: routine.revision,
     })
     const before = { enabled: enabledApp.calls.length, plain: plainApp.calls.length, enabledRequests: enabledApp.requests.length, plainRequests: plainApp.requests.length, model: modelRequests.length }
     const accepted = await routines.runNow('U00008', agent.agent.id, routine.id, `ea-routine-${nonce}`)
@@ -486,7 +486,7 @@ describe('EA-S1 P1：受控真实 DSH 下发调用上下文请求头', { skip, t
 
   it('发布验证：工具调用由 DSH 返回 trial_only、不到外部应用，到达的请求不带调用上下文', async () => {
     // 发布验证由有 Agent 管理权限的平台管理员发起（种子数据中的 U00008），与员工身份无关。
-    const agent = await publishedAgent('trial', ['role-employee', 'role-platform-admin'])
+    const agent = await publishedAgent('trial')
     // 与 AgentValidationService 建验证会话的方式一致：管理受众、不绑定工作空间。
     const session = { id: `admin-session-ea-${nonce}` }
     await disposable.client`

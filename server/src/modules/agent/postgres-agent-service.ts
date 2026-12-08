@@ -17,22 +17,23 @@ import type { PostgresSkillService } from '../skill/postgres-skill-service.ts'
 import type { McpScopePort } from '../tool/postgres-mcp-connector-service.ts'
 import { authorizationDenied } from '../../domain/authorization-errors.ts'
 import { requireAdminModuleActor } from '../authorization/admin-actor.ts'
-import { assertAgentAccessWithinActor, assertAgentCapabilityWithinActor } from './agent-access-service.ts'
+import { assertAgentCapabilityWithinActor } from './agent-access-service.ts'
 import { agentSpecFromConfiguration } from './agent-spec.ts'
 import { normalizeAgentMcpScope } from '../tool/agent-mcp-scope.ts'
 import { agentVersionOrderDesc, nextAgentVersion } from './agent-version-number.ts'
 import { accessDenied, dependencyUnavailable, invalidRequest, notFound, stateConflict } from '../../domain/request-errors.ts'
 import { appendAgentAudit } from './agent-audit.ts'
 import {
-  assertAgentMutationRevision, assertConfiguration, assertSkillToolsAvailable, audienceLabel, insertDraftVersion,
+  assertAgentMutationRevision, assertConfiguration, assertSkillToolsAvailable, visibilityLabels, insertDraftVersion,
   mergeSkillReferences, normalizeConfiguration, readAgentRows, readVersionRows, toAgentDefinition, toVersionRecord,
-  unique, versionDefinitionValues, type AgentRow,
+  versionDefinitionValues, type AgentRow,
 } from './agent-rows.ts'
 import {
   listWorkbenchAgentEntries, listWorkspaceAgentCandidates, toWorkbenchAgent,
   type WorkbenchAgentDefinition, type WorkspaceAgentCandidate,
 } from './agent-workbench-directory.ts'
 import { buildRuntimeSnapshot, type RuntimeAgentSnapshot } from './agent-runtime-snapshot.ts'
+import { normalizeVisibility, replaceVisibility } from '../authorization/resource-visibility.ts'
 
 export { AGENT_APPROVAL_MODE, type RuntimeAgentSnapshot } from './agent-runtime-snapshot.ts'
 export { DEFAULT_WORKBENCH_AGENT_ID, type WorkbenchAgentDefinition, type WorkspaceAgentCandidate } from './agent-workbench-directory.ts'
@@ -54,8 +55,6 @@ export interface AgentPrincipalGovernance {
   agentId: string
   status: 'active' | 'disabled'
   authorizationVersion: number
-  roleIds: string[]
-  dataScopes: string[]
 }
 
 export interface AgentMutationSnapshot {
@@ -90,7 +89,7 @@ export class PostgresAgentService {
     })[]>`
       select a.id, av.agent_spec #>> '{metadata,name}' as name, av.agent_spec #>> '{metadata,description}' as description,
              owner.display_name as owner, coalesce(owner.department_id, '未分配部门') as department,
-             a.visible_role_ids as "roleIds", a.allow_workspace_join as "allowWorkspaceJoin",
+             a.allow_workspace_join as "allowWorkspaceJoin",
              a.status as "persistedStatus", a.draft_version_id as "draftVersionId",
              av.version, av.status as "versionStatus", active.version as "activeVersion",
              a.revision, a.updated_at as "updatedAt"
@@ -101,9 +100,10 @@ export class PostgresAgentService {
        where a.tenant_id = ${tenantId}
        order by a.updated_at desc
     `
+    const labels = await visibilityLabels(this.database, rows.map(row => row.id))
     return rows.map(({ persistedStatus, draftVersionId, versionStatus, updatedAt, revision, ...row }) => ({
       ...row,
-      visibility: audienceLabel(row.roleIds),
+      visibility: labels.get(row.id) ?? '未设置',
       status: persistedStatus === 'disabled' ? 'disabled' : draftVersionId ? 'draft' : persistedStatus,
       activeVersion: row.activeVersion ?? null,
       pendingVersionStatus: draftVersionId && (versionStatus === 'draft' || versionStatus === 'candidate') ? versionStatus : null,
@@ -125,14 +125,9 @@ export class PostgresAgentService {
   async getAgentPrincipal(agentId: string, sql: DatabaseClient | DatabaseTransaction = this.database): Promise<AgentPrincipalGovernance> {
     const [row] = await sql<{
       principalId: string; agentId: string; status: 'active' | 'disabled'; authorizationVersion: number
-      roleIds: string[]; dataScopes: string[]
     }[]>`
       select ep.id as "principalId", ep.agent_id as "agentId", ep.status,
-             ep.authorization_version as "authorizationVersion",
-             coalesce((select jsonb_agg(g.role_id order by g.role_id) from agent_principal_role_grants g
-                       where g.tenant_id = ep.tenant_id and g.principal_id = ep.id), '[]'::jsonb) as "roleIds",
-             coalesce((select jsonb_agg(g.scope_value order by g.scope_value) from agent_principal_scope_grants g
-                       where g.tenant_id = ep.tenant_id and g.principal_id = ep.id), '[]'::jsonb) as "dataScopes"
+             ep.authorization_version as "authorizationVersion"
         from execution_principals ep
        where ep.tenant_id = ${tenantId} and ep.kind = 'agent' and ep.agent_id = ${agentId}
     `
@@ -140,16 +135,9 @@ export class PostgresAgentService {
     return row
   }
 
-  /** Runtime and release checks must ignore role grants whose role has since been disabled. */
+  /** 岗位角色已删除（RO-S3）：与 getAgentPrincipal 相同，保留给发布检查与夹具。 */
   async getAgentExecutionPrincipal(agentId: string, sql: DatabaseClient | DatabaseTransaction = this.database): Promise<AgentPrincipalGovernance> {
-    const principal = await this.getAgentPrincipal(agentId, sql)
-    const activeRoles = await sql<{ id: string }[]>`
-      select g.role_id as id from agent_principal_role_grants g
-        join roles r on r.tenant_id = g.tenant_id and r.id = g.role_id and r.status = 'active'
-       where g.tenant_id = ${tenantId} and g.principal_id = ${principal.principalId}
-       order by g.role_id
-    `
-    return { ...principal, roleIds: activeRoles.map(role => role.id) }
+    return this.getAgentPrincipal(agentId, sql)
   }
 
   /** 单个版本；不存在时返回 undefined。 */
@@ -168,57 +156,31 @@ export class PostgresAgentService {
     const actor = await this.requireActor(input.actor)
     const configuration = normalizeConfiguration(input, actor.displayName, actor.department)
     assertConfiguration(configuration)
-    if (!Array.isArray(input.executionRoleIds ?? []) || !Array.isArray(input.executionDataScopes ?? [])
-      || (input.executionRoleIds ?? []).some(role => typeof role !== 'string' || !role.trim())
-      || (input.executionDataScopes ?? []).some(scope => typeof scope !== 'string' || !scope.trim() || scope.length > 128)) {
-      throw invalidRequest('Agent 执行授权参数无效')
-    }
-    if (!Array.isArray(input.visibleRoleIds ?? [])
-      || (input.visibleRoleIds ?? []).some(role => typeof role !== 'string' || !role.trim())) {
-      throw invalidRequest('Agent 可见角色参数无效')
-    }
-    const visibleRoleIds = unique(input.visibleRoleIds ?? [])
-    const executionRoleIds = unique(input.executionRoleIds ?? [])
-    const executionDataScopes = unique(input.executionDataScopes ?? [])
-    await this.assertInitialAgentGrants(unique([...visibleRoleIds, ...executionRoleIds]))
-    // 授出不超过自身（功能规则第 13 节）：创建时的执行授权同样受约束。
-    await assertAgentAccessWithinActor(this.database, actor.id, {
-      roleIds: executionRoleIds, dataScopes: executionDataScopes,
-      widened: executionRoleIds.length > 0 || executionDataScopes.length > 0,
-    })
+    // 可见范围（RO-S2）：创建时选填，缺省为无人可见，之后在“权限”中设置。
+    const visibility = input.visibility === undefined
+      ? { all: false, departments: [], userIds: [] }
+      : await normalizeVisibility(this.database, input.visibility, 'Agent 可见范围')
+    // 岗位角色已删除（RO-S3）：旧客户端传入的执行授权忽略；能力在“权限”中批准，创建时没有任何批准。
     await this.assertCapabilityReferences(configuration.skills, configuration)
     await this.assertMcpConnectorSelection(configuration.mcpScope)
     const versionId = `agent-version-${randomUUID()}`
     const version = '0.1.0'
     const spec = agentSpecFromConfiguration(configuration, version)
-    const principalId = `principal-agent-${configuration.id}`
 
     await this.database.begin(async transaction => {
       await transaction`
         insert into agents (
           id, tenant_id, name, description, welcome_message, owner_user_id, created_by,
-          status, draft_version_id, visible_role_ids
+          status, draft_version_id
         ) values (
           ${configuration.id}, ${tenantId}, ${configuration.name}, ${configuration.description},
-          ${configuration.welcomeMessage}, ${actor.id}, ${actor.id}, 'draft', null,
-          ${transaction.json(visibleRoleIds)}
+          ${configuration.welcomeMessage}, ${actor.id}, ${actor.id}, 'draft', null
         )
       `
+      await replaceVisibility(transaction, 'agent', configuration.id, visibility, actor.id)
       await insertDraftVersion(transaction, {
         id: versionId, agentId: configuration.id, version, configuration, spec, createdBy: actor.id, sourceVersion: null,
       })
-      // Visibility is not execution authorization. Empty grants fail closed;
-      // only explicit creation grants or a later access update can enable it.
-      if (executionRoleIds.length) await transaction`
-        insert into agent_principal_role_grants ${transaction(executionRoleIds.map(roleId => ({
-          tenant_id: tenantId, principal_id: principalId, role_id: roleId,
-        })))}
-      `
-      if (executionDataScopes.length) await transaction`
-        insert into agent_principal_scope_grants ${transaction(executionDataScopes.map(scope => ({
-          tenant_id: tenantId, principal_id: principalId, scope_value: scope,
-        })))}
-      `
       await transaction`
         update agents set draft_version_id = ${versionId}, updated_at = now()
          where tenant_id = ${tenantId} and id = ${configuration.id}
@@ -226,15 +188,6 @@ export class PostgresAgentService {
       await appendAgentAudit(transaction, { actorId: actor.id, action: 'agent.create', agentId: configuration.id, detail: `创建 Agent ${version}` })
     })
     return this.requireAgentResult(configuration.id, versionId)
-  }
-
-  private async assertInitialAgentGrants(roleIds: string[]) {
-    if (roleIds.length === 0) return
-    const rows = await this.database<{ id: string }[]>`
-      select id from roles where tenant_id = ${tenantId} and status = 'active'
-        and id in ${this.database(roleIds)}
-    `
-    if (rows.length !== roleIds.length) throw invalidRequest('Agent 授权包含无效或停用角色')
   }
 
   async getMutationSnapshot(agentId: string): Promise<AgentMutationSnapshot> {

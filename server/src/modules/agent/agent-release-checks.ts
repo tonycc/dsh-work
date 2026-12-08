@@ -2,7 +2,8 @@ import { tenantId } from '../../domain/tenant.ts'
 import { capabilityFlagsFromSpec, type AgentCapabilityFlags } from '../../domain/agent-capabilities.ts'
 import type { AgentMcpScope, AgentVersionStatus } from '../../domain/types.ts'
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
-import { resolveAudienceCeiling } from '../authorization/agent-audience-ceiling.ts'
+import { declaredCapabilityKeys, unapprovedForDeclared } from '../authorization/agent-capability-approvals.ts'
+import { describeVisibility, isEmptyVisibility, readNormalizedVisibility, readOneVisibility } from '../authorization/resource-visibility.ts'
 import type { PostgresSkillService } from '../skill/postgres-skill-service.ts'
 import type { McpScopePort } from '../tool/postgres-mcp-connector-service.ts'
 import { unavailableSkillTools } from '../runtime/builtin-tools.ts'
@@ -14,7 +15,7 @@ import type { PostgresAgentService } from './postgres-agent-service.ts'
 type Sql = DatabaseClient | DatabaseTransaction
 
 export interface ReleaseCheck {
-  id: 'audience' | 'roles' | 'principal' | 'dependencies' | 'authorization' | 'mcp' | 'cases'
+  id: 'audience' | 'capabilities' | 'principal' | 'dependencies' | 'authorization' | 'mcp' | 'cases'
   label: string
   passed: boolean
   detail: string
@@ -57,7 +58,7 @@ export function sameBehavior(left: Pick<VersionShape, 'agentSpec' | 'mcpScope'>,
 }
 
 /**
- * 验证前检查与发布复核共用的唯一实现：可见角色、岗位角色、执行身份、Skill 依赖、能力所需授权、MCP 范围、验证案例。
+ * 验证前检查与发布复核共用的唯一实现：可见范围、能力授权、执行身份、Skill 依赖、能力所需工具、MCP 范围、验证案例。
  * 发布时在加锁的事务内传入事务连接调用。
  */
 export async function evaluateReleaseChecks(
@@ -66,25 +67,12 @@ export async function evaluateReleaseChecks(
   agentId: string,
   version: VersionShape,
 ): Promise<ReleaseCheck[]> {
-  const [agent] = await sql<{ visibleRoleIds: string[] }[]>`
-    select visible_role_ids as "visibleRoleIds" from agents where tenant_id = ${tenantId} and id = ${agentId}
-  `
-  const audience = agent?.visibleRoleIds ?? []
-  const activeAudience = audience.length ? await sql<{ id: string }[]>`
-    select id from roles where tenant_id = ${tenantId} and status = 'active' and id = any(${audience})
-  ` : []
+  const visibility = await readNormalizedVisibility(sql, 'agent', agentId)
   const principal = await deps.agents.getAgentExecutionPrincipal(agentId, sql)
   const missing = deps.skills ? await deps.skills.unpublishedReferences(version.skills) : []
   let authorizationError: string | undefined
-  // Validation runs under the audience ceiling, so what the declared capabilities need
-  // must be reachable by the visible roles too, not only granted to the Agent.
-  const ceiling = await resolveAudienceCeiling(sql, agentId, principal)
-  // 项目空间 S0：团队空间按 Agent 全部岗位角色执行，可见角色以外的角色不在验证范围内。
-  const unverifiedRoleIds = principal.roleIds.filter(role => !ceiling.roleIds.includes(role))
-  const unverifiedRoles = unverifiedRoleIds.length ? await sql<{ name: string }[]>`
-    select name from roles where tenant_id = ${tenantId} and status = 'active' and id = any(${unverifiedRoleIds})
-     order by name
-  ` : []
+  // 能力授权（RO-S3）：版本声明的能力须全部已批准；平台默认的“检索企业知识库”不阻断。
+  const unapproved = await unapprovedForDeclared(sql, agentId, declaredCapabilityKeys(version))
   try {
     if (deps.skills && !missing.length) {
       const runtimeSkills = await deps.skills.resolveRuntimeSkills(version.skills)
@@ -104,14 +92,12 @@ export async function evaluateReleaseChecks(
     }
   }
   const examples = version.examplePrompts.filter(item => item.trim())
-  const audienceError = !audience.length ? '请在岗位权限中选择至少一个可见角色'
-    : activeAudience.length !== audience.length ? '可见角色包含不存在或已停用的角色' : undefined
+  const audienceError = isEmptyVisibility(visibility) ? '请选择谁能用这个 Agent' : undefined
   return [
-    { id: 'audience', label: '可见角色', passed: !audienceError, detail: audienceError ?? `${audience.length} 个当前有效角色可以请求工作` },
-    // 岗位角色必填：Agent 作为 AI 员工必须由管理员明确授予至少一个当前有效的岗位角色（已停用的授予不计）。
+    { id: 'audience', label: '可见范围', passed: !audienceError, detail: audienceError ?? describeVisibility(await readOneVisibility(sql, 'agent', agentId)) },
     {
-      id: 'roles', label: '岗位角色', passed: principal.roleIds.length > 0,
-      detail: principal.roleIds.length ? `持有 ${principal.roleIds.length} 个当前有效岗位角色` : '请在岗位权限中授予至少一个有效的岗位角色',
+      id: 'capabilities', label: '能力授权', passed: !unapproved.length,
+      detail: unapproved.length ? `待批准：${unapproved.join('、')}` : '声明的能力都已批准',
     },
     {
       id: 'principal', label: '执行身份', passed: principal.status === 'active',
@@ -122,11 +108,8 @@ export async function evaluateReleaseChecks(
       detail: missing.length ? `不可用：${missing.join('、')}` : '所有 Skill 均为可用的已发布版本',
     },
     {
-      id: 'authorization', label: '能力所需授权', passed: !authorizationError,
-      detail: authorizationError ?? `已声明的能力都已获授权；验证按可见角色可及的权限执行（${ceiling.roleIds.length} 个角色、${ceiling.dataScopes.length} 个数据范围）`,
-      ...(unverifiedRoles.length ? {
-        warning: `岗位角色“${unverifiedRoles.map(role => role.name).join('、')}”不在可见角色内，验证不会覆盖这些角色。`,
-      } : {}),
+      id: 'authorization', label: '能力所需工具', passed: !authorizationError,
+      detail: authorizationError ?? '所选 Skill 需要的工具都可用',
     },
     {
       id: 'mcp', label: 'MCP 范围', passed: !mcpError,

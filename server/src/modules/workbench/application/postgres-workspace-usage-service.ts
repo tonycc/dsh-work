@@ -205,7 +205,7 @@ export class PostgresWorkspaceUsageService {
       await this.authorization.requireTeamRole(workspaceId, actorUserId, ['owner', 'admin'], { purpose: 'read' })
     } catch (error) {
       if (error instanceof AuthorizationDeniedError && error.status === 403) {
-        throw authorizationDenied('仅负责人或管理员可以查看空间用量')
+        throw authorizationDenied('仅负责人或协管人可以查看空间用量')
       }
       throw error
     }

@@ -17,6 +17,9 @@ import { registerDataProtectionRoutes } from './http/admin/data-protection-route
 import { PostgresDataProtectionAdminService } from './modules/admin/application/postgres-data-protection-admin-service.ts'
 import { PostgresModelUsageService } from './modules/admin/application/postgres-model-usage-service.ts'
 import { registerOrganizationRoutes } from './http/admin/organization-routes.ts'
+import { registerVisibilityRoutes } from './http/admin/visibility-routes.ts'
+import { previewVisibilityAudience } from './modules/authorization/visibility-audience.ts'
+import { listVisibilityOptions } from './modules/authorization/visibility-options.ts'
 import { PostgresOrganizationService } from './modules/organization/postgres-organization-service.ts'
 import { registerIdentityAdministrationRoutes } from './http/admin/identity-routes.ts'
 import { Router, envelope, httpResult } from './http/router.ts'
@@ -38,6 +41,7 @@ import { registerKnowledgeRoutes } from './http/workbench/knowledge-routes.ts'
 import { registerKnowledgeAdminRoutes } from './http/admin/knowledge-admin-routes.ts'
 import { registerWorkspaceTimelineRoutes } from './http/workbench/workspace-timeline-routes.ts'
 import { registerLocalAuthRoutes } from './http/local-auth-routes.ts'
+import { registerLocalSetupRoutes } from './http/local-setup-routes.ts'
 import { registerDingTalkAuthRoutes } from './http/dingtalk-auth-routes.ts'
 import { registerDingTalkAdminRoutes } from './http/admin/dingtalk-admin-routes.ts'
 import { DingTalkAdministrationService } from './modules/identity/dingtalk/dingtalk-admin-service.ts'
@@ -73,6 +77,8 @@ import { ExecutionContainerPythonRunner } from './modules/runtime/execution-cont
 import { normalizePythonPackageName } from './modules/skill/skill-installation-plan.ts'
 import { loadBuiltinSkillCatalog } from './modules/skill/builtin-skills.ts'
 import { AgentRecommendationService } from './modules/agent/agent-recommendation-service.ts'
+import { AgentUserQuestionService } from './modules/agent/agent-user-question-service.ts'
+import { AgentPlanService } from './modules/agent/agent-plan-service.ts'
 import { SkillSubmissionService } from './modules/skill/skill-submission-service.ts'
 import { registerSkillSubmissionRoutes } from './http/workbench/skill-submission-routes.ts'
 import { SkillSubmissionReviewService } from './modules/skill/skill-submission-review-service.ts'
@@ -163,6 +169,8 @@ const serverVersion = serverPackage.version
 /** 错误记录样本中的服务端版本（与前端构建注入的版本号同源）。 */
 const releaseVersion = serverPackage.releaseVersion ?? null
 const host = process.env.DSH_WORK_SERVER_HOST ?? '127.0.0.1'
+/** 停机时进行中的普通请求的宽限；之后强制断开剩余连接（主要是 SSE 长连接），让收尾得以执行。 */
+const SHUTDOWN_CONNECTION_GRACE_MS = 2_000
 
 async function start() {
   const databaseUrl = process.env.DSH_WORK_DATABASE_URL
@@ -280,6 +288,10 @@ async function start() {
     new IdentityAdministrationService(database),
   )
   registerOrganizationRoutes(router, new PostgresOrganizationService(database))
+  registerVisibilityRoutes(router, {
+    list: () => listVisibilityOptions(database),
+    audience: (visibility, actor) => previewVisibilityAudience(database, visibility, actor),
+  })
   // 管理端录入的厂商密钥以 DSH_CREDENTIAL_MASTER_KEY 加密保存；未配置主密钥时不能录入，模型网关也无法转发。
   const modelRepository = new PostgresModelGovernanceRepository(database, credentialSecrets)
 
@@ -382,6 +394,8 @@ async function start() {
     controlledMemory: PostgresControlledMemoryService
     projectTaskTools: ProjectTaskTools
     agentRecommendations: AgentRecommendationService
+    userQuestions: AgentUserQuestionService
+    plans: AgentPlanService
     knowledge: WeKnoraKnowledgeProvider
     skillSubmissions: SkillSubmissionService
   }>({
@@ -391,6 +405,8 @@ async function start() {
     controlledMemory: '经验迭代服务',
     projectTaskTools: '项目任务工具',
     agentRecommendations: '推荐服务',
+    userQuestions: '提问服务',
+    plans: '计划服务',
     knowledge: '企业知识检索服务',
     skillSubmissions: 'Skill 提交服务',
   })
@@ -485,6 +501,8 @@ async function start() {
         ? recommendations.listColleagues(manifest, signal)
         : recommendations.recommend(manifest, input, signal)
     },
+    proposePlanTool: async (input, manifest, signal) => runtimePorts.require('plans').propose(manifest, input, signal),
+    askUserTool: async (input, manifest, signal) => runtimePorts.require('userQuestions').ask(manifest, input, signal),
     knowledgeSearchTool: async (input, manifest, callNumber, signal) => {
       const provider = runtimePorts.require('knowledge')
       if (!provider.searchForTool) throw new Error('企业知识检索服务尚未就绪')
@@ -640,6 +658,8 @@ async function start() {
   const projects = new PostgresProjectService(database, workspaceAgentMembers, projectArchive)
   runtimePorts.provide('projectTaskTools', new ProjectTaskTools(projects, database))
   conversations.setRecommendationReader(runtimePorts.provide('agentRecommendations', new AgentRecommendationService(database, agents, authorization)))
+  conversations.setUserQuestionReader(runtimePorts.provide('userQuestions', new AgentUserQuestionService(database)))
+  conversations.setPlanReader(runtimePorts.provide('plans', new AgentPlanService(database)))
   // AG-03：仓库先建，orchestration 的执行前复核用它反查任务状态（暂停/停用兜底）。
   const automationRepository = new PostgresAutomationRepository(database)
   const orchestration = runtimePorts.provide('orchestration', new RunOrchestrationService(
@@ -846,6 +866,20 @@ async function start() {
     }
   })
 
+  // 浏览器初始化向导第一步（见 docs/release/local-authentication.md）：只返回状态与锁定版本，不含路径。
+  registerLocalSetupRoutes(router, localAuthentication, async () => {
+    const databaseInfo = await checkDatabase(database).catch(() => null)
+    const disk = await freeSpace(dataRoot, diskThresholds(platformSettings)).catch(() => null)
+    return {
+      database: databaseInfo ? { status: 'available', version: databaseInfo.serverVersion } : { status: 'unavailable' },
+      dsh: dsh.value && dshCapability.status === 'available'
+        ? { status: 'available', version: dsh.value.version, commit: dsh.value.commit }
+        : { status: dshCapability.status === 'available' ? 'unavailable' : dshCapability.status },
+      executionContainer: { status: (await currentExecutionContainerCapability()).status },
+      disk: disk ? { status: disk.low ? 'low' : 'available', freeBytes: disk.freeBytes } : { status: 'unavailable' },
+      credentialKey: { status: credentialSecrets ? 'configured' : 'missing' },
+    }
+  })
   // Public and unauthenticated (nginx exposes it for release checks): statuses only.
   // Runtime versions, commits, paths and run counts stay behind the admin health API.
   router.get('/health', async () =>
@@ -892,6 +926,10 @@ async function start() {
         process.exit(0)
       })()
     })
+    // server.close() 只在所有连接结束后回调，而实时推送（SSE）长连接不会自己结束：只要有人开着页面，
+    // 上面的收尾就不会执行，直到 launchd 超时强杀。空闲连接立即关闭，给进行中的普通请求留宽限后强制断开。
+    server.closeIdleConnections()
+    setTimeout(() => server.closeAllConnections(), SHUTDOWN_CONNECTION_GRACE_MS).unref()
   }
   process.once('SIGINT', shutdown)
   process.once('SIGTERM', shutdown)

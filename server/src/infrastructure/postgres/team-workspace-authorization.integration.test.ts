@@ -10,6 +10,7 @@ import { classifyHttpError } from '../../http/router.ts'
 import { createDatabase, type DatabaseClient } from './database.ts'
 import { createThrowawayDatabase, type ThrowawayDatabase } from './test-database.ts'
 import { fixtureAgentSpec } from '../../testing/agent-spec-fixture.ts'
+import { grantRoleVisibility } from '../../testing/visibility-fixture.ts'
 
 const databaseUrl = process.env.DSH_WORK_TEST_DATABASE_URL
 if (!databaseUrl) throw new Error('DSH_WORK_TEST_DATABASE_URL 未配置')
@@ -587,7 +588,7 @@ test('listGrantSources groups active sources by capability and includes legacy s
 // 4. Agent candidate filtering for team spaces
 // ---------------------------------------------------------------------------
 
-test('listWorkspaceAgentCandidates filters by publish state, join allowance, visible roles and membership', async () => {
+test('listWorkspaceAgentCandidates filters by publish state, join allowance, visibility and membership', async () => {
   const workspaceId = `ws-t2-cand-${suffix}`
   await createTeamWorkspace(workspaceId, [{ userId: 'U00001', role: 'owner' }])
 
@@ -621,13 +622,9 @@ test('listWorkspaceAgentCandidates filters by publish state, join allowance, vis
     status: 'published',
   })
 
-  // Session-provided roles resolve the same way listWorkbenchAgents does:
-  // the platform-admin-visible candidate and the seeded assistant both match.
+  // 可见范围按人判定（RO-S2）：会话里带的角色不再影响候选。
   const sessionCandidates = await agents.listWorkspaceAgentCandidates(workspaceId, 'U00001', ['role-platform-admin'])
-  assert.deepEqual(
-    sessionCandidates.map(item => item.id).sort(),
-    [wrongRole.id, 'agent-dsh-work-assistant'].sort(),
-  )
+  assert.deepEqual(sessionCandidates.map(item => item.id).sort(), [...ids].sort())
 
   // The personal-space list path is untouched: every previously listed agent is still listed.
   const personalListAfter = (await agents.listWorkbenchAgents('U00001')).map(agent => agent.id)
@@ -693,8 +690,8 @@ async function createUser(id: string, displayName: string) {
   // 读门禁用例要过 authorizeWorkbench 的 workbench:use 检查，因此本人测试用户
   // 需要员工角色（该文件其余用例只查 requireTeamRole，不依赖平台权限）。
   await database`
-    insert into user_roles (tenant_id, user_id, role_id, source_key)
-    values (${tenantId}, ${id}, 'role-employee', 'local')
+    insert into user_roles (tenant_id, user_id, role_id)
+    values (${tenantId}, ${id}, 'role-employee')
     on conflict do nothing
   `
 }
@@ -816,7 +813,7 @@ async function createCandidateAgent(input: {
         ${versionId}, ${tenantId}, ${input.id}, '1.0.0', ${versionStatus}, 'U00001', '候选过滤测试', ${transaction.json(fixtureAgentSpec({ agentId: input.id, version: '1.0.0', name: '候选测试 Agent', description: '用于验证团队空间 Agent 候选过滤。', welcomeMessage: '', examplePrompts: ['测试'] as string[], systemPrompt: '你是候选测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [] as string[] }))}
       )
     `
-    await transaction`update agents set visible_role_ids = ${transaction.json(input.roleIds)} where tenant_id = ${tenantId} and id = ${input.id}`
+    await grantRoleVisibility(transaction, 'agent', input.id, input.roleIds)
     if (input.status !== 'draft') {
       await transaction`
         update agents set active_version_id = ${versionId}
@@ -850,19 +847,6 @@ async function expectTypedDenial(label: string, message: string, run: () => Prom
   assert.equal(mapped.error.code, 'permission_denied')
 }
 
-/** 测试 Agent Principal 获得调用者角色和其声明的最小数据范围。 */
-async function grantAgentExecution(agentId: string) {
-  const principalId = `principal-agent-${agentId}`
-  await database`
-    insert into agent_principal_role_grants (tenant_id, principal_id, role_id)
-    values (${tenantId}, ${principalId}, 'role-employee')
-  `
-  await database`
-    insert into agent_principal_scope_grants (tenant_id, principal_id, scope_value)
-    values (${tenantId}, ${principalId}, 'enterprise:authorized')
-  `
-}
-
 /** 最小可用的已发布 Agent 版本 + 空间级 agent 授权（无 skill/tool 依赖）。 */
 async function seedAuthorizableAgent(workspaceId: string, versionId: string, visibleRoleIds: string[] = ['role-employee']) {
   const agentId = `${versionId}-agent`
@@ -882,13 +866,12 @@ async function seedAuthorizableAgent(workspaceId: string, versionId: string, vis
       ${versionId}, ${tenantId}, ${agentId}, '1.0.0', 'published', 'U00008', '5-T4 测试版本', ${database.json(fixtureAgentSpec({ agentId: agentId, version: '1.0.0', name: '5-T4 测试 Agent', description: '5-T4 用例版本。', welcomeMessage: '', examplePrompts: [] as string[], systemPrompt: '你是 5-T4 测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [] as string[] }))}
     )
   `
-  await database`update agents set visible_role_ids = ${database.json(visibleRoleIds)} where tenant_id = ${tenantId} and id = ${agentId}`
+  await grantRoleVisibility(database, 'agent', agentId, visibleRoleIds)
   await database`
     insert into workspace_capability_grants (tenant_id, workspace_id, capability_type, capability_version_id)
     values (${tenantId}, ${workspaceId}, 'agent', ${versionId})
     on conflict do nothing
   `
-  await grantAgentExecution(agentId)
 }
 
 test('5-T4 后续：三处原先落 500/409 的授权拒绝已类型化为 403（消息不变）', async () => {
@@ -899,8 +882,8 @@ test('5-T4 后续：三处原先落 500/409 的授权拒绝已类型化为 403�
   await createTeamWorkspace(roleScopeWorkspace, [{ userId: 'U00001', role: 'owner' }])
   await seedAuthorizableAgent(roleScopeWorkspace, roleScopeVersion, ['role-platform-admin'])
   await expectTypedDenial(
-    'authorizeRuntime 角色不在 Agent 可见范围',
-    '当前用户角色不可使用所选 Agent',
+    'authorizeRuntime 不在 Agent 可见范围',
+    '你不在所选 Agent 的可见范围内，不可使用',
     () => authorization.authorizeRuntime({
       userId: 'U00001',
       workspaceId: roleScopeWorkspace,
@@ -928,8 +911,7 @@ test('5-T4 后续：三处原先落 500/409 的授权拒绝已类型化为 403�
       ${noGrantVersion}, ${tenantId}, ${`${noGrantWorkspace}-agent`}, '1.0.0', 'published', 'U00008', '5-T4 测试版本', ${database.json(fixtureAgentSpec({ agentId: `${noGrantWorkspace}-agent`, version: '1.0.0', name: '5-T4 无授权 Agent', description: '5-T4 用例。', welcomeMessage: '', examplePrompts: [] as string[], systemPrompt: '你是 5-T4 测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [] as string[] }))}
     )
   `
-  await database`update agents set visible_role_ids = ${database.json(['role-employee'] as string[])} where tenant_id = ${tenantId} and id = ${`${noGrantWorkspace}-agent`}`
-  await grantAgentExecution(`${noGrantWorkspace}-agent`)
+  await grantRoleVisibility(database, 'agent', `${noGrantWorkspace}-agent`, ['role-employee'])
   await expectTypedDenial(
     'requireWorkspaceCapabilities 未配置授权',
     '工作空间未配置Agent授权',
@@ -968,70 +950,38 @@ test('5-T4 后续：三处原先落 500/409 的授权拒绝已类型化为 403�
 // 项目空间 S0：团队交付边界 = 全体现任成员
 // ---------------------------------------------------------------------------
 
-test('项目空间 S0：团队 Run 角色只取 Agent 授权，数据范围取全体现任成员交集', async () => {
+test('项目空间 S0：团队 Run 不携带角色（RO-S3）与数据范围（RO-S1）', async () => {
   const workspaceId = `ws-s0-audience-${suffix}`
   const versionId = `${workspaceId}-version`
-  const agentId = `${versionId}-agent`
-  const principalId = `principal-agent-${agentId}`
   const ownerId = `user-s0-owner-${suffix}`
   const memberId = `user-s0-member-${suffix}`
   const narrowId = `user-s0-narrow-${suffix}`
-  const scopeA = `scope-s0-a-${suffix}`
-  const scopeB = `scope-s0-b-${suffix}`
   await createUser(ownerId, 'S0 负责人')
   await createUser(memberId, 'S0 成员')
   await createUser(narrowId, 'S0 窄范围员工')
-  for (const [userId, scopes] of [[ownerId, [scopeA, scopeB]], [memberId, [scopeA, scopeB]], [narrowId, [scopeA]]] as const) {
-    for (const scope of scopes) {
-      await database`
-        insert into data_scope_grants (id, tenant_id, subject_type, subject_id, scope_code, scope_value)
-        values (${`grant-${randomUUID()}`}, ${tenantId}, 'user', ${userId}, 'capability', ${scope})
-      `
-    }
-  }
   await createTeamWorkspace(workspaceId, [
     { userId: ownerId, role: 'owner' },
     { userId: memberId, role: 'member' },
   ])
   await seedAuthorizableAgent(workspaceId, versionId)
-  // Agent 另持有成员都不具备的岗位角色，以及 A、B 两个数据范围。
-  await database`
-    insert into agent_principal_role_grants (tenant_id, principal_id, role_id)
-    values (${tenantId}, ${principalId}, 'role-platform-admin')
-  `
-  for (const scope of [scopeA, scopeB]) {
-    await database`
-      insert into agent_principal_scope_grants (tenant_id, principal_id, scope_value)
-      values (${tenantId}, ${principalId}, ${scope})
-    `
-  }
+  // 旧的岗位角色与数据范围授权行仍在，但不再读取。
   const run = () => authorization.authorizeTeamRunExecution({ userId: memberId, workspaceId, agentVersionId: versionId })
 
   const full = await run()
-  assert.ok(full.roleIds.includes('role-platform-admin'), '角色只取 Agent 授权，不与发起人求交')
-  assert.ok(full.dataScopes.includes(scopeA) && full.dataScopes.includes(scopeB))
+  assert.deepEqual(full.roleIds, [])
+  // 数据范围已停用（RO-S1）：旧授权行仍在，但决策不再携带。
+  assert.deepEqual(full.dataScopes, [])
 
-  // 加入只具备 A 的员工（只读成员同样计入交付边界）：B 不再可交付。
+  // 加入只具备 A 的员工（只读成员）：不再有范围收紧。
   await database`
     insert into workspace_members (tenant_id, workspace_id, user_id, member_role, added_by)
     values (${tenantId}, ${workspaceId}, ${narrowId}, 'viewer', ${ownerId})
   `
   const narrowed = await run()
-  assert.ok(narrowed.dataScopes.includes(scopeA))
-  assert.ok(!narrowed.dataScopes.includes(scopeB), '共同数据范围随成员加入收紧')
-  assert.ok(narrowed.roleIds.includes('role-platform-admin'), '岗位角色不随成员组成变化')
+  assert.deepEqual(narrowed.dataScopes, [])
+  assert.deepEqual(narrowed.roleIds, [])
 
-  // 停用账号不能读取任何内容，不计入交付边界。
-  await database`update users set status = 'disabled' where tenant_id = ${tenantId} and id = ${narrowId}`
-  assert.ok((await run()).dataScopes.includes(scopeB))
-  await database`update users set status = 'active' where tenant_id = ${tenantId} and id = ${narrowId}`
-
-  // 移除后恢复（只影响新的授权决策）。
-  await database`delete from workspace_members where tenant_id = ${tenantId} and workspace_id = ${workspaceId} and user_id = ${narrowId}`
-  assert.ok((await run()).dataScopes.includes(scopeB))
-
-  // 个人请求保持原契约：角色仍与员工求交。
   const standalone = await authorization.authorizeRuntime({ userId: memberId, agentVersionId: versionId })
-  assert.ok(!standalone.roleIds.includes('role-platform-admin'))
-  assert.ok(standalone.dataScopes.includes(scopeB))
+  assert.deepEqual(standalone.roleIds, [])
+  assert.deepEqual(standalone.dataScopes, [])
 })

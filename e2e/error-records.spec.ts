@@ -106,6 +106,9 @@ test('administrator reviews each run problem with where it stopped, its likely c
   await expect(drawer.getByText('项目空间')).toBeVisible()
   const explain = drawer.getByRole('region', { name: '可能原因与处理' })
   await expect(explain.getByText('可能原因与处理 · 运行时执行失败')).toBeVisible()
+  // 失败分层：平台原因；不会自动重试的不显示自动重试说明。
+  await expect(explain.getByText('分类：平台原因')).toBeVisible()
+  await expect(explain.getByText(/^自动重试：/)).toHaveCount(0)
   await expect(explain.getByRole('group', { name: '系统健康' })).toContainText('当前状态，不代表发生时')
   await expect(explain.getByRole('link', { name: '打开系统健康' })).toHaveAttribute('href', '/health')
   // DSH 失败信息（EL8）：只有结构化字段与命中的规则（文件名），没有诊断原文；同类按规则。
@@ -133,6 +136,13 @@ test('administrator reviews each run problem with where it stopped, its likely c
   // 没有 DSH 失败信息的运行不显示这一区块。
   await expect(drawer.getByRole('region', { name: '可能原因与处理' })).toBeVisible()
   await expect(drawer.getByRole('region', { name: 'DSH 失败信息' })).toHaveCount(0)
+  // 上下文回执：只有类型、大小、摘要与投递方式；员工消息与附件不显示名称，按需 Skill 标出是否激活。
+  const receipt = drawer.getByRole('region', { name: '上下文回执' })
+  await expect(receipt.getByRole('row').filter({ hasText: '企业知识' })).toContainText('采购付款制度')
+  await expect(receipt.getByRole('row').filter({ hasText: '合同审阅 ·' })).toContainText('已激活')
+  await expect(receipt.getByRole('row').filter({ hasText: 'PDF 处理' })).toContainText('未激活')
+  await expect(receipt.getByRole('row').filter({ hasText: '附件' })).toContainText('挂载为文件')
+  await expect(receipt).not.toContainText('付款条款')
   await drawer.getByRole('button', { name: '查看该运行的错误记录（1 条）' }).click()
   await expect(panel.getByRole('tab', { name: '错误' })).toHaveAttribute('aria-selected', 'true')
   await expect(panel.getByText(/^只看同类：/)).toHaveCount(0)

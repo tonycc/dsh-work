@@ -14,9 +14,9 @@ const releaseStep = `${adminUrl}/agents/${agentId}/draft?step=release`
 
 const access = {
   agentId, revision: 1, principalId: `principal-agent-${agentId}`, principalStatus: 'active',
-  visibleRoleIds: ['role-employee'], roleIds: ['role-employee'], dataScopes: ['当前工作空间'],
-  roleOptions: [{ id: 'role-employee', name: '员工', status: 'active' }], scopeOptions: [],
-  capabilities: [], routines: [],
+  visibility: { all: true, departments: [], users: [] },
+  capabilities: [{ key: 'knowledge', kind: 'knowledge', label: '检索企业知识库', approved: true, platformDefault: true }],
+  routines: [],
 }
 
 const passedChecks = { runRecorded: true, executionSucceeded: true, outputNonEmpty: true }
@@ -56,7 +56,7 @@ function overview(current: ReturnType<typeof validation> | null, overrides: Reco
       { source: 'custom', sourceRef: 'test-case-1', prompt: '只能访问授权数据时你会怎么做？' },
     ],
     checks: [
-      { id: 'audience', label: '可见角色', passed: true, detail: '1 个可见角色' },
+      { id: 'audience', label: '可见范围', passed: true, detail: '全体员工' },
       { id: 'authorization', label: '工具授权', passed: true, detail: '已获授权' },
       { id: 'cases', label: '验证案例', passed: true, detail: '2 个案例' },
     ],
@@ -77,7 +77,7 @@ async function serveRelease(page: Page, release: ReturnType<typeof overview>) {
 
 test.beforeEach(async ({ page }) => {
   await page.route(`**/api/admin/v1/agents/${agentId}/access`, route => route.fulfill({ json: { data: access } }))
-  await page.route(`**/api/admin/v1/agents/${agentId}/access/audience-preview`, route => route.fulfill({ json: { data: { userCount: 8, includesActor: true } } }))
+  await page.route('**/api/admin/v1/visibility-options/audience?*', route => route.fulfill({ json: { data: { userCount: 8, includesActor: true } } }))
 })
 
 test('旧发布地址落到草稿流程的验证与发布步骤，检查全部通过时自动开始验证', async ({ page }) => {
@@ -116,18 +116,18 @@ test('旧发布地址落到草稿流程的验证与发布步骤，检查全部�
   await expect(page).toHaveURL(new RegExp(`/agents/${agentId}/draft\\?step=release$`))
 })
 
-test('缺少可见角色时在抽屉中调整岗位权限，不离开验证与发布', async ({ page }) => {
-  await page.route(`**/api/admin/v1/agents/${agentId}/access`, route => route.fulfill({ json: { data: { ...access, visibleRoleIds: [] } } }))
+test('没有设置谁能用它时在抽屉中调整权限，不离开验证与发布', async ({ page }) => {
+  await page.route(`**/api/admin/v1/agents/${agentId}/access`, route => route.fulfill({ json: { data: { ...access, visibility: { all: false, departments: [], users: [] } } } }))
   await serveRelease(page, overview(null, {
-    checks: [{ id: 'audience', label: '可见角色', passed: false, detail: '还没有设置可见角色' }],
+    checks: [{ id: 'audience', label: '可见范围', passed: false, detail: '请选择谁能用这个 Agent' }],
   }))
   await page.goto(releaseStep)
-  const summary = page.getByRole('region', { name: '岗位权限摘要' })
-  await expect(summary).toContainText('还没有设置可见角色')
+  const summary = page.getByRole('region', { name: '权限摘要' })
+  await expect(summary).toContainText('还没有设置谁能用它')
   await summary.getByRole('button', { name: '调整' }).click()
-  const drawer = page.getByRole('dialog', { name: '岗位权限', exact: true })
+  const drawer = page.getByRole('dialog', { name: '权限', exact: true })
   await expect(drawer).toBeVisible()
-  await expect(drawer.getByRole('region', { name: '岗位权限' })).toBeVisible()
+  await expect(drawer.getByRole('region', { name: '权限' })).toBeVisible()
   await expect(page).toHaveURL(new RegExp(`/draft\\?step=release$`))
   await drawer.getByRole('button', { name: 'Close this dialog' }).click()
   await expect(drawer).toBeHidden()
@@ -136,10 +136,10 @@ test('缺少可见角色时在抽屉中调整岗位权限，不离开验证与�
 
 test('验证前检查未通过时不能开始验证', async ({ page }) => {
   await serveRelease(page, overview(null, {
-    checks: [{ id: 'audience', label: '可见角色', passed: false, detail: '还没有设置可见角色' }],
+    checks: [{ id: 'audience', label: '可见范围', passed: false, detail: '请选择谁能用这个 Agent' }],
   }))
   await page.goto(releaseStep)
-  await expect(page.getByRole('region', { name: '验证前检查' })).toContainText('还没有设置可见角色')
+  await expect(page.getByRole('region', { name: '验证前检查' })).toContainText('请选择谁能用这个 Agent')
   await expect(page.getByRole('button', { name: '开始验证' })).toBeDisabled()
 })
 

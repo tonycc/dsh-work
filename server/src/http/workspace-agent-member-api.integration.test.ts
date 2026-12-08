@@ -31,6 +31,8 @@ import { PostgresWorkspaceMemberService } from '../modules/workbench/application
 import { registerConversationRoutes } from './workbench/conversation-routes.ts'
 import { LocalObjectStorage } from '../infrastructure/storage/local-object-storage.ts'
 import { fixtureAgentSpec } from '../testing/agent-spec-fixture.ts'
+import { approveAgentCapabilities, approveVersionCapabilities } from '../testing/capability-fixture.ts'
+import { grantRoleVisibility } from '../testing/visibility-fixture.ts'
 
 const databaseUrl = process.env.DSH_WORK_TEST_DATABASE_URL
 if (!databaseUrl) throw new Error('DSH_WORK_TEST_DATABASE_URL 未配置')
@@ -447,52 +449,32 @@ test('成员列表仅返回非移除成员，并按当前角色给出允许动�
   assert.deepEqual((afterRemove.body.data as Array<{ agentId: string }>).map(item => item.agentId), ['agent-s5d-anchor'])
 })
 
-test('项目空间 S0：名册返回可交付数据范围，添加成员前可预览收紧影响', async () => {
+test('数据范围已停用（RO-S1）：名册不再给出可交付数据范围，加人预览没有收紧影响', async () => {
   const workspaceId = 'ws-s0-impact'
   const ownerId = 'user-s0-impact-owner'
   const memberId = 'user-s0-impact-member'
   const narrowId = 'user-s0-impact-narrow'
-  const scopeA = 'scope-s0-impact-a'
-  const scopeB = 'scope-s0-impact-b'
   await createDirectoryUser(ownerId, 'S0影响负责人')
   await createDirectoryUser(memberId, 'S0影响成员')
   await createDirectoryUser(narrowId, 'S0影响窄范围员工')
-  for (const [userId, scopes] of [[ownerId, [scopeA, scopeB]], [memberId, [scopeA, scopeB]], [narrowId, [scopeA]]] as const) {
-    for (const scope of scopes) {
-      await database`
-        insert into data_scope_grants (id, tenant_id, subject_type, subject_id, scope_code, scope_value)
-        values (${`grant-${userId}-${scope}`}, ${tenantId}, 'user', ${userId}, 'capability', ${scope})
-      `
-    }
-  }
   await createTeamWorkspace(workspaceId, [
     { userId: ownerId, role: 'owner' },
     { userId: memberId, role: 'member' },
   ])
   const agent = await createPublishedAgent({ id: 'agent-s0-impact', name: '范围Agent' })
-  for (const scope of [scopeA, scopeB]) {
-    await database`
-      insert into agent_principal_scope_grants (tenant_id, principal_id, scope_value)
-      values (${tenantId}, ${`principal-agent-${agent.id}`}, ${scope})
-    `
-  }
   const joined = await api('POST', `/api/workbench/v1/workspaces/${workspaceId}/agent-members`, { as: ownerId, body: { agentId: agent.id } })
   assert.equal(joined.status, 201)
   const wamId = (joined.body.data as { id: string }).id
 
   const listed = await api('GET', `/api/workbench/v1/workspaces/${workspaceId}/agent-members`, { as: ownerId })
-  const [item] = listed.body.data as Array<{ deliverableDataScopes: string[] }>
-  assert.ok(item?.deliverableDataScopes.includes(scopeA) && item.deliverableDataScopes.includes(scopeB))
+  const [item] = listed.body.data as Array<{ id: string; deliverableDataScopes?: string[] }>
+  assert.equal(item?.id, wamId)
+  assert.deepEqual(item?.deliverableDataScopes ?? [], [])
 
+  // 旧授权行仍在库中，但加入范围更小的员工不再产生任何收紧影响。
   const impact = await api('GET', `/api/workbench/v1/workspaces/${workspaceId}/agent-members/disclosure-impact?userId=${narrowId}`, { as: ownerId })
   assert.equal(impact.status, 200)
-  assert.deepEqual(impact.body.data, [{ agentMemberId: wamId, name: '范围Agent', lostDataScopes: [scopeB] }])
-  // 预览不改变状态。
-  const unchanged = await api('GET', `/api/workbench/v1/workspaces/${workspaceId}/agent-members`, { as: ownerId })
-  assert.ok((unchanged.body.data as Array<{ deliverableDataScopes: string[] }>)[0]?.deliverableDataScopes.includes(scopeB))
-  // 已具备全部范围的候选人不产生影响。
-  const none = await api('GET', `/api/workbench/v1/workspaces/${workspaceId}/agent-members/disclosure-impact?userId=${memberId}`, { as: ownerId })
-  assert.deepEqual(none.body.data, [])
+  assert.deepEqual(impact.body.data, [])
   // 普通成员不能预览。
   const denied = await api('GET', `/api/workbench/v1/workspaces/${workspaceId}/agent-members/disclosure-impact?userId=${narrowId}`, { as: memberId })
   assert.equal(denied.status, 403)
@@ -827,7 +809,7 @@ test('加入 Agent 时若负责人转交发生在前置检查与加锁之间，�
   const racingService = new PostgresWorkspaceAgentMemberService(racingDatabase, authorization, agents)
   await assert.rejects(
     racingService.addAgentMember(workspaceId, agent.id, oldOwnerId, ['role-employee']),
-    /当前用户角色没有权限执行此操作|当前用户不是该空间的成员/,
+    /当前空间身份没有权限执行此操作|当前用户不是该空间的成员/,
     '拿到空间锁后必须复核当前角色',
   )
   assert.equal(transferred, true, '转交应当在事务内角色复核前提交')
@@ -860,13 +842,13 @@ test('HTTP：提交负责人不可见的 Agent 返回 403 而不是 500', async 
   assert.equal((result.body.error as { code: string } | undefined)?.code, 'permission_denied')
 })
 
-test('加入 Agent 时复核角色可见范围：提交负责人不可见的 Agent 被拒绝', async () => {
+test('加入 Agent 时复核可见范围：提交负责人不可见的 Agent 被拒绝', async () => {
   const workspaceId = 'ws-1a-ag-role-scope'
   const ownerId = 'user-1a-ag-role-scope-owner'
   await createDirectoryUser(ownerId, '可见范围负责人')
   await createTeamWorkspace(workspaceId, [{ userId: ownerId, role: 'owner' }])
   await createSkill({ id: 'skill-1a-role-scope' })
-  // 该 Agent 只对平台管理员角色可见，而负责人的会话角色是 role-employee。
+  // 该 Agent 只对平台管理员可见，负责人不在可见范围内。
   const hidden = await createPublishedAgent({
     id: 'agent-1a-role-scope',
     name: '不可见 Agent',
@@ -876,8 +858,8 @@ test('加入 Agent 时复核角色可见范围：提交负责人不可见的 Age
 
   await assert.rejects(
     agentMembers.addAgentMember(workspaceId, hidden.id, ownerId, ['role-employee']),
-    /当前用户角色不可使用所选 Agent/,
-    '候选列表只负责展示，写入前必须按添加人角色复核可见范围',
+    /你不在所选 Agent 的可见范围内/,
+    '候选列表只负责展示，写入前必须按添加人复核可见范围',
   )
   const members = await database<{ id: string }[]>`
     select id from workspace_agent_members
@@ -1118,7 +1100,7 @@ test('成员变更操作在服务层重新校验负责人角色（TOCTOU）', as
   `
   await assert.rejects(
     agentMembers.addAgentMember(workspaceId, agent.id, demotedAdminId),
-    /当前用户角色没有权限执行此操作/,
+    /当前空间身份没有权限执行此操作/,
   )
   assert.equal((await agentMemberRows(workspaceId)).length, 0)
 })
@@ -1319,33 +1301,17 @@ test('新建项目空间加入所选 Agent；未选择或不可加入的 Agent �
   assert.match(errorMessage(last), /至少需要保留一个 Agent 成员/)
 })
 
-test('新建项目空间时一并加入同事：候选不含本人、创建前预览数据范围影响、同事与 Agent 同一事务', async () => {
+test('新建项目空间时一并加入同事：候选不含本人、数据范围停用后预览无影响、同事与 Agent 同一事务', async () => {
   const ownerId = 'user-create-people-owner'
   const wideId = 'user-create-people-wide'
   const narrowId = 'user-create-people-narrow'
   const disabledId = 'user-create-people-disabled'
-  const scopeA = 'scope-create-people-a'
-  const scopeB = 'scope-create-people-b'
   await createDirectoryUser(ownerId, '建群人员负责人')
   await createDirectoryUser(wideId, '建群人员宽范围')
   await createDirectoryUser(narrowId, '建群人员窄范围')
   await createDirectoryUser(disabledId, '建群人员已停用')
   await database`update users set status = 'disabled' where tenant_id = ${tenantId} and id = ${disabledId}`
-  for (const [userId, scopes] of [[ownerId, [scopeA, scopeB]], [wideId, [scopeA, scopeB]], [narrowId, [scopeA]]] as const) {
-    for (const scope of scopes) {
-      await database`
-        insert into data_scope_grants (id, tenant_id, subject_type, subject_id, scope_code, scope_value)
-        values (${`grant-${userId}-${scope}`}, ${tenantId}, 'user', ${userId}, 'capability', ${scope})
-      `
-    }
-  }
   const agent = await createPublishedAgent({ id: 'agent-create-people', name: '建群范围Agent' })
-  for (const scope of [scopeA, scopeB]) {
-    await database`
-      insert into agent_principal_scope_grants (tenant_id, principal_id, scope_value)
-      values (${tenantId}, ${`principal-agent-${agent.id}`}, ${scope})
-    `
-  }
 
   // 候选：工作台级，不含本人与停用员工。
   const candidates = await api('GET', '/api/workbench/v1/member-candidates?query=建群人员', { as: ownerId })
@@ -1355,12 +1321,12 @@ test('新建项目空间时一并加入同事：候选不含本人、创建前�
     [narrowId, wideId].sort(),
   )
 
-  // 预览：窄范围同事会让 Agent 失去 scopeB；宽范围同事没有影响；不改变状态。
+  // 数据范围已停用（RO-S1）：窄范围同事也不再让 Agent 失去什么。
   const impact = await api('POST', '/api/workbench/v1/workspaces/disclosure-impact', {
     as: ownerId, body: { agentIds: [agent.id], memberUserIds: [wideId, narrowId] },
   })
   assert.equal(impact.status, 200)
-  assert.deepEqual(impact.body.data, [{ agentId: agent.id, name: '建群范围Agent', lostDataScopes: [scopeB] }])
+  assert.deepEqual(impact.body.data, [])
   const noImpact = await api('POST', '/api/workbench/v1/workspaces/disclosure-impact', {
     as: ownerId, body: { agentIds: [agent.id], memberUserIds: [wideId] },
   })
@@ -1482,8 +1448,8 @@ async function createDirectoryUser(id: string, displayName: string) {
     )
   `
   await database`
-    insert into user_roles (tenant_id, user_id, role_id, source_key)
-    values (${tenantId}, ${id}, 'role-employee', 'local')
+    insert into user_roles (tenant_id, user_id, role_id)
+    values (${tenantId}, ${id}, 'role-employee')
     on conflict do nothing
   `
 }
@@ -1542,16 +1508,8 @@ async function createPublishedAgent(input: {
         name: input.name,
         description: input.description,
       })
-  for (const roleId of roleIds) {
-    await database`
-      insert into agent_principal_role_grants (tenant_id, principal_id, role_id)
-      values (${tenantId}, ${`principal-agent-${input.id}`}, ${roleId})
-    `
-  }
-  await database`
-    insert into agent_principal_scope_grants (tenant_id, principal_id, scope_value)
-    values (${tenantId}, ${`principal-agent-${input.id}`}, 'enterprise:authorized')
-  `
+  // 能力授权（RO-S3）：相当于管理员「全部批准」。
+  await approveAgentCapabilities(database, input.id)
   if (input.updatedAtSecondsAgo !== undefined) {
     await database`
       update agents set updated_at = now() - make_interval(secs => ${input.updatedAtSecondsAgo})
@@ -1579,7 +1537,8 @@ async function createAgentVersion(input: {
       ${versionId}, ${tenantId}, ${input.agentId}, ${input.version}, ${input.versionStatus ?? 'published'}, 'U00008', 'T4 测试版本', ${database.json(fixtureAgentSpec({ agentId: input.agentId, version: input.version, name: input.name ?? 'T4 测试 Agent', description: input.description ?? 'T4 Agent 成员集成测试。', welcomeMessage: '', examplePrompts: ['测试'] as string[], systemPrompt: '你是 T4 集成测试 Agent。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: input.skillRefs }))}
     )
   `
-  await database`update agents set visible_role_ids = ${database.json(input.roleIds)} where tenant_id = ${tenantId} and id = ${input.agentId}`
+  await grantRoleVisibility(database, 'agent', input.agentId, input.roleIds)
+  await approveVersionCapabilities(database, versionId)
   if (input.activate ?? true) {
     await database`
       update agents set active_version_id = ${versionId}

@@ -15,7 +15,6 @@ import type {
   AgentSummary,
   AgentJoinedWorkspaceRecord,
   AgentAccess,
-  AgentAudiencePreview,
   AgentRoutine,
   AgentRoutineExecution,
   CreateAgentDraftInput,
@@ -44,11 +43,15 @@ import type {
   HealthComponent,
   IdentityRoleSummary,
   UpdateAgentAccessInput,
+  VisibilityAudiencePreview,
+  VisibilityInput,
+  VisibilityOptions,
   IdentityUserPage,
   IdentityUserSummary,
   ListPage,
   LocalPermissionDefinition,
   OrganizationSnapshot,
+  VisibleResource,
   DataProtectionAllowRecord,
   DataProtectionFilter,
   DataProtectionOverview,
@@ -163,6 +166,10 @@ export const adminApi = {
     request<KnowledgeAdminBaseList>(`/knowledge/bases/${encodeURIComponent(knowledgeBaseId)}`, { method: 'DELETE' }),
   addKnowledgeGrant: (knowledgeBaseId: string, input: { departmentId: string; includeDescendants?: boolean }) =>
     request<KnowledgeAdminBaseList>(`/knowledge/bases/${encodeURIComponent(knowledgeBaseId)}/grants`, { method: 'POST', body: JSON.stringify(input) }),
+  setKnowledgeMaintainers: (knowledgeBaseId: string, userIds: string[]) =>
+    request<KnowledgeAdminBaseList>(`/knowledge/bases/${encodeURIComponent(knowledgeBaseId)}/maintainers`, { method: 'PUT', body: JSON.stringify({ userIds }) }),
+  setKnowledgeAudience: (knowledgeBaseId: string, input: { allEmployees: boolean; userIds: string[] }) =>
+    request<KnowledgeAdminBaseList>(`/knowledge/bases/${encodeURIComponent(knowledgeBaseId)}/audience`, { method: 'PUT', body: JSON.stringify(input) }),
   revokeKnowledgeGrant: (knowledgeBaseId: string, grantId: string) =>
     request<KnowledgeAdminBaseList>(`/knowledge/bases/${encodeURIComponent(knowledgeBaseId)}/grants/${encodeURIComponent(grantId)}`, { method: 'DELETE' }),
   getExperienceIterationAgents: () =>
@@ -264,10 +271,6 @@ export const adminApi = {
     request<AgentAccess>(`/agents/${encodeURIComponent(agentId)}/access`, {
       method: 'PATCH', body: JSON.stringify(input),
     }),
-  previewAgentAudience: (agentId: string, visibleRoleIds: string[]) =>
-    request<AgentAudiencePreview>(`/agents/${encodeURIComponent(agentId)}/access/audience-preview`, {
-      method: 'POST', body: JSON.stringify({ visibleRoleIds }),
-    }),
   getAgentRoutines: (agentId: string) =>
     request<AgentRoutine[]>(`/agents/${encodeURIComponent(agentId)}/routines`),
   createAgentRoutine: (agentId: string, input: Pick<AgentRoutine,
@@ -280,7 +283,7 @@ export const adminApi = {
     request<AgentRoutine>(`/agents/${encodeURIComponent(agentId)}/routines/${encodeURIComponent(routineId)}`, {
       method: 'PATCH', body: JSON.stringify(input),
     }),
-  enableAgentRoutine: (agentId: string, routineId: string, input: { expectedRevision: number; roleIds: string[]; dataScopes: string[] }) =>
+  enableAgentRoutine: (agentId: string, routineId: string, input: { expectedRevision: number }) =>
     request<AgentRoutine>(`/agents/${encodeURIComponent(agentId)}/routines/${encodeURIComponent(routineId)}/enable`, {
       method: 'POST', body: JSON.stringify(input),
     }),
@@ -373,11 +376,11 @@ export const adminApi = {
     request<SkillTestRunProgress>(`/skill-submissions/${encodeURIComponent(id)}/test-runs`, { method: 'POST', body: JSON.stringify({ versionId }) }),
   getSkillSubmissionTestRun: (id: string, runId: string) =>
     request<SkillTestRunProgress>(`/skill-submissions/${encodeURIComponent(id)}/test-runs/${encodeURIComponent(runId)}`),
-  approveSkillSubmission: (id: string, input: { versionId: string; visibleRoleIds: string[] | null }) =>
+  approveSkillSubmission: (id: string, input: { versionId: string; visibility: VisibilityInput }) =>
     request<SkillSubmissionReviewDetail & { skill: SkillDefinition }>(`/skill-submissions/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify(input) }),
   rejectSkillSubmission: (id: string, input: { versionId: string; note: string }) =>
     request<SkillSubmissionReviewDetail>(`/skill-submissions/${encodeURIComponent(id)}/reject`, { method: 'POST', body: JSON.stringify(input) }),
-  setSkillVisibility: (skillId: string, input: { roleIds: string[] | null; reason: string }) =>
+  setSkillVisibility: (skillId: string, input: { visibility: VisibilityInput; reason: string }) =>
     request<SkillDefinition>(`/skills/${encodeURIComponent(skillId)}/visibility`, { method: 'PUT', body: JSON.stringify(input) }),
   getMcpReconciliation: (status: 'pending' | 'resolved', connectorId?: string) =>
     request<McpReconciliationPage>(`/connectors/mcp/invocations/reconciliation${listQuery({ status, connector_id: connectorId })}`),
@@ -526,7 +529,6 @@ export const adminApi = {
     name: string
     description: string
     permissions: string[]
-    dataScopes: string[]
   }) => request<IdentityRoleSummary>('/identity/roles', {
     method: 'POST',
     body: JSON.stringify(input),
@@ -536,7 +538,6 @@ export const adminApi = {
     description: string
     status: IdentityRoleSummary['status']
     permissions: string[]
-    dataScopes: string[]
   }) => request<IdentityRoleSummary>(`/identity/roles/${encodeURIComponent(roleId)}`, {
     method: 'PATCH',
     body: JSON.stringify(input),
@@ -551,11 +552,6 @@ export const adminApi = {
       `/identity/users/${encodeURIComponent(userId)}/roles/${encodeURIComponent(roleId)}`,
       { method: 'DELETE' },
     ),
-  replaceIdentityUserScopes: (userId: string, dataScopes: string[]) =>
-    request<IdentityUserSummary>(`/identity/users/${encodeURIComponent(userId)}/scopes`, {
-      method: 'PATCH',
-      body: JSON.stringify({ dataScopes }),
-    }),
   revokeIdentityUserSessions: (userId: string) =>
     request<{ userId: string; revokedSessions: number }>(
       `/identity/users/${encodeURIComponent(userId)}/sessions/revoke`,
@@ -570,6 +566,10 @@ export const adminApi = {
   setLocalAccountStatus: (userId: string, status: 'active' | 'disabled') =>
     request<{ userId: string; status: string }>(`/identity/users/${encodeURIComponent(userId)}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
   getOrganization: () => request<OrganizationSnapshot>('/organization'),
+  getVisibilityOptions: () => request<VisibilityOptions>('/visibility-options'),
+  /** 可见范围覆盖的在职员工人数与操作人本人是否在内（只读预览）。 */
+  previewVisibilityAudience: (visibility: VisibilityInput) =>
+    request<VisibilityAudiencePreview>(`/visibility-options/audience?visibility=${encodeURIComponent(JSON.stringify(visibility))}`),
   createDepartment: (parentId: string, name: string) =>
     request<OrganizationSnapshot>('/organization/departments', { method: 'POST', body: JSON.stringify({ parentId, name }) }),
   updateDepartment: (departmentId: string, input: { name?: string; parentId?: string }) =>
@@ -584,10 +584,12 @@ export const adminApi = {
     `/organization/departments/${encodeURIComponent(departmentId)}/members/${encodeURIComponent(userId)}${newPrimaryDepartmentId ? `?new_primary_department_id=${encodeURIComponent(newPrimaryDepartmentId)}` : ''}`,
     { method: 'DELETE' },
   ),
-  grantDepartmentRole: (departmentId: string, roleId: string, includeDescendants: boolean) =>
-    request<OrganizationSnapshot>(`/organization/departments/${encodeURIComponent(departmentId)}/grants`, { method: 'POST', body: JSON.stringify({ roleId, includeDescendants }) }),
-  revokeDepartmentGrant: (grantId: string) =>
-    request<OrganizationSnapshot>(`/organization/grants/${encodeURIComponent(grantId)}`, { method: 'DELETE' }),
+  departmentVisibleResources: (departmentId: string) =>
+    request<{ items: VisibleResource[] }>(`/organization/departments/${encodeURIComponent(departmentId)}/visible-resources`).then(page => page.items),
+  userUsableResources: (userId: string) =>
+    request<{ items: VisibleResource[] }>(`/identity/users/${encodeURIComponent(userId)}/usable-resources`).then(page => page.items),
+  setDepartmentManagers: (departmentId: string, userIds: string[]) =>
+    request<OrganizationSnapshot>(`/organization/departments/${encodeURIComponent(departmentId)}/managers`, { method: 'PUT', body: JSON.stringify({ userIds }) }),
   setPrimaryDepartment: (departmentId: string, userId: string) => request<OrganizationSnapshot>(
     `/organization/departments/${encodeURIComponent(departmentId)}/members/${encodeURIComponent(userId)}/primary`,
     { method: 'PUT' },

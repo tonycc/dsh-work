@@ -15,7 +15,7 @@ afterEach(() => vi.restoreAllMocks())
 
 const agent: AgentDefinition = {
   id: 'agent-detail-ui', name: '详情页 Agent', description: '用于验证详情页分区与运行记录。', owner: '陈默',
-  department: 'platform', visibility: '全体试点员工', roleIds: ['role-employee'], allowWorkspaceJoin: true,
+  department: 'platform', visibility: '全体试点员工', allowWorkspaceJoin: true,
   status: 'draft', version: '0.2.0', activeVersion: '0.1.0',
   welcomeMessage: '', examplePrompts: ['请介绍你能提供哪些帮助'], systemPrompt: '你是测试 Agent，只处理当前输入并说明依据。',
   workInstructions: '', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300,
@@ -76,7 +76,7 @@ it('详情页默认打开只读概览，页头显示当前版本、可用性与�
     expect(wrapper.text()).toContain('当前版本 v0.1.0')
     expect(wrapper.text()).toContain('已启用')
     const tabs = wrapper.findAll('[role="tab"]').map(tab => tab.text())
-    expect(tabs).toEqual(['概览', '岗位权限', '主动任务', '经验', '版本历史', '运行记录'])
+    expect(tabs).toEqual(['概览', '权限', '主动任务', '经验', '版本历史', '运行记录'])
     expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toBe('概览')
     // 概览只读：展示 SOUL.md，但没有任何可编辑的输入框，也没有草稿保存状态。
     expect(wrapper.text()).toContain('你是测试 Agent，只处理当前输入并说明依据。')
@@ -141,7 +141,7 @@ it('切换分区写入地址，刷新后停留在同一分区', async () => {
   }
 })
 
-it('安全审计员只读：没有启停与编辑配置，只能查看待发布版本', async () => {
+it('只读管理员：没有启停与编辑配置，只能查看待发布版本', async () => {
   const { wrapper } = await mountDetail(undefined, ['admin:read'])
   try {
     expect(wrapper.find('[data-action="disable-agent"]').exists()).toBe(false)

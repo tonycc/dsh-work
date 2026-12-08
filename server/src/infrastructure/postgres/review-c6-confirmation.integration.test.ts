@@ -40,7 +40,7 @@ after(async () => { await db?.dispose() })
 async function draft() {
   const id = `agent-c6-${randomUUID().slice(0, 8)}`
   return (await agents.createAgent({ id, name: '待确认草稿', description: '合成的草稿文案验证，不连接模型和生产系统。', owner: actor, department: 'platform',
-    visibleRoleIds: ['role-employee'], 
+    visibility: { all: true }, 
     welcomeMessage: '欢迎使用', examplePrompts: ['介绍自己的能力'],
     systemPrompt: '你是合成测试助手，仅用于校验管理操作事务，不执行实际模型调用。',
     maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: ['skill-document@1.0.0'], changeSummary: '合成测试初稿', actor,

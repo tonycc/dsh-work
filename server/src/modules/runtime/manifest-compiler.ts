@@ -300,7 +300,7 @@ export function compileRuntimeManifest(input: RuntimeManifest): CompiledRuntimeM
   if (mountedBytes > 1024 * 1024) throw new RangeError('mounted extracted text must not exceed 1 MB')
   assertOriginalMounts(input)
 
-  if (input.knowledge_context.length > 3) throw new RangeError('knowledge_context must contain at most 3 documents')
+  if (input.knowledge_context.length > 6) throw new RangeError('knowledge_context must contain at most 6 documents')
   for (const document of input.knowledge_context) {
     assertId('knowledge_context.documentId', document.documentId)
     if (!document.title.trim() || !document.version.trim()) throw new TypeError('knowledge document title and version are required')

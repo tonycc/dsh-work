@@ -12,7 +12,9 @@ import { useListPagination } from '@/composables/use-list-pagination'
 import { useAuthStore } from '@/stores/auth'
 import { useContentStore } from '@/stores/content'
 import { adminApi } from '@/api/client'
-import type { BuiltinSkill, BuiltinSkillScenario, ConnectorDefinition, IdentityRoleSummary, McpConnectionTestResult, SkillDefinition, SkillReleaseRecord, SkillVersionRecord } from '@/types/domain'
+import type { BuiltinSkill, BuiltinSkillScenario, ConnectorDefinition, McpConnectionTestResult, SkillDefinition, SkillReleaseRecord, SkillVersionRecord, VisibilityInput } from '@/types/domain'
+import VisibilityPicker from '@/components/VisibilityPicker.vue'
+import { describeVisibility, emptyVisibilityInput, isEmptyVisibility, sameVisibility, toVisibilityInput } from '@/utils/visibility'
 
 type CapabilityTab = 'skills' | 'review' | 'install' | 'connectors'
 
@@ -141,38 +143,22 @@ async function saveSkillCoverage() {
   }
 }
 
-// Skill 可见范围（功能规则 5.3）：只限制员工在 Skill 广场选用，Agent 固定引用不受限。
-const roleOptions = ref<IdentityRoleSummary[]>([])
-const visibilityDraft = reactive({ scope: 'all' as 'all' | 'roles', roleIds: [] as string[], reason: '' })
-const visibilityChanged = computed(() => {
-  const current = selectedSkill.value?.visibleRoleIds ?? null
-  if (visibilityDraft.scope === 'all') return current !== null
-  return current === null || [...visibilityDraft.roleIds].sort().join(',') !== [...current].sort().join(',')
-})
-const visibilityInvalid = computed(() => (visibilityDraft.scope === 'roles' && !visibilityDraft.roleIds.length) || !visibilityDraft.reason.trim())
+// Skill 可见范围（功能规则 5.3，RO-S2）：只限制员工在 Skill 广场选用，Agent 固定引用不受限。
+const visibilityDraft = reactive({ value: emptyVisibilityInput() as VisibilityInput, reason: '' })
+const visibilityChanged = computed(() => !sameVisibility(visibilityDraft.value, toVisibilityInput(selectedSkill.value?.visibility)))
+const visibilityInvalid = computed(() => isEmptyVisibility(visibilityDraft.value) || !visibilityDraft.reason.trim())
 // 切换 Skill、保存后与重新打开详情时，草稿回到已保存的范围。
 watch([selectedSkill, detailOpen], ([skill]) => {
-  const current = skill?.visibleRoleIds ?? null
-  visibilityDraft.scope = current ? 'roles' : 'all'
-  visibilityDraft.roleIds = [...(current ?? [])]
+  visibilityDraft.value = toVisibilityInput(skill?.visibility)
   visibilityDraft.reason = ''
 }, { immediate: true })
-// 角色列表只在需要显示或选择角色时加载：已限定角色的 Skill，或改为“指定角色”。
-watch(() => detailType.value === 'skill' && (visibilityDraft.scope === 'roles' || Boolean(selectedSkill.value?.visibleRoleIds)), async needed => {
-  if (!needed || roleOptions.value.length) return
-  try { roleOptions.value = await adminApi.getIdentityRoles() } catch { roleOptions.value = [] }
-}, { immediate: true })
-
-function visibilityRoleName(id: string) {
-  return roleOptions.value.find(role => role.id === id)?.name ?? id
-}
 
 async function saveSkillVisibility() {
   const skill = selectedSkill.value
   if (!skill || visibilityInvalid.value) return
   actionLoading.value = `skill-visibility:${skill.id}`
   try {
-    await contentStore.setSkillVisibility(skill.id, visibilityDraft.scope === 'all' ? null : [...visibilityDraft.roleIds], visibilityDraft.reason.trim())
+    await contentStore.setSkillVisibility(skill.id, visibilityDraft.value, visibilityDraft.reason.trim())
     ElMessage.success('可见范围已保存，Skill 广场与之后的运行立即按新范围执行')
   } catch (cause) {
     ElMessage.error(cause instanceof Error ? cause.message : '可见范围保存失败，请稍后重试')
@@ -914,16 +900,9 @@ onMounted(() => {
       </section>
       <section v-if="detailType === 'skill' && skillDetailTab === 'config' && selectedSkill" class="capability-detail__coverage" aria-labelledby="skill-visibility-title">
         <h3 id="skill-visibility-title">可见范围</h3>
-        <p>决定哪些员工能在 Skill 广场选用这个 Skill。把它加入某个 Agent 后，能使用该 Agent 的员工都能间接用到它。</p>
-        <p v-if="!authStore.canWrite('skill')">{{ selectedSkill.visibleRoleIds ? selectedSkill.visibleRoleIds.map(visibilityRoleName).join('、') : '全员' }}</p>
+        <p v-if="!authStore.canWrite('skill')">{{ describeVisibility(selectedSkill.visibility) }}</p>
         <template v-else>
-          <el-radio-group v-model="visibilityDraft.scope" aria-labelledby="skill-visibility-title">
-            <el-radio value="all">全员</el-radio>
-            <el-radio value="roles">指定角色</el-radio>
-          </el-radio-group>
-          <el-select v-if="visibilityDraft.scope === 'roles'" v-model="visibilityDraft.roleIds" multiple filterable aria-label="可见角色" placeholder="选择可以使用这个 Skill 的员工角色" class="capability-detail__visibility-roles">
-            <el-option v-for="role in roleOptions" :key="role.id" :label="role.status === 'active' ? role.name : `${role.name}（已停用）`" :value="role.id" :disabled="role.status !== 'active' && !visibilityDraft.roleIds.includes(role.id)" />
-          </el-select>
+          <VisibilityPicker v-model="visibilityDraft.value" :saved="selectedSkill.visibility" label="可见范围" class="capability-detail__visibility-roles" />
           <el-input v-if="visibilityChanged" v-model="visibilityDraft.reason" maxlength="500" aria-label="调整原因" placeholder="调整原因（必填，写入审计）" class="capability-detail__visibility-reason" />
           <el-button size="small" type="primary" :disabled="!visibilityChanged || visibilityInvalid" :loading="actionLoading === `skill-visibility:${selectedSkill.id}`" data-action="save-skill-visibility" @click="saveSkillVisibility">保存可见范围</el-button>
         </template>

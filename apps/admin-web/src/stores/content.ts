@@ -25,6 +25,7 @@ import type {
   SkillReleaseRecord,
   SkillVersionRecord,
   UpdateRuntimeConfigurationInput,
+  VisibilityInput,
 } from '../types/domain'
 
 export const useContentStore = defineStore('admin-content', () => {
@@ -284,8 +285,8 @@ export const useContentStore = defineStore('admin-content', () => {
     return skill
   }
 
-  async function setSkillVisibility(skillId: string, roleIds: string[] | null, reason: string) {
-    const skill = await adminApi.setSkillVisibility(skillId, { roleIds, reason })
+  async function setSkillVisibility(skillId: string, visibility: VisibilityInput, reason: string) {
+    const skill = await adminApi.setSkillVisibility(skillId, { visibility, reason })
     replaceById(skills.value, skill)
     return skill
   }
@@ -435,9 +436,9 @@ export const useContentStore = defineStore('admin-content', () => {
 })
 
 function toAgentSummary(agent: AgentDefinition): AgentSummary {
-  const { id, name, description, owner, department, visibility, roleIds, allowWorkspaceJoin, status, version,
+  const { id, name, description, owner, department, visibility, allowWorkspaceJoin, status, version,
     activeVersion, pendingVersionStatus, updatedAt, revision } = agent
-  return { id, name, description, owner, department, visibility, roleIds, allowWorkspaceJoin, status, version,
+  return { id, name, description, owner, department, visibility, allowWorkspaceJoin, status, version,
     activeVersion, pendingVersionStatus, updatedAt, revision }
 }
 

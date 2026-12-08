@@ -17,9 +17,9 @@ const mcpToolsDialogOpen = ref(false)
 
 const publishedSkills = computed(() => contentStore.skills.filter(skill =>
   Boolean(skill.activeVersion) && skill.status !== 'disabled'))
-/** 选中的 Skill 中限定了可见角色的：固定引用不受可见范围限制，提示管理员会扩大使用范围。 */
+/** 选中的 Skill 中不是全体员工可见的：固定引用不受可见范围限制，提示管理员会扩大使用范围。 */
 const restrictedSelectedSkills = computed(() => publishedSkills.value.filter(skill =>
-  skill.visibleRoleIds && form.skills.includes(`${skill.id}@${skill.activeVersion}`)).map(skill => skill.name))
+  skill.visibility && !skill.visibility.all && form.skills.includes(`${skill.id}@${skill.activeVersion}`)).map(skill => skill.name))
 const mcpConnectors = computed(() => contentStore.connectors.filter(connector => connector.protocol === 'mcp'))
 const selectedMcpConnectors = computed(() => form.mcpScope.connectorIds.map(id =>
   mcpConnectors.value.find(connector => connector.id === id)))
@@ -111,7 +111,7 @@ function showMcpTools(connector: ConnectorDefinition) {
         <el-radio value="selected">仅使用选定 MCP</el-radio>
         <el-radio value="none">不使用 MCP（默认）</el-radio>
       </el-radio-group>
-      <p class="field-help">MCP 可访问的数据由连接器的上游凭据和服务端决定；平台数据范围不会过滤 MCP 返回的数据。只有在此选定的连接器会在该 Agent 运行时加载。</p>
+      <p class="field-help">MCP 可访问的数据由连接器的上游凭据和服务端决定。只有在此选定的连接器会在该 Agent 运行时加载。</p>
       <div v-if="form.mcpScope.mode === 'selected'" class="mcp-selection">
         <el-form-item label="选择 MCP Connector" :error="editor.errors.mcpScope">
           <el-select :model-value="form.mcpScope.connectorIds" multiple filterable :disabled="readonly" placeholder="至少选择一个 Connector" aria-label="选择 MCP Connector" @update:model-value="setSelectedMcpIds">

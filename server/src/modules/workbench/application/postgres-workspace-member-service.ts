@@ -212,7 +212,7 @@ export class PostgresWorkspaceMemberService {
     const actorRole = await this.requireActorRole(workspaceId, actorUserId, ['owner', 'admin'])
     await this.assertAddableEmployee(targetUserId)
     if (role === 'owner') throw workspaceStateConflict('负责人不能直接设置，请通过负责人转交功能')
-    if (actorRole === 'admin' && role === 'admin') throw authorizationDenied('管理员没有权限任命管理员')
+    if (actorRole === 'admin' && role === 'admin') throw authorizationDenied('协管人没有权限任命协管人')
 
     // Existing-membership check runs outside the transaction as a fast path;
     // the authoritative check is repeated inside the workspace lock below.
@@ -234,7 +234,7 @@ export class PostgresWorkspaceMemberService {
       const lockedActorRole = await this.requireActorRole(
         workspaceId, actorUserId, ['owner', 'admin'], transaction)
       if (lockedActorRole === 'admin' && role === 'admin') {
-        throw authorizationDenied('管理员没有权限任命管理员')
+        throw authorizationDenied('协管人没有权限任命协管人')
       }
       // 锁内复核目标成员关系：并发重复添加同角色按幂等处理，不同角色拒绝——
       // 不能让后到的请求误报 created 或借竞态覆盖角色。
@@ -383,13 +383,13 @@ export class PostgresWorkspaceMemberService {
     const targetRole = await this.memberRoleOf(workspaceId, targetUserId)
     if (!targetRole) throw memberTargetNotFound('目标成员不存在于该空间')
     if (targetRole === 'owner') {
-      if (actorRole === 'admin') throw authorizationDenied('管理员没有权限移除管理员或负责人')
+      if (actorRole === 'admin') throw authorizationDenied('协管人没有权限移除协管人或负责人')
       // Pre-check replaces the deferred single-owner trigger failure with a
       // friendly message (the trigger would roll the delete back anyway).
       throw workspaceStateConflict('负责人不能直接移除，请先转交负责人')
     }
     if (actorRole === 'admin' && targetRole === 'admin') {
-      throw authorizationDenied('管理员没有权限移除管理员或负责人')
+      throw authorizationDenied('协管人没有权限移除协管人或负责人')
     }
 
     await this.runMembershipMutation(workspaceId, async (transaction) => {
@@ -401,11 +401,11 @@ export class PostgresWorkspaceMemberService {
       const lockedTargetRole = await this.memberRoleOf(workspaceId, targetUserId, transaction)
       if (!lockedTargetRole) throw memberTargetNotFound('目标成员不存在于该空间')
       if (lockedTargetRole === 'owner') {
-        if (lockedActorRole === 'admin') throw authorizationDenied('管理员没有权限移除管理员或负责人')
+        if (lockedActorRole === 'admin') throw authorizationDenied('协管人没有权限移除协管人或负责人')
         throw workspaceStateConflict('负责人不能直接移除，请先转交负责人')
       }
       if (lockedActorRole === 'admin' && lockedTargetRole === 'admin') {
-        throw authorizationDenied('管理员没有权限移除管理员或负责人')
+        throw authorizationDenied('协管人没有权限移除协管人或负责人')
       }
       // `returning` 区分「真的删掉了成员」与并发重复删除：只有前者才写撤权事件
       // 与动态；删除行的 joined_at 是成员代际，重加后再移除会得到不同去重键。
@@ -643,16 +643,16 @@ export class PostgresWorkspaceMemberService {
   ): Promise<MemberRole> {
     const role = await this.memberRoleOf(workspaceId, actorUserId, executor)
     if (!role) throw authorizationDenied('当前用户不是该空间的成员')
-    if (!allowedRoles.includes(role)) throw authorizationDenied('当前用户角色没有权限执行此操作')
+    if (!allowedRoles.includes(role)) throw authorizationDenied('当前空间身份没有权限执行此操作')
     return role
   }
 
   private assertRoleChangeAllowed(actorRole: MemberRole, targetRole: MemberRole, newRole: MemberRole) {
-    if (targetRole === 'owner') throw authorizationDenied('没有权限调整负责人的角色，请使用负责人转交功能')
+    if (targetRole === 'owner') throw authorizationDenied('没有权限调整负责人的空间身份，请使用负责人转交功能')
     if (newRole === 'owner') throw workspaceStateConflict('负责人不能直接设置，请通过负责人转交功能')
     if (actorRole === 'admin') {
-      if (targetRole === 'admin') throw authorizationDenied('管理员没有权限调整管理员的角色')
-      if (newRole === 'admin') throw authorizationDenied('管理员没有权限任命管理员')
+      if (targetRole === 'admin') throw authorizationDenied('协管人没有权限调整协管人的空间身份')
+      if (newRole === 'admin') throw authorizationDenied('协管人没有权限任命协管人')
     }
   }
 
@@ -739,7 +739,6 @@ const workbenchAccessPredicate = /* sql */ `
     from user_roles ur
     join roles r on r.tenant_id = ur.tenant_id and r.id = ur.role_id
    where ur.tenant_id = u.tenant_id and ur.user_id = u.id
-     and (ur.source_key = 'local' or ur.source_key like 'department:%')
      and (ur.valid_until is null or ur.valid_until > now())
      and r.status = 'active'
      and r.permissions ? 'workbench:use'

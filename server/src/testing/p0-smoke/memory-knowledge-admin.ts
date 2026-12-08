@@ -6,8 +6,15 @@ import type {
   KnowledgeAdminOverview,
 } from '../../modules/knowledge/postgres-knowledge-admin-service.ts'
 
-type MemoryAdminBase = Omit<KnowledgeAdminBase, 'needsRebuild' | 'ownerDepartmentName' | 'ownerDepartmentActive' | 'status' | 'summaryModelConfigured'>
-  & { status?: KnowledgeAdminBase['status']; summaryModelConfigured?: boolean }
+type MemoryAdminBase = Omit<KnowledgeAdminBase, 'needsRebuild' | 'ownerDepartmentName' | 'ownerDepartmentActive' | 'status' | 'summaryModelConfigured' | 'allEmployees' | 'users' | 'maintainers'>
+  & { status?: KnowledgeAdminBase['status']; summaryModelConfigured?: boolean; allEmployees?: boolean; users?: KnowledgeAdminBase['users']; maintainers?: KnowledgeAdminBase['maintainers'] }
+
+/** 与冒烟组织架构（memory-organization.ts）中的员工一致，供可见范围选择器选人。 */
+const people = [
+  { id: 'U30001', name: '张伟' }, { id: 'U30002', name: '李娜' }, { id: 'U30003', name: '王磊' }, { id: 'U30004', name: '刘洋' },
+  { id: 'U30005', name: '陈静' }, { id: 'U30006', name: '杨帆' }, { id: 'U30007', name: '黄强' }, { id: 'U30008', name: '吴昊' },
+  { id: 'U30009', name: '徐丽' }, { id: 'U30010', name: '马超' }, { id: 'U30011', name: '朱琳' }, { id: 'U30012', name: '郭雪' },
+]
 
 const departments: Array<KnowledgeAdminDepartment & { active: boolean; name: string }> = [
   { id: 'dept-root', label: '全公司', name: '全公司', root: true, active: true },
@@ -98,6 +105,9 @@ export class MemoryKnowledgeAdminStore {
           needsRebuild: Boolean(this.connection.embeddingModelId && base.embeddingModelId !== this.connection.embeddingModelId),
           status: base.status ?? 'active',
           summaryModelConfigured: base.summaryModelConfigured ?? false,
+          allEmployees: base.allEmployees ?? false,
+          maintainers: base.maintainers ?? [],
+          users: (base.users ?? []).map(user => ({ ...user })),
         }
       }),
     }
@@ -127,6 +137,28 @@ export class MemoryKnowledgeAdminStore {
     else {
       base.grants.push({ id: `grant-admin-${this.sequence++}`, departmentId: department.id, departmentName: department.name, includeDescendants: input.includeDescendants ?? true, grantedVia: 'admin' })
     }
+    return this.listBases()
+  }
+
+  async setAudience(_actorId: string, knowledgeBaseId: string, input: { allEmployees: boolean; userIds: string[] }) {
+    const base = this.find(knowledgeBaseId)
+    base.allEmployees = input.allEmployees
+    base.users = input.allEmployees ? [] : input.userIds.map(id => {
+      const person = people.find(item => item.id === id)
+      if (!person) throw invalidRequest('知识库可见范围包含不存在或已停用的人员')
+      return { ...person, active: true }
+    })
+    return this.listBases()
+  }
+
+  async setMaintainers(_actorId: string, knowledgeBaseId: string, userIds: string[]) {
+    const base = this.find(knowledgeBaseId)
+    if (userIds.length > 20) throw invalidRequest('维护人最多 20 人')
+    base.maintainers = [...new Set(userIds)].map(id => {
+      const person = people.find(item => item.id === id)
+      if (!person) throw invalidRequest('维护人包含不存在、已停用或非业务员工的账号')
+      return { ...person, active: true }
+    })
     return this.listBases()
   }
 

@@ -1,9 +1,10 @@
 /**
- * 错误记录（docs/design/error-tracking-usage-plan.md，OBS-S1；逐条展示见 error-records-locating-plan.md，EL-S1）的领域类型与管理端查询端口。
+ * 错误记录（OBS-S1；逐条展示 EL-S1，规则见功能规则“错误记录”）的领域类型与管理端查询端口。
  * 纯类型与常量，不访问数据库；PostgreSQL 实现在 modules/observability，P0 冒烟实现在 testing/p0-smoke。
  */
 
 import type { ErrorExplanation, RuntimeHealthSummary } from './error-explanations.ts'
+import type { ContextReceipt } from './context-receipt.ts'
 import type { UsageEntry } from './usage-analytics.ts'
 
 /** `runtime`：运行失败时 Runtime Adapter 写入的 DSH 失败信息（EL8），只在“运行问题”详情中按运行编号读取，不在“错误”标签出现。 */
@@ -213,6 +214,8 @@ export interface RunProblemDetail extends RunProblem {
   errorCount: number
   /** 执行与运行时类错误时的当前系统健康（由接口层补上）。 */
   health?: RuntimeHealthSummary
+  /** 上下文回执：当前 Attempt 交给 Agent 的上下文来源（只有元数据）；还没有 Attempt 时为 null。 */
+  contextReceipt: ContextReceipt | null
 }
 
 export interface LookupRun {

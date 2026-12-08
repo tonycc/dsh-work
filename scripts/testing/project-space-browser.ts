@@ -202,7 +202,7 @@ const created = await agents.createAgent({  id: 'agent-ps-p1',
   mcpScope: { mode: 'none', connectorIds: [] },
   changeSummary: 'P1 项目空间夹具',
   actor: 'U00008',
-  visibleRoleIds: ['role-employee'],
+  visibility: { all: true },
   executionRoleIds: [],
   executionDataScopes: [],
 })
@@ -244,21 +244,6 @@ for (const [id, name, subject] of [
     on conflict do nothing
   `
 }
-const scopeEast = '华东区域'
-const scopeSouth = '华南区域'
-for (const [userId, scopes] of [
-  ['U00001', [scopeEast, scopeSouth]],
-  ['U00002', [scopeEast, scopeSouth]],
-  ['U00004', [scopeEast]],
-] as const) {
-  for (const scope of scopes) {
-    await database`
-      insert into data_scope_grants (id, tenant_id, subject_type, subject_id, scope_code, scope_value)
-      values (${`grant-p1-${userId}-${scope}`}, ${tenantId}, 'user', ${userId}, 'capability', ${scope})
-      on conflict do nothing
-    `
-  }
-}
 const scopedWorkspace = await content.createWorkspace({ name: 'P1 数据范围空间', description: 'PS-E2E-00 夹具' }, 'U00001')
 if (!scopedWorkspace) throw new Error('无法创建 P1 数据范围空间')
 await database`
@@ -283,7 +268,7 @@ const scopedAgent = await agents.createAgent({
   mcpScope: { mode: 'none', connectorIds: [] },
   changeSummary: 'P1 数据范围夹具',
   actor: 'U00008',
-  visibleRoleIds: ['role-employee'],
+  visibility: { all: true },
   executionRoleIds: [],
   executionDataScopes: [],
 })
@@ -293,13 +278,6 @@ const [scopedPrincipal] = await database<{ id: string }[]>`
    where tenant_id = ${tenantId} and kind = 'agent' and agent_id = ${scopedAgent.agent.id} and status = 'active'
 `
 if (!scopedPrincipal) throw new Error('区域数据助手缺少执行身份')
-for (const scope of [scopeEast, scopeSouth]) {
-  await database`
-    insert into agent_principal_scope_grants (tenant_id, principal_id, scope_value)
-    values (${tenantId}, ${scopedPrincipal.id}, ${scope})
-    on conflict do nothing
-  `
-}
 await workspaceAgentMembers.addAgentMember(scopedWorkspace.id, scopedAgent.agent.id, 'U00001', ['role-employee'])
 
 fixture.router.get('/api/workbench/v1/test/fixtures', () => envelope('workbench', {
