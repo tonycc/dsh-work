@@ -571,6 +571,25 @@ test('联网搜索按 Agent 版本开关装配；Skill 需要联网搜索时须�
      order by occurred_at desc limit 1
   `
   assert.deepEqual(audit?.context.added, [`skill:${skillId}`, 'switch:webSearch'])
+  // 只批准本次新开启的能力：管理员撤销后，无关的保存不会重新批准；撤销的状态和权限修订都不变。
+  const current = await access.getAccess(agentId)
+  const revoked = await access.updateAccess({
+    agentId, actor: ADMIN, expectedRevision: current.revision, visibility: toVisibilityInput(current.visibility),
+    approvedCapabilities: current.capabilities.filter(item => item.approved && item.key !== 'switch:webSearch').map(item => item.key),
+  })
+  await agents.updateAgent({ ...kept.agent, agentId, actor: ADMIN, webSearchEnabled: undefined, description: `${kept.agent.description}（修订）`, changeSummary: '无关修改' })
+  const untouched = await access.getAccess(agentId)
+  assert.equal(untouched.capabilities.find(item => item.key === 'switch:webSearch')?.approved, false)
+  assert.equal(untouched.revision, revoked.revision)
+  // 重新开启（先关后开）算新开启：再次批准，并推进权限修订，旧页面按旧修订保存会冲突。
+  const off = await agents.updateAgent({ ...kept.agent, agentId, actor: ADMIN, webSearchEnabled: false, skills: [], changeSummary: '关闭联网搜索' })
+  await agents.updateAgent({ ...off.agent, agentId, actor: ADMIN, webSearchEnabled: true, skills: [`${skillId}@1.0.0`], changeSummary: '重新开启联网搜索' })
+  const reapproved = await access.getAccess(agentId)
+  assert.equal(reapproved.capabilities.find(item => item.key === 'switch:webSearch')?.approved, true)
+  assert.ok(reapproved.revision > untouched.revision)
+  await assert.rejects(access.updateAccess({
+    agentId, actor: ADMIN, expectedRevision: untouched.revision, visibility: toVisibilityInput(untouched.visibility), approvedCapabilities: [],
+  }), /Agent 权限已被修改/)
   const done = await runValidation(agentId)
   assert.ok(trialRuntime.manifest(done.cases[0]!.runId!)?.tools.some(tool => tool.id === 'web_search'))
 })

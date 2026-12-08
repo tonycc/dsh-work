@@ -181,7 +181,7 @@ export async function assertCapabilitiesWithinActor(
 }
 
 /**
- * 开启即批准（RO6，2026-12-08 修订）：编辑人保存草稿时，新声明的能力中自己也能使用的直接批准；
+ * 开启即批准（RO6，2026-12-08 修订）：编辑人保存草稿时，本次新开启的能力中自己也能使用的直接批准；
  * 自己无权使用的保持待批准，由平台管理员在能力页批准。只新增批准、不撤销，写 `agent.access.auto_approve` 审计。
  */
 export async function autoApproveCapabilities(
@@ -196,6 +196,11 @@ export async function autoApproveCapabilities(
   const added = (await grantableCapabilityKeys(transaction, actorId, missing)).sort()
   if (!added.length) return []
   await replaceCapabilityApprovals(transaction, agentId, [...current, ...added].sort(), actorId)
+  // 批准集合变了：推进权限修订，已打开的权限或能力页按旧修订保存时返回冲突，不会把刚批准的能力当作撤销。
+  await transaction`
+    update agents set access_revision = access_revision + 1, updated_at = now()
+     where tenant_id = ${tenantId} and id = ${agentId}
+  `
   await appendAgentAudit(transaction, {
     actorId, action: 'agent.access.auto_approve', agentId, detail: '开启即批准', context: { added },
   })

@@ -139,7 +139,7 @@ it('从未发布：离开“谁能用”前检查必填并保存；没选谁能�
 
     await wrapper.get('[data-action="next-step"]').trigger('click')
     await flushPromises()
-    expect(audienceSave).toHaveBeenCalledWith({ confirm: false })
+    expect(audienceSave).toHaveBeenCalledWith({ confirm: false, discardIfEmpty: false })
     expect(router.currentRoute.value.query.section).toBe('release')
   } finally {
     wrapper.unmount()

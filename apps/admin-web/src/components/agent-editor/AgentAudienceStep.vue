@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { adminApi } from '@/api/client'
 import AgentWorkspaceGovernance from '@/components/agent-detail/AgentWorkspaceGovernance.vue'
+import { useAgentDraftEditor } from '@/composables/use-agent-draft'
 import { useAuthStore } from '@/stores/auth'
 import type { AgentAccess, AgentDefinition, VisibilityInput } from '@/types/domain'
 import { emptyVisibilityInput, isEmptyVisibility, sameVisibility, toVisibilityInput, visibilityNarrowed } from '@/utils/visibility'
@@ -77,10 +78,17 @@ async function write(change: { visibility?: VisibilityInput; principalStatus?: '
   return updated
 }
 
-/** 保存可见范围，返回是否已与服务端一致（没有修改也算成功）。 */
-async function save({ confirm = true }: { confirm?: boolean } = {}): Promise<boolean> {
+/**
+ * 保存可见范围，返回是否已与服务端一致（没有修改也算成功）。
+ * discardIfEmpty：后退或离开页面时，清空了的选择不保存、直接恢复原值，不挡住离开（前进由 validateRequired 拦）。
+ */
+async function save({ confirm = true, discardIfEmpty = false }: { confirm?: boolean; discardIfEmpty?: boolean } = {}): Promise<boolean> {
   if (!access.value) return !loadError.value
   if (!dirty.value) return true
+  if (missing.value && discardIfEmpty) {
+    discard()
+    return true
+  }
   if (saving.value || missing.value) return false
   if (confirm) {
     const narrowing = visibilityNarrowed(toVisibilityInput(access.value.visibility), form.visibility)
@@ -138,6 +146,21 @@ async function setPrincipal(status: 'active' | 'disabled') {
 }
 
 watch(() => props.agent.id, () => { void load() }, { immediate: true })
+// 保存草稿时服务端可能自动批准新开启的能力并推进权限修订：重新读取修订，保留未保存的选择。
+const editor = useAgentDraftEditor()
+watch(() => editor.savedAt.value, async () => {
+  if (!access.value || saving.value) return
+  const agentId = props.agent.id
+  try {
+    const value = await adminApi.getAgentAccess(agentId)
+    if (props.agent.id !== agentId) return
+    const keep = dirty.value ? form.visibility : undefined
+    access.value = value
+    form.visibility = keep ?? toVisibilityInput(value.visibility)
+  } catch {
+    // 读取失败时保留原数据；保存时若修订已过期，服务端返回冲突并重新读取。
+  }
+})
 defineExpose({ reload: load, dirty, save, validateRequired })
 </script>
 

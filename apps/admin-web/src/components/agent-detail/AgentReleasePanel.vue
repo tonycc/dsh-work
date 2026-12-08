@@ -133,7 +133,7 @@ async function loadAccess() {
     accessLoadError.value = ''
   } catch {
     access.value = undefined
-    accessLoadError.value = '无法读取 Agent 权限，请重新读取后再验证。'
+    accessLoadError.value = '无法读取谁能用'
   }
 }
 
@@ -420,6 +420,7 @@ defineExpose({ reload: loadAll })
                 <small>{{ accessLoadError || (access ? (hasAudience ? describeVisibility(access.visibility) : '还没有设置') : '读取中') }}</small>
               </div>
               <el-button v-if="canEdit && access" link type="primary" size="small" data-action="edit-agent-access" @click="emit('goto', 'access')">调整</el-button>
+              <el-button v-else-if="accessLoadError" link type="primary" size="small" data-action="reload-agent-access" @click="loadAccess">重新读取</el-button>
             </div>
             <div v-if="pendingCapabilities.length" class="release-row" data-testid="release-pending-capabilities">
               <span class="release-row__mark is-bad" aria-hidden="true">!</span>

@@ -170,9 +170,9 @@ let previewRequest = 0
 watch(() => JSON.stringify(props.modelValue), () => {
   clearTimeout(previewTimer)
   preview.value = undefined
+  const current = ++previewRequest
   if (isEmptyVisibility(props.modelValue)) return
   const value = props.modelValue
-  const current = ++previewRequest
   previewTimer = setTimeout(async () => {
     try {
       const result = await adminApi.previewVisibilityAudience(value)

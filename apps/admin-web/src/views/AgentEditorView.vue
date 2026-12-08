@@ -222,7 +222,7 @@ async function goTo(section: AgentSection) {
     if (forward && !audienceStep.value.validateRequired()) return
     busy.value = true
     try {
-      if (!await audienceStep.value.save({ confirm: false })) return
+      if (!await audienceStep.value.save({ confirm: false, discardIfEmpty: !forward })) return
     } finally {
       busy.value = false
     }
@@ -336,11 +336,26 @@ function closePublished() {
 
 // ---- 离开前保存 ----
 function warnBeforeUnload(event: BeforeUnloadEvent) {
-  if (editor.hasUnsavedChanges.value || audienceStep.value?.dirty) event.preventDefault()
+  if (creatingDirty.value || editor.hasUnsavedChanges.value || audienceStep.value?.dirty) event.preventDefault()
 }
+/** 新建时还没有 Agent，填过的基本信息只在本地。 */
+const creatingDirty = computed(() => {
+  if (!creating.value) return false
+  const empty = emptyAgentDraftForm()
+  return BASIC_FIELDS.some(field => JSON.stringify(editor.form[field]) !== JSON.stringify(empty[field]))
+})
+
 async function guardLeave() {
-  if (creating.value) return true
-  if (fresh.value && currentSection.value === 'access' && audienceStep.value && !await audienceStep.value.save({ confirm: false })) return false
+  if (creating.value) {
+    if (!creatingDirty.value || busy.value) return true
+    try {
+      await ElMessageBox.confirm('填写的内容还没有创建成 Agent。', '放弃新建？', { confirmButtonText: '放弃', cancelButtonText: '继续填写', type: 'warning' })
+      return true
+    } catch {
+      return false
+    }
+  }
+  if (fresh.value && currentSection.value === 'access' && audienceStep.value && !await audienceStep.value.save({ confirm: false, discardIfEmpty: true })) return false
   await editor.flush()
   const unsavedAccess = !fresh.value && audienceStep.value?.dirty
   if (editor.state.value !== 'invalid' && editor.state.value !== 'error' && !unsavedAccess) return true

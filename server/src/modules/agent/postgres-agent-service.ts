@@ -284,12 +284,15 @@ export class PostgresAgentService {
          where tenant_id = ${tenantId} and id = ${input.agentId}
       `
       await appendAgentAudit(transaction, { actorId: actor.id, action: 'agent.draft.update', agentId: input.agentId, detail: '保存 Agent 待发布版本' })
-      // 开启即批准：新声明的能力中编辑人自己能用的直接批准（一次确认的草稿修改不改变能力，不涉及）。
+      // 开启即批准：只看本次保存新开启的能力（相对保存前的工作版本），其中编辑人自己能用的直接批准；
+      // 之前已声明但未批准或被撤销的能力保持原状，不因无关的保存被重新批准。一次确认的草稿修改不改变能力，不涉及。
       if (!options.draftCopyOnly) {
-        await autoApproveCapabilities(transaction, input.agentId, actor.id, declaredCapabilityKeys({
+        const before = new Set(declaredCapabilityKeys({ agentSpec: locked.agentSpec, mcpScope: locked.mcpScope ?? null }))
+        const enabled = declaredCapabilityKeys({
           agentSpec: agentSpecFromConfiguration(configuration, locked.version, locked.agentSpec),
           mcpScope: configuration.mcpScope ?? null,
-        }))
+        }).filter(key => !before.has(key))
+        await autoApproveCapabilities(transaction, input.agentId, actor.id, enabled)
       }
     })
     if (!draftVersionId) throw new Error('Agent 草稿版本创建失败')

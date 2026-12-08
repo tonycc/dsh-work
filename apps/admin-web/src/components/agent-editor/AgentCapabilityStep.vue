@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { adminApi } from '@/api/client'
 import { AGENT_DRAFT_BOUNDS, useAgentDraftEditor } from '@/composables/use-agent-draft'
@@ -54,6 +54,16 @@ function pending(key: string) {
 async function setApproval(key: string, approved: boolean) {
   const current = access.value
   if (!current || approving.value) return
+  if (!approved) {
+    // 撤销批准立即生效：推进执行身份的授权版本，排队中的执行在执行前复核。
+    const label = current.capabilities.find(item => item.key === key)?.label ?? key
+    try {
+      await ElMessageBox.confirm(`立即生效，之后的执行不再${key === 'knowledge' ? '检索企业知识库' : `使用“${label}”`}。`, `关闭“${label}”？`,
+        { confirmButtonText: '关闭', cancelButtonText: '取消', type: 'warning' })
+    } catch {
+      return
+    }
+  }
   const keys = current.capabilities.filter(item => item.approved && item.key !== key).map(item => item.key)
   approving.value = key
   try {

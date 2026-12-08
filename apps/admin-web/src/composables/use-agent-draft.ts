@@ -197,6 +197,18 @@ export function provideAgentDraftEditor(agent: Ref<AgentDefinition | undefined>,
     message.value = ''
   }
 
+  function reset() {
+    if (timer) clearTimeout(timer)
+    timer = undefined
+    Object.assign(form, emptyAgentDraftForm())
+    for (const key of Object.keys(errors) as AgentDraftField[]) delete errors[key]
+    snapshot = serialize(form)
+    revision = undefined
+    loadedId = ''
+    state.value = 'saved'
+    message.value = ''
+  }
+
   function reload() {
     if (agent.value) load(agent.value)
   }
@@ -277,7 +289,11 @@ export function provideAgentDraftEditor(agent: Ref<AgentDefinition | undefined>,
 
   // 切换 Agent 时载入；没有本地修改时跟随服务端的新修订（例如发布、验证冻结、其他页面保存）。
   watch(agent, value => {
-    if (!value) return
+    if (!value) {
+      // 从某个 Agent 切到新建：清空表单，不带上一个 Agent 的内容。
+      if (loadedId) reset()
+      return
+    }
     if (value.id !== loadedId || (state.value === 'saved' && !running && value.revision !== revision)) load(value)
   }, { immediate: true })
 

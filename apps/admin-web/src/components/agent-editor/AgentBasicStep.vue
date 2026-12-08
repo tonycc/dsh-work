@@ -60,7 +60,7 @@ function removePrompt(index: number) {
       <div class="preview-body">
         <p v-if="previewWelcome" class="preview-bubble">{{ previewWelcome }}</p>
         <div class="preview-prompts">
-          <span v-for="prompt in previewPrompts" :key="prompt" class="preview-chip">{{ prompt }}</span>
+          <span v-for="(prompt, index) in previewPrompts" :key="index" class="preview-chip">{{ prompt }}</span>
         </div>
       </div>
       <div class="preview-input" aria-hidden="true">给 {{ previewName }} 发消息</div>
