@@ -115,6 +115,14 @@ export interface AgentAccessRoleOption {
   status: 'active' | 'disabled'
   /** 角色带有管理端或审计权限；授予 Agent 时提示风险。旧服务端未返回时视为 false。 */
   privileged?: boolean
+  /** 当前持有该角色的有效员工人数；旧服务端未返回时不显示。 */
+  memberCount?: number
+}
+
+/** 一组可见角色覆盖的员工（去重）及操作人本人是否在内。 */
+export interface AgentAudiencePreview {
+  userCount: number
+  includesActor: boolean
 }
 
 /** 组织架构 ORG-S1：部门树、成员与员工清单；写操作返回同一结构。 */
@@ -504,6 +512,8 @@ export interface AgentAccess {
   roleIds: string[]
   dataScopes: string[]
   roleOptions: AgentAccessRoleOption[]
+  /** 读取人本人当前持有的角色；旧服务端未返回时为空。 */
+  actorRoleIds?: string[]
   scopeOptions: string[]
   routines: Array<{
     id: string; name: string; status: string; schedule: Partial<AgentRoutineSchedule>

@@ -97,6 +97,7 @@ async function mountDraft(options: {
     ElSelect: { template: '<div class="el-select-stub"><slot /></div>' },
     ElOption: true,
     ElDrawer: { props: ['modelValue'], template: '<div v-if="modelValue" class="drawer-stub"><slot /></div>' },
+    ElDialog: { props: ['modelValue'], emits: ['close'], template: '<div v-if="modelValue" class="dialog-stub"><slot /><slot name="footer" /></div>' },
     AgentAccessPanel: AccessPanelStub,
     AgentReleasePanel: ReleasePanelStub,
   } } })
@@ -156,10 +157,19 @@ it('下一步写入地址；验证与发布中调整岗位权限在抽屉中完�
   }
 })
 
-it('发布成功后回到详情页的版本历史；退出编辑回到概览', async () => {
+it('发布成功后说明谁能使用、给出员工端入口，再回到详情页的版本历史；退出编辑回到概览', async () => {
   const published = await mountDraft({ step: 'release' })
+  const preview = vi.spyOn(adminApi, 'previewAgentAudience').mockResolvedValue({ userCount: 23, includesActor: true })
   try {
     await published.wrapper.get('[data-test="publish"]').trigger('click')
+    await flushPromises()
+    expect(preview).toHaveBeenCalledWith(draftAgent.id, accessFixture().visibleRoleIds)
+    const result = published.wrapper.get('.dialog-stub')
+    expect(result.text()).toContain('v0.1.0 已成为当前版本')
+    expect(result.text()).toContain('23 人可以在员工端使用它，包含你')
+    expect(result.get('a').attributes('href')).toContain(`/workbench?agent=${encodeURIComponent(draftAgent.id)}`)
+    expect(published.router.currentRoute.value.name).toBe('agent-draft')
+    await result.get('[data-action="close-publish-result"]').trigger('click')
     await flushPromises()
     expect(published.router.currentRoute.value.name).toBe('agent-detail')
     expect(published.router.currentRoute.value.query.section).toBe('versions')

@@ -1,12 +1,16 @@
 import ElementPlus, { ElMessageBox } from 'element-plus'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import AgentAccessPanel from './AgentAccessPanel.vue'
 import { adminApi } from '../api/client'
 import type { AgentAccess } from '../types/domain'
 
 const wrappers: VueWrapper[] = []
+
+beforeEach(() => {
+  vi.spyOn(adminApi, 'previewAgentAudience').mockResolvedValue({ userCount: 12, includesActor: true })
+})
 
 afterEach(() => {
   wrappers.splice(0).forEach(wrapper => wrapper.unmount())
@@ -127,7 +131,7 @@ describe('AgentAccessPanel', () => {
     vi.spyOn(adminApi, 'getAgentAccess').mockResolvedValue({ ...fixture, roleIds: ['role-platform-admin'] })
     const wrapper = mountPanel(true)
     await flushPromises()
-    const jobRoleSelect = wrapper.findAll('.el-select-stub')[1]!
+    const jobRoleSelect = wrapper.findAll('.el-select-stub')[0]!
     const options = jobRoleSelect.findAll('.option-stub')
     // 含管理权限的角色排在最后并带风险标记，其余保持原顺序；不自动选择。
     expect(options.map(option => option.attributes('data-value'))).toEqual(['role-finance', 'role-purchase', 'role-purchase-analyst', 'role-platform-admin'])

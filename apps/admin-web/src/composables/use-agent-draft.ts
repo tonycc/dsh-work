@@ -72,6 +72,23 @@ export interface AgentDraftEditor {
 
 const editorKey: InjectionKey<AgentDraftEditor> = Symbol('agent-draft-editor')
 
+/**
+ * 创建时只填名称与说明；SOUL.md 先按两者生成一份初稿，在草稿编辑流程第一步修改。
+ * 初稿满足长度要求，验证与发布前管理员仍会在第一步看到并改写它。
+ */
+export function initialSoul(name: string, description: string) {
+  return [
+    `# ${name.trim()}`,
+    '',
+    description.trim(),
+    '',
+    '## 工作原则',
+    '- 先确认问题和所需信息，再给出回答。',
+    '- 只依据已获授权的资料作答，不编造事实。',
+    '- 超出职责或无法确定时，说明原因并建议转人工处理。',
+  ].join('\n')
+}
+
 export function emptyAgentDraftForm(): AgentDraftForm {
   return {
     name: '', description: '', welcomeMessage: '', examplePrompts: ['请介绍你能提供哪些帮助'],

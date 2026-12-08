@@ -3,6 +3,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { adminApi } from '@/api/client'
+import AgentAudiencePicker from '@/components/AgentAudiencePicker.vue'
 import type { AgentAccess, AgentRoutineSchedule } from '@/types/domain'
 
 /**
@@ -204,11 +205,9 @@ defineExpose({ reload: load, access, dirty, save, complete, validateRequired })
     <template v-if="access && embedded">
       <el-form label-position="top" class="agent-access__form">
         <el-form-item label="谁可以使用它" required :error="attempted ? requiredErrors.visibleRoleIds : ''">
-          <el-select v-model="form.visibleRoleIds" multiple filterable aria-label="可见角色" placeholder="选择可以使用该 Agent 的员工角色" :disabled="!canManage">
-            <el-option v-for="role in access.roleOptions" :key="role.id" :label="role.status === 'active' ? role.name : `${role.name}（已停用）`" :value="role.id" :disabled="!roleSelectable(role.id, form.visibleRoleIds)" />
-          </el-select>
+          <AgentAudiencePicker v-model="form.visibleRoleIds" :agent-id="agentId" :role-options="access.roleOptions" :actor-role-ids="access.actorRoleIds" :disabled="!canManage" />
         </el-form-item>
-        <el-form-item label="岗位角色" required :error="attempted ? requiredErrors.roleIds : ''">
+        <el-form-item label="它以什么岗位身份执行（岗位角色）" required :error="attempted ? requiredErrors.roleIds : ''">
           <el-select v-model="form.roleIds" multiple filterable aria-label="岗位角色" placeholder="选择它持有的岗位角色，决定它以什么身份执行" :disabled="!canManage">
             <el-option v-for="role in jobRoleOptions" :key="role.id" :label="role.status === 'active' ? role.name : `${role.name}（已停用）`" :value="role.id" :disabled="!roleSelectable(role.id, form.roleIds)">
               <span class="agent-access__option">
@@ -236,9 +235,7 @@ defineExpose({ reload: load, access, dirty, save, complete, validateRequired })
 
       <el-form label-position="top" class="agent-access__form">
         <el-form-item label="谁可以向它请求工作（可见角色）">
-          <el-select v-model="form.visibleRoleIds" multiple filterable aria-label="可见角色" placeholder="选择可以使用该 Agent 的员工角色" :disabled="!canManage">
-            <el-option v-for="role in access.roleOptions" :key="role.id" :label="role.status === 'active' ? role.name : `${role.name}（已停用）`" :value="role.id" :disabled="!roleSelectable(role.id, form.visibleRoleIds)" />
-          </el-select>
+          <AgentAudiencePicker v-model="form.visibleRoleIds" :agent-id="agentId" :role-options="access.roleOptions" :actor-role-ids="access.actorRoleIds" :disabled="!canManage" />
           <p class="field-help">只决定员工能否选择它，不授予它任何执行权限。</p>
         </el-form-item>
         <el-form-item label="它持有的岗位角色">

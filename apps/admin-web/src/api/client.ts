@@ -15,6 +15,7 @@ import type {
   AgentSummary,
   AgentJoinedWorkspaceRecord,
   AgentAccess,
+  AgentAudiencePreview,
   AgentRoutine,
   AgentRoutineExecution,
   CreateAgentDraftInput,
@@ -262,6 +263,10 @@ export const adminApi = {
   updateAgentAccess: (agentId: string, input: UpdateAgentAccessInput) =>
     request<AgentAccess>(`/agents/${encodeURIComponent(agentId)}/access`, {
       method: 'PATCH', body: JSON.stringify(input),
+    }),
+  previewAgentAudience: (agentId: string, visibleRoleIds: string[]) =>
+    request<AgentAudiencePreview>(`/agents/${encodeURIComponent(agentId)}/access/audience-preview`, {
+      method: 'POST', body: JSON.stringify({ visibleRoleIds }),
     }),
   getAgentRoutines: (agentId: string) =>
     request<AgentRoutine[]>(`/agents/${encodeURIComponent(agentId)}/routines`),

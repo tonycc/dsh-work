@@ -15,6 +15,14 @@ export interface AgentAccessRoleOption {
   status: 'active' | 'disabled'
   /** 角色带有管理类权限（`admin:`、`audit:`、`data-protection:` 前缀）；只有平台管理员能授给 Agent。 */
   privileged: boolean
+  /** 当前持有该角色（授予未过期）的有效员工人数，用于选择可见范围时提示覆盖面。 */
+  memberCount: number
+}
+
+/** 一组可见角色覆盖的员工：去重后的有效员工人数，以及操作人本人是否在内。 */
+export interface AgentAudiencePreview {
+  userCount: number
+  includesActor: boolean
 }
 
 /**
@@ -31,6 +39,8 @@ export interface AgentAccess {
   roleIds: string[]
   dataScopes: string[]
   roleOptions: AgentAccessRoleOption[]
+  /** 读取人本人当前持有的角色：管理端据此提示“你本人是否在可见范围内”。 */
+  actorRoleIds: string[]
   scopeOptions: string[]
   routines: Array<{
     id: string; name: string; status: string; schedule: Record<string, unknown>
@@ -55,7 +65,7 @@ export class PostgresAgentAccessService {
     this.database = database
   }
 
-  async getAccess(agentId: string): Promise<AgentAccess> {
+  async getAccess(agentId: string, actor?: string): Promise<AgentAccess> {
     const [row] = await this.database<{
       agentId: string; visibleRoleIds: string[]; principalId: string; principalStatus: 'active' | 'disabled'
       revision: number; roleIds: string[]; dataScopes: string[]
@@ -76,9 +86,15 @@ export class PostgresAgentAccessService {
              exists (
                select 1 from jsonb_array_elements_text(coalesce(permissions, '[]'::jsonb)) as permission(code)
                 where permission.code like 'admin:%' or permission.code like 'audit:%' or permission.code like 'data-protection:%'
-             ) as privileged
+             ) as privileged,
+             (select count(distinct ur.user_id)::int
+                from user_roles ur
+                join users u on u.tenant_id = ur.tenant_id and u.id = ur.user_id and u.status = 'active'
+               where ur.tenant_id = roles.tenant_id and ur.role_id = roles.id
+                 and (ur.valid_until is null or ur.valid_until > now())) as "memberCount"
         from roles where tenant_id = ${tenantId} order by name, id
     `
+    const actorRoleIds = actor ? await activeUserRoleIds(this.database, actor) : []
     const routines = await this.database<AgentAccess['routines']>`
       select r.id, r.name, r.status, r.schedule, r.recipient_user_id as "recipientUserId",
              u.display_name as "recipientName"
@@ -102,9 +118,30 @@ export class PostgresAgentAccessService {
       roleIds: row.roleIds,
       dataScopes: row.dataScopes,
       roleOptions,
+      actorRoleIds,
       scopeOptions,
       routines,
     }
+  }
+
+  /**
+   * 预览一组可见角色覆盖的员工，与员工端目录的判定一致：持有任一角色（授予未过期）的有效员工。
+   * 只读，不改变任何设置；角色已停用时不计入（发布前检查同样拒绝停用角色）。
+   */
+  async previewAudience(input: { actor: string; visibleRoleIds: unknown }): Promise<AgentAudiencePreview> {
+    await requireAdminModuleActor(this.database, input.actor, 'agent', 'read')
+    const roleIds = readList(input.visibleRoleIds as string[], '可见角色')
+    if (!roleIds.length) return { userCount: 0, includesActor: false }
+    const [row] = await this.database<{ userCount: number; includesActor: boolean }[]>`
+      select count(distinct ur.user_id)::int as "userCount",
+             coalesce(bool_or(ur.user_id = ${input.actor}), false) as "includesActor"
+        from user_roles ur
+        join users u on u.tenant_id = ur.tenant_id and u.id = ur.user_id and u.status = 'active'
+        join roles r on r.tenant_id = ur.tenant_id and r.id = ur.role_id and r.status = 'active'
+       where ur.tenant_id = ${tenantId} and ur.role_id in ${this.database(roleIds)}
+         and (ur.valid_until is null or ur.valid_until > now())
+    `
+    return { userCount: row?.userCount ?? 0, includesActor: row?.includesActor ?? false }
   }
 
   async updateAccess(input: UpdateAgentAccessInput): Promise<AgentAccess> {
@@ -258,4 +295,14 @@ async function replaceGrants(
     insert into ${transaction(table)} ${transaction(values.map(value => ({ tenant_id: tenantId, principal_id: principalId, [column]: value })))}
     on conflict do nothing
   `
+}
+
+async function activeUserRoleIds(database: DatabaseClient, userId: string): Promise<string[]> {
+  const rows = await database<{ roleId: string }[]>`
+    select distinct role_id as "roleId" from user_roles
+     where tenant_id = ${tenantId} and user_id = ${userId}
+       and (valid_until is null or valid_until > now())
+     order by role_id
+  `
+  return rows.map(row => row.roleId)
 }

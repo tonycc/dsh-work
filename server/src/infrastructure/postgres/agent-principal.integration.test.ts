@@ -226,3 +226,46 @@ test('new Agent has a stable principal distinct from its governance owner, and d
   await assert.rejects(authorization.requireActiveAgentPrincipal(versionId), /执行身份不存在或已停用/)
   assert.equal((await agents.listWorkbenchAgents(actor)).some(agent => agent.id === agentId), false)
 })
+
+test('audience preview counts distinct active members of the visible roles and tells whether the actor is one of them', async () => {
+  const actor = `user-audience-${randomUUID()}`
+  const member = `user-audience-member-${randomUUID()}`
+  const expired = `user-audience-expired-${randomUUID()}`
+  for (const [id, name] of [[actor, '可见范围管理员'], [member, '可见范围员工'], [expired, '授予已过期员工']] as const) {
+    await database`
+      insert into users (id, tenant_id, external_subject, display_name, status, identity_provider, business_user)
+      values (${id}, ${tenantId}, ${`directory:${id}`}, ${name}, 'active', 'local', true)
+    `
+  }
+  await database`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, ${actor}, 'role-platform-admin', 'local')`
+  const access = new PostgresAgentAccessService(database)
+  const before = await access.previewAudience({ actor, visibleRoleIds: ['role-employee'] })
+  assert.equal(before.includesActor, false)
+
+  await database`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, ${member}, 'role-employee', 'local')`
+  await database`
+    insert into user_roles (tenant_id, user_id, role_id, source_key, valid_until)
+    values (${tenantId}, ${expired}, 'role-employee', 'local', now() - interval '1 day')
+  `
+  const employees = await access.previewAudience({ actor, visibleRoleIds: ['role-employee'] })
+  // 授予已过期的员工不计入，与员工端目录的判定一致。
+  assert.deepEqual(employees, { userCount: before.userCount + 1, includesActor: false })
+
+  // 同一个人持有多个可见角色只算一次；加上管理员角色后包含操作人本人。
+  await database`insert into user_roles (tenant_id, user_id, role_id, source_key) values (${tenantId}, ${actor}, 'role-employee', 'local')`
+  const both = await access.previewAudience({ actor, visibleRoleIds: ['role-employee', 'role-platform-admin'] })
+  assert.equal(both.includesActor, true)
+  const employeesOnly = await access.previewAudience({ actor, visibleRoleIds: ['role-employee'] })
+  assert.equal(employeesOnly.userCount, before.userCount + 2)
+  const adminsOnly = await access.previewAudience({ actor, visibleRoleIds: ['role-platform-admin'] })
+  assert.ok(both.userCount < employeesOnly.userCount + adminsOnly.userCount)
+
+  assert.deepEqual(await access.previewAudience({ actor, visibleRoleIds: [] }), { userCount: 0, includesActor: false })
+  await assert.rejects(access.previewAudience({ actor, visibleRoleIds: 'role-employee' }), /可见角色参数无效/)
+
+  // 岗位权限读取带上每个角色的人数与读取人本人的角色。
+  const [agent] = await database<{ id: string }[]>`select id from agents where tenant_id = ${tenantId} limit 1`
+  const current = await access.getAccess(agent!.id, actor)
+  assert.deepEqual(current.actorRoleIds, ['role-employee', 'role-platform-admin'])
+  assert.equal(current.roleOptions.find(role => role.id === 'role-employee')?.memberCount, employeesOnly.userCount)
+})

@@ -75,7 +75,15 @@ export function registerAgentRoutes(router: Router, service: PostgresAgentServic
     }, 'postgres'))
   // S2 岗位权限：可见角色、岗位角色、数据范围属于 Agent，修改立即生效并记审计。
   router.get(`${basePath}/agents/:agentId/access`, async (_request, context) =>
-    envelope('admin', await access.getAccess(context.params.agentId ?? ''), 'postgres'))
+    envelope('admin', await access.getAccess(context.params.agentId ?? '', requireRequestIdentity(context, 'admin').userId), 'postgres'))
+  // 选择可见角色时预览覆盖的员工人数及操作人本人是否在内；只读。
+  router.post(`${basePath}/agents/:agentId/access/audience-preview`, async (request, context) => {
+    const input = await readJsonBody<{ visibleRoleIds?: unknown }>(request)
+    return envelope('admin', await access.previewAudience({
+      actor: requireRequestIdentity(context, 'admin').userId,
+      visibleRoleIds: input?.visibleRoleIds,
+    }), 'postgres')
+  })
   router.patch(`${basePath}/agents/:agentId/access`, async (request, context) => {
     const input = await readJsonBody<Omit<UpdateAgentAccessInput, 'agentId' | 'actor'>>(request)
     if (typeof input?.expectedRevision !== 'number') {

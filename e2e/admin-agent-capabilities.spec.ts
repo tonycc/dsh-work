@@ -15,8 +15,7 @@ test('Agent draft flow autosaves AGENTS.md and MCP scope; detail shows it read-o
   const create = page.getByRole('dialog', { name: '创建 Agent' })
   await create.getByRole('textbox', { name: 'Agent 名称' }).fill(name)
   await create.getByRole('textbox', { name: 'Agent 说明' }).fill('用于验证 Agent 定义、工作规程和外部 MCP 使用范围的页面流程。')
-  await create.getByRole('textbox', { name: /SOUL\.md/ }).fill('你是独立的测试 AI 员工。只处理明确授权的输入，核对来源后回答，并说明无法确认的事项。')
-  await create.getByRole('button', { name: '创建并继续配置' }).click()
+  await create.getByRole('button', { name: '创建并开始配置' }).click()
   await expect(page.getByRole('heading', { name })).toBeVisible()
   const status = page.getByTestId('draft-save-status')
 

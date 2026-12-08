@@ -93,10 +93,9 @@ test('AE-02 a basic Agent gets an independent executor without inheriting creato
   const dialog = page.getByRole('dialog', { name: '创建 Agent' })
   await dialog.getByLabel('Agent 名称').fill('无默认执行授权测试')
   await dialog.getByLabel('Agent 说明').fill('验证员工可见角色不会自动变成 AI 员工的执行授权。')
-  await dialog.getByLabel('SOUL.md（人格与工作原则）').fill('你是测试 Agent，只处理本次明确提供的输入；需要业务系统数据时先要求授权。')
   await expect(dialog.getByText('可见性与定义范围')).toHaveCount(0)
   await expect(dialog.getByText('AI 员工执行授权')).toHaveCount(0)
-  await dialog.getByRole('button', { name: '创建并继续配置' }).click()
+  await dialog.getByRole('button', { name: '创建并开始配置' }).click()
   await expect(page.getByRole('heading', { name: '无默认执行授权测试' })).toBeVisible()
   await expect(page).toHaveURL(/\/draft\?step=profile$/)
   const steps = page.getByRole('navigation', { name: '编辑步骤' })
@@ -126,8 +125,7 @@ test('AE-02 the draft flow requires visible and job roles chosen by hand and sav
   const dialog = page.getByRole('dialog', { name: '创建 Agent' })
   await dialog.getByLabel('Agent 名称').fill('角色与权限步骤测试')
   await dialog.getByLabel('Agent 说明').fill('验证草稿流程中角色必填、手动选择，并随下一步保存。')
-  await dialog.getByLabel('SOUL.md（人格与工作原则）').fill('你是测试 Agent，只处理本次明确提供的输入；需要业务系统数据时先要求授权。')
-  await dialog.getByRole('button', { name: '创建并继续配置' }).click()
+  await dialog.getByRole('button', { name: '创建并开始配置' }).click()
   await expect(page).toHaveURL(/\/draft\?step=profile$/)
   const created = ((await (await page.request.get('/api/admin/v1/agents')).json()).data as Array<{ id: string; name: string }>)
     .find(item => item.name === '角色与权限步骤测试')
@@ -148,9 +146,12 @@ test('AE-02 the draft flow requires visible and job roles chosen by hand and sav
     await section.getByRole('heading', { name: '角色与权限' }).click()
     await expect(page.getByRole('listbox')).toHaveCount(0)
   }
-  await section.getByText('选择可以使用该 Agent 的员工角色').click()
-  await page.getByRole('option', { name: '普通员工' }).click()
-  await closeDropdown()
+  // 可见角色在可搜索列表中勾选，实时显示覆盖人数与本人是否在内。
+  const roles = section.getByRole('list', { name: '可选角色' })
+  await section.getByRole('textbox', { name: '搜索可见角色' }).fill('普通员工')
+  await roles.getByText('普通员工', { exact: true }).click()
+  await expect(section.getByRole('list', { name: '已选角色' })).toContainText('普通员工')
+  await expect(section.getByTestId('audience-summary')).toContainText('人可以使用')
   await section.getByText('选择它持有的岗位角色，决定它以什么身份执行').click()
   // 只做标记、不预选：含管理权限的角色标出风险；选择业务角色不提示改选。
   await expect(page.getByRole('option', { name: /平台管理员/ })).toContainText('含管理权限')
@@ -165,7 +166,8 @@ test('AE-02 the draft flow requires visible and job roles chosen by hand and sav
   await page.getByRole('button', { name: '下一步：验证与发布' }).click()
   await expect(page).toHaveURL(/\/draft\?step=release$/)
   await expect(page.getByRole('region', { name: '岗位权限摘要' })).toContainText('1 个可见角色 · 1 个岗位角色 · 1 个数据范围')
-  // 服务端验证前检查同样要求岗位角色。
+  // 服务端验证前检查同样要求岗位角色；全部通过时收起，展开查看明细。
+  await page.getByRole('region', { name: '验证前检查' }).getByRole('button', { name: '查看' }).click()
   await expect(page.getByRole('region', { name: '验证前检查' })).toContainText('岗位角色')
   await expect(page.getByRole('region', { name: '验证前检查' })).toContainText('持有 1 个当前有效岗位角色')
   await expect(steps.getByRole('button', { name: /角色与权限/ })).toHaveAccessibleName('3. 角色与权限，已完成')

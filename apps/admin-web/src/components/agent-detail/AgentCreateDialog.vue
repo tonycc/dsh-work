@@ -2,7 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 
-import { AGENT_DRAFT_BOUNDS, emptyAgentDraftForm, ensureAgentLimits, validateAgentDraft } from '@/composables/use-agent-draft'
+import { AGENT_DRAFT_BOUNDS, emptyAgentDraftForm, ensureAgentLimits, initialSoul, validateAgentDraft } from '@/composables/use-agent-draft'
 import { useAuthStore } from '@/stores/auth'
 import { useContentStore } from '@/stores/content'
 import type { AgentDefinition } from '@/types/domain'
@@ -14,18 +14,18 @@ const authStore = useAuthStore()
 const contentStore = useContentStore()
 const saving = ref(false)
 const attempted = ref(false)
-const form = reactive({ name: '', description: '', systemPrompt: '' })
+const form = reactive({ name: '', description: '' })
 
 const errors = computed(() => {
   if (!attempted.value) return {}
-  const all = validateAgentDraft({ ...emptyAgentDraftForm(), ...form })
-  return { name: all.name, description: all.description, systemPrompt: all.systemPrompt }
+  const all = validateAgentDraft({ ...emptyAgentDraftForm(), ...form, systemPrompt: initialSoul(form.name, form.description) })
+  return { name: all.name, description: all.description }
 })
 
 watch(open, value => {
   if (!value) return
   void ensureAgentLimits()
-  Object.assign(form, { name: '', description: '', systemPrompt: '' })
+  Object.assign(form, { name: '', description: '' })
   attempted.value = false
 })
 
@@ -47,7 +47,7 @@ async function create() {
       id: createAgentId(),
       name: form.name.trim(),
       description: form.description.trim(),
-      systemPrompt: form.systemPrompt.trim(),
+      systemPrompt: initialSoul(form.name, form.description),
       owner: authStore.user.name,
       department: authStore.user.department,
       changeSummary: '创建 Agent 初始版本',
@@ -63,8 +63,7 @@ async function create() {
 </script>
 
 <template>
-  <el-dialog v-model="open" title="创建 Agent" width="min(640px, calc(100vw - 32px))" :close-on-click-modal="false" destroy-on-close>
-    <p class="intro">先填写基础定义。创建后按步骤完成职责与人格、能力、可见范围，再验证并发布。平台会自动创建独立执行身份，不继承你的权限。</p>
+  <el-dialog v-model="open" title="创建 Agent" width="min(560px, calc(100vw - 32px))" :close-on-click-modal="false" destroy-on-close>
     <el-form label-position="top" @submit.prevent="create">
       <el-form-item label="Agent 名称" :error="errors.name" required>
         <el-input v-model="form.name" :maxlength="AGENT_DRAFT_BOUNDS.name.max" show-word-limit placeholder="例如：质量异常分析助手" />
@@ -72,18 +71,14 @@ async function create() {
       <el-form-item label="Agent 说明" :error="errors.description" required>
         <el-input v-model="form.description" type="textarea" :rows="3" :maxlength="AGENT_DRAFT_BOUNDS.description.max" show-word-limit placeholder="说明这个 Agent 面向谁、能够解决什么问题" />
       </el-form-item>
-      <el-form-item label="SOUL.md（人格与工作原则）" :error="errors.systemPrompt" required>
-        <el-input v-model="form.systemPrompt" type="textarea" :rows="6" :maxlength="AGENT_DRAFT_BOUNDS.instructions.max" show-word-limit placeholder="定义 Agent 的稳定职责、工作原则、沟通风格、禁止事项和转人工条件" />
-      </el-form-item>
     </el-form>
     <template #footer>
       <el-button :disabled="saving" @click="open = false">取消</el-button>
-      <el-button type="primary" :loading="saving" data-action="confirm-create-agent" @click="create">创建并继续配置</el-button>
+      <el-button type="primary" :loading="saving" data-action="confirm-create-agent" @click="create">创建并开始配置</el-button>
     </template>
   </el-dialog>
 </template>
 
 <style scoped>
-.intro { margin: 0 0 14px; color: var(--color-text-secondary); font-size: var(--font-size-caption); line-height: 1.6; }
 :deep(.el-form-item__label) { color: var(--color-text-heading); font-weight: var(--font-weight-title); }
 </style>

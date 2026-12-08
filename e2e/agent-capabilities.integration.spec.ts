@@ -21,8 +21,7 @@ test('P1 Agent work procedures, default tools, and MCP scopes use the same persi
   const create = page.getByRole('dialog', { name: '创建 Agent' })
   await create.getByRole('textbox', { name: 'Agent 名称' }).fill(name)
   await create.getByRole('textbox', { name: 'Agent 说明' }).fill('验证工作规程、内置工具装配与 MCP Connector 选择随 Agent 草稿保存。')
-  await create.getByRole('textbox', { name: /SOUL\.md/ }).fill('你是独立的 AI 员工，只能处理获准的业务数据，并为每个结论留下可核对的依据。')
-  await create.getByRole('button', { name: '创建并继续配置' }).click()
+  await create.getByRole('button', { name: '创建并开始配置' }).click()
 
   // 草稿编辑流程自动保存：工作规程与 MCP 选择不需要点击保存。
   await expect(page).toHaveURL(/\/draft\?step=profile$/)
