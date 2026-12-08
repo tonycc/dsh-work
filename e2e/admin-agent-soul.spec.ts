@@ -7,7 +7,7 @@ test.beforeEach(async ({ page }) => {
 
 const adminUrl = `http://localhost:${process.env.DSH_WORK_ADMIN_PORT ?? 4180}`
 
-test('administrator can create a Soul-only Agent draft with default platform capabilities', async ({ page }) => {
+test('administrator creates an Agent with only a name and description, then refines the generated SOUL.md in the first step', async ({ page }) => {
   const name = `Soul 文本助手 ${Date.now()}`
   await page.goto(`${adminUrl}/agents`)
   await page.getByRole('button', { name: '创建 Agent' }).click()
@@ -15,13 +15,11 @@ test('administrator can create a Soul-only Agent draft with default platform cap
   const dialog = page.getByRole('dialog', { name: '创建 Agent' })
   await dialog.getByRole('textbox', { name: 'Agent 名称' }).fill(name)
   await dialog.getByRole('textbox', { name: 'Agent 说明' }).fill('根据用户直接提供的文本整理摘要和待确认信息。')
-  await dialog.getByRole('textbox', { name: /SOUL\.md/ }).fill(
-    '你是独立的文本整理 AI 员工。只处理用户当前提供的文字，明确列出摘要、依据和待确认事项；不猜测缺失信息。',
-  )
-  // 创建只要求基础定义；可见范围、能力批准、Skill 与 MCP 在草稿编辑流程中按步骤配置。
+  // 创建只填名称与说明；SOUL.md、可见范围、能力批准、Skill 与 MCP 都在草稿编辑流程中按步骤配置。
+  await expect(dialog.getByRole('textbox')).toHaveCount(2)
   await expect(dialog.getByRole('combobox')).toHaveCount(0)
   await expect(dialog.getByRole('radiogroup')).toHaveCount(0)
-  await dialog.getByRole('button', { name: '创建并继续配置' }).click()
+  await dialog.getByRole('button', { name: '创建并开始配置' }).click()
 
   await expect(page).toHaveURL(/\/agents\/agent-[0-9a-f]+\/draft\?step=profile$/)
   await expect(page.getByRole('heading', { name })).toBeVisible()
@@ -30,6 +28,10 @@ test('administrator can create a Soul-only Agent draft with default platform cap
   await expect(steps.getByRole('button', { name: /职责与人格/ })).toHaveAttribute('aria-current', 'step')
   await expect(steps.getByRole('button', { name: /3\. 权限/ })).toHaveAccessibleName('3. 权限，待设置')
   await expect(page.getByTestId('draft-save-status')).toHaveText('草稿与服务端一致')
+  // SOUL.md 已按名称与说明生成初稿，在第一步直接修改。
+  const soul = page.getByRole('textbox', { name: /SOUL\.md/ })
+  await expect(soul).toHaveValue(new RegExp(`^# ${name}\\n\\n根据用户直接提供的文本整理摘要和待确认信息。`))
+  await soul.fill('你是独立的文本整理 AI 员工。只处理用户当前提供的文字，明确列出摘要、依据和待确认事项；不猜测缺失信息。')
 
   await page.getByRole('button', { name: '下一步：能力' }).click()
   await expect(page).toHaveURL(/step=capabilities$/)

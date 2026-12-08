@@ -21,7 +21,7 @@ function removePrompt(index: number) {
 <template>
   <section class="detail-section" aria-label="职责与人格">
     <header class="detail-section__head">
-      <div><h3>职责与人格</h3><p>员工看到的名称与说明、Agent 的人格与工作规程。修改后自动保存到草稿，验证并发布后才对员工生效。</p></div>
+      <div><h3>职责与人格</h3></div>
     </header>
     <el-form label-position="top" class="profile-form" @submit.prevent>
       <div class="profile-grid">
@@ -43,7 +43,7 @@ function removePrompt(index: number) {
         <el-input v-model="form.workInstructions" type="textarea" :rows="6" :maxlength="AGENT_DRAFT_BOUNDS.instructions.max" show-word-limit :readonly="readonly" placeholder="例如：如何核对输入、使用状态与经验、验证结果，以及何时交接给人工" />
         <p class="field-help">留空时不生成文件；填写后作为版本指令固定，不会读取服务器工作目录的同名文件。</p>
       </el-form-item>
-      <el-form-item label="员工端示例问题" :error="editor.errors.examplePrompts" required>
+      <el-form-item label="员工端示例问题（至少 1 条）" :error="editor.errors.examplePrompts" required>
         <div class="prompt-list">
           <div v-for="(_, index) in form.examplePrompts" :key="index" class="prompt-list__row">
             <el-input v-model="form.examplePrompts[index]" :maxlength="promptBounds.itemMax" :readonly="readonly" :aria-label="`员工端示例问题 ${index + 1}`" placeholder="例如：请介绍你能提供哪些帮助" />

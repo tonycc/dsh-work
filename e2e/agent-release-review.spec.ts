@@ -77,23 +77,37 @@ async function serveRelease(page: Page, release: ReturnType<typeof overview>) {
 
 test.beforeEach(async ({ page }) => {
   await page.route(`**/api/admin/v1/agents/${agentId}/access`, route => route.fulfill({ json: { data: access } }))
+  await page.route('**/api/admin/v1/visibility-options/audience?*', route => route.fulfill({ json: { data: { userCount: 8, includesActor: true } } }))
 })
 
-test('旧发布地址落到草稿流程的验证与发布步骤，显示验证前检查与将运行的案例', async ({ page }) => {
+test('旧发布地址落到草稿流程的验证与发布步骤，检查全部通过时自动开始验证', async ({ page }) => {
   await serveRelease(page, overview(null))
+  const starts: string[] = []
+  const running = validation([validationCase(0, { status: 'running', checks: null, output: null }), validationCase(1, { status: 'queued', checks: null, output: null })], 'running')
+  await page.route(`${releasePath}/validations`, async route => {
+    starts.push(route.request().method())
+    await route.fulfill({ json: { data: overview(running) } })
+  })
+  await page.route(`${releasePath}/validations/validation-smoke`, route => route.fulfill({ json: { data: running } }))
   await page.goto(`${adminUrl}/agents/${agentId}/release/trial`)
   await expect(page).toHaveURL(new RegExp(`/agents/${agentId}/draft\\?step=release$`))
   await expect(page.getByRole('navigation', { name: '编辑步骤' }).getByRole('button', { name: /验证与发布/ })).toHaveAttribute('aria-current', 'step')
   // 版本历史属于详情页，不在发布流程中。
   await expect(page.getByRole('region', { name: '版本历史' })).toHaveCount(0)
-  await expect(page.getByRole('region', { name: '验证前检查' })).toContainText('3/3 项通过')
+  // 检查全部通过时收起为一行，可以展开查看。
+  const checks = page.getByRole('region', { name: '验证前检查' })
+  await expect(checks).toContainText('3 项全部通过')
+  await checks.getByRole('button', { name: '查看' }).click()
+  await expect(checks).toContainText('工具授权')
   // KB-ADM-03：企业知识库启用时提示验证不覆盖企业知识，只提示不阻断。
   await expect(page.getByRole('region', { name: '验证前检查' })).toContainText('验证不覆盖企业知识')
   const cases = page.getByRole('region', { name: '验证案例' })
   await expect(cases.getByRole('list', { name: '本次将运行的案例' })).toContainText('请汇总本周供应异常')
   await expect(cases.getByRole('list', { name: '本次将运行的案例' })).toContainText('自定义问题')
-  await expect(page.getByRole('button', { name: '开始验证' })).toBeEnabled()
-  await expect(page.getByRole('region', { name: '确认发布' })).toHaveCount(0)
+  // 进入即自动开始验证，不需要再点“开始验证”。
+  await expect.poll(() => starts).toEqual(['POST'])
+  await expect(page.getByRole('region', { name: '验证结果' })).toContainText('0/2 项运行结束')
+  await expect(page.getByRole('button', { name: '重新开始验证' })).toBeVisible()
   for (const removed of ['提交审核', '退回修改', '撤回候选', '运行本项']) {
     await expect(page.getByRole('button', { name: removed })).toHaveCount(0)
   }
@@ -155,8 +169,12 @@ test('全部案例判定通过后一次确认发布，发布说明随请求提�
   await page.getByRole('textbox', { name: '发布说明' }).fill('业务确认通过')
   await publish.click()
   await expect.poll(() => publishBodies).toEqual([{ validationId: 'validation-smoke', note: '业务确认通过' }])
-  // 发布后回到只读详情页的版本历史。
-  await expect(page.getByText('发布完成：v0.4.0 已成为当前版本')).toBeVisible()
+  // 发布后先说明谁能使用、给出员工端入口，再回到只读详情页的版本历史。
+  const result = page.getByRole('dialog', { name: '发布完成' })
+  await expect(result).toContainText('v0.4.0 已成为当前版本')
+  await expect(result).toContainText('8 人可以在员工端使用它，包含你')
+  await expect(result.getByRole('link', { name: '在员工端打开' })).toHaveAttribute('href', new RegExp(`/workbench\\?agent=${agentId}$`))
+  await result.getByRole('button', { name: '查看详情' }).click()
   await expect(page).toHaveURL(new RegExp(`/agents/${agentId}\\?section=versions$`))
   await expect(page.getByRole('tab', { name: '版本历史', selected: true })).toBeVisible()
 })

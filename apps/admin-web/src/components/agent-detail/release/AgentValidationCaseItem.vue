@@ -77,7 +77,7 @@ defineExpose({ reset: cancel })
       <el-tag size="small" effect="plain">{{ sourceLabel[item.source] }}</el-tag>
       <StatusTag :status="item.status" :label="caseStatusLabel[item.status]" />
       <small v-if="item.runCount > 1" class="hint">第 {{ item.runCount }} 次运行</small>
-      <el-tag v-if="item.verdict" size="small" :type="item.verdict === 'passed' ? 'success' : 'danger'">{{ item.verdict === 'passed' ? '判定通过' : '判定不通过' }}</el-tag>
+      <el-tag v-if="item.verdict" size="small" :type="item.verdict === 'passed' ? 'success' : 'danger'">{{ item.verdict === 'passed' ? (item.verdictBy ? '判定通过' : '自动判定通过') : '判定不通过' }}</el-tag>
     </header>
     <p class="case-item__prompt">{{ item.prompt }}</p>
 

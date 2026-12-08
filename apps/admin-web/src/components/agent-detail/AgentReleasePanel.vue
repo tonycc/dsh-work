@@ -77,9 +77,6 @@ const canStart = computed(() => canEdit.value && Boolean(working.value) && check
 const passedCount = computed(() => liveValidation.value?.cases.filter(item => item.verdict === 'passed').length ?? 0)
 const finishedCount = computed(() => liveValidation.value?.cases.filter(caseFinished).length ?? 0)
 const hasAudience = computed(() => hasVisibility(access.value?.visibility))
-/** 机器检查全部通过、还没有判定的案例：可以一键判为通过。 */
-const passableCount = computed(() => liveValidation.value?.cases
-  .filter(item => !item.verdict && caseFinished(item) && machineChecksPassed(item)).length ?? 0)
 /** 已发布过的 Agent 才能放弃草稿回到当前版本；从未发布时草稿就是唯一版本。 */
 const canDiscard = computed(() => canEdit.value && Boolean(working.value && overview.value?.activeVersion))
 const filteredCases = computed(() => (liveValidation.value?.cases ?? []).filter(item => matchesFilter(item, caseFilter.value)))
@@ -174,6 +171,29 @@ async function startValidation() {
   }
 }
 
+/**
+ * 进入验证与发布时自动开始验证：有未验证的草稿、检查全部通过、还没有任何进行中的验证，
+ * 且不是只改了展示内容（那种情况可以沿用当前版本的验证直接发布）。每个草稿版本只自动开始一次；
+ * 已有验证结果时不自动作废，仍由管理员点“重新开始验证”。
+ */
+const autoStartedVersions = new Set<string>()
+async function autoStartValidation() {
+  const draft = working.value
+  if (!props.active || !draft || draft.status !== 'draft' || liveValidation.value || overview.value?.catalogOnlyChangeOf) return
+  if (!canStart.value || !overview.value?.plannedCases.length || autoStartedVersions.has(draft.id)) return
+  autoStartedVersions.add(draft.id)
+  busy.value = 'start'
+  try {
+    applyOverview(await adminApi.startAgentValidation(agentId.value))
+    caseFilter.value = 'all'
+    emit('changed')
+  } catch (cause) {
+    showError(cause, '验证启动失败')
+  } finally {
+    busy.value = ''
+  }
+}
+
 async function rerunCase(item: ValidationCase) {
   const current = liveValidation.value
   if (!current) return
@@ -199,20 +219,6 @@ async function judge(item: ValidationCase, verdict: 'passed' | 'failed', note?: 
     caseItems.value[item.id]?.reset()
   } catch (cause) {
     showError(cause, '判定保存失败')
-  } finally {
-    busy.value = ''
-  }
-}
-
-async function passCheckedCases() {
-  const current = liveValidation.value
-  if (!current || !passableCount.value) return
-  busy.value = 'pass-checked'
-  try {
-    validation.value = await adminApi.passCheckedValidationCases(agentId.value, current.id)
-    ElMessage.success('机器检查全部通过的案例已判定通过')
-  } catch (cause) {
-    showError(cause, '批量判定失败')
   } finally {
     busy.value = ''
   }
@@ -286,6 +292,7 @@ async function loadAll() {
   ready.value = false
   await Promise.all([loadAccess(), loadOverview()])
   ready.value = true
+  await autoStartValidation()
 }
 
 watch(agentId, loadAll)
@@ -346,10 +353,9 @@ defineExpose({ reload: loadAll })
           data-testid="catalog-only-change"
         >
           <div class="card-head">
-            <div class="card-head__title"><h3>只修改了展示内容</h3><span>欢迎语、示例问题</span></div>
+            <div class="card-head__title"><h3>只修改了欢迎语、示例问题</h3></div>
             <el-button type="primary" :loading="busy === 'publish-catalog'" :disabled="busy !== '' && busy !== 'publish-catalog'" data-action="publish-catalog-change" @click="publishCatalogChange">沿用 v{{ overview.catalogOnlyChangeOf }} 的验证直接发布</el-button>
           </div>
-          <p class="hint">这些内容只在员工端展示，不影响回答，可以沿用当前版本的验证结果发布 v{{ working.version }}。也可以照常验证后再发布。</p>
         </section>
 
         <section class="content-panel validation-card" aria-label="权限摘要">
@@ -364,11 +370,11 @@ defineExpose({ reload: loadAll })
           <el-alert v-else-if="pendingCapabilities.length" type="warning" :closable="false" :title="`待批准：${pendingCapabilities.map(item => item.label).join('、')}`" data-testid="release-pending-capabilities" />
         </section>
 
-        <AgentReleaseChecks v-if="working" :version="working.version" :checks="overview.checks" :uses-mcp="overview.usesMcp" :knowledge-enabled="knowledgeEnabled" />
+        <AgentReleaseChecks v-if="working" :checks="overview.checks" :uses-mcp="overview.usesMcp" :knowledge-enabled="knowledgeEnabled" />
 
         <section v-if="working" class="content-panel validation-card" aria-label="验证案例">
           <div class="card-head">
-            <div class="card-head__title"><h3>验证案例</h3><span>示例问题、主动任务与自定义问题一起运行</span></div>
+            <div class="card-head__title"><h3>验证案例</h3></div>
             <el-button
               v-if="canEdit"
               type="primary"
@@ -401,7 +407,6 @@ defineExpose({ reload: loadAll })
             </div>
             <StatusTag :status="liveValidation.status === 'running' ? 'running' : 'completed'" :label="liveValidation.status === 'running' ? '运行中' : '运行结束'" />
           </div>
-          <p class="hint">每项需通过三项机器检查（留下运行记录、执行成功、回答非空），再由你判定是否符合预期。</p>
 
           <div class="result-toolbar">
             <el-radio-group v-model="caseFilter" size="small" aria-label="按状态筛选案例">
@@ -409,16 +414,6 @@ defineExpose({ reload: loadAll })
                 {{ option.label }} {{ filterCounts[option.value] }}
               </el-radio-button>
             </el-radio-group>
-            <el-button
-              v-if="canEdit"
-              size="small"
-              type="success"
-              plain
-              :loading="busy === 'pass-checked'"
-              :disabled="!passableCount || (busy !== '' && busy !== 'pass-checked')"
-              data-action="pass-checked-cases"
-              @click="passCheckedCases"
-            >通过全部机器检查通过的案例（{{ passableCount }}）</el-button>
           </div>
 
           <AgentValidationCaseItem
@@ -436,7 +431,6 @@ defineExpose({ reload: loadAll })
 
         <section v-if="liveValidation && canEdit" class="content-panel validation-card" aria-label="确认发布">
           <div class="card-head"><div class="card-head__title"><h3>确认发布</h3><span>v{{ liveValidation.version }}</span></div></div>
-          <p class="hint">全部案例判定通过后才能发布。发布时会按最新的权限和连接范围再复核一次；发布只移动当前版本指针。</p>
           <el-input v-model="publishNote" type="textarea" :rows="2" :maxlength="AGENT_RELEASE_LIMITS.maxNoteChars" aria-label="发布说明" placeholder="发布说明（选填）" />
           <div class="publish-actions">
             <el-button type="primary" :loading="busy === 'publish'" :disabled="!liveValidation.publishable || busy !== ''" data-action="publish-agent" @click="publish">确认发布</el-button>

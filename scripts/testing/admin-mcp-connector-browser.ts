@@ -23,6 +23,9 @@ import { registerToolRoutes } from '../../server/src/http/admin/tool-routes.ts'
 import { registerAgentRoutes } from '../../server/src/http/admin/agent-routes.ts'
 import { registerAgentValidationRoutes } from '../../server/src/http/admin/agent-validation-routes.ts'
 import { registerAgentRoutineRoutes } from '../../server/src/http/admin/agent-routine-routes.ts'
+import { registerVisibilityRoutes } from '../../server/src/http/admin/visibility-routes.ts'
+import { listVisibilityOptions } from '../../server/src/modules/authorization/visibility-options.ts'
+import { previewVisibilityAudience } from '../../server/src/modules/authorization/visibility-audience.ts'
 import { PostgresAuthorizationService } from '../../server/src/modules/authorization/postgres-authorization-service.ts'
 import { AgentRoutineService } from '../../server/src/modules/automation/agent-routine-service.ts'
 import { PostgresRunRepository } from '../../server/src/modules/run/postgres-run-repository.ts'
@@ -91,6 +94,10 @@ router.get(`${base}/tasks`, () => envelope('admin', [], 'postgres'))
 router.get(`${base}/runtimes`, () => envelope('admin', [], 'postgres'))
 router.get(`${base}/workspaces`, () => envelope('admin', [], 'postgres'))
 registerAgentRoutes(router, agents, new PostgresAgentAccessService(database.client))
+registerVisibilityRoutes(router, {
+  list: () => listVisibilityOptions(database.client),
+  audience: (visibility, actor) => previewVisibilityAudience(database.client, visibility, actor),
+})
 const routineRuns = new PostgresRunRepository(database.client)
 const routineConversations = new PostgresConversationRepository(database.client)
 const routineOrchestration = new RunOrchestrationService(routineRuns, routineConversations,

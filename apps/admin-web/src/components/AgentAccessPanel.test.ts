@@ -1,10 +1,16 @@
 import ElementPlus, { ElMessageBox } from 'element-plus'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import AgentAccessPanel from './AgentAccessPanel.vue'
 import { adminApi } from '../api/client'
+import { useAuthStore } from '../stores/auth'
 import type { AgentAccess } from '../types/domain'
+
+beforeEach(() => {
+  vi.spyOn(adminApi, 'previewVisibilityAudience').mockResolvedValue({ userCount: 12, includesActor: true })
+})
 
 const wrappers: VueWrapper[] = []
 
@@ -39,11 +45,14 @@ function accessFixture(): AgentAccess {
 }
 
 function mountPanel(embedded = false) {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  useAuthStore().$patch({ initialized: true })
   vi.spyOn(adminApi, 'getVisibilityOptions').mockResolvedValue({ departments: [], employees: [] })
   const wrapper = mount(AgentAccessPanel, {
     props: { agentId: 'purchase-analyst', canManage: true, embedded },
     global: {
-      plugins: [ElementPlus],
+      plugins: [ElementPlus, pinia],
       stubs: {
         teleport: true,
         ElSelect: { template: '<div class="el-select-stub"><slot /></div>' },
@@ -124,6 +133,28 @@ describe('AgentAccessPanel', () => {
     await flushPromises()
     expect(wrapper.findAll('.el-form-item.is-error')).toHaveLength(1)
     expect(update).not.toHaveBeenCalled()
+  })
+
+  it('embedded: 「只给我试用」把可见范围设为只有本人', async () => {
+    vi.spyOn(adminApi, 'getAgentAccess').mockResolvedValue({
+      ...accessFixture(), visibility: { all: false, departments: [], users: [] },
+    })
+    const wrapper = mountPanel(true)
+    await flushPromises()
+    const onlyMe = wrapper.get('[data-action="visibility-only-me"]')
+    await onlyMe.trigger('click')
+    await flushPromises()
+    const exposed = wrapper.vm as unknown as { validateRequired: () => boolean }
+    expect(exposed.validateRequired()).toBe(true)
+    expect(wrapper.findAll('[data-testid="visibility-chosen-user"]')).toHaveLength(1)
+    expect(wrapper.get('[data-action="visibility-only-me"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('detail: 不显示「只给我试用」', async () => {
+    vi.spyOn(adminApi, 'getAgentAccess').mockResolvedValue(accessFixture())
+    const wrapper = mountPanel()
+    await flushPromises()
+    expect(wrapper.find('[data-action="visibility-only-me"]').exists()).toBe(false)
   })
 
   it('embedded: with visibility set, saves without confirmation', async () => {

@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { adminApi } from '@/api/client'
-import type { ResourceVisibility, VisibilityInput, VisibilityOptions } from '@/types/domain'
-import { departmentTree } from '@/utils/visibility'
+import type { ResourceVisibility, VisibilityAudiencePreview, VisibilityInput, VisibilityOptions } from '@/types/domain'
+import { departmentTree, isEmptyVisibility } from '@/utils/visibility'
 
 /**
  * 可见范围选择器（RO5，验收 VIS-P0-01）：全体员工，或指定部门（默认含下级）和人员。
@@ -16,7 +16,9 @@ const props = withDefaults(defineProps<{
   disabled?: boolean
   departments?: boolean
   label?: string
-}>(), { saved: null, disabled: false, departments: true, label: '可见范围' })
+  /** 在下方实时显示覆盖的在职员工人数与“是否包含你”（Agent 可见范围用，避免管理员自己看不到）。 */
+  audience?: boolean
+}>(), { saved: null, disabled: false, departments: true, label: '可见范围', audience: false })
 const emit = defineEmits<{ 'update:modelValue': [value: VisibilityInput] }>()
 
 let shared: Promise<VisibilityOptions> | undefined
@@ -69,6 +71,35 @@ function removeDepartment(id: string) {
 function removeUser(id: string) {
   update({ userIds: props.modelValue.userIds.filter(item => item !== id) })
 }
+
+const preview = ref<VisibilityAudiencePreview>()
+let previewTimer: ReturnType<typeof setTimeout> | undefined
+let previewRequest = 0
+watch(() => (props.audience ? JSON.stringify(props.modelValue) : ''), () => {
+  clearTimeout(previewTimer)
+  preview.value = undefined
+  if (!props.audience || isEmptyVisibility(props.modelValue)) return
+  const value = props.modelValue
+  const current = ++previewRequest
+  previewTimer = setTimeout(async () => {
+    try {
+      const result = await adminApi.previewVisibilityAudience(value)
+      if (current === previewRequest) preview.value = result
+    } catch {
+      // 预览只是提示：读取失败时不显示人数，不影响选择与保存。
+    }
+  }, 250)
+}, { immediate: true })
+onBeforeUnmount(() => clearTimeout(previewTimer))
+
+const audienceSummary = computed(() => {
+  if (!props.audience) return undefined
+  if (isEmptyVisibility(props.modelValue)) return { tone: 'warning', text: '还没有选择，任何员工都看不到它' }
+  if (!preview.value) return undefined
+  return preview.value.includesActor
+    ? { tone: 'success', text: `${preview.value.userCount} 人可以使用，包含你` }
+    : { tone: 'warning', text: `${preview.value.userCount} 人可以使用，不包含你：发布后你在员工端看不到它` }
+})
 </script>
 
 <template>
@@ -114,6 +145,7 @@ function removeUser(id: string) {
         </li>
       </ul>
     </template>
+    <p v-if="audienceSummary" class="visibility-picker__audience" :class="`is-${audienceSummary.tone}`" role="status" aria-live="polite" data-testid="visibility-audience">{{ audienceSummary.text }}</p>
   </div>
 </template>
 
@@ -126,5 +158,8 @@ function removeUser(id: string) {
 .visibility-picker__name { flex: 1; min-width: 0; color: var(--color-text-primary); font-size: var(--font-size-caption); }
 .visibility-picker__person { display: inline-flex; gap: 8px; }
 .visibility-picker__muted { color: var(--color-text-muted); }
+.visibility-picker__audience { margin: 0; padding: 6px 10px; border-radius: var(--radius-button); font-size: var(--font-size-caption); line-height: 1.6; }
+.visibility-picker__audience.is-success { color: var(--color-success-strong); background: var(--color-success-light); }
+.visibility-picker__audience.is-warning { color: var(--color-warning-strong); background: var(--color-warning-light); }
 .visibility-picker__error { margin: 0; color: var(--color-danger); font-size: var(--font-size-badge); }
 </style>

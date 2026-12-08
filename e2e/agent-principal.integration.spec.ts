@@ -106,10 +106,9 @@ test('AE-02 a basic Agent gets an independent executor without inheriting creato
   const dialog = page.getByRole('dialog', { name: '创建 Agent' })
   await dialog.getByLabel('Agent 名称').fill('无默认执行授权测试')
   await dialog.getByLabel('Agent 说明').fill('验证员工可见范围不会自动变成 AI 员工的执行授权。')
-  await dialog.getByLabel('SOUL.md（人格与工作原则）').fill('你是测试 Agent，只处理本次明确提供的输入；需要业务系统数据时先要求授权。')
   await expect(dialog.getByText('可见性与定义范围')).toHaveCount(0)
   await expect(dialog.getByText('AI 员工执行授权')).toHaveCount(0)
-  await dialog.getByRole('button', { name: '创建并继续配置' }).click()
+  await dialog.getByRole('button', { name: '创建并开始配置' }).click()
   await expect(page.getByRole('heading', { name: '无默认执行授权测试' })).toBeVisible()
   await expect(page).toHaveURL(/\/draft\?step=profile$/)
   const steps = page.getByRole('navigation', { name: '编辑步骤' })
@@ -143,8 +142,7 @@ test('AE-02 the draft flow requires visibility, approves capabilities by hand an
   const dialog = page.getByRole('dialog', { name: '创建 Agent' })
   await dialog.getByLabel('Agent 名称').fill('权限步骤测试')
   await dialog.getByLabel('Agent 说明').fill('验证草稿流程中可见范围必填、能力手动批准，并随下一步保存。')
-  await dialog.getByLabel('SOUL.md（人格与工作原则）').fill('你是测试 Agent，只处理本次明确提供的输入；需要业务系统数据时先要求授权。')
-  await dialog.getByRole('button', { name: '创建并继续配置' }).click()
+  await dialog.getByRole('button', { name: '创建并开始配置' }).click()
   await expect(page).toHaveURL(/\/draft\?step=profile$/)
   const created = ((await (await page.request.get('/api/admin/v1/agents')).json()).data as Array<{ id: string; name: string }>)
     .find(item => item.name === '权限步骤测试')
@@ -161,6 +159,8 @@ test('AE-02 the draft flow requires visibility, approves capabilities by hand an
   await expect(page).toHaveURL(/\/draft\?step=audience$/)
 
   await section.getByTestId('visibility-all').click()
+  // 选择后实时显示可以使用的在职员工人数，以及操作人本人是否在内。
+  await expect(section.getByTestId('visibility-audience')).toContainText('人可以使用，包含你')
   const knowledge = section.getByTestId('agent-capability').filter({ hasText: '检索企业知识库' })
   await expect(knowledge).toContainText('未批准')
   await knowledge.locator('.el-checkbox').click()
@@ -169,6 +169,8 @@ test('AE-02 the draft flow requires visibility, approves capabilities by hand an
   await page.getByRole('button', { name: '下一步：验证与发布' }).click()
   await expect(page).toHaveURL(/\/draft\?step=release$/)
   await expect(page.getByRole('region', { name: '权限摘要' })).toContainText('全体员工 · 1 项能力已批准')
+  // 检查全部通过时收起为一行，展开查看明细。
+  await page.getByRole('region', { name: '验证前检查' }).getByRole('button', { name: '查看' }).click()
   await expect(page.getByRole('region', { name: '验证前检查' })).toContainText('声明的能力都已批准')
   await expect(steps.getByRole('button', { name: /权限/ })).toHaveAccessibleName('3. 权限，已完成')
   const saved = (await (await page.request.get(accessPath(created!.id))).json()).data as Access

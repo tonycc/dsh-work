@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { hasVisibility } from '@/utils/visibility'
+import { hasVisibility, toVisibilityInput } from '@/utils/visibility'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
@@ -15,6 +15,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useContentStore } from '@/stores/content'
 import type { AgentAccess } from '@/types/domain'
 import { activeVersionOf, pendingVersionOf, type AgentDraftStep } from '@/utils/agent-status'
+import { workbenchAgentUrl } from '@/utils/workbench-url'
 
 /**
  * 草稿编辑流程：按步骤完成版本内容（职责与人格、能力）、首次发布前的权限，再验证与发布。
@@ -53,16 +54,16 @@ const capabilitiesPending = computed(() => Boolean(accessSnapshot.value?.capabil
 
 /** 「权限」只在从未发布时作为一步出现；已发布 Agent 在详情页「权限」中修改。 */
 const steps = computed(() => {
-  const list: Array<{ id: AgentDraftStep; label: string; hint: string; state: 'done' | 'todo' | 'error' | 'none' }> = [
-    { id: 'profile', label: '职责与人格', hint: '名称、说明、SOUL.md 与示例问题',
+  const list: Array<{ id: AgentDraftStep; label: string; state: 'done' | 'todo' | 'error' | 'none' }> = [
+    { id: 'profile', label: '职责与人格',
       state: profileFields.some(field => draftErrors.value[field]) || saveFailedStep.value === 'profile' ? 'error' : 'done' },
-    { id: 'capabilities', label: '能力', hint: 'Skill、MCP 与运行限制',
+    { id: 'capabilities', label: '能力',
       state: capabilityFields.some(field => draftErrors.value[field]) || saveFailedStep.value === 'capabilities' ? 'error' : 'done' },
   ]
   if (!activeVersion.value) {
-    list.push({ id: 'audience', label: '权限', hint: '谁能用它、它能用哪些能力', state: accessComplete.value && !capabilitiesPending.value ? 'done' : 'todo' })
+    list.push({ id: 'audience', label: '权限', state: accessComplete.value && !capabilitiesPending.value ? 'done' : 'todo' })
   }
-  list.push({ id: 'release', label: '验证与发布', hint: '运行案例、判定并发布', state: 'none' })
+  list.push({ id: 'release', label: '验证与发布', state: 'none' })
   return list
 })
 const stateText: Record<string, string> = { done: '已完成', todo: '待设置', error: '需修正', none: '' }
@@ -185,8 +186,33 @@ function onAccessDrawerClosed() {
   releasePanel.value?.reload()
 }
 
-function onPublished(version: string) {
-  ElMessage.success(`发布完成：v${version} 已成为当前版本`)
+/** 发布完成：告诉管理员谁能用、去哪用，再回到详情页。 */
+const publishedResult = ref<{ version: string; audience: string; includesActor: boolean }>()
+
+async function onPublished(version: string) {
+  let audience = ''
+  let includesActor = false
+  try {
+    const [current] = await Promise.all([adminApi.getAgentAccess(agentId.value), refreshAgent()])
+    if (agent.value?.status === 'disabled' || current.principalStatus === 'disabled') {
+      audience = 'Agent 已停用，员工端暂时看不到它，可在详情页启用。'
+    } else if (hasVisibility(current.visibility)) {
+      const preview = await adminApi.previewVisibilityAudience(toVisibilityInput(current.visibility))
+      includesActor = preview.includesActor
+      audience = preview.includesActor
+        ? `${preview.userCount} 人可以在员工端使用它，包含你。`
+        : `${preview.userCount} 人可以在员工端使用它，不包含你：你在员工端看不到它，可在详情页「权限」中调整。`
+    }
+  } catch {
+    audience = ''
+  }
+  publishedResult.value = { version, audience, includesActor }
+}
+
+/** 关闭发布结果（按钮、关闭图标或 Esc 都走这里）后回到详情页的版本历史；只跳转一次。 */
+function closePublished() {
+  if (!publishedResult.value) return
+  publishedResult.value = undefined
   void router.push({ name: 'agent-detail', params: { agentId: agentId.value }, query: { section: 'versions' } })
 }
 
@@ -282,12 +308,11 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeUnloa
                 <span class="draft-step__index" aria-hidden="true">{{ step.state === 'done' && step.id !== currentStep ? '✓' : index + 1 }}</span>
                 <span class="draft-step__text">
                   <strong>{{ step.label }}</strong>
-                  <small>{{ stateText[step.state] || step.hint }}</small>
+                  <small v-if="stateText[step.state]">{{ stateText[step.state] }}</small>
                 </span>
               </button>
             </li>
           </ol>
-          <p class="draft-steps__note">职责、能力属于版本，验证并发布后才对员工生效。权限、主动任务属于 Agent，在详情页修改立即生效。</p>
         </nav>
 
         <main class="draft-main">
@@ -318,6 +343,22 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeUnloa
           </footer>
         </main>
       </div>
+
+      <el-dialog
+        :model-value="Boolean(publishedResult)"
+        title="发布完成"
+        width="min(480px, calc(100vw - 32px))"
+        append-to-body
+        data-testid="publish-result"
+        @close="closePublished"
+      >
+        <p class="publish-result__line">v{{ publishedResult?.version }} 已成为当前版本。</p>
+        <p v-if="publishedResult?.audience" class="publish-result__line">{{ publishedResult.audience }}</p>
+        <template #footer>
+          <a v-if="publishedResult?.includesActor" class="el-button el-button--primary is-plain publish-result__open" :href="workbenchAgentUrl(agentId)" target="_blank" rel="noopener">在员工端打开</a>
+          <el-button type="primary" data-action="close-publish-result" @click="closePublished">查看详情</el-button>
+        </template>
+      </el-dialog>
 
       <el-drawer v-model="accessDrawerOpen" title="权限" size="min(720px, 100vw)" append-to-body @closed="onAccessDrawerClosed">
         <p class="drawer-intro">属于 Agent 而非版本，保存后立即生效，不需要重新验证；关闭后验证前检查会重新读取。</p>
@@ -356,16 +397,16 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeUnloa
 .draft-step__text { display: flex; min-width: 0; flex-direction: column; }
 .draft-step__text strong { font-size: var(--font-size-caption); font-weight: var(--font-weight-title); }
 .draft-step__text small { margin-top: 2px; color: var(--color-text-muted); font-size: var(--font-size-badge); }
-.draft-steps__note { margin: 12px 4px 0; padding-top: 10px; border-top: 1px solid var(--color-border); color: var(--color-text-muted); font-size: var(--font-size-badge); line-height: 1.55; }
 .draft-main { min-width: 0; }
 .draft-card { padding: 18px; }
 .draft-footer { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 .draft-footer__spacer { flex: 1; }
+.publish-result__line { margin: 0 0 8px; color: var(--color-text-secondary); line-height: 1.6; }
+.publish-result__open { text-decoration: none; }
 .drawer-intro { margin: 0 0 12px; color: var(--color-text-secondary); font-size: var(--font-size-caption); line-height: 1.6; }
 @media (max-width: 860px) {
   .draft-layout { grid-template-columns: 1fr; }
   .draft-steps { position: static; }
   .draft-steps ol { grid-auto-flow: column; grid-auto-columns: minmax(120px, 1fr); overflow-x: auto; }
-  .draft-steps__note { display: none; }
 }
 </style>

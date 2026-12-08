@@ -80,7 +80,7 @@ function showMcpTools(connector: ConnectorDefinition) {
 <template>
   <section class="detail-section" aria-label="能力">
     <header class="detail-section__head">
-      <div><h3>能力</h3><p>平台自动提供获准的基础能力；这里选择工作方法（Skill）和外部连接（MCP）。能力属于版本，修改后需要重新验证。</p></div>
+      <div><h3>能力</h3></div>
     </header>
     <el-form label-position="top" @submit.prevent>
       <el-form-item label="引用 Skill（选填）">

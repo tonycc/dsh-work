@@ -1,25 +1,28 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 
 import type { AgentReleaseCheck } from '@/types/domain'
 
 /** 验证前检查：逐项显示是否通过，以及不阻断验证的提示（MCP、企业知识）。 */
 const props = defineProps<{
-  version: string
   checks: AgentReleaseCheck[]
   usesMcp: boolean
   knowledgeEnabled: boolean
 }>()
 
 const passed = computed(() => props.checks.filter(check => check.passed).length)
+/** 全部通过且没有提示时默认收起，只显示一行结果；有未通过或提示时展开。 */
+const allClear = computed(() => props.checks.length > 0 && passed.value === props.checks.length && !props.checks.some(check => check.warning))
+const expanded = ref(false)
 </script>
 
 <template>
   <section class="content-panel validation-card" aria-label="验证前检查">
     <div class="card-head">
-      <div class="card-head__title"><h3>验证前检查</h3><span>v{{ version }} · {{ passed }}/{{ checks.length }} 项通过</span></div>
+      <div class="card-head__title"><h3>验证前检查</h3><span :class="{ 'checks-clear': allClear }">{{ allClear ? `✓ ${checks.length} 项全部通过` : `${passed}/${checks.length} 项通过` }}</span></div>
+      <el-button v-if="allClear" link type="primary" :aria-expanded="expanded" data-action="toggle-release-checks" @click="expanded = !expanded">{{ expanded ? '收起' : '查看' }}</el-button>
     </div>
-    <ul class="check-list">
+    <ul v-if="!allClear || expanded" class="check-list">
       <li v-for="check in checks" :key="check.id" :class="check.passed ? 'check-list__item--passed' : 'check-list__item--failed'">
         <span class="check-list__mark" aria-hidden="true">{{ check.passed ? '✓' : '✕' }}</span>
         <strong>{{ check.label }}</strong>
@@ -42,6 +45,7 @@ const passed = computed(() => props.checks.filter(check => check.passed).length)
 
 <style scoped src="./release-card.css"></style>
 <style scoped>
+.checks-clear { color: var(--color-success-strong); }
 .check-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .check-list li { display: grid; grid-template-columns: 20px minmax(90px, auto) minmax(0, 1fr); align-items: baseline; gap: 8px; padding: 7px 10px; border-radius: var(--radius-button); background: var(--color-bg-subtle); font-size: var(--font-size-caption); }
 .check-list__detail { color: var(--color-text-secondary); overflow-wrap: anywhere; }

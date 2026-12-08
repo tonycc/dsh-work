@@ -9,6 +9,8 @@ import { redactSensitiveText } from '../../security/safe-observability.ts'
  * 审计与业务写入一起提交，审计写入失败时操作一并回滚，不会出现“操作生效却没有审计”。
  */
 export async function appendAgentAudit(sql: DatabaseClient | DatabaseTransaction, input: {
+  /** 默认是管理员操作；系统自动完成的动作（如自动判定）记为 system。 */
+  actorType?: 'user' | 'system'
   actorId: string
   action: string
   agentId: string
@@ -18,7 +20,7 @@ export async function appendAgentAudit(sql: DatabaseClient | DatabaseTransaction
 }): Promise<void> {
   await sql`
     insert into audit_events (id, tenant_id, actor_type, actor_id, action, object_type, object_id, result, trace_id, safe_context)
-    values (${`audit-${randomUUID()}`}, ${tenantId}, 'user', ${input.actorId}, ${input.action}, 'agent', ${input.agentId}, 'success',
+    values (${`audit-${randomUUID()}`}, ${tenantId}, ${input.actorType ?? 'user'}, ${input.actorId}, ${input.action}, 'agent', ${input.agentId}, 'success',
             ${`trace-agent-${randomUUID()}`}, ${sql.json({ detail: redactSensitiveText(input.detail), ...input.context } as never)})
   `
 }

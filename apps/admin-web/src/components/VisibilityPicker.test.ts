@@ -80,6 +80,39 @@ describe('VisibilityPicker（VIS-P0-01）', () => {
     await flushPromises()
     expect(wrapper.get('[data-testid="visibility-chosen-department"]').text()).toContain('旧质量部')
   })
+
+  it('shows how many people the choice covers and warns when it leaves out the administrator', async () => {
+    vi.useFakeTimers()
+    try {
+      const preview = vi.spyOn(adminApi, 'previewVisibilityAudience').mockResolvedValue({ userCount: 37, includesActor: false })
+      const wrapper = mountPicker({ all: false, departments: [], userIds: [] }, { audience: true })
+      await flushPromises()
+      expect(wrapper.get('[data-testid="visibility-audience"]').text()).toBe('还没有选择，任何员工都看不到它')
+      expect(preview).not.toHaveBeenCalled()
+
+      state(wrapper).addDepartment('dept-sales')
+      await vi.advanceTimersByTimeAsync(300)
+      await flushPromises()
+      expect(preview).toHaveBeenCalledWith({ all: false, departments: [{ id: 'dept-sales', includeDescendants: true }], userIds: [] })
+      expect(wrapper.get('[data-testid="visibility-audience"]').text()).toBe('37 人可以使用，不包含你：发布后你在员工端看不到它')
+
+      preview.mockResolvedValue({ userCount: 120, includesActor: true })
+      await wrapper.get('[data-testid="visibility-all"] input').setValue(true)
+      await vi.advanceTimersByTimeAsync(300)
+      await flushPromises()
+      expect(wrapper.get('[data-testid="visibility-audience"]').text()).toBe('120 人可以使用，包含你')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not ask for the audience unless asked to (Skill and knowledge base pickers)', async () => {
+    const preview = vi.spyOn(adminApi, 'previewVisibilityAudience')
+    const wrapper = mountPicker({ all: true, departments: [], userIds: [] })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="visibility-audience"]').exists()).toBe(false)
+    expect(preview).not.toHaveBeenCalled()
+  })
 })
 
 describe('visibility utils', () => {

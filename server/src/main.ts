@@ -18,6 +18,7 @@ import { PostgresDataProtectionAdminService } from './modules/admin/application/
 import { PostgresModelUsageService } from './modules/admin/application/postgres-model-usage-service.ts'
 import { registerOrganizationRoutes } from './http/admin/organization-routes.ts'
 import { registerVisibilityRoutes } from './http/admin/visibility-routes.ts'
+import { previewVisibilityAudience } from './modules/authorization/visibility-audience.ts'
 import { listVisibilityOptions } from './modules/authorization/visibility-options.ts'
 import { PostgresOrganizationService } from './modules/organization/postgres-organization-service.ts'
 import { registerIdentityAdministrationRoutes } from './http/admin/identity-routes.ts'
@@ -287,7 +288,10 @@ async function start() {
     new IdentityAdministrationService(database),
   )
   registerOrganizationRoutes(router, new PostgresOrganizationService(database))
-  registerVisibilityRoutes(router, { list: () => listVisibilityOptions(database) })
+  registerVisibilityRoutes(router, {
+    list: () => listVisibilityOptions(database),
+    audience: (visibility, actor) => previewVisibilityAudience(database, visibility, actor),
+  })
   // 管理端录入的厂商密钥以 DSH_CREDENTIAL_MASTER_KEY 加密保存；未配置主密钥时不能录入，模型网关也无法转发。
   const modelRepository = new PostgresModelGovernanceRepository(database, credentialSecrets)
 

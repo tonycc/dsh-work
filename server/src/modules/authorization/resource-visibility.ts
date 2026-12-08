@@ -128,8 +128,13 @@ export interface NormalizedVisibility {
   userIds: string[]
 }
 
-/** 校验并规整提交的可见范围：全体员工时忽略部门与人员；部门须有效，人员须存在且在职。 */
-export async function normalizeVisibility(sql: Sql, input: unknown, label = '可见范围'): Promise<NormalizedVisibility> {
+/**
+ * 校验并规整提交的可见范围：全体员工时忽略部门与人员；部门须有效，人员须存在且在职。
+ * `dropInactive` 用于只读预览：已删除的部门、已停用的人员直接略去（员工端判定同样忽略它们），不报错。
+ */
+export async function normalizeVisibility(
+  sql: Sql, input: unknown, label = '可见范围', options: { dropInactive?: boolean } = {},
+): Promise<NormalizedVisibility> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw invalidRequest(`${label}参数无效`)
   const value = input as VisibilityInput
   if (value.all !== undefined && typeof value.all !== 'boolean') throw invalidRequest(`${label}参数无效`)
@@ -145,18 +150,24 @@ export async function normalizeVisibility(sql: Sql, input: unknown, label = '可
   }
   const byDepartment = new Map<string, boolean>()
   for (const item of departments) byDepartment.set(item.id.trim(), item.includeDescendants ?? true)
-  const people = [...new Set(userIds.map(id => id.trim()))]
+  let people = [...new Set(userIds.map(id => id.trim()))]
   if (byDepartment.size) {
     const found = await sql<{ id: string }[]>`
       select id from org_departments where tenant_id = ${tenantId} and status = 'active' and id in ${sql([...byDepartment.keys()])}
     `
-    if (found.length !== byDepartment.size) throw invalidRequest(`${label}包含不存在或已删除的部门`)
+    if (options.dropInactive) {
+      const active = new Set(found.map(row => row.id))
+      for (const id of [...byDepartment.keys()]) if (!active.has(id)) byDepartment.delete(id)
+    } else if (found.length !== byDepartment.size) throw invalidRequest(`${label}包含不存在或已删除的部门`)
   }
   if (people.length) {
     const found = await sql<{ id: string }[]>`
       select id from users where tenant_id = ${tenantId} and status = 'active' and id in ${sql(people)}
     `
-    if (found.length !== people.length) throw invalidRequest(`${label}包含不存在或已停用的人员`)
+    if (options.dropInactive) {
+      const active = new Set(found.map(row => row.id))
+      people = people.filter(id => active.has(id))
+    } else if (found.length !== people.length) throw invalidRequest(`${label}包含不存在或已停用的人员`)
   }
   return {
     all: false,

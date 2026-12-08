@@ -107,6 +107,12 @@ export interface IdentityRoleSummary {
   updatedAt: string
 }
 
+/** 一个可见范围覆盖的在职员工人数，以及操作人本人是否在内。 */
+export interface VisibilityAudiencePreview {
+  userCount: number
+  includesActor: boolean
+}
+
 /** 组织架构 ORG-S1：部门树、成员与员工清单；写操作返回同一结构。 */
 export interface OrganizationDepartment {
   id: string

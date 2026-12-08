@@ -4,6 +4,7 @@ import { after, before, test } from 'node:test'
 import {
   audienceRoleIds, describeVisibility, isVisibleToUser, normalizeVisibility, readOneVisibility, replaceVisibility,
 } from '../../modules/authorization/resource-visibility.ts'
+import { previewVisibilityAudience } from '../../modules/authorization/visibility-audience.ts'
 import { visibleBaseIdsSql } from '../../modules/knowledge/knowledge-access.ts'
 import type { DatabaseClient } from './database.ts'
 import { createThrowawayDatabase, type ThrowawayDatabase } from './test-database.ts'
@@ -85,4 +86,37 @@ test('知识库：在部门授权之外，可授给全体员工或指定人员�
   assert.ok(!(await visible(EMPLOYEE)).includes('kb-vis'))
   await save('knowledge_base', 'kb-vis', { all: true })
   assert.ok((await visible(EMPLOYEE)).includes('kb-vis'))
+})
+
+test('可见范围预览：人数与员工端判定一致（部门含下级、人员去重、只计在职），并标出操作人本人是否在内', async () => {
+  const activeUsers = async () => (await database<{ id: string }[]>`
+    select id from users where tenant_id = ${tenantId} and status = 'active'
+  `).map(row => row.id)
+  // 逐个按员工端判定 isVisibleToUser 计数，与预览结果比较。
+  const expected = async (input: unknown) => {
+    await save('agent', 'agent-vis-audience', input)
+    let count = 0
+    for (const id of await activeUsers()) if (await isVisibleToUser(database, 'agent', 'agent-vis-audience', id)) count += 1
+    return count
+  }
+  const cases: unknown[] = [
+    { all: true },
+    { departments: [{ id: 'dept-vis-sales' }] },
+    { departments: [{ id: 'dept-vis-sales', includeDescendants: false }] },
+    { departments: [{ id: 'dept-vis-east' }], userIds: [EMPLOYEE] },
+    { userIds: [ADMIN] },
+  ]
+  for (const input of cases) {
+    const preview = await previewVisibilityAudience(database, input, ADMIN)
+    assert.equal(preview.userCount, await expected(input), JSON.stringify(input))
+  }
+  assert.deepEqual(await previewVisibilityAudience(database, { departments: [{ id: 'dept-vis-sales' }] }, ADMIN), { userCount: 1, includesActor: false })
+  assert.equal((await previewVisibilityAudience(database, { departments: [{ id: 'dept-vis-sales' }] }, EMPLOYEE)).includesActor, true)
+  assert.equal((await previewVisibilityAudience(database, { all: true }, ADMIN)).includesActor, true)
+  assert.deepEqual(await previewVisibilityAudience(database, { all: false }, ADMIN), { userCount: 0, includesActor: false })
+  // 已删除的部门、已停用的人员不计入，也不让预览失败（保存时仍会拒绝）。
+  assert.deepEqual(
+    await previewVisibilityAudience(database, { departments: [{ id: 'dept-vis-sales' }, { id: 'dept-missing' }], userIds: ['user-missing'] }, EMPLOYEE),
+    { userCount: 1, includesActor: true },
+  )
 })

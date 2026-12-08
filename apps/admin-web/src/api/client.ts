@@ -43,6 +43,7 @@ import type {
   HealthComponent,
   IdentityRoleSummary,
   UpdateAgentAccessInput,
+  VisibilityAudiencePreview,
   VisibilityInput,
   VisibilityOptions,
   IdentityUserPage,
@@ -326,9 +327,6 @@ export const adminApi = {
     request<AgentValidation>(`/agents/${encodeURIComponent(agentId)}/validations/${encodeURIComponent(validationId)}/cases/${encodeURIComponent(caseId)}/verdict`, {
       method: 'POST', body: JSON.stringify(input),
     }),
-  /** 把所有自动检查通过、尚未判定的案例一次判为通过。 */
-  passCheckedValidationCases: (agentId: string, validationId: string) =>
-    request<AgentValidation>(`/agents/${encodeURIComponent(agentId)}/validations/${encodeURIComponent(validationId)}/verdicts/pass-checked`, { method: 'POST' }),
   /** 只改了欢迎语、示例问题的草稿：沿用当前版本的验证结果直接发布。 */
   publishAgentCatalogChange: (agentId: string, input: { note?: string } = {}) =>
     request<AgentReleaseOverview>(`/agents/${encodeURIComponent(agentId)}/publish-catalog`, {
@@ -566,6 +564,9 @@ export const adminApi = {
     request<{ userId: string; status: string }>(`/identity/users/${encodeURIComponent(userId)}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
   getOrganization: () => request<OrganizationSnapshot>('/organization'),
   getVisibilityOptions: () => request<VisibilityOptions>('/visibility-options'),
+  /** 可见范围覆盖的在职员工人数与操作人本人是否在内（只读预览）。 */
+  previewVisibilityAudience: (visibility: VisibilityInput) =>
+    request<VisibilityAudiencePreview>(`/visibility-options/audience?visibility=${encodeURIComponent(JSON.stringify(visibility))}`),
   createDepartment: (parentId: string, name: string) =>
     request<OrganizationSnapshot>('/organization/departments', { method: 'POST', body: JSON.stringify({ parentId, name }) }),
   updateDepartment: (departmentId: string, input: { name?: string; parentId?: string }) =>

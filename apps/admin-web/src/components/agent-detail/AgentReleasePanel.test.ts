@@ -71,7 +71,7 @@ function overview(current: AgentValidation | null): AgentReleaseOverview {
   }
 }
 
-async function mountView() {
+async function mountView(props: { active?: boolean } = {}) {
   const access: AgentAccess = {
     agentId, revision: 1, principalId: `principal-agent-${agentId}`, principalStatus: 'active',
     visibility: { all: true, departments: [], users: [] },
@@ -88,7 +88,7 @@ async function mountView() {
   vi.spyOn(adminApi, 'getKnowledgeOverview').mockRejectedValue(new Error('未配置'))
   vi.spyOn(adminApi, 'getAgentLimits').mockRejectedValue(new Error('不可用'))
   const wrapper = mount(AgentReleasePanel, {
-    props: { agentId },
+    props: { agentId, ...props },
     global: { plugins: [pinia, ElementPlus], stubs: { teleport: true } },
   })
   await flushPromises()
@@ -278,18 +278,16 @@ it('轮询连续失败后暂停自动刷新，并在页面内重试（P2-21）',
   }
 })
 
-it('按状态筛选案例，并可一键通过机器检查全部通过的案例', async () => {
+it('按状态筛选案例：机器检查全部通过的案例已自动判定通过', async () => {
   const current = validation([
-    validationCase({ output: '## 周报\n\n- 完成 **三项** 工作' }),
-    validationCase({ id: 'case-2', position: 1, prompt: '第二个问题' }),
+    validationCase({ output: '## 周报\n\n- 完成 **三项** 工作', verdict: 'passed', verdictNote: '机器检查全部通过，自动判定' }),
+    validationCase({ id: 'case-2', position: 1, prompt: '第二个问题', verdict: 'passed', verdictNote: '机器检查全部通过，自动判定' }),
     validationCase({
       id: 'case-3', position: 2, prompt: '第三个问题', status: 'failed', output: '', error: '执行失败',
       checks: { runRecorded: true, executionSucceeded: false, outputNonEmpty: false },
     }),
   ])
   vi.spyOn(adminApi, 'getAgentRelease').mockResolvedValue({ agent, release: overview(current) })
-  const passed = validation(current.cases.map(item => item.id === 'case-3' ? item : { ...item, verdict: 'passed' as const }))
-  const passChecked = vi.spyOn(adminApi, 'passCheckedValidationCases').mockResolvedValue(passed)
 
   const wrapper = await mountView()
   try {
@@ -302,16 +300,12 @@ it('按状态筛选案例，并可一键通过机器检查全部通过的案例'
     await flushPromises()
     expect(wrapper.findAll('article.case-item').map(item => item.attributes('aria-label'))).toEqual(['案例 3'])
 
-    const bulk = wrapper.get('[data-action="pass-checked-cases"]')
-    expect(bulk.text()).toContain('（2）')
-    await bulk.trigger('click')
-    await flushPromises()
-    expect(passChecked).toHaveBeenCalledWith(agentId, 'validation-1')
-    expect(wrapper.get('[data-action="pass-checked-cases"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-action="pass-checked-cases"]').exists()).toBe(false)
 
     await wrapper.get('[data-filter="passed"] input').setValue(true)
     await flushPromises()
     expect(wrapper.findAll('article.case-item').map(item => item.attributes('aria-label'))).toEqual(['案例 1', '案例 2'])
+    expect(wrapper.text()).toContain('自动判定通过')
   } finally {
     wrapper.unmount()
   }
@@ -431,4 +425,45 @@ it('回到页面时读取失败不会停止自动刷新，按正常间隔继续'
     wrapper?.unmount()
     vi.useRealTimers()
   }
+})
+
+it('进入验证与发布时，草稿检查全部通过且还没有验证就自动开始验证，只开始一次', async () => {
+  const fresh: AgentReleaseOverview = { ...overview(null), draft: { id: 'agent-version-1', version: '0.1.0', status: 'draft' }, candidate: null }
+  vi.spyOn(adminApi, 'getAgentRelease').mockResolvedValue({ agent, release: fresh })
+  const running = validation([validationCase({ status: 'running', checks: null })])
+  const start = vi.spyOn(adminApi, 'startAgentValidation').mockResolvedValue({ ...fresh, validation: { ...running, status: 'running' } })
+  vi.spyOn(adminApi, 'getAgentValidation').mockResolvedValue({ ...running, status: 'running' })
+  const wrapper = await mountView({ active: true })
+  try {
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(wrapper.emitted('changed')).toHaveLength(1)
+    // 检查全部通过时收起为一行，可以展开查看。
+    expect(wrapper.find('.check-list').exists()).toBe(false)
+    await wrapper.get('[data-action="toggle-release-checks"]').trigger('click')
+    expect(wrapper.find('.check-list').exists()).toBe(true)
+    // 切走再回来：同一草稿不会再次自动开始。
+    vi.mocked(adminApi.getAgentRelease).mockResolvedValue({ agent, release: fresh })
+    await wrapper.setProps({ active: false })
+    await wrapper.setProps({ active: true })
+    await flushPromises()
+    expect(start).toHaveBeenCalledTimes(1)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('已有验证结果、只改了展示内容或检查未通过时不自动开始验证', async () => {
+  const start = vi.spyOn(adminApi, 'startAgentValidation')
+  const draft = { id: 'agent-version-2', version: '0.2.0', status: 'draft' as const }
+  const cases: AgentReleaseOverview[] = [
+    { ...overview(validation([validationCase({})])), draft, draftChanged: true },
+    { ...overview(null), draft, candidate: null, activeVersion: { id: 'agent-version-1', version: '0.1.0' }, catalogOnlyChangeOf: '0.1.0' },
+    { ...overview(null), draft, candidate: null, checks: [{ id: 'audience', label: '可见角色', passed: false, detail: '还没有设置可见角色' }] },
+  ]
+  for (const release of cases) {
+    vi.spyOn(adminApi, 'getAgentRelease').mockResolvedValue({ agent, release })
+    const wrapper = await mountView({ active: true })
+    wrapper.unmount()
+  }
+  expect(start).not.toHaveBeenCalled()
 })
