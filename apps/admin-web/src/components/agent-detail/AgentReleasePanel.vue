@@ -77,9 +77,6 @@ const canStart = computed(() => canEdit.value && Boolean(working.value) && check
 const passedCount = computed(() => liveValidation.value?.cases.filter(item => item.verdict === 'passed').length ?? 0)
 const finishedCount = computed(() => liveValidation.value?.cases.filter(caseFinished).length ?? 0)
 const hasAudience = computed(() => hasVisibility(access.value?.visibility))
-/** 机器检查全部通过、还没有判定的案例：可以一键判为通过。 */
-const passableCount = computed(() => liveValidation.value?.cases
-  .filter(item => !item.verdict && caseFinished(item) && machineChecksPassed(item)).length ?? 0)
 /** 已发布过的 Agent 才能放弃草稿回到当前版本；从未发布时草稿就是唯一版本。 */
 const canDiscard = computed(() => canEdit.value && Boolean(working.value && overview.value?.activeVersion))
 const filteredCases = computed(() => (liveValidation.value?.cases ?? []).filter(item => matchesFilter(item, caseFilter.value)))
@@ -222,20 +219,6 @@ async function judge(item: ValidationCase, verdict: 'passed' | 'failed', note?: 
     caseItems.value[item.id]?.reset()
   } catch (cause) {
     showError(cause, '判定保存失败')
-  } finally {
-    busy.value = ''
-  }
-}
-
-async function passCheckedCases() {
-  const current = liveValidation.value
-  if (!current || !passableCount.value) return
-  busy.value = 'pass-checked'
-  try {
-    validation.value = await adminApi.passCheckedValidationCases(agentId.value, current.id)
-    ElMessage.success('机器检查全部通过的案例已判定通过')
-  } catch (cause) {
-    showError(cause, '批量判定失败')
   } finally {
     busy.value = ''
   }
@@ -431,16 +414,6 @@ defineExpose({ reload: loadAll })
                 {{ option.label }} {{ filterCounts[option.value] }}
               </el-radio-button>
             </el-radio-group>
-            <el-button
-              v-if="canEdit"
-              size="small"
-              type="success"
-              plain
-              :loading="busy === 'pass-checked'"
-              :disabled="!passableCount || (busy !== '' && busy !== 'pass-checked')"
-              data-action="pass-checked-cases"
-              @click="passCheckedCases"
-            >通过全部机器检查通过的案例（{{ passableCount }}）</el-button>
           </div>
 
           <AgentValidationCaseItem

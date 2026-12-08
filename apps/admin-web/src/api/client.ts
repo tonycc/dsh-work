@@ -328,8 +328,6 @@ export const adminApi = {
       method: 'POST', body: JSON.stringify(input),
     }),
   /** 把所有自动检查通过、尚未判定的案例一次判为通过。 */
-  passCheckedValidationCases: (agentId: string, validationId: string) =>
-    request<AgentValidation>(`/agents/${encodeURIComponent(agentId)}/validations/${encodeURIComponent(validationId)}/verdicts/pass-checked`, { method: 'POST' }),
   /** 只改了欢迎语、示例问题的草稿：沿用当前版本的验证结果直接发布。 */
   publishAgentCatalogChange: (agentId: string, input: { note?: string } = {}) =>
     request<AgentReleaseOverview>(`/agents/${encodeURIComponent(agentId)}/publish-catalog`, {

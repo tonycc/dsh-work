@@ -91,11 +91,6 @@ export function registerAgentValidationRoutes(
     ), 'postgres')
   })
 
-  router.post(`${basePath}/agents/:agentId/validations/:validationId/verdicts/pass-checked`, async (_request, context) => {
-    const userId = requireRequestIdentity(context, 'admin').userId
-    return envelope('admin', await available().passCheckedCases(agentId(context), context.params['validationId'] ?? '', userId), 'postgres')
-  })
-
   // 只改员工端展示内容（欢迎语、示例问题）的草稿，沿用当前版本的验证结果直接发布。
   router.post(`${basePath}/agents/:agentId/publish-catalog`, async (request, context) => {
     const userId = requireRequestIdentity(context, 'admin').userId

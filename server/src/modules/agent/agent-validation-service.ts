@@ -171,6 +171,8 @@ function iso(value: Date | null): string | null {
   return value ? value.toISOString() : null
 }
 
+/** 自动判定通过时写入的判定说明，员工端和审计都能看出不是人工判定。 */
+const AUTO_PASS_NOTE = '机器检查全部通过，自动判定'
 const FAILED_CHECKS = { runRecorded: false, executionSucceeded: false, outputNonEmpty: false }
 
 /**
@@ -461,32 +463,6 @@ export class PostgresAgentValidationService {
   }
 
   /**
-   * 一键判定：把已运行结束、三项机器检查全部通过且尚未判定的案例判为通过。
-   * 判定人与审计照常记录；机器检查未通过或已判定的案例保持不变。
-   */
-  async passCheckedCases(agentId: string, validationId: string, userId: string): Promise<AgentValidation> {
-    const actor = await requireAdminModuleActor(this.database, userId, 'agent', 'write')
-    const validation = await this.requireLiveValidation(agentId, validationId)
-    if (validation.status === 'running') await this.reconcile(validation.id)
-    await this.database.begin(async tx => {
-      const updated = await tx<{ position: number }[]>`
-        update agent_validation_cases
-           set verdict = 'passed', verdict_note = null, verdict_by = ${actor.id}, verdict_at = now()
-         where tenant_id = ${tenantId} and validation_id = ${validation.id}
-           and status not in ('queued', 'running') and verdict is null
-           and checks @> '{"runRecorded": true, "executionSucceeded": true, "outputNonEmpty": true}'::jsonb
-        returning position
-      `
-      if (!updated.length) throw stateConflict('没有可一键判定的案例：需要运行结束、机器检查全部通过且尚未判定')
-      await appendAgentAudit(tx, {
-        actorId: actor.id, action: 'agent.validation.verdict', agentId,
-        detail: `一键判定通过 ${updated.length} 个案例（${updated.map(item => item.position + 1).sort((a, b) => a - b).join('、')}）`,
-      })
-    })
-    return this.getValidation(agentId, validation.id)
-  }
-
-  /**
    * Publishes the validated candidate. All checks run once, inside the transaction that holds the
    * Agent and principal locks; publication moves the current-version pointer and never changes the version.
    */
@@ -718,15 +694,32 @@ export class PostgresAgentValidationService {
       }
       const outcome = caseOutcome(result)
       if (!outcome) continue
-      await this.database`
-        update agent_validation_cases
-           set status = ${outcome.status}, attempt_id = ${result.attemptId},
-               checks = ${this.database.json(outcome.checks as never)},
-               output = ${result.output.slice(0, MAX_OUTPUT_CHARS)}, error = ${outcome.error},
-               finished_at = now()
-         where tenant_id = ${tenantId} and id = ${row.id} and run_id = ${row.runId}
-           and run_count = ${row.runCount} and status = 'running'
-      `
+      // 三项机器检查全部通过的案例自动判定为通过，判定人记为发起验证的管理员；管理员仍可改判为不通过。
+      const autoPass = outcome.status === 'succeeded' && allChecksPassed(outcome)
+      await this.database.begin(async tx => {
+        const [updated] = await tx<{ position: number; actorId: string; agentId: string }[]>`
+          update agent_validation_cases c
+             set status = ${outcome.status}, attempt_id = ${result.attemptId},
+                 checks = ${tx.json(outcome.checks as never)},
+                 output = ${result.output.slice(0, MAX_OUTPUT_CHARS)}, error = ${outcome.error},
+                 finished_at = now(),
+                 verdict = case when ${autoPass}::boolean then 'passed' end,
+                 verdict_note = case when ${autoPass}::boolean then ${AUTO_PASS_NOTE} end,
+                 verdict_by = case when ${autoPass}::boolean then v.created_by end,
+                 verdict_at = case when ${autoPass}::boolean then now() end
+            from agent_validations v
+           where c.tenant_id = ${tenantId} and c.id = ${row.id} and c.run_id = ${row.runId}
+             and c.run_count = ${row.runCount} and c.status = 'running'
+             and v.tenant_id = c.tenant_id and v.id = c.validation_id
+          returning c.position, v.created_by as "actorId", v.agent_id as "agentId"
+        `
+        if (updated && autoPass) {
+          await appendAgentAudit(tx, {
+            actorId: updated.actorId, action: 'agent.validation.verdict', agentId: updated.agentId,
+            detail: `案例 ${updated.position + 1} 机器检查全部通过，自动判为通过`,
+          })
+        }
+      })
     }
     await this.finishIfDone(validationId)
   }

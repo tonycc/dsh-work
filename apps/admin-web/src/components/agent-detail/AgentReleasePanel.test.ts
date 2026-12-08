@@ -278,18 +278,16 @@ it('轮询连续失败后暂停自动刷新，并在页面内重试（P2-21）',
   }
 })
 
-it('按状态筛选案例，并可一键通过机器检查全部通过的案例', async () => {
+it('按状态筛选案例：机器检查全部通过的案例已自动判定通过', async () => {
   const current = validation([
-    validationCase({ output: '## 周报\n\n- 完成 **三项** 工作' }),
-    validationCase({ id: 'case-2', position: 1, prompt: '第二个问题' }),
+    validationCase({ output: '## 周报\n\n- 完成 **三项** 工作', verdict: 'passed', verdictNote: '机器检查全部通过，自动判定' }),
+    validationCase({ id: 'case-2', position: 1, prompt: '第二个问题', verdict: 'passed', verdictNote: '机器检查全部通过，自动判定' }),
     validationCase({
       id: 'case-3', position: 2, prompt: '第三个问题', status: 'failed', output: '', error: '执行失败',
       checks: { runRecorded: true, executionSucceeded: false, outputNonEmpty: false },
     }),
   ])
   vi.spyOn(adminApi, 'getAgentRelease').mockResolvedValue({ agent, release: overview(current) })
-  const passed = validation(current.cases.map(item => item.id === 'case-3' ? item : { ...item, verdict: 'passed' as const }))
-  const passChecked = vi.spyOn(adminApi, 'passCheckedValidationCases').mockResolvedValue(passed)
 
   const wrapper = await mountView()
   try {
@@ -302,12 +300,7 @@ it('按状态筛选案例，并可一键通过机器检查全部通过的案例'
     await flushPromises()
     expect(wrapper.findAll('article.case-item').map(item => item.attributes('aria-label'))).toEqual(['案例 3'])
 
-    const bulk = wrapper.get('[data-action="pass-checked-cases"]')
-    expect(bulk.text()).toContain('（2）')
-    await bulk.trigger('click')
-    await flushPromises()
-    expect(passChecked).toHaveBeenCalledWith(agentId, 'validation-1')
-    expect(wrapper.get('[data-action="pass-checked-cases"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-action="pass-checked-cases"]').exists()).toBe(false)
 
     await wrapper.get('[data-filter="passed"] input').setValue(true)
     await flushPromises()

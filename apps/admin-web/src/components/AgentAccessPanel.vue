@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi } from '@/api/client'
 import type { AgentAccess, AgentCapabilityItem, AgentRoutineSchedule, VisibilityInput } from '@/types/domain'
 import VisibilityPicker from '@/components/VisibilityPicker.vue'
+import { useAuthStore } from '@/stores/auth'
 import { describeVisibility, emptyVisibilityInput, isEmptyVisibility, sameVisibility, toVisibilityInput, visibilityNarrowed } from '@/utils/visibility'
 
 /**
@@ -31,6 +32,14 @@ const form = reactive({
   approved: [] as string[],
   principalStatus: 'active' as 'active' | 'disabled',
 })
+
+const authStore = useAuthStore()
+/** 首次发布前可以先只给自己用：试用满意后再在详情页「权限」中放开。 */
+const onlyMe = computed(() => !form.visibility.all && !form.visibility.departments.length
+  && form.visibility.userIds.length === 1 && form.visibility.userIds[0] === authStore.user.id)
+function useOnlyMe() {
+  form.visibility = { all: false, departments: [], userIds: [authStore.user.id] }
+}
 
 const weekdayLabels = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
 
@@ -198,7 +207,13 @@ defineExpose({ reload: load, access, dirty, save, complete, validateRequired })
       </div>
 
       <el-form label-position="top" class="agent-access__form">
-        <el-form-item label="谁能用它" :required="embedded" :error="(embedded ? attempted : dirty) ? requiredErrors.visibility : ''">
+        <el-form-item :required="embedded" :error="(embedded ? attempted : dirty) ? requiredErrors.visibility : ''">
+          <template #label>
+            <span class="agent-access__cap-head">
+              <span>谁能用它</span>
+              <el-button v-if="embedded && canManage" link type="primary" :disabled="onlyMe" data-action="visibility-only-me" @click="useOnlyMe">只给我试用</el-button>
+            </span>
+          </template>
           <VisibilityPicker v-model="form.visibility" :saved="access.visibility" :disabled="!canManage" label="谁能用它" audience />
         </el-form-item>
         <el-form-item>
