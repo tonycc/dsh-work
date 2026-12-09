@@ -118,7 +118,7 @@ after(async () => {
 // 归档：负责人、状态与审计
 // ---------------------------------------------------------------------------
 
-test('负责人归档：写入 archived_at 与审计事实，恢复清空归档时间', async () => {
+test('创建人归档：写入 archived_at 与审计事实，恢复清空归档时间', async () => {
   const ws = uniqueWorkspace('archive')
   const ownerId = `${ws}-owner`
   await seedUser(ownerId, '归档负责人')
@@ -139,7 +139,7 @@ test('负责人归档：写入 archived_at 与审计事实，恢复清空归档�
   assert.equal(archiveAudit.actorId, ownerId)
   assert.equal(archiveAudit.objectType, 'workspace')
   assert.equal(archiveAudit.result, 'success')
-  assert.equal(archiveAudit.safeContext.detail, '负责人归档团队空间（只读保留）')
+  assert.equal(archiveAudit.safeContext.detail, '创建人归档团队空间（只读保留）')
 
   const restored = await api('POST', `/api/workbench/v1/workspaces/${ws}/restore`, { as: ownerId })
   assert.equal(restored.status, 200)
@@ -152,7 +152,7 @@ test('负责人归档：写入 archived_at 与审计事实，恢复清空归档�
   const restoreAudit = (await auditRows(ws)).find(item => item.action === 'workspace.restore')
   assert.ok(restoreAudit, '恢复必须写审计事实')
   assert.equal(restoreAudit.actorId, ownerId)
-  assert.equal(restoreAudit.safeContext.detail, '负责人恢复团队空间')
+  assert.equal(restoreAudit.safeContext.detail, '创建人恢复团队空间')
 })
 
 test('有排队/运行中/等待审批/取消中的任务时拒绝归档，任务终态后允许归档', async () => {
