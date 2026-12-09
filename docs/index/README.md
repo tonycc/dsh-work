@@ -15,6 +15,7 @@
 | M0、v0.1、内部分发已合并，待部署内测：Android App 混合架构（Compose 高频页 + WebView 员工端）、当前进度、里程碑与待确认事项 | [移动端方案（Android 优先）](../design/android-app-plan.md) |
 | 已实施（android-v0.1.0 已发布），正式服务器未部署：Android 固定签名发布、员工端下载页、App 内更新 | [Android 内部分发](../design/android-distribution.md) |
 | EA-S1 已实施（发送员工身份、调用上下文请求头），未真实验收：外部业务应用经 MCP 接入所需的调用上下文 | [外部业务应用接入方案](../design/external-app-integration-plan.md) |
+| 已确认，未实施：执行容器经平台出站代理访问管理员登记的企业内部服务 | [执行容器出站白名单方案](../design/execution-egress-allowlist-plan.md) |
 | 平台基线真实验收（PF-07） | [PF-07 验收手册](../development/pf07-platform-acceptance.md) |
 | 进行中：执行观测、上下文延续与性能 | [Runtime 执行架构渐进优化方案](../design/runtime-execution-optimization-plan.md) |
 | 项目空间产品决策与切片背景（S0～S6 已实现；现行规则以功能规则为准，P2 与部分 P1 旅程仍开放） | [项目空间方案](../design/project-space-plan.md) |
