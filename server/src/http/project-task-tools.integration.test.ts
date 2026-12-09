@@ -44,7 +44,7 @@ let space: {
   id: string
   owner: string
   member: string
-  viewer: string
+  outsider: string
   agentMemberId: string
   agentId: string
   agentVersionId: string
@@ -170,7 +170,7 @@ test('create：发起人归因 + via；Agent 任务固定手动且不立即执�
   assert.equal(task.status, 'todo')
 })
 
-test('update：编辑写入 edited 事件并带 via；只读成员写入被拒', async () => {
+test('update：编辑写入 edited 事件并带 via；非成员写入被拒', async () => {
   const created = await tools.create({
     title: '待改标题',
     assignee: { type: 'employee', id: space.member },
@@ -193,9 +193,9 @@ test('update：编辑写入 edited 事件并带 via；只读成员写入被拒',
 
   await assert.rejects(
     () => tools.create({
-      title: '只读不能建',
+      title: '非成员不能建',
       assignee: { type: 'employee', id: space.member },
-    }, manifest(space.viewer), signal),
+    }, manifest(space.outsider), signal),
     (error: unknown) =>
       error instanceof PlatformToolError
       || (error instanceof RequestError && error.status === 403)
@@ -378,7 +378,7 @@ async function seed() {
   const owner = `${id}-owner`
   const member = `${id}-member`
   const viewer = `${id}-viewer`
-  for (const [userId, name] of [[owner, '负责人'], [member, '成员'], [viewer, '只读']] as const) {
+  for (const [userId, name] of [[owner, '负责人'], [member, '成员'], [viewer, '非成员']] as const) {
     await database`
       insert into users (id, tenant_id, external_subject, display_name, status, identity_provider, business_user)
       values (${userId}, ${tenantId}, ${`local:${userId}`}, ${name}, 'active', 'local', true)
@@ -392,7 +392,7 @@ async function seed() {
     insert into workspaces (id, tenant_id, name, description, workspace_type, created_by, status)
     values (${id}, ${tenantId}, 'S6 任务工具', '', 'team', ${owner}, 'active')
   `
-  for (const [userId, role] of [[owner, 'owner'], [member, 'member'], [viewer, 'viewer']] as const) {
+  for (const [userId, role] of [[owner, 'owner'], [member, 'member']] as const) {
     await database`
       insert into workspace_members (tenant_id, workspace_id, user_id, member_role, added_by)
       values (${tenantId}, ${id}, ${userId}, ${role}, ${owner})
@@ -429,7 +429,7 @@ async function seed() {
     assignee: { type: 'employee', id: member },
   })
 
-  return { id, owner, member, viewer, agentMemberId, agentId, agentVersionId, agentName }
+  return { id, owner, member, outsider: viewer, agentMemberId, agentId, agentVersionId, agentName }
 }
 
 function manifest(userId: string): RuntimeManifest {

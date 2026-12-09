@@ -175,23 +175,23 @@ test.describe('PS-E2E-03 引用文件、成果标注与他人续接', () => {
   })
 })
 
-test.describe('PS-E2E-04 只读成员与归档空间的任务写入口', () => {
+test.describe('PS-E2E-04 成员权限相同与归档空间的任务写入口', () => {
   test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00003' } })
 
-  test('只读成员能看任务列表，但没有任何写入口', async ({ page }) => {
+  test('非创建人的成员同样有新建任务与他人任务的操作入口', async ({ page }) => {
     const seed = await loadSeed(page)
     await page.goto(`/workspaces/${seed.workspaceId}?tab=tasks`)
     const row = page.getByTestId('project-task-row').filter({ hasText: 'P1 活跃空间任务' })
     await expect(row).toHaveCount(1)
-    await expect(page.getByRole('button', { name: '新建任务' })).toHaveCount(0)
-    await expect(row.locator('button')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '新建任务' })).toHaveCount(1)
+    expect(await row.locator('button').count()).toBeGreaterThan(0)
   })
 })
 
 test.describe('PS-E2E-04 归档空间写入口', () => {
   test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00001' } })
 
-  test('负责人打开归档空间时任务保持只读', async ({ page }) => {
+  test('创建人打开归档空间时任务保持只读', async ({ page }) => {
     const seed = await loadSeed(page)
     await page.goto(`/workspaces/${seed.archivedWorkspaceId}?tab=tasks`)
     await expect(page.getByTestId('workspace-archived-alert')).toBeVisible()
@@ -521,7 +521,7 @@ test.describe('PS-E2E-11 规划助手拆解项目（2026-12 第 4 步）', () =>
 })
 
 test.describe('MODE-E2E-09 协作模式归档群组（S5d）', () => {
-  // 归档夹具空间的成员是负责人 U00001（与 PS-E2E-04 归档用例同一身份）。
+  // 归档夹具空间的创建人是 U00001（与 PS-E2E-04 归档用例同一身份）。
   test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00001' } })
 
   test.afterEach(async ({ page }) => {
@@ -539,7 +539,7 @@ test.describe('MODE-E2E-09 协作模式归档群组（S5d）', () => {
 })
 
 test.describe('MODE-E2E-13 协作模式未读（S5e）', () => {
-  // 只读成员 U00003 是读者，成员 U00002 在另一个独立的 browser context 中发言。
+  // 成员 U00003 是读者，成员 U00002 在另一个独立的 browser context 中发言。
   test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00003' } })
 
   test.beforeEach(async ({ page }) => {
@@ -598,7 +598,7 @@ test.describe('MODE-E2E-13 协作模式未读（S5e）', () => {
 test.describe('TW-E2E-10 团队共享讨论与 @Agent 触发（工作模式）', () => {
   test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00002' } })
 
-  test('首条消息交给预选 Agent，会话内讨论不执行；负责人回帖，只读成员与归档空间没有写入口', async ({ page, browser, baseURL }) => {
+  test('首条消息交给预选 Agent，会话内讨论不执行；创建人回帖，其他成员可读可写，归档空间没有写入口', async ({ page, browser, baseURL }) => {
     const seed = await loadSeed(page)
     await page.goto(`/workspaces/${seed.workspaceId}?tab=conversations`)
 
@@ -621,7 +621,7 @@ test.describe('TW-E2E-10 团队共享讨论与 @Agent 触发（工作模式）',
       .some(message => message.content === discussion && message.runId === null)).toBe(true)
     expect((await sessionThread(page, sessionId)).runs).toHaveLength(1)
 
-    // 第 3 步：负责人在“历史对话”打开同一会话，读到双方内容并回帖。
+    // 第 3 步：创建人在“历史对话”打开同一会话，读到双方内容并回帖。
     const owner = await openAs(browser, baseURL, 'U00001')
     try {
       await owner.page.goto(`/workspaces/${seed.workspaceId}?tab=conversations&view=history`)
@@ -635,7 +635,7 @@ test.describe('TW-E2E-10 团队共享讨论与 @Agent 触发（工作模式）',
       await expect(thread.getByText(first)).toBeVisible()
       await expect(thread.getByText(discussion)).toBeVisible()
       await expect(thread.getByText('由 周衡 发起').first()).toBeVisible()
-      const reply = uniqueTitle('TW-10 负责人回帖')
+      const reply = uniqueTitle('TW-10 创建人回帖')
       await owner.page.getByLabel('对话输入').fill(reply)
       await owner.page.getByRole('button', { name: '发送消息', exact: true }).click()
       // 会话视图发讨论不弹提示，消息直接进入消息流。
@@ -647,13 +647,12 @@ test.describe('TW-E2E-10 团队共享讨论与 @Agent 触发（工作模式）',
       await owner.context.close()
     }
 
-    // 第 4、5 步：只读成员可读不可写；归档空间没有发起新对话的输入框。
+    // 第 4、5 步：其他成员可读也可写（成员权限相同）；归档空间没有发起新对话的输入框。
     const viewer = await openAs(browser, baseURL, 'U00003')
     try {
       await viewer.page.goto(`/workspaces/${seed.workspaceId}/conversations/${sessionId}`)
       await expect(viewer.page.getByRole('main', { name: '对话内容' }).getByText(discussion)).toBeVisible()
-      await expect(viewer.page.getByText('当前角色为只读成员，仅可查看讨论内容。')).toBeVisible()
-      await expect(viewer.page.getByLabel('对话输入')).toHaveCount(0)
+      await expect(viewer.page.getByLabel('对话输入')).toHaveCount(1)
 
       await viewer.page.goto(`/workspaces/${seed.archivedWorkspaceId}?tab=conversations`)
       await expect(viewer.page.getByTestId('workspace-archived-alert')).toBeVisible()
@@ -736,7 +735,7 @@ test.describe('AMP-RO-01 项目空间不再出现数据范围（RO-S1）', () =>
 })
 
 test.describe('MODE-E2E-17 @ 同事站内提醒（P1）', () => {
-  // 发言人周衡（U00002）；接收人陈默（U00005）由负责人临时加入“P1 项目空间”，用例结束时移除。
+  // 发言人周衡（U00002）；接收人陈默（U00005）由创建人临时加入“P1 项目空间”，用例结束时移除。
   test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00002' } })
 
   test.afterEach(async ({ page }) => {

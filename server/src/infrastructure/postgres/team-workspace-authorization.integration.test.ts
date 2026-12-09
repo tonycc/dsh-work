@@ -47,51 +47,30 @@ after(async () => {
 test('requireTeamRole enforces team member roles and rejects non-members', async () => {
   const workspaceId = `ws-t2-role-${suffix}`
   const ownerId = `user-t2-owner-${suffix}`
-  const adminId = `user-t2-admin-${suffix}`
   const memberId = `user-t2-member-${suffix}`
-  const viewerId = `user-t2-viewer-${suffix}`
   const outsiderId = `user-t2-outsider-${suffix}`
-  await createUser(ownerId, 'T2 负责人')
-  await createUser(adminId, 'T2 管理员')
+  await createUser(ownerId, 'T2 创建人')
   await createUser(memberId, 'T2 成员')
-  await createUser(viewerId, 'T2 只读成员')
   await createUser(outsiderId, 'T2 非成员')
   await createTeamWorkspace(workspaceId, [
     { userId: ownerId, role: 'owner' },
-    { userId: adminId, role: 'admin' },
     { userId: memberId, role: 'member' },
-    { userId: viewerId, role: 'viewer' },
   ])
 
   // Owner passes owner-only and wider role sets.
   await authorization.requireTeamRole(workspaceId, ownerId, ['owner'])
-  await authorization.requireTeamRole(workspaceId, ownerId, ['owner', 'admin', 'member', 'viewer'])
+  await authorization.requireTeamRole(workspaceId, ownerId, ['owner', 'member'])
 
-  // Member fails owner-only roles.
+  // Member fails owner-only roles and passes the member set.
   await assert.rejects(
     authorization.requireTeamRole(workspaceId, memberId, ['owner']),
     /无权执行/,
   )
-  // Member passes member/viewer roles.
-  await authorization.requireTeamRole(workspaceId, memberId, ['member', 'viewer'])
-
-  // Admin passes admin roles, fails owner-only roles.
-  await authorization.requireTeamRole(workspaceId, adminId, ['owner', 'admin'])
-  await assert.rejects(
-    authorization.requireTeamRole(workspaceId, adminId, ['owner']),
-    /无权执行/,
-  )
-
-  // Viewer rejected where not allowed, allowed where listed.
-  await assert.rejects(
-    authorization.requireTeamRole(workspaceId, viewerId, ['owner', 'admin', 'member']),
-    /无权执行/,
-  )
-  await authorization.requireTeamRole(workspaceId, viewerId, ['viewer'])
+  await authorization.requireTeamRole(workspaceId, memberId, ['owner', 'member'])
 
   // Non-member rejected with the existing membership wording.
   await assert.rejects(
-    authorization.requireTeamRole(workspaceId, outsiderId, ['owner', 'admin', 'member', 'viewer']),
+    authorization.requireTeamRole(workspaceId, outsiderId, ['owner', 'member']),
     /不是成员/,
   )
 
@@ -131,23 +110,19 @@ test('requireTeamRole allows archived team workspaces only with the explicit rea
   const workspaceId = `ws-t2-archived-read-${suffix}`
   const ownerId = `user-t2-archived-read-owner-${suffix}`
   const memberId = `user-t2-archived-read-member-${suffix}`
-  const viewerId = `user-t2-archived-read-viewer-${suffix}`
   const outsiderId = `user-t2-archived-read-outsider-${suffix}`
   await createUser(ownerId, 'T2 归档读取负责人')
   await createUser(memberId, 'T2 归档读取成员')
-  await createUser(viewerId, 'T2 归档读取只读')
   await createUser(outsiderId, 'T2 归档读取非成员')
   await createTeamWorkspace(workspaceId, [
     { userId: ownerId, role: 'owner' },
     { userId: memberId, role: 'member' },
-    { userId: viewerId, role: 'viewer' },
   ])
   await archiveWorkspace(workspaceId)
 
-  // Read purpose: every CURRENT member passes, including the read-only role
-  // and the owner (归档=只读保留).
-  for (const userId of [ownerId, memberId, viewerId]) {
-    await authorization.requireTeamRole(workspaceId, userId, ['owner', 'admin', 'member', 'viewer'], {
+  // Read purpose: every CURRENT member passes, including the owner (归档=只读保留).
+  for (const userId of [ownerId, memberId]) {
+    await authorization.requireTeamRole(workspaceId, userId, ['owner', 'member'], {
       purpose: 'read',
     })
   }
@@ -160,7 +135,7 @@ test('requireTeamRole allows archived team workspaces only with the explicit rea
 
   // Non-members are denied with the same non-enumerable wording as "missing".
   await assert.rejects(
-    authorization.requireTeamRole(workspaceId, outsiderId, ['owner', 'admin', 'member', 'viewer'], {
+    authorization.requireTeamRole(workspaceId, outsiderId, ['owner', 'member'], {
       purpose: 'read',
     }),
     /不是成员/,
@@ -307,7 +282,7 @@ test('resolveWorkspaceOwner throws when the workspace has no owner', async () =>
   `
   await assert.rejects(
     authorization.resolveWorkspaceOwner(workspaceId),
-    /负责人/,
+    /创建人/,
   )
 })
 
@@ -325,7 +300,7 @@ test('resolveWorkspaceOwner throws when two owners exist (trigger bypassed via S
     await insertOwnersBypassingTrigger(workspaceId, [firstOwnerId, secondOwnerId])
     await assert.rejects(
       authorization.resolveWorkspaceOwner(workspaceId),
-      /负责人/,
+      /创建人/,
     )
   } finally {
     await removeWorkspaceBypassingTrigger(workspaceId)
@@ -924,28 +899,8 @@ test('5-T4 后续：三处原先落 500/409 的授权拒绝已类型化为 403�
     }),
   )
 
-  // 3）只读成员的执行前复核：原分类先命中「不能」→ 409 state_conflict，语义上是无权限。
-  const viewerWorkspace = `ws-t4-viewer-${suffix}`
-  const viewerVersion = `${viewerWorkspace}-version`
-  const viewerUserId = `user-t4-viewer-${suffix}`
-  await createUser(viewerUserId, 'T4 只读成员')
-  await createTeamWorkspace(viewerWorkspace, [
-    { userId: 'U00001', role: 'owner' },
-    { userId: viewerUserId, role: 'viewer' },
-  ])
-  await seedAuthorizableAgent(viewerWorkspace, viewerVersion)
-  await expectTypedDenial(
-    'authorizeTeamRunExecution 只读成员',
-    '当前用户角色为只读，不能继续执行任务',
-    () => authorization.authorizeTeamRunExecution({
-      userId: viewerUserId,
-      workspaceId: viewerWorkspace,
-      agentVersionId: viewerVersion,
-    }),
-  )
-
   // 说明：`authorizeTeamRunExecution` 里「成员在读两次之间被移除」的那条（原 500）只能在竞态窗口
-  // 触发，无法在集成用例里稳定构造；它与上面第 3 条同处一个方法、同一改造方式，故未单独构造。
+  // 触发，无法在集成用例里稳定构造；它与上面几条同一改造方式，故未单独构造。
 })
 
 // ---------------------------------------------------------------------------
@@ -974,10 +929,10 @@ test('项目空间 S0：团队 Run 不携带角色（RO-S3）与数据范围（R
   // 数据范围已停用（RO-S1）：旧授权行仍在，但决策不再携带。
   assert.deepEqual(full.dataScopes, [])
 
-  // 加入只具备 A 的员工（只读成员）：不再有范围收紧。
+  // 加入只具备 A 的员工：不再有范围收紧。
   await database`
     insert into workspace_members (tenant_id, workspace_id, user_id, member_role, added_by)
-    values (${tenantId}, ${workspaceId}, ${narrowId}, 'viewer', ${ownerId})
+    values (${tenantId}, ${workspaceId}, ${narrowId}, 'member', ${ownerId})
   `
   const narrowed = await run()
   assert.deepEqual(narrowed.dataScopes, [])

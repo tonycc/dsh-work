@@ -182,7 +182,7 @@ onMounted(() => {
   <div class="page-container page-container--wide workspace-page">
 
     <div class="workspace-toolbar">
-      <el-input v-model="query" :prefix-icon="Search" clearable placeholder="搜索工作空间名称或负责人" />
+      <el-input v-model="query" :prefix-icon="Search" clearable placeholder="搜索工作空间名称或创建人" />
       <div class="workspace-filter" data-testid="workspace-status-filter" role="tablist" aria-label="工作空间归档筛选">
         <button
           v-for="option in statusOptions"
@@ -247,7 +247,7 @@ onMounted(() => {
         </div>
         <div class="workspace-card__footer">
           <span v-if="workspace.type === 'personal'">仅你可访问 · {{ workspace.updatedAt }}更新</span>
-          <span v-else>负责人 {{ workspace.owner }} · {{ workspace.updatedAt }}更新</span>
+          <span v-else>创建人 {{ workspace.owner }} · {{ workspace.updatedAt }}更新</span>
           <el-icon><ArrowRight /></el-icon>
         </div>
       </button>

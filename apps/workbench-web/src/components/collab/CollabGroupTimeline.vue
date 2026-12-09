@@ -580,9 +580,6 @@ onBeforeUnmount(() => {
         <p v-else-if="archived" class="collab-group-timeline__notice" data-testid="group-archived-notice">
           该群组已归档，仅保留有权限的只读查看与下载；无法发言或发起执行。
         </p>
-        <p v-else-if="roleKnown && !canWrite" class="collab-group-timeline__notice" data-testid="group-readonly-notice">
-          当前角色为只读成员，仅可查看讨论内容。
-        </p>
         <p v-else-if="roleKnown && !hasAgentMembers" class="collab-group-timeline__notice" data-testid="group-no-agent-notice">
           该群组还没有 Agent 成员，请先添加 Agent 再发消息。
           <el-button link type="primary" @click="emit('open-info')">打开群信息</el-button>

@@ -140,11 +140,11 @@ const isTeamSession = computed(() =>
 /** 个人会话的写轨仍是创建者-only；团队共享会话的写轨见 canOperateRun。 */
 const isRequester = computed(() => Boolean(task.value && task.value.requestedBy === authStore.user.id))
 /**
- * TW-10：Run 视图的写权限。只读成员可读共享 Run 详情但不得发言/触发/停止/重试；
+ * TW-10：Run 视图的写权限。空间成员都可发言/触发/停止/重试；
  * `currentUserRole` 由服务端随 Run 详情返回。团队 Run 字段缺失（旧数据/异常）
  * 时按只读处理（fail-closed），服务端写轨仍是最终裁决；个人 Run 无角色字段，不拦截。
  */
-const TEAM_WRITE_ROLES: ReadonlySet<TeamMemberRole> = new Set(['owner', 'admin', 'member'])
+const TEAM_WRITE_ROLES: ReadonlySet<TeamMemberRole> = new Set(['owner', 'member'])
 function canWriteTeamRole(role: TeamMemberRole | null | undefined) {
   return role !== null && role !== undefined && TEAM_WRITE_ROLES.has(role)
 }
@@ -152,7 +152,7 @@ const isRunViewer = computed(() =>
   task.value?.workspaceType === 'team' && !canWriteTeamRole(task.value.currentUserRole))
 /**
  * 停止/重试写轨与服务端 requireWritableRun 一致（TW-10）：团队共享会话内
- * 任一可写成员（owner/admin/member）都可操作他人发起的 Run——卡住或误发
+ * 任一成员都可操作他人发起的 Run——卡住或误发
  * 的执行不能只靠发起人收敛；个人会话仍是创建者-only（isRequester），
  * 归档空间写轨整体关闭。
  */
@@ -171,7 +171,7 @@ const canRetry = computed(() => Boolean(
   && (task.value.result.error?.retryable ?? true)))
 const canFollowUp = computed(() => !workspaceArchived.value && !isRunViewer.value)
 /**
- * 会话模式写权限：团队会话要求非只读成员（服务端 currentUserRole，读轨，
+ * 会话模式写权限：团队会话要求空间成员（服务端 currentUserRole，读轨，
  * 归档空间仍返回角色但由 sessionArchived 拦截）；个人会话仅创建者可写。
  * 角色为 null 且属团队会话时宁可漏开不可误开。
  */
@@ -181,7 +181,7 @@ const canWriteSession = computed(() => {
   if (thread.workspaceType === 'team') return canWriteTeamRole(thread.currentUserRole)
   return thread.createdBy === authStore.user.id
 })
-/** 只读成员查看共享会话时的提示（归档优先）。 */
+/** 身份未知时查看共享会话的提示（归档优先）。 */
 const sessionReadOnly = computed(() =>
   Boolean(sessionThread.value) && !sessionArchived.value && !canWriteSession.value)
 
@@ -198,7 +198,7 @@ function isOwnMessage(message: { role: string; senderId?: string | null }) {
   return task.value?.requestedBy === authStore.user.id
 }
 
-/** 当前空间可 @ 的 Agent 成员（仅团队会话加载；只读成员的名册可读但无发起权）。 */
+/** 当前空间可 @ 的 Agent 成员（仅团队会话加载）。 */
 const agentMembers = ref<WorkspaceAgentMember[]>([])
 /** D38：可 @ 的同事（现任成员，不含本人）；任务对话中不 @ 同事。 */
 const colleagues = ref<Array<{ userId: string; displayName: string }>>([])
@@ -607,7 +607,7 @@ async function askContinueIntent(choice: ContinueChoice): Promise<'primary' | 'm
 }
 
 async function submitFollowUp(payload: { prompt: string; files: File[]; workspaceId: string; mentions: string[]; confirm?: () => void }) {
-  // TW-10 防线：viewer/角色未知不允许发言或触发执行，不能只靠模板不渲染
+  // TW-10 防线：身份未知不允许发言或触发执行，不能只靠模板不渲染
   // composer——函数本身也要 fail-closed。服务端写轨仍是最终裁决。
   if (!task.value || workspaceArchived.value || isRunViewer.value) return
   // 任务线程识别完成前不把回复当讨论消息发送：那会静默不触发承接 Agent。
@@ -1137,7 +1137,7 @@ watch(
             该空间已归档，仅保留有权限的只读查看与下载；无法发言或发起执行。
           </p>
           <p v-else-if="sessionReadOnly" data-testid="conversation-readonly-notice" class="conversation-archived-notice">
-            当前角色为只读成员，仅可查看讨论内容。
+            暂时无法确认你的空间身份，仅可查看。
           </p>
           <p>AI 生成内容可能存在误差，重要业务结论请结合来源与企业制度确认。</p>
         </div>
@@ -1308,7 +1308,7 @@ watch(
               该空间已归档，仅保留有权限的只读查看与下载；无法续写或重试。
             </p>
             <p v-else-if="isRunViewer" data-testid="conversation-readonly-notice" class="conversation-archived-notice">
-              当前角色为只读成员，仅可查看讨论内容。
+              暂时无法确认你的空间身份，仅可查看。
             </p>
           </template>
           <p>AI 生成内容可能存在误差，重要业务结论请结合来源与企业制度确认。</p>

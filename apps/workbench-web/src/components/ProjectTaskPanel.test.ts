@@ -30,7 +30,7 @@ vi.mock('vue-router', async () => {
 
 const members: WorkspaceMember[] = [
   { userId: 'u-owner', displayName: '林岚', role: 'owner', joinedAt: '2026-09-01T00:00:00.000Z' },
-  { userId: 'u-viewer', displayName: '苏晚', role: 'viewer', joinedAt: '2026-09-02T00:00:00.000Z' },
+  { userId: 'u-member', displayName: '苏晚', role: 'member', joinedAt: '2026-09-02T00:00:00.000Z' },
 ]
 const agents: WorkspaceAgentMember[] = [{
   id: 'wam-1', agentId: 'agent-1', name: '缺货分析助手', description: '', status: 'available',
@@ -159,7 +159,7 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
     expect(wrapper.emitted('count')?.at(-1)).toEqual([3])
   })
 
-  it('creates a task for a colleague and offers only non-viewer employees and available Agents', async () => {
+  it('creates a task for a colleague and offers all employees and available Agents', async () => {
     const create = vi.spyOn(workbenchApi, 'createProjectTask').mockResolvedValue(task())
     const wrapper = mountPanel()
     await flushPromises()
@@ -171,7 +171,7 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
       employeeOptions: Array<{ label: string }>
       agentOptions: Array<{ label: string }>
     }
-    expect(vm.employeeOptions.map(option => option.label)).toEqual(['林岚'])
+    expect(vm.employeeOptions.map(option => option.label)).toEqual(['林岚', '苏晚'])
     expect(vm.agentOptions.map(option => option.label)).toEqual(['缺货分析助手'])
 
     await wrapper.get('input[data-testid="project-task-title"]').setValue('  整理供应商名单  ')

@@ -205,8 +205,8 @@ describe('WorkspaceDetailView 团队分支与个人空间红线', () => {
   })
 
   it('uses the server roster and server-resolved role instead of inferring ownership from the creator name', async () => {
-    // 当前登录用户是空间创建者（owner 字段），但服务端说其角色是 member：
-    // 负责人已转交给别人，创建者不得再看到写入口。
+    // 当前登录用户是空间原创建者（owner 字段），但服务端说其身份是 member：
+    // 创建人已转交给别人，原创建者不再有归档入口，其余成员入口照常。
     vi.mocked(workbenchApi.listWorkspaceMembers).mockResolvedValue({
       items: [
         { userId: 'u-new-owner', displayName: '周航', role: 'owner', joinedAt: '2026-09-01T00:00:00.000Z' },
@@ -216,8 +216,8 @@ describe('WorkspaceDetailView 团队分支与个人空间红线', () => {
     })
     const { wrapper } = await mountView(workspace(), { ownerName: '林岚' })
 
-    expect(wrapper.find('[data-testid="panel-manage-members"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="panel-workspace-settings"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="panel-manage-members"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="panel-workspace-settings"]').exists()).toBe(true)
   })
 
   it('treats the server-declared owner as owner even when they are not the workspace creator', async () => {
@@ -597,7 +597,7 @@ describe('WorkspaceDetailView 归档只读态（design §2.7 / AC-14 / AC-23）'
   it('keeps the read-only alert but hides 恢复空间 from a non-owner member', async () => {
     vi.mocked(workbenchApi.listWorkspaceMembers).mockResolvedValue({
       items: [{ userId: 'u-owner', displayName: '林岚', role: 'owner', joinedAt: '2026-09-01T00:00:00.000Z' }],
-      currentUserRole: 'viewer',
+      currentUserRole: 'member',
     })
     const { wrapper } = await mountView(archivedWorkspace())
 
@@ -976,15 +976,15 @@ describe('WorkspaceDetailView 文件版本 UI（TW-07 / 3-T9）', () => {
     expect(wrapper.find('[data-testid="file-versions-reference"]').exists()).toBe(false)
   })
 
-  it('只读成员没有上传入口，但保留可读的版本入口', async () => {
-    vi.mocked(workbenchApi.listWorkspaceMembers).mockResolvedValue({ items: [], currentUserRole: 'viewer' })
+  it('身份未知时没有上传入口，但保留可读的版本入口', async () => {
+    vi.mocked(workbenchApi.listWorkspaceMembers).mockResolvedValue({ items: [], currentUserRole: null })
     const { wrapper } = await mountView(workspace({ files: [teamFile()] }))
 
     expect(wrapper.find('[data-testid="workspace-file-upload-version"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="workspace-file-versions"]').exists()).toBe(true)
   })
 
-  it('活跃团队空间的非只读成员可见上传新版本入口', async () => {
+  it('活跃团队空间的成员可见上传新版本入口', async () => {
     const { wrapper } = await mountView(workspace({ files: [teamFile()] }))
 
     expect(wrapper.find('[data-testid="workspace-file-upload-version"]').exists()).toBe(true)

@@ -291,10 +291,9 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     expect(wrapper.emitted('clear-file')).toHaveLength(1)
   })
 
-  it('shows no input for read-only members, archived groups and groups without agents', async () => {
-    const viewer = await mountTimeline({ canWrite: false })
-    expect(viewer.findComponent(TaskComposer).exists()).toBe(false)
-    expect(viewer.get('[data-testid="group-readonly-notice"]').text()).toContain('只读成员')
+  it('shows no input for unknown identities, archived groups and groups without agents', async () => {
+    const unknown = await mountTimeline({ canWrite: false, roleKnown: false })
+    expect(unknown.findComponent(TaskComposer).exists()).toBe(false)
     const archived = await mountTimeline({ canWrite: false, archived: true })
     expect(archived.get('[data-testid="group-archived-notice"]').text()).toContain('已归档')
     const noAgent = await mountTimeline({ hasAgentMembers: false, mentionOptions: [] })

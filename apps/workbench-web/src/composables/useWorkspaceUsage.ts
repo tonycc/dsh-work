@@ -4,15 +4,15 @@ import { workbenchApi } from '@/api/client'
 import type { Workspace, WorkspaceUsageRange, WorkspaceUsageTotals } from '@/types/domain'
 import { notifyActionFailure } from '@/utils/feedback'
 
-/** 项目空间用量摘要（7 天）与详情弹窗；只在负责人/管理员可见时请求（TW-09，AC-30）。 */
+/** 项目空间用量摘要（7 天）与详情弹窗；只在空间成员可见时请求（TW-09，AC-30）。 */
 export function useWorkspaceUsage(options: {
   workspace: Ref<Workspace | null | undefined>
   workspaceId: Ref<string>
   canViewUsage: Ref<boolean>
 }) {
   /**
-   * 空间用量（TW-09 / 4-T2，口径 §1）：仅团队 + 负责人/管理员可见。摘要固定按 7 天
-   * 窗口加载；普通成员／只读成员、角色未解析（名册请求失败）与个人空间一律不渲染、
+   * 空间用量（TW-09 / 4-T2，口径 §1）：仅团队空间成员可见。摘要固定按 7 天
+   * 窗口加载；身份未解析（名册请求失败）与个人空间一律不渲染、
    * 零请求（AC-30 / AC-23，沿用「宁可漏开不可误开」）。
    */
   const USAGE_SUMMARY_RANGE: WorkspaceUsageRange = '7d'
@@ -96,7 +96,7 @@ export function useWorkspaceUsage(options: {
    * 空间用量在「角色门禁 + 空间」任一变化时重新判定：先作废在途请求并清空本地状态，
    * 只有 `canViewUsage` 为 true 才加载。角色未解析出来（名册请求仍在途或失败）时这里
    * 拿到的是 false，**不发请求**；名册返回后 computed 变化会自动触发一次加载。
-   * 个人空间、成员与只读成员因此天然零请求（AC-30 / AC-23）。
+   * 个人空间因此天然零请求（AC-30 / AC-23）。
    *
    * 空间切换时这里同时负责作废在途请求与清空状态，空间详情的主 watcher 不再重复重置用量。
    */

@@ -18,7 +18,7 @@ const filterOptions: Array<{ id: GroupFilter; label: string }> = [
   { id: 'active', label: '活动' },
   { id: 'archived', label: '已归档' },
 ]
-const roleNotes: Partial<Record<WorkspaceMember['role'], string>> = { owner: '负责人', admin: '协管人', viewer: '只读' }
+const roleNotes: Partial<Record<WorkspaceMember['role'], string>> = { owner: '创建人' }
 
 const route = useRoute()
 const router = useRouter()

@@ -14,7 +14,7 @@ import type { PostgresWorkspaceService } from './postgres-workspace-service.ts'
  * - 任务卡片：任务创建、Agent 任务每次执行结束（定时执行“无变化”标为 quiet）、任务标记完成，
  *   以及经 Agent 的编辑 / 改派 / 状态推进（S6）。卡片取自 project_tasks / runs /
  *   project_task_events，不写入消息表，不进 Agent 对话历史。
- * - 系统记录：群组创建，以及成员、Agent 成员、负责人、归档与恢复相关的空间动态。
+ * - 系统记录：群组创建，以及成员、Agent 成员、创建人、归档与恢复相关的空间动态。
  */
 export type WorkspaceTimelineItem =
   | {

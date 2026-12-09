@@ -65,18 +65,13 @@ describe('useProjectSpace (shared by A project space and B group)', () => {
     await state.loadWorkspaceMembers()
     expect(state.currentUserRole.value).toBe('member')
     expect(state.canWriteTeamContent.value).toBe(true)
-    expect(state.canEditBrief.value).toBe(false)
-    expect(state.canViewUsage.value).toBe(false)
+    // 成员权限相同：成员同样可编辑简报、查看用量。
+    expect(state.canEditBrief.value).toBe(true)
+    expect(state.canViewUsage.value).toBe(true)
+    expect(state.isOwner.value).toBe(false)
   })
 
-  it('keeps viewers and archived spaces read-only', async () => {
-    api.listWorkspaceMembers.mockResolvedValue({ items: [], currentUserRole: 'viewer' })
-    const viewer = setup([space()])
-    await viewer.state.loadWorkspaceMembers()
-    expect(viewer.state.canWriteTeamContent.value).toBe(false)
-    expect(viewer.state.canReferenceFileVersion.value).toBe(true)
-
-    setActivePinia(createPinia())
+  it('keeps archived spaces read-only', async () => {
     api.listWorkspaceMembers.mockResolvedValue({ items: [], currentUserRole: 'owner' })
     const archived = setup([space({ status: 'archived' })])
     await archived.state.loadWorkspaceMembers()
@@ -88,7 +83,7 @@ describe('useProjectSpace (shared by A project space and B group)', () => {
   })
 
   it('prefers an explicit role from the host', async () => {
-    api.listWorkspaceMembers.mockResolvedValue({ items: [], currentUserRole: 'viewer' })
+    api.listWorkspaceMembers.mockResolvedValue({ items: [], currentUserRole: 'member' })
     const { state } = setup([space()], () => 'owner')
     await state.loadWorkspaceMembers()
     expect(state.isOwner.value).toBe(true)

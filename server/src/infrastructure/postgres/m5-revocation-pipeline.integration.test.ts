@@ -520,7 +520,7 @@ test('消费者当前状态门：成员重新加入后跳过清扫', async () =>
   await createRunWithAttempt({ id: runId, sessionId, requestedBy: userId, status: 'queued', agentVersionId: versionId, workspaceId: ws })
 
   await members.removeMember(ws, userId, ownerId)
-  await members.addMember(ws, userId, 'member', ownerId)
+  await members.addMember(ws, userId, ownerId)
   await sweep.sweepOnce()
 
   assert.equal((await runRow(runId)).status, 'queued', '已重新加入的成员不得触发取消')
@@ -616,7 +616,7 @@ test('数据范围已停用（RO-S1）：加入新成员后，旧快照里带数
 
   await database`
     insert into workspace_members (tenant_id, workspace_id, user_id, member_role, added_by)
-    values (${tenantId}, ${ws}, ${narrowId}, 'viewer', ${ownerId})
+    values (${tenantId}, ${ws}, ${narrowId}, 'member', ${ownerId})
   `
   await bumpRevision(ws)
   await sweep.sweepOnce()
@@ -1432,7 +1432,7 @@ async function seedUser(id: string, displayName: string) {
   `
 }
 
-async function createTeamWorkspace(workspaceId: string, members: Array<{ userId: string; role: 'owner' | 'admin' | 'member' | 'viewer' }>) {
+async function createTeamWorkspace(workspaceId: string, members: Array<{ userId: string; role: 'owner' | 'member' }>) {
   const ownerId = members[0]?.userId ?? 'U00001'
   await database`
     insert into workspaces (id, tenant_id, name, description, workspace_type, created_by, status)

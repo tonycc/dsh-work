@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workbenchApi } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useContentStore } from '@/stores/content'
-import type { TeamMemberRole, Workspace, WorkspaceUsage, WorkspaceUsageDay } from '@/types/domain'
+import type { Workspace, WorkspaceUsage, WorkspaceUsageDay } from '@/types/domain'
 import WorkspaceDetailView from './WorkspaceDetailView.vue'
 
 const holders = vi.hoisted(() => ({
@@ -138,7 +138,7 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-describe('4-T2 角色门禁：仅负责人／管理员渲染且零请求给其他角色（AC-30）', () => {
+describe('4-T2 身份门禁：空间成员渲染，身份未知零请求（AC-30）', () => {
   it('负责人渲染摘要，且只请求一次（range=7d）', async () => {
     const { wrapper } = await mountWith([ws('ws-team-1')], 'ws-team-1')
 
@@ -150,24 +150,12 @@ describe('4-T2 角色门禁：仅负责人／管理员渲染且零请求给其�
     expect(wrapper.find('[data-testid="panel-usage-estimated"]').text()).toBe('其中 3 次为估算值')
   })
 
-  it('管理员同样渲染摘要并请求用量', async () => {
-    vi.mocked(workbenchApi.listWorkspaceMembers).mockResolvedValue({ items: [], currentUserRole: 'admin' })
+  it('成员同样渲染摘要并请求用量', async () => {
+    vi.mocked(workbenchApi.listWorkspaceMembers).mockResolvedValue({ items: [], currentUserRole: 'member' })
     const { wrapper } = await mountWith([ws('ws-team-1')], 'ws-team-1')
 
     expect(wrapper.find('[data-testid="panel-usage-section"]').exists()).toBe(true)
     expect(workbenchApi.listWorkspaceUsage).toHaveBeenCalledTimes(1)
-  })
-
-  it('普通成员与只读成员不渲染且零请求', async () => {
-    for (const role of ['member', 'viewer'] as TeamMemberRole[]) {
-      vi.mocked(workbenchApi.listWorkspaceMembers).mockResolvedValue({ items: [], currentUserRole: role })
-      const { wrapper } = await mountWith([ws('ws-team-1')], 'ws-team-1')
-
-      expect(workbenchApi.listWorkspaceUsage).not.toHaveBeenCalled()
-      expect(wrapper.find('[data-testid="panel-usage-section"]').exists()).toBe(false)
-      expect(wrapper.text()).not.toContain('空间用量')
-      wrapper.unmount()
-    }
   })
 
   it('角色未解析（服务端 currentUserRole 为 null）时不请求、不渲染', async () => {

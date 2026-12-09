@@ -30,7 +30,7 @@ const uploading = ref(false)
 
 /**
  * TW-07 / 3-T9 文件版本 UI。版本列表与历史下载属读取轨（归档空间仍可用）；上传新
- * 版本属执行轨（归档与只读成员都没有入口，服务端同样 403）。个人空间不渲染任何
+ * 版本属执行轨（归档空间没有入口，服务端同样 403）。个人空间不渲染任何
  * 版本 UI，也不发版本请求（AC-23）。
  */
 const versionDialogOpen = ref(false)
@@ -200,7 +200,7 @@ async function onVersionUploadSelected(event: Event) {
       </el-button>
     </header>
     <input ref="uploadInput" class="visually-hidden" type="file" accept=".pdf,.docx,.xlsx,.csv,.txt,.md" @change="onUploadSelected" />
-    <!-- 执行轨：上传新版本入口只在「团队 + 活跃 + 非只读成员」时存在。 -->
+    <!-- 执行轨：上传新版本入口只在「团队 + 活跃 + 成员」时存在。 -->
     <input
       v-if="canUploadFileVersions"
       ref="versionUploadInput"

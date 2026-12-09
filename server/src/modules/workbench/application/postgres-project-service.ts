@@ -7,8 +7,7 @@ import { authorizationDenied, isAuthorizationDenial, requestInvalid } from '../.
 import { resolvePlatformTimezone } from '../../../domain/execution-time.ts'
 import { nextSlotUtc, normalizeSchedule, slotsBetween, type ExecutionSchedule } from '../../../domain/execution-schedule.ts'
 import {
-  projectGovernanceRoles as governanceRoles,
-  projectWriterRoles as writerRoles,
+  projectAllRoles as memberRoles,
   type ProjectTeamRole as TeamRole,
 } from '../../../domain/project-roles.ts'
 import { RequestError } from '../../../domain/request-errors.ts'
@@ -214,7 +213,7 @@ interface TaskRow {
 
 /**
  * 项目空间 S1（docs/design/project-space-plan.md 第 4～6 节）：项目简报与项目任务。
- * 读取走读取轨（现任成员含只读成员，归档空间可读），写入走执行轨（活动空间、非只读成员）。
+ * 读取走读取轨（现任成员，归档空间可读），写入走执行轨（活动空间的成员）。
  * Agent 任务即任务线程，经既有 createSession / startRun 执行，不另建执行入口。
  */
 export class PostgresProjectService implements ProjectTaskThreadPort {
@@ -237,7 +236,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
   // ---------------------------------------------------------------------------
 
   async getBrief(workspaceId: string, actorUserId: string): Promise<ProjectBrief | null> {
-    await this.requireRole(this.database, workspaceId, actorUserId, ['owner', 'admin', 'member', 'viewer'], { allowArchived: true })
+    await this.requireRole(this.database, workspaceId, actorUserId, memberRoles, { allowArchived: true })
     return this.latestBrief(this.database, workspaceId)
   }
 
@@ -250,7 +249,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
     const dueDate = optionalDate(input.dueDate, '截止时间')
     return this.database.begin(async (transaction) => {
       await lockActiveWorkspace(transaction, workspaceId)
-      await this.requireRole(transaction, workspaceId, actorUserId, governanceRoles)
+      await this.requireRole(transaction, workspaceId, actorUserId, memberRoles)
       const [{ next }] = await transaction<{ next: number }[]>`
         select coalesce(max(version_no), 0) + 1 as next from workspace_brief_versions
          where tenant_id = ${tenantId} and workspace_id = ${workspaceId}
@@ -279,7 +278,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
     actorUserId: string,
     input: { limit?: unknown; cursor?: unknown; sessionId?: unknown } = {},
   ): Promise<{ items: ProjectTask[]; nextCursor: string | null; total: number }> {
-    const role = await this.requireRole(this.database, workspaceId, actorUserId, ['owner', 'admin', 'member', 'viewer'], { allowArchived: true })
+    const role = await this.requireRole(this.database, workspaceId, actorUserId, memberRoles, { allowArchived: true })
     const archived = await this.isArchived(workspaceId)
     const limit = parseTaskPageLimit(input.limit)
     const cursor = parseTaskCursor(input.cursor)
@@ -294,7 +293,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
        where tenant_id = ${tenantId} and workspace_id = ${workspaceId} and removed_at is null
     `
     return {
-      items: await this.toTasks(page, actorUserId, role, archived),
+      items: await this.toTasks(page, role, archived),
       nextCursor: hasMore && last
         ? encodeTaskCursor(last.cursorTimestamp, last.id)
         : null,
@@ -341,12 +340,12 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
     const taskId = `ptask-${randomUUID()}`
     // S3：两类任务创建时都有任务对话。会话先于任务建立（经既有 createSession 的授权）；
     // 任务写入失败时归档这条空会话。
-    await this.requireRole(this.database, workspaceId, actorUserId, writerRoles)
+    await this.requireRole(this.database, workspaceId, actorUserId, memberRoles)
     const sessionId = await this.openTaskConversation(workspaceId, actorUserId, title, authorizationContext)
     try {
     await this.database.begin(async (transaction) => {
       await lockActiveWorkspace(transaction, workspaceId)
-      await this.requireRole(transaction, workspaceId, actorUserId, writerRoles)
+      await this.requireRole(transaction, workspaceId, actorUserId, memberRoles)
       await this.assertAssignee(transaction, workspaceId, assignee)
       await this.assertWorkspaceFiles(transaction, workspaceId, inputFileIds, 'input')
       if (schedule) await assertScheduleQuota(transaction, workspaceId, schedule, null)
@@ -488,7 +487,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
     if (input.assignee !== undefined) {
       const preview = await this.lockTask(this.database, workspaceId, taskId)
       if (needsNewConversation(preview, parseAssignee(input.assignee))) {
-        await this.requireRole(this.database, workspaceId, actorUserId, writerRoles)
+        await this.requireRole(this.database, workspaceId, actorUserId, memberRoles)
         const nextTitle = input.title === undefined ? preview.title : requireText(input.title, '任务标题', 120)
         freshSessionId = await this.openTaskConversation(workspaceId, actorUserId, nextTitle, authorizationContext)
       }
@@ -498,11 +497,8 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
     try {
     await this.database.begin(async (transaction) => {
       await lockActiveWorkspace(transaction, workspaceId)
-      const role = await this.requireRole(transaction, workspaceId, actorUserId, writerRoles)
+      await this.requireRole(transaction, workspaceId, actorUserId, memberRoles)
       const task = await this.lockTask(transaction, workspaceId, taskId)
-      if (task.createdBy !== actorUserId && !governanceRoles.includes(role)) {
-        throw authorizationDenied('只有任务创建人、负责人或协管人可以编辑任务')
-      }
       const title = input.title === undefined ? task.title : requireText(input.title, '任务标题', 120)
       const description = input.description === undefined ? task.description : optionalText(input.description, '任务说明', 4000)
       const dueDate = input.dueDate === undefined ? task.dueDate : optionalDate(input.dueDate, '截止时间')
@@ -650,11 +646,8 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
   async removeTask(workspaceId: string, taskId: string, actorUserId: string): Promise<void> {
     await this.database.begin(async (transaction) => {
       await lockActiveWorkspace(transaction, workspaceId)
-      const role = await this.requireRole(transaction, workspaceId, actorUserId, writerRoles)
+      await this.requireRole(transaction, workspaceId, actorUserId, memberRoles)
       const task = await this.lockTask(transaction, workspaceId, taskId)
-      if (task.createdBy !== actorUserId && !governanceRoles.includes(role)) {
-        throw authorizationDenied('只有任务创建人、负责人或协管人可以移除任务')
-      }
       if (task.sessionId && await hasActiveRun(transaction, task.sessionId)) {
         throw workspaceStateConflict('Agent 正在执行该任务，请等待完成或停止后再移除')
       }
@@ -667,8 +660,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
   }
 
   /**
-   * 任务状态推进（S4 起两类任务相同）：员工任务由任务负责人、创建人、空间负责人或管理员推进；
-   * Agent 任务由创建人、空间负责人或管理员推进。完成时可附说明与共享文件。
+   * 任务状态推进（S4 起两类任务相同）：活动空间的任何成员都可推进（设计方案 14.6）。完成时可附说明与共享文件。
    * Agent 任务标记完成时停止定时执行；改回待办或进行中时按规则从当前时刻恢复。
    */
   async setTaskStatus(
@@ -686,11 +678,8 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
     const deliverables = status === 'done' ? parseFileIds(input.deliverableFileIds, '交付文件') : []
     await this.database.begin(async (transaction) => {
       await lockActiveWorkspace(transaction, workspaceId)
-      const role = await this.requireRole(transaction, workspaceId, actorUserId, writerRoles)
+      await this.requireRole(transaction, workspaceId, actorUserId, memberRoles)
       const task = await this.lockTask(transaction, workspaceId, taskId)
-      if (![task.assigneeUserId, task.createdBy].includes(actorUserId) && !governanceRoles.includes(role)) {
-        throw authorizationDenied('只有任务负责人、任务创建人、空间负责人或协管人可以更新任务状态')
-      }
       if (task.assigneeType === 'agent' && status === 'done' && task.sessionId && await hasActiveRun(transaction, task.sessionId)) {
         throw workspaceStateConflict('Agent 正在执行该任务，请等待完成或停止后再标记完成')
       }
@@ -756,7 +745,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
   }
 
   /**
-   * 当前进展：员工任务由任务负责人、任务创建人、空间负责人或协管人更新；Agent 任务全体可写成员都可改写。
+   * 当前进展：活动空间的任何成员都可更新（设计方案 14.6）。
    * 每次更新写入任务对话的系统记录；最近动态里同一任务同一成员 30 分钟内只记一条。
    */
   async setTaskProgress(
@@ -768,11 +757,8 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
     const progress = parseProgress(input.progress)
     await this.database.begin(async (transaction) => {
       await lockActiveWorkspace(transaction, workspaceId)
-      const role = await this.requireRole(transaction, workspaceId, actorUserId, writerRoles)
+      await this.requireRole(transaction, workspaceId, actorUserId, memberRoles)
       const task = await this.lockTask(transaction, workspaceId, taskId)
-      const allowed = task.assigneeType === 'agent' || task.assigneeUserId === actorUserId
-        || task.createdBy === actorUserId || governanceRoles.includes(role)
-      if (!allowed) throw authorizationDenied('只有任务负责人、任务创建人、空间负责人或协管人可以更新进展')
       const [current] = await transaction<{ progress: string | null }[]>`
         select progress from project_tasks where tenant_id = ${tenantId} and id = ${taskId}
       `
@@ -798,11 +784,8 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
   async resumeTaskSchedule(workspaceId: string, taskId: string, actorUserId: string): Promise<ProjectTask> {
     await this.database.begin(async (transaction) => {
       await lockActiveWorkspace(transaction, workspaceId)
-      const role = await this.requireRole(transaction, workspaceId, actorUserId, writerRoles)
+      await this.requireRole(transaction, workspaceId, actorUserId, memberRoles)
       const task = await this.lockTask(transaction, workspaceId, taskId)
-      if (task.createdBy !== actorUserId && !governanceRoles.includes(role)) {
-        throw authorizationDenied('只有任务创建人、空间负责人或协管人可以恢复定时执行')
-      }
       if (task.assigneeType !== 'agent' || !task.schedule) throw workspaceStateConflict('员工任务没有执行规则')
       if (task.scheduleState !== 'paused') throw workspaceStateConflict('定时执行未暂停')
       await transaction`
@@ -834,7 +817,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
       throw requestInvalid('必须提供 idempotencyKey')
     }
     const extra = optionalText(input.prompt, '补充要求', 20000)
-    await this.requireRole(this.database, workspaceId, actorUserId, writerRoles)
+    await this.requireRole(this.database, workspaceId, actorUserId, memberRoles)
     const task = await this.lockTask(this.database, workspaceId, taskId)
     if (task.assigneeType !== 'agent' || !task.assigneeAgentMemberId) throw workspaceStateConflict('员工任务不需要启动执行')
     if (task.status === 'done') throw workspaceStateConflict('任务已完成，改回进行中后才能执行')
@@ -1284,9 +1267,9 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
   // ---------------------------------------------------------------------------
 
   private async requireTask(workspaceId: string, taskId: string, actorUserId: string): Promise<ProjectTask> {
-    const role = await this.requireRole(this.database, workspaceId, actorUserId, ['owner', 'admin', 'member', 'viewer'], { allowArchived: true })
+    const role = await this.requireRole(this.database, workspaceId, actorUserId, memberRoles, { allowArchived: true })
     const rows = await this.taskRows(this.database, workspaceId, taskId)
-    const [task] = await this.toTasks(rows, actorUserId, role, await this.isArchived(workspaceId))
+    const [task] = await this.toTasks(rows, role, await this.isArchived(workspaceId))
     if (!task) throw new RequestError(404, 'project_task_not_found', '任务不存在或已移除')
     return task
   }
@@ -1368,7 +1351,6 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
          where tenant_id = ${tenantId} and workspace_id = ${workspaceId} and user_id = ${assignee.id}
       `
       if (!member) throw requestInvalid('任务负责人必须是本空间成员')
-      if (member.role === 'viewer') throw requestInvalid('只读成员不能承接任务')
       return
     }
     const [agent] = await transaction<{ status: string }[]>`
@@ -1466,7 +1448,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
     `
   }
 
-  private async toTasks(rows: TaskRow[], actorUserId: string, role: TeamRole, archived: boolean): Promise<ProjectTask[]> {
+  private async toTasks(rows: TaskRow[], role: TeamRole, archived: boolean): Promise<ProjectTask[]> {
     if (!rows.length) return []
     const files = await this.database<{
       taskId: string; purpose: 'input' | 'deliverable'; fileObjectId: string
@@ -1480,23 +1462,18 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
        where ptf.tenant_id = ${tenantId} and ptf.task_id in ${this.database(rows.map(row => row.id))}
        order by ptf.position
     `
-    const writer = !archived && writerRoles.includes(role)
-    const governance = governanceRoles.includes(role)
+    // 成员权限相同（设计方案 14.6）：活动空间的任何成员都可管理任何任务。
+    const writer = !archived && memberRoles.includes(role)
     return rows.map(row => {
       const own = files.filter(file => file.taskId === row.id)
       const pick = (purpose: 'input' | 'deliverable') => own.filter(file => file.purpose === purpose)
         .map(({ fileObjectId, logicalFileId, name, versionNo }) => ({ fileObjectId, logicalFileId, name, versionNo }))
-      const canManage = writer && (row.createdBy === actorUserId || governance)
       const allowedActions: ProjectTaskAction[] = []
-      if (canManage) allowedActions.push('edit', 'remove')
+      if (writer) allowedActions.push('edit', 'remove')
       if (writer && row.assigneeType === 'agent' && row.status !== 'done') allowedActions.push('start')
-      if (writer && (canManage || (row.assigneeType === 'employee' && row.assigneeUserId === actorUserId))) {
-        allowedActions.push('set_status', 'complete')
-      }
-      if (canManage && row.assigneeType === 'agent' && row.scheduleState === 'paused') allowedActions.push('resume')
-      if (writer && (row.assigneeType === 'agent' || canManage || row.assigneeUserId === actorUserId)) {
-        allowedActions.push('update_progress')
-      }
+      if (writer) allowedActions.push('set_status', 'complete')
+      if (writer && row.assigneeType === 'agent' && row.scheduleState === 'paused') allowedActions.push('resume')
+      if (writer) allowedActions.push('update_progress')
       return {
         id: row.id,
         title: row.title,

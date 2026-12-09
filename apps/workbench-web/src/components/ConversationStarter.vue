@@ -32,8 +32,7 @@ const props = withDefaults(
     title?: string
     /**
      * 团队空间中当前操作人**可发起对话**的 Agent 成员 id（服务端 allowedActions
-     * 含 start_conversation 且可用）。只读成员服务端返回空数组，因此既看不到入口
-     * 也不能提交；缺省空数组，宁可漏开不可误开。
+     * 含 start_conversation 且可用）。缺省空数组，宁可漏开不可误开。
      */
     startableAgentMemberIds?: string[]
     /** 内置规划助手成员：不作为唯一可发起 Agent 的预选对象（方案 14.4）。 */
@@ -44,8 +43,8 @@ const props = withDefaults(
      */
     requiresAgentMember?: boolean
     /**
-     * TW-10 共享讨论：当前操作人是否具备空间写权限（owner/admin/member）。
-     * 只读成员（viewer）与角色未知时不允许发言或发起执行——宁可漏开不可误开。
+     * TW-10 共享讨论：当前操作人是否是空间成员（创建人或成员）。
+     * 身份未知时不允许发言或发起执行——宁可漏开不可误开。
      * 个人空间不受影响（AC-23）。
      */
     canDiscuss?: boolean
@@ -73,7 +72,7 @@ const props = withDefaults(
 
 /**
  * TW-10：团队共享讨论里普通成员可直接发言（不产生 Run）或在文本里 @ Agent
- * 触发执行；只有只读成员/角色未知时才整体阻止。Agent 的默认选择（唯一可发起
+ * 触发执行；只有身份未知时才整体阻止。Agent 的默认选择（唯一可发起
  * 成员自动预选）只是「首条消息默认 @ 谁」，不再是进入对话的前置条件。
  */
 const referenceError = ref('')
@@ -83,7 +82,7 @@ const blockedReason = computed(() => {
   if (referenceLoading.value) return '正在检查引用文件权限'
   if (referenceError.value) return referenceError.value
   if (!props.requiresAgentMember) return ''
-  return props.canDiscuss ? '' : '当前角色为只读成员或尚无写权限，不能发言或发起执行；请联系负责人。'
+  return props.canDiscuss ? '' : '暂时无法确认你的空间身份，不能发言或发起执行。'
 })
 
 const router = useRouter()

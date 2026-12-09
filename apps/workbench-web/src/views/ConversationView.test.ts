@@ -656,18 +656,18 @@ describe('ConversationView 归档只读态（design §2.7 / AC-23）', () => {
     expect(router.replace).toHaveBeenCalledWith('/conversations/run-new')
   })
 
-  it('hides the composer for a viewer reading a shared team session', async () => {
+  it('hides the composer when the identity is unknown in a shared team session', async () => {
     route.params = { id: 'session-001' }
-    api.getSessionThread.mockResolvedValue(sessionThread({ currentUserRole: 'viewer' }))
+    api.getSessionThread.mockResolvedValue(sessionThread({ currentUserRole: null }))
     const { wrapper } = await mountView({ item: null })
 
     expect(wrapper.find('task-composer-stub').exists()).toBe(false)
     expect(wrapper.find('[data-testid="conversation-readonly-notice"]').exists()).toBe(true)
   })
 
-  it('hides the composer and retry affordances for a viewer reading a shared run', async () => {
+  it('hides the composer and retry affordances when the identity is unknown on a shared run', async () => {
     route.params = { id: 'run-001' }
-    const { wrapper } = await mountView({ item: task({ currentUserRole: 'viewer' }) })
+    const { wrapper } = await mountView({ item: task({ currentUserRole: null }) })
 
     expect(wrapper.find('task-composer-stub').exists()).toBe(false)
     expect(wrapper.find('[data-testid="conversation-readonly-notice"]').exists()).toBe(true)

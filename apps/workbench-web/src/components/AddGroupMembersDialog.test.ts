@@ -22,9 +22,9 @@ vi.mock('element-plus', async importOriginal => {
 const notifyActionFailure = vi.hoisted(() => vi.fn())
 vi.mock('@/utils/feedback', () => ({ notifyActionFailure }))
 
-function mountDialog(canAddAgents = true) {
+function mountDialog() {
   return mount(AddGroupMembersDialog, {
-    props: { open: true, workspaceId: 'ws-1', workspaceName: '采购协同', canAddAgents },
+    props: { open: true, workspaceId: 'ws-1', workspaceName: '采购协同' },
     global: {
       plugins: [ElementPlus],
       stubs: { ElDialog: { props: ['modelValue', 'title'], template: '<div v-if="modelValue"><h2>{{ title }}</h2><slot /><slot name="footer" /></div>' } },
@@ -72,14 +72,6 @@ describe('AddGroupMembersDialog', () => {
     expect(workbenchApi.addWorkspaceMember).toHaveBeenCalledWith('ws-1', { userId: 'u3', role: 'member' })
     expect(wrapper.emitted('added')).toHaveLength(1)
     expect(wrapper.emitted('update:open')?.[0]).toEqual([false])
-  })
-
-  it('非负责人只显示同事一栏，不读取 AI 同事候选', async () => {
-    const wrapper = mountDialog(false)
-    await flushPromises()
-    expect(workbenchApi.listWorkspaceAgentCandidates).not.toHaveBeenCalled()
-    expect(wrapper.find('section[aria-label="AI 同事"]').exists()).toBe(false)
-    expect(wrapper.find('section[aria-label="同事"]').exists()).toBe(true)
   })
 
   it('数据范围已停用（RO-S1）：添加同事不再预览收紧影响，也不弹确认', async () => {

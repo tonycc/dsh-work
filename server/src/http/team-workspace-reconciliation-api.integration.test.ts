@@ -554,7 +554,7 @@ async function createDirectoryUser(id: string, displayName: string) {
 
 async function createTeamWorkspace(
   workspaceId: string,
-  members: Array<{ userId: string, role: 'owner' | 'admin' | 'member' | 'viewer' }>,
+  members: Array<{ userId: string, role: 'owner' | 'member' }>,
 ) {
   await database`
     insert into workspaces (id, tenant_id, name, description, workspace_type, created_by, status)

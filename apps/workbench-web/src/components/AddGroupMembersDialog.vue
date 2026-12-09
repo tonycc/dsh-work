@@ -8,12 +8,11 @@ import { notifyActionFailure } from '@/utils/feedback'
 
 /**
  * 群组 / 项目空间“添加成员”：与新建群组同一个成员选择器。候选来自本空间（已加入的不出现）；
- * 添加 AI 同事只有负责人可以（`canAddAgents`），否则只显示同事一栏。逐个加入，部分失败时列出未加入的对象。
+ * 成员权限相同，任一成员都可添加 AI 同事与同事。逐个加入，部分失败时列出未加入的对象。
  */
 const props = defineProps<{
   workspaceId: string
   workspaceName: string
-  canAddAgents: boolean
 }>()
 const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ added: [] }>()
@@ -23,7 +22,7 @@ const selectedAgents = ref<MemberPickerItem[]>([])
 const selectedPeople = ref<MemberPickerItem[]>([])
 const submitting = ref(false)
 
-const selectedCount = computed(() => (props.canAddAgents ? selectedAgents.value.length : 0) + selectedPeople.value.length)
+const selectedCount = computed(() => selectedAgents.value.length + selectedPeople.value.length)
 
 const loadAgents: MemberPickerLoader = async ({ query, cursor }) => {
   const page = await workbenchApi.listWorkspaceAgentCandidates(props.workspaceId, { query, cursor, limit: PAGE_SIZE })
@@ -50,7 +49,7 @@ watch(open, value => {
 async function submit() {
   if (!selectedCount.value || submitting.value) return
   submitting.value = true
-  const agents = props.canAddAgents ? [...selectedAgents.value] : []
+  const agents = [...selectedAgents.value]
   const people = [...selectedPeople.value]
   try {
     const failed: string[] = []
@@ -92,14 +91,10 @@ async function submit() {
 
 <template>
   <el-dialog v-model="open" title="添加成员" width="min(880px, calc(100vw - 32px))" append-to-body>
-    <p class="add-members__helper">
-      {{ canAddAgents ? '选择要加入的 AI 同事与同事；同事加入后角色为“成员”，可在管理成员中调整。' : '选择要加入的同事，加入后角色为“成员”。添加 AI 同事需要负责人操作。' }}
-    </p>
     <MemberPicker
       v-model:agents="selectedAgents"
       v-model:people="selectedPeople"
       :active="open"
-      :show-agents="canAddAgents"
       :load-agents="loadAgents"
       :load-people="loadPeople"
     />
@@ -113,5 +108,4 @@ async function submit() {
 </template>
 
 <style scoped>
-.add-members__helper { margin: 0 0 12px; color: var(--dsh-color-subtle); font-size: var(--dsh-font-size-caption); line-height: 1.5; }
 </style>

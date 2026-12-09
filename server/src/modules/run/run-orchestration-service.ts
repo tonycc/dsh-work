@@ -218,7 +218,7 @@ export class RunOrchestrationService {
 
   /**
    * Session access shared by read/write paths (TW-10). Team sessions are shared
-   * discussions: any current member may read; only non-viewer members may write
+   * discussions: any current member may read; any current member may write
    * (send messages, trigger runs). Archived team workspaces keep read access
    * (3-T1 read track) while writes stay fail-closed. Personal/standalone
    * sessions keep the creator-only gate.
@@ -233,7 +233,7 @@ export class RunOrchestrationService {
       await this.deps.authorization.requireTeamRole(
         session.workspaceId,
         userId,
-        mode === 'write' ? ['owner', 'admin', 'member'] : ['owner', 'admin', 'member', 'viewer'],
+        ['owner', 'member'],
         mode === 'read' ? { purpose: 'read' } : {},
       )
     } else if (session.createdBy !== userId) {
@@ -251,7 +251,7 @@ export class RunOrchestrationService {
     const session = await this.requireSessionAccess(sessionId, userId, 'read')
     const thread = await this.deps.conversations.getSessionThread(sessionId, before ? { before } : undefined)
     if (!thread) throw authorizationDenied(`Session 不存在或不可访问：${sessionId}`)
-    // 附带调用者的当前成员角色（读轨）：前端据此对只读成员禁用输入框；
+    // 附带调用者的当前成员角色（读轨）：前端据此对非成员禁用输入框；
     // 个人会话恒为 null，可写性由 createdBy === userId 判断。
     const currentUserRole = this.deps.authorization
       ? await this.deps.authorization.teamRoleOf(session.workspaceId, userId)
@@ -262,7 +262,7 @@ export class RunOrchestrationService {
   /**
    * Discussion message without a Run (TW-10): the message is persisted with
    * sender attribution and run_id=null; it never invokes a model. Only
-   * non-viewer members of an active team workspace may post.
+   * members of an active team workspace may post.
    */
   async postDiscussionMessage(input: {
     userId: string

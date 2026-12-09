@@ -8,7 +8,7 @@ import type { PostgresAuthorizationService, TeamMemberRole } from '../../modules
 import { authorizationDenied, canReadWorkspaceObject } from '../../domain/authorization-errors.ts'
 import {
   projectAllRoles as allRoles,
-  projectWriterRoles as writerRoles,
+  projectAllRoles as memberRoles,
 } from '../../domain/project-roles.ts'
 import type { PostgresOperationsService } from '../../modules/admin/application/postgres-operations-service.ts'
 import type { TaskRun } from '../../domain/types.ts'
@@ -50,7 +50,7 @@ export function registerConversationRoutes(
     // 团队空间运行在收权后必须停止交付：列表与详情同样只按发起人过滤，因此这里
     // 逐条复核当前团队读权限，失权空间的条目直接不返回（与 SSE 同一口径）。
     // 同时附带调用者的 currentUserRole（TW-10）：前端按它决定写入口显隐，
-    // 若列表不带角色，从工作台打开的团队 Run 会被 fail-closed 误判为只读成员。
+    // 若列表不带角色，从工作台打开的团队 Run 会被 fail-closed 误判为无写权限。
     const visible = await attachListRoles(authorization, tasks, userId)
     return envelope('workbench', visible, 'postgres')
   })
@@ -141,10 +141,10 @@ export function registerConversationRoutes(
       : undefined
     const workspaceType = await authorization.resolveWorkspaceType(workspaceId, userId)
     // TW-10：团队空间会话是全队共享讨论，创建时不再强制绑定 Agent 成员——
-    // 普通消息不产生 Run，@Agent 时才按成员固定版本执行。只读成员不得创建
+    // 普通消息不产生 Run，@Agent 时才按成员固定版本执行。非成员不得创建
     // 讨论串；显式携带成员关联时仍校验其可用性并记录固定版本（会话级默认值）。
     if (workspaceType === 'team') {
-      await authorization.requireTeamRole(workspaceId!, userId, writerRoles)
+      await authorization.requireTeamRole(workspaceId!, userId, memberRoles)
       // 单独传 agentId 不传成员关联是有歧义的输入：拒绝而不是静默创建
       // 未绑定会话，避免调用方误以为 Agent 已绑定（发现延迟到首次 startRun）。
       if (agentId !== undefined && !workspaceAgentMemberId) {
@@ -250,7 +250,7 @@ export function registerConversationRoutes(
     return envelope('workbench', await orchestration.getSessionThread(context.params['sessionId'] ?? '', userId, before), 'postgres')
   })
 
-  // TW-10：不产生 Run 的讨论消息。仅团队空间会话可用；viewer/非成员/归档
+  // TW-10：不产生 Run 的讨论消息。仅团队空间会话可用；非成员/归档
   // 空间由编排层的写轨校验拒绝。
   router.post(`${basePath}/sessions/:sessionId/messages`, async (request, context) => {
     const identity = requireRequestIdentity(context, 'workbench')
