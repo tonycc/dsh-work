@@ -177,8 +177,9 @@ async function archiveWorkspace() {
     emit('archive-changed')
   } catch (error) {
     if (error instanceof WorkbenchApiError && error.status === 409) {
-      // 保留服务端给出的任务数量与处置建议（等待任务完成或先取消）。
+      // 保留服务端给出的任务数量与处置建议（等待任务完成或先取消）；从群信息直接归档时对话框未打开，改用提示。
       archiveConflict.value = error.message
+      if (!props.open) ElMessage.warning(error.message)
     } else {
       notifyActionFailure('归档空间', `工作空间“${props.workspaceName}”`, error, '稍后重试；若有任务在途，请先等待或取消。')
     }
@@ -210,6 +211,8 @@ async function restoreWorkspace() {
     restoring.value = false
   }
 }
+/** 群信息底部的“归档群组 / 恢复群组”直接调用，二次确认与冲突处理和对话框内一致。 */
+defineExpose({ archive: archiveWorkspace, restore: restoreWorkspace })
 </script>
 
 <template>

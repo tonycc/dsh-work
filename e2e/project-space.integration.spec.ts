@@ -341,7 +341,7 @@ test.describe('PS-E2E-08 执行规则（项目空间 S4）', () => {
 
     // Agent 执行结果写进空间的最近动态（群信息），带任务标题。
     await page.goto(`/c/chats/group/${seed.workspaceId}?tab=tasks&info=1`)
-    await expect(page.locator('.workspace-activity').filter({ hasText: `项目空间助手 完成了任务“${title}”的一次执行` }).first())
+    await expect(page.getByTestId('group-info-activity').filter({ hasText: `项目空间助手 完成了任务“${title}”的一次执行` }).first())
       .toBeVisible({ timeout: 20_000 })
   })
 
@@ -563,7 +563,9 @@ test.describe('AMP-RO-01 项目空间不再出现数据范围（RO-S1）', () =>
     await page.request.delete(`/api/workbench/v1/workspaces/${seed.scopedWorkspaceId}/members/U00004`)
     try {
       await page.goto(`/c/chats/group/${seed.scopedWorkspaceId}?info=1`)
-      await page.getByRole('button', { name: '管理 Agent' }).first().click()
+      const info = page.getByTestId('collab-group-info')
+      await info.getByRole('button', { name: '添加成员' }).click()
+      await page.getByRole('menuitem', { name: 'Agent' }).click()
       const agents = page.getByRole('dialog', { name: '管理 Agent' })
       await expect(agents.getByTestId('agent-member-row').filter({ hasText: '区域数据助手' })).toHaveCount(1)
       await expect(agents.getByTestId('agent-deliverable-scopes')).toHaveCount(0)
@@ -571,7 +573,8 @@ test.describe('AMP-RO-01 项目空间不再出现数据范围（RO-S1）', () =>
       await agents.getByRole('button', { name: '关闭', exact: true }).click()
       await expect(agents).toBeHidden()
 
-      await page.getByRole('button', { name: '管理成员' }).first().click()
+      await info.getByRole('button', { name: '添加成员' }).click()
+      await page.getByRole('menuitem', { name: '同事' }).click()
       const dialog = page.getByRole('dialog', { name: '管理成员' })
       await dialog.getByTestId('member-add-employee').click()
       await dialog.getByRole('textbox', { name: '输入姓名搜索企业员工' }).fill('顾远')

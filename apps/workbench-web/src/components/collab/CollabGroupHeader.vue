@@ -109,6 +109,7 @@ useContainerPageTitle(() => props.workspace.name)
 <style scoped>
 .collab-group-header {
   flex: 0 0 auto;
+  container-type: inline-size;
   padding: 0 16px;
   border-bottom: 1px solid var(--collab-divider, var(--dsh-color-border));
   background: #fff;
@@ -235,6 +236,15 @@ useContainerPageTitle(() => props.workspace.name)
 .collab-group-header button:focus-visible {
   outline: 2px solid var(--el-color-primary);
   outline-offset: 2px;
+}
+
+/* 宽屏但内容区较窄（如群信息右栏展开）：两个按钮只留图标，标题、页签与按钮保持一行。 */
+@container (max-width: 760px) {
+  .collab-group-header__plan,
+  .collab-group-header__create { width: 32px; height: 32px; padding: 0; }
+  .collab-group-header__plan + .collab-group-header__create { margin-left: 0; }
+  .collab-group-header__plan :deep(.el-icon + span),
+  .collab-group-header__create :deep(.el-icon + span) { display: none; }
 }
 
 /* 窄屏：页签单独占标题下一行。 */

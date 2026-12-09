@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowRight, Close } from '@element-plus/icons-vue'
+import { ArrowRight } from '@element-plus/icons-vue'
 
 import { useContentStore } from '@/stores/content'
 import { workbenchApi } from '@/api/client'
@@ -21,12 +21,11 @@ import WorkspaceAgentMemberDialog from '@/components/WorkspaceAgentMemberDialog.
 import WorkspaceMemberDialog from '@/components/WorkspaceMemberDialog.vue'
 import AddGroupMembersDialog from '@/components/AddGroupMembersDialog.vue'
 import WorkspaceSettingsDialog from '@/components/WorkspaceSettingsDialog.vue'
-import WorkspaceUsageDialog from '@/components/WorkspaceUsageDialog.vue'
 import WorkspaceInfoPanel from '@/components/WorkspaceInfoPanel.vue'
+import CollabGroupInfo from '@/components/collab/CollabGroupInfo.vue'
 import { notifyActionFailure } from '@/utils/feedback'
 import { useProjectSpace } from '@/composables/useProjectSpace'
 import { useWorkspaceActivity } from '@/composables/useWorkspaceActivity'
-import { useWorkspaceUsage } from '@/composables/useWorkspaceUsage'
 import { spaceRoutes, spaceView } from '@/composables/space-routes'
 import { PROJECT_PLANNER_AGENT_ID } from '@/utils/project-planner'
 
@@ -76,6 +75,7 @@ const memberDialogOpen = ref(false)
 const agentDialogOpen = ref(false)
 const addMembersDialogOpen = ref(false)
 const settingsDialogOpen = ref(false)
+const settingsDialog = ref<InstanceType<typeof WorkspaceSettingsDialog> | null>(null)
 
 /** 群组默认进入“对话”页签（D30）；`?tab=` 深链由下方 watch 按空间类型校正。 */
 const requestedTab = fromQueryTab(route.query.tab)
@@ -140,7 +140,6 @@ const {
   canUploadFileVersions,
   canReferenceFileVersion,
   canEditBrief,
-  canViewUsage,
   loadAgentMembers,
   loadWorkspaceMembers,
   refreshTeamMembers,
@@ -148,36 +147,9 @@ const {
 } = useProjectSpace({ workspaceId, roleOverride: () => props.currentUserRole })
 const {
   activitySummaryItems,
-  activityLoading,
-  activityError,
-  activityUnread,
-  activityMuted,
-  notificationError,
-  activityDrawerOpen,
-  activityDrawerItems,
-  activityDrawerRows,
-  activityDrawerCursor,
-  activityDrawerLoading,
-  activityDrawerLoadingMore,
-  activityDrawerError,
   loadActivitySummary,
-  loadNotificationState,
-  retryActivity,
-  markActivityRead,
-  toggleActivityMute,
-  openActivityDrawer,
-  loadActivityPage,
-  loadMoreActivity,
   reset: resetActivity,
 } = useWorkspaceActivity({ workspace, isTeam, files: activityFiles })
-const {
-  usageSummary,
-  usageLoading,
-  usageError,
-  usageDialogOpen,
-  retryUsage,
-  openUsageDialog,
-} = useWorkspaceUsage({ workspace, workspaceId, canViewUsage })
 const defaultTab: WorkspaceTab = 'conversation'
 
 /** 查询参数把“对话”页签写作 chat（12.5），其余页签同名。 */
@@ -324,7 +296,6 @@ watch(workspace, (value) => {
   loadedWorkspaceId = nextId || null
   // 先作废在途请求，再清空本地状态：否则旧响应会在清空之后落回来（评审 P1-2）。
   resetActivity()
-  // 用量状态由 useWorkspaceUsage 在空间或角色门禁变化时自行作废与重载。
   // 名册/Agent 成员同样作废（评审 M7）：旧空间的迟到响应不得覆盖新空间状态。
   resetMembers()
   memberDialogOpen.value = false
@@ -335,7 +306,6 @@ watch(workspace, (value) => {
     void loadWorkspaceMembers(value.id)
     // 团队动态与通知只在团队分支加载；个人空间零请求（AC-23）。
     void loadActivitySummary(value.id)
-    void loadNotificationState(value.id)
   }
 }, { immediate: true })
 
@@ -533,22 +503,32 @@ const chatScope = computed(() => ({
         class="workspace-context-page__task-pane"
         data-testid="task-info-pane"
       ></div>
+      <CollabGroupInfo
+        v-if="isTeam && (!collabTaskDetail || asideView === 'space')"
+        class="workspace-context-page__info"
+        :workspace="workspace"
+        :members="workspaceMembers"
+        :agent-members="agentMembers"
+        :activity-items="activitySummaryItems"
+        :can-edit-brief="canEditBrief"
+        :can-manage="canWriteTeamContent"
+        :is-owner="isOwner"
+        :archived="isArchived"
+        :headerless="collabTaskDetail"
+        @close="panelCollapsed = true"
+        @add-members="memberDialogOpen = true"
+        @add-agents="agentDialogOpen = true"
+        @open-settings="settingsDialogOpen = true"
+        @archive="settingsDialog?.archive()"
+        @restore="settingsDialog?.restore()"
+      />
       <WorkspaceInfoPanel
-        v-if="!collabTaskDetail || asideView === 'space'"
+        v-else-if="!collabTaskDetail || asideView === 'space'"
         class="workspace-context-page__info"
         :workspace="workspace"
         :current-user-role="currentUserRole"
         :agent-members="agentMembers"
         :activity-items="activitySummaryItems"
-        :activity-loading="activityLoading"
-        :activity-error="activityError"
-        :notification-error="notificationError"
-        :unread-count="activityUnread"
-        :muted="activityMuted"
-        :can-view-usage="canViewUsage"
-        :usage-summary="usageSummary"
-        :usage-loading="usageLoading"
-        :usage-error="usageError"
         title="群信息"
         :headerless="collabTaskDetail"
         collapsible
@@ -556,12 +536,6 @@ const chatScope = computed(() => ({
         @manage-members="memberDialogOpen = true"
         @manage-agents="agentDialogOpen = true"
         @open-settings="settingsDialogOpen = true"
-        @view-all-activity="openActivityDrawer"
-        @mark-activity-read="markActivityRead"
-        @toggle-activity-mute="toggleActivityMute"
-        @retry-activity="retryActivity"
-        @view-usage-detail="openUsageDialog"
-        @retry-usage="retryUsage"
       >
         <template v-if="isTeam" #lead>
           <ProjectBriefCard
@@ -577,35 +551,39 @@ const chatScope = computed(() => ({
       v-model="mobileInfoOpen"
       class="workspace-context-drawer"
       direction="rtl"
-      size="min(360px, 100vw)"
+      :size="isTeam ? '100%' : 'min(360px, 100vw)'"
       :with-header="false"
     >
       <!-- 仅在抽屉打开时挂载：桌面端不会打开它，避免与右栏 aside 同时挂载产生重复请求与 DOM id。 -->
       <template v-if="mobileInfoOpen">
+        <CollabGroupInfo
+          v-if="isTeam"
+          fullscreen
+          :workspace="workspace"
+          :members="workspaceMembers"
+          :agent-members="agentMembers"
+          :activity-items="activitySummaryItems"
+          :can-edit-brief="canEditBrief"
+          :can-manage="canWriteTeamContent"
+          :is-owner="isOwner"
+          :archived="isArchived"
+          @close="mobileInfoOpen = false"
+          @add-members="memberDialogOpen = true"
+          @add-agents="agentDialogOpen = true"
+          @open-settings="settingsDialogOpen = true"
+          @archive="settingsDialog?.archive()"
+          @restore="settingsDialog?.restore()"
+        />
         <WorkspaceInfoPanel
+          v-else
           class="workspace-context-page__info"
           :workspace="workspace"
           :current-user-role="currentUserRole"
           :agent-members="agentMembers"
           :activity-items="activitySummaryItems"
-          :activity-loading="activityLoading"
-          :activity-error="activityError"
-          :notification-error="notificationError"
-          :unread-count="activityUnread"
-          :muted="activityMuted"
-          :can-view-usage="canViewUsage"
-          :usage-summary="usageSummary"
-          :usage-loading="usageLoading"
-          :usage-error="usageError"
           @manage-members="memberDialogOpen = true"
           @manage-agents="agentDialogOpen = true"
           @open-settings="settingsDialogOpen = true"
-          @view-all-activity="openActivityDrawer"
-          @mark-activity-read="markActivityRead"
-          @toggle-activity-mute="toggleActivityMute"
-          @retry-activity="retryActivity"
-          @view-usage-detail="openUsageDialog"
-          @retry-usage="retryUsage"
         >
           <template v-if="isTeam" #lead>
             <ProjectBriefCard
@@ -616,98 +594,6 @@ const chatScope = computed(() => ({
           </template>
         </WorkspaceInfoPanel>
       </template>
-    </el-drawer>
-
-    <el-drawer
-      v-model="activityDrawerOpen"
-      class="workspace-activity-drawer"
-      direction="rtl"
-      size="min(420px, 100vw)"
-      :with-header="false"
-      aria-label="全部动态"
-      :aria-labelledby="undefined"
-    >
-      <div class="workspace-activity-drawer__body" data-testid="activity-drawer">
-        <header class="workspace-activity-drawer__header">
-          <div>
-            <span>项目上下文</span>
-            <strong>全部动态</strong>
-          </div>
-          <button
-            data-testid="activity-drawer-close"
-            class="workspace-activity-drawer__close"
-            type="button"
-            aria-label="关闭全部动态"
-            @click="activityDrawerOpen = false"
-          >
-            <el-icon><Close /></el-icon>
-          </button>
-        </header>
-
-        <div class="workspace-activity-drawer__actions">
-          <el-button
-            v-if="activityUnread > 0 && !activityMuted"
-            data-testid="activity-drawer-mark-read"
-            size="small"
-            @click="markActivityRead"
-          >
-            标记全部已读
-          </el-button>
-          <el-button
-            data-testid="activity-drawer-mute"
-            size="small"
-            plain
-            @click="toggleActivityMute"
-          >
-            {{ activityMuted ? '恢复提醒' : '关闭提醒' }}
-          </el-button>
-        </div>
-
-        <el-skeleton v-if="activityDrawerLoading && !activityDrawerItems.length" :rows="6" animated />
-
-        <div
-          v-else-if="activityDrawerError && !activityDrawerItems.length"
-          data-testid="activity-drawer-error"
-          class="workspace-activity-drawer__error"
-        >
-          <p>动态加载失败</p>
-          <el-button @click="loadActivityPage()">重试</el-button>
-        </div>
-
-        <el-empty v-else-if="!activityDrawerItems.length" description="暂无项目动态" />
-
-        <div v-else-if="activityDrawerItems.length" class="workspace-activity-drawer__list">
-          <article
-            v-for="row in activityDrawerRows"
-            :key="row.id"
-            data-testid="activity-drawer-row"
-            class="workspace-activity-drawer__row"
-          >
-            <p>{{ row.description }}</p>
-            <time :datetime="row.occurredAt">{{ row.time }}</time>
-          </article>
-        </div>
-
-        <!--
-          分页脚与列表分开渲染：只要服务端还给了游标就必然给出「加载更多」出口，
-          因此空首页带游标时不会出现「有游标却无处可点」的死角；首页加载后若条目
-          为空则游标已被清空，这里也不会承诺还有更多。
-        -->
-        <div
-          v-if="!activityDrawerLoading && !activityDrawerError && (activityDrawerItems.length > 0 || activityDrawerCursor)"
-          class="workspace-activity-drawer__pager"
-        >
-          <el-button
-            v-if="activityDrawerCursor"
-            data-testid="activity-drawer-load-more"
-            :loading="activityDrawerLoadingMore"
-            @click="loadMoreActivity"
-          >
-            加载更多
-          </el-button>
-          <span v-else data-testid="activity-drawer-end">已加载全部</span>
-        </div>
-      </div>
     </el-drawer>
 
     <template v-if="isTeam">
@@ -752,6 +638,7 @@ const chatScope = computed(() => ({
       />
 
       <WorkspaceSettingsDialog
+        ref="settingsDialog"
         v-model:open="settingsDialogOpen"
         :workspace-id="workspace.id"
         :workspace-name="workspace.name"
@@ -763,17 +650,6 @@ const chatScope = computed(() => ({
         @archive-changed="onWorkspaceStatusChanged"
         @transferred="refreshTeamMembers"
         @exited="router.push('/c/groups')"
-      />
-
-      <!--
-        空间用量详情（4-T2）：只在空间成员时挂载，身份未解析时连组件都不存在
-        （零请求）；个人空间外层 isTeam 已排除（AC-30 / AC-23）。
-      -->
-      <WorkspaceUsageDialog
-        v-if="canViewUsage"
-        v-model:open="usageDialogOpen"
-        :workspace-id="workspace.id"
-        :workspace-name="workspace.name"
       />
     </template>
 
@@ -940,148 +816,6 @@ const chatScope = computed(() => ({
   padding: 0;
 }
 
-/* 「查看全部」动态抽屉（design §2.9）：不占第四个主内容页签。 */
-.workspace-activity-drawer__body {
-  display: flex;
-  height: 100%;
-  flex-direction: column;
-  background: #fafbf9;
-}
-
-.workspace-activity-drawer__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 18px 18px 14px;
-  border-bottom: 1px solid #e5e8e4;
-}
-
-.workspace-activity-drawer__header > div {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-}
-
-.workspace-activity-drawer__header span {
-  color: #969b97;
-  font-size: var(--dsh-font-size-micro);
-  font-weight: 650;
-  letter-spacing: 0.08em;
-}
-
-.workspace-activity-drawer__header strong {
-  margin-top: 3px;
-  color: #252825;
-  font-size: var(--dsh-font-size-body);
-  font-weight: 650;
-}
-
-.workspace-activity-drawer__close {
-  display: grid;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  place-items: center;
-  border: 0;
-  border-radius: 8px;
-  color: #747a75;
-  background: transparent;
-  cursor: pointer;
-}
-
-.workspace-activity-drawer__close:hover {
-  color: #202420;
-  background: #eceeeb;
-}
-
-.workspace-activity-drawer__close:focus-visible {
-  outline: 2px solid #7bb8a6;
-  outline-offset: -2px;
-}
-
-.workspace-activity-drawer__actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 18px 0;
-}
-
-.workspace-activity-drawer__list {
-  min-height: 0;
-  flex: 1;
-  margin: 12px 18px 18px;
-  overflow-y: auto;
-  border: 1px solid #e6e8e5;
-  border-radius: 11px;
-  background: #fff;
-}
-
-.workspace-activity-drawer__row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px 14px;
-  border-bottom: 1px solid #eef0ed;
-}
-
-.workspace-activity-drawer__row:last-of-type {
-  border-bottom: 0;
-}
-
-.workspace-activity-drawer__row p {
-  margin: 0;
-  color: #454a46;
-  font-size: var(--dsh-font-size-caption);
-  line-height: 1.6;
-  /* 文件名可能极长：必须就地折行，不能把抽屉撑破。 */
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-
-.workspace-activity-drawer__row time {
-  color: #9ba09c;
-  font-size: var(--dsh-font-size-micro);
-}
-
-.workspace-activity-drawer__pager {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 54px;
-  border-top: 1px solid #eef0ed;
-}
-
-.workspace-activity-drawer__pager span {
-  color: #909691;
-  font-size: var(--dsh-font-size-micro);
-}
-
-.workspace-activity-drawer__error {
-  padding: 24px 18px;
-  text-align: center;
-}
-
-.workspace-activity-drawer__error p {
-  margin: 0 0 12px;
-  color: #747a75;
-  font-size: var(--dsh-font-size-caption);
-}
-
-:deep(.workspace-activity-drawer .el-drawer__body) {
-  padding: 0;
-}
-
-@media (max-width: 640px) {
-  .workspace-activity-drawer__actions {
-    flex-wrap: wrap;
-    padding: 12px 14px 0;
-  }
-
-  .workspace-activity-drawer__list {
-    margin: 12px 14px 14px;
-  }
-}
 
 @media (max-width: 1180px) {
   .workspace-context-page,
