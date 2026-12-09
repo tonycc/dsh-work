@@ -158,6 +158,68 @@ test('0168 把开启即批准之前已开启、仍待批准的能力开关记为
   assert.deepEqual([...audits], [{ agentId: 'agent-sw-a', added: ['switch:planning', 'switch:projectTasks'] }])
 })
 
+test('0169 补批准之前选中的 MCP 与全员可见的 Skill；部分可见的 Skill 与撤销过的除外', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-0169-baseline-'))
+  for (const file of await readdir(migrations)) {
+    if (file.endsWith('.sql') && file < '0169') await cp(join(migrations, file), join(directory, file))
+  }
+  const database = await createThrowawayDatabase({ namePrefix: 'dsh_0169', migrationsDirectory: directory })
+  databases.push(database)
+  await rm(directory, { recursive: true, force: true })
+  const sql = database.client
+  const agent = async (id: string, skills: string[], connectorIds: string[]) => {
+    await sql`
+      insert into agents (id, tenant_id, name, description, welcome_message, owner_user_id, created_by, status)
+      values (${id}, ${tenantId}, ${id}, '迁移 0169 的合成数据。', '', 'U00008', 'U00008', 'draft')
+    `
+    await sql`
+      insert into agent_versions
+      select (jsonb_populate_record(null::agent_versions, to_jsonb(av) || jsonb_build_object(
+        'id', ${`${id}-v1`}::text, 'agent_id', ${id}::text, 'version', '0.1.0', 'status', 'draft',
+        'agent_spec', jsonb_set(av.agent_spec, '{capabilities,skills}', ${sql.json(skills as never)}::jsonb),
+        'mcp_scope', ${sql.json({ mode: 'selected', connectorIds } as never)}::jsonb))).*
+        from agent_versions av
+       where av.id = (select active_version_id from agents where tenant_id = ${tenantId} and id = 'agent-dsh-work-assistant')
+    `
+    await sql`update agents set draft_version_id = ${`${id}-v1`} where tenant_id = ${tenantId} and id = ${id}`
+  }
+  await sql`
+    insert into resource_visibility_grants (id, tenant_id, resource_type, resource_id, subject_type, subject_id) values
+      ('grant-0169-open', ${tenantId}, 'skill', 'skill-0169-open', 'all', null),
+      ('grant-0169-limited', ${tenantId}, 'skill', 'skill-0169-limited', 'user', 'U00008')
+  `
+  await agent('agent-sm-a', ['skill-0169-open@1.0.0', 'skill-0169-limited@1.0.0'], ['conn-0169-x', 'conn-0169-y'])
+  await agent('agent-sm-done', ['skill-0169-limited@1.0.0'], [])
+  await sql`
+    insert into audit_events (id, tenant_id, actor_type, actor_id, action, object_type, object_id, result, trace_id, safe_context)
+    values ('audit-0169-test-revoke', ${tenantId}, 'user', 'U00008', 'agent.access.update', 'agent', 'agent-sm-a', 'success', 'trace-0169-test',
+            ${sql.json({ detail: '更新权限', capabilities: { added: [], removed: ['mcp:conn-0169-y'] } } as never)})
+  `
+  const revision = async (id: string) => Number((await sql<{ revision: number }[]>`
+    select access_revision as revision from agents where tenant_id = ${tenantId} and id = ${id}
+  `)[0]!.revision)
+  const before = { a: await revision('agent-sm-a'), done: await revision('agent-sm-done') }
+
+  await runMigrations(sql, migrations)
+
+  const approvals = await sql<{ agentId: string; key: string }[]>`
+    select agent_id as "agentId", capability_key as key from agent_capability_approvals
+     where tenant_id = ${tenantId} and agent_id in ('agent-sm-a', 'agent-sm-done')
+     order by agent_id, capability_key
+  `
+  assert.deepEqual(approvals.map(row => `${row.agentId} ${row.key}`), [
+    'agent-sm-a mcp:conn-0169-x',
+    'agent-sm-a skill:skill-0169-open',
+  ])
+  assert.equal(await revision('agent-sm-a'), before.a + 1)
+  assert.equal(await revision('agent-sm-done'), before.done)
+  const audits = await sql<{ agentId: string; added: string[] }[]>`
+    select object_id as "agentId", safe_context -> 'added' as added from audit_events
+     where tenant_id = ${tenantId} and id like 'audit-0169-agent-sm-%'
+  `
+  assert.deepEqual([...audits], [{ agentId: 'agent-sm-a', added: ['mcp:conn-0169-x', 'skill:skill-0169-open'] }])
+})
+
 test('声明的能力未批准时拒绝执行；撤销批准推进授权版本，知识库检索未批准不阻断（AE-02）', async () => {
   const database = await createThrowawayDatabase({ namePrefix: 'dsh_agent_capability', maxConnections: 4 })
   databases.push(database)
