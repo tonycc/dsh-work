@@ -19,6 +19,7 @@ import type { RuntimeManifest } from '../../runtime/runtime-types.ts'
 import type { SessionAuthorizationContext } from '../../authorization/postgres-authorization-service.ts'
 import type { PostgresProjectArchiveService } from './postgres-project-archive-service.ts'
 import { activityTransitionToken, recordWorkspaceActivity } from './workspace-activity-writer.ts'
+import { progressFromReply } from './project-task-progress.ts'
 import { recordUserNotification } from '../../notification/user-notification-writer.ts'
 import { workspaceStateConflict } from './workspace-state-conflict-error.ts'
 import type { ClientTerminal } from '../../../domain/usage-analytics.ts'
@@ -38,7 +39,7 @@ export interface ProjectBrief {
 
 /** S4：两类任务状态相同，由人推进；Agent 任务第一次执行开始时自动进入进行中。 */
 export type ProjectTaskStatus = 'todo' | 'in_progress' | 'done'
-export type ProjectTaskAction = 'edit' | 'remove' | 'start' | 'set_status' | 'complete' | 'resume'
+export type ProjectTaskAction = 'edit' | 'remove' | 'start' | 'set_status' | 'complete' | 'resume' | 'update_progress'
 
 /** S4：Agent 任务的执行规则（与自动任务同一日历语义；“工作日”存为每周一至五）。 */
 export type ProjectTaskSchedule = ExecutionSchedule
@@ -86,6 +87,9 @@ export interface ProjectTask {
   deliverableFiles: ProjectTaskFile[]
   completionNote: string | null
   completedAt: string | null
+  /** 当前进展：一句话；Agent 任务执行成功后自动写入，成员可改写。 */
+  progress: string | null
+  progressUpdatedAt: string | null
   dueDate: string | null
   createdAt: string
   updatedAt: string
@@ -109,8 +113,8 @@ export interface ProjectTaskThreadPort {
   noteTaskConversationMessage(sessionId: string, userId: string): Promise<void>
   /** S4：任务对话中的执行已受理：待办的 Agent 任务进入进行中。不抛错。 */
   noteTaskRunStarted?(sessionId: string): Promise<void>
-  /** S4：任务对话中的执行结束：成功清零、失败累计，连续失败达到上限时暂停定时执行；结果写入最近动态。不抛错。 */
-  noteTaskRunTerminal?(sessionId: string, status: 'succeeded' | 'failed', run?: { id: string; requestedBy: string | null }): Promise<void>
+  /** S4：任务对话中的执行结束：成功清零、失败累计，连续失败达到上限时暂停定时执行；结果写入最近动态，成功时以回复首句更新当前进展。不抛错。 */
+  noteTaskRunTerminal?(sessionId: string, status: 'succeeded' | 'failed', run?: { id: string; requestedBy: string | null; output?: string }): Promise<void>
 }
 
 /** 经 Agent 写入的归因（S6）：动作人仍是发起成员，另记执行的 Agent 成员与 Run。 */
@@ -127,6 +131,7 @@ export interface ProjectTaskEvent {
     | 'status_changed' | 'completed' | 'reassigned' | 'edited'
     | 'schedule_changed' | 'schedule_paused' | 'schedule_resumed' | 'schedule_stopped'
     | 'scheduled_run' | 'execution_skipped' | 'execution_missed'
+    | 'progress_updated'
   sessionId: string | null
   actor: { userId: string; displayName: string }
   metadata: Record<string, unknown>
@@ -199,6 +204,8 @@ interface TaskRow {
   status: 'todo' | 'in_progress' | 'done'
   completionNote: string | null
   completedAt: Date | null
+  progress: string | null
+  progressUpdatedAt: Date | null
   dueDate: string | null
   createdAt: Date
   updatedAt: Date
@@ -767,6 +774,45 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
     return this.requireTask(workspaceId, taskId, actorUserId)
   }
 
+  /**
+   * 当前进展：员工任务由任务负责人、任务创建人、空间负责人或协管人更新；Agent 任务全体可写成员都可改写。
+   * 每次更新写入任务对话的系统记录；最近动态里同一任务同一成员 30 分钟内只记一条。
+   */
+  async setTaskProgress(
+    workspaceId: string,
+    taskId: string,
+    actorUserId: string,
+    input: { progress: unknown },
+  ): Promise<ProjectTask> {
+    const progress = parseProgress(input.progress)
+    await this.database.begin(async (transaction) => {
+      await lockActiveWorkspace(transaction, workspaceId)
+      const role = await this.requireRole(transaction, workspaceId, actorUserId, writerRoles)
+      const task = await this.lockTask(transaction, workspaceId, taskId)
+      const allowed = task.assigneeType === 'agent' || task.assigneeUserId === actorUserId
+        || task.createdBy === actorUserId || governanceRoles.includes(role)
+      if (!allowed) throw authorizationDenied('只有任务负责人、任务创建人、空间负责人或协管人可以更新进展')
+      const [current] = await transaction<{ progress: string | null }[]>`
+        select progress from project_tasks where tenant_id = ${tenantId} and id = ${taskId}
+      `
+      if (current?.progress === progress) return
+      await transaction`
+        update project_tasks
+           set progress = ${progress}, progress_updated_at = now(), progress_updated_by = ${actorUserId},
+               progress_agent_member_id = null, updated_at = now()
+         where tenant_id = ${tenantId} and id = ${taskId}
+      `
+      await this.recordTaskEvent(transaction, {
+        taskId, sessionId: task.sessionId, kind: 'progress_updated', actorUserId, metadata: { progress },
+      })
+      await recordWorkspaceActivity(transaction, {
+        workspaceId, kind: 'project_task_progress_updated', actorUserId, objectType: 'project_task', objectId: taskId,
+        dedupeKey: `project-task-progress:${taskId}:${actorUserId}:${progressActivityBucket(new Date())}`,
+      })
+    })
+    return this.requireTask(workspaceId, taskId, actorUserId)
+  }
+
   /** S4：恢复已暂停的定时执行；恢复人接管归因，失败计数清零，从当前时刻计算下次时间点。 */
   async resumeTaskSchedule(workspaceId: string, taskId: string, actorUserId: string): Promise<ProjectTask> {
     await this.database.begin(async (transaction) => {
@@ -984,17 +1030,18 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
   async noteTaskRunTerminal(
     sessionId: string,
     status: 'succeeded' | 'failed',
-    run?: { id: string; requestedBy: string | null },
+    run?: { id: string; requestedBy: string | null; output?: string },
   ): Promise<void> {
     try {
       await this.database.begin(async (transaction) => {
         const [task] = await transaction<{
           id: string; workspaceId: string; schedule: ProjectTaskSchedule | null; scheduleState: ProjectTaskScheduleState | null
           setBy: string | null; createdBy: string; failures: number; agentMemberId: string | null
+          status: ProjectTaskStatus
         }[]>`
           select id, workspace_id as "workspaceId", schedule, schedule_state as "scheduleState", schedule_set_by as "setBy",
                  created_by as "createdBy", consecutive_failures as failures,
-                 assignee_agent_member_id as "agentMemberId"
+                 assignee_agent_member_id as "agentMemberId", status
             from project_tasks
            where tenant_id = ${tenantId} and session_id = ${sessionId} and removed_at is null and assignee_type = 'agent'
            for update
@@ -1033,16 +1080,39 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
         const [requester] = run.requestedBy ? await transaction<{ id: string }[]>`
           select id from users where tenant_id = ${tenantId} and id = ${run.requestedBy}
         ` : []
+        const actorUserId = requester?.id ?? task.setBy ?? task.createdBy
+        const agentName = await assigneeName(transaction, 'agent', task.agentMemberId)
+        // 执行成功：取最终回复的首句写入当前进展（“无变化”回复与已完成的任务不改）。
+        const progress = status === 'succeeded' && task.status !== 'done' ? progressFromReply(run.output ?? '') : null
+        // 同一 Run 的结束通知重复到达时只写一次（动态另按 Run 去重）。
+        const [seen] = progress ? await transaction<{ id: string }[]>`
+          select id from project_task_events
+           where tenant_id = ${tenantId} and task_id = ${task.id} and kind = 'progress_updated' and metadata->>'runId' = ${run.id}
+           limit 1
+        ` : []
+        if (progress && !seen) {
+          await transaction`
+            update project_tasks
+               set progress = ${progress}, progress_updated_at = now(), progress_updated_by = ${actorUserId},
+                   progress_agent_member_id = ${task.agentMemberId}
+             where tenant_id = ${tenantId} and id = ${task.id}
+          `
+          await this.recordTaskEvent(transaction, {
+            taskId: task.id, sessionId, kind: 'progress_updated', actorUserId,
+            metadata: { progress, auto: true, agentName, runId: run.id },
+          })
+        }
         await recordWorkspaceActivity(transaction, {
           workspaceId: task.workspaceId,
           kind: status === 'succeeded' ? 'project_task_run_succeeded' : 'project_task_run_failed',
-          actorUserId: requester?.id ?? task.setBy ?? task.createdBy,
+          actorUserId,
           objectType: 'project_task', objectId: task.id,
           dedupeKey: `project-task-run:${run.id}`,
           metadata: {
             agentMemberId: task.agentMemberId,
-            agentName: await assigneeName(transaction, 'agent', task.agentMemberId),
+            agentName,
             runId: run.id,
+            ...(progress ? { progressUpdated: true } : {}),
           },
         })
       })
@@ -1395,6 +1465,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
              t.assignee_type as "assigneeType", t.assignee_user_id as "assigneeUserId", au.display_name as "assigneeUserName",
              t.assignee_agent_member_id as "assigneeAgentMemberId", a.name as "assigneeAgentName",
              t.session_id as "sessionId", t.status, t.completion_note as "completionNote", t.completed_at as "completedAt",
+             t.progress, t.progress_updated_at as "progressUpdatedAt",
              t.due_date::text as "dueDate", t.created_at as "createdAt", t.updated_at as "updatedAt",
              to_char(t.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "cursorTimestamp",
              lr.id as "latestRunId", lr.status as "latestRunStatus", lr.created_at as "latestRunAt",
@@ -1448,6 +1519,9 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
         allowedActions.push('set_status', 'complete')
       }
       if (canManage && row.assigneeType === 'agent' && row.scheduleState === 'paused') allowedActions.push('resume')
+      if (writer && (row.assigneeType === 'agent' || canManage || row.assigneeUserId === actorUserId)) {
+        allowedActions.push('update_progress')
+      }
       return {
         id: row.id,
         title: row.title,
@@ -1469,6 +1543,8 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
         deliverableFiles: pick('deliverable'),
         completionNote: row.completionNote,
         completedAt: row.completedAt?.toISOString() ?? null,
+        progress: row.progress,
+        progressUpdatedAt: row.progressUpdatedAt?.toISOString() ?? null,
         dueDate: row.dueDate,
         createdAt: row.createdAt.toISOString(),
         updatedAt: row.updatedAt.toISOString(),
@@ -1663,4 +1739,21 @@ async function notifyScheduleHalted(transaction: DatabaseTransaction, input: {
     dedupeKey: `task_schedule_stopped:${input.taskId}:${await activityTransitionToken(transaction)}`,
     metadata: { state: input.state, reason: input.reason },
   })
+}
+
+const PROGRESS_MAX = 200
+/** 进展动态的合并窗口：同一任务同一成员在一个窗口内只记一条。 */
+const PROGRESS_ACTIVITY_WINDOW_MS = 30 * 60 * 1000
+
+function progressActivityBucket(now: Date): number {
+  return Math.floor(now.getTime() / PROGRESS_ACTIVITY_WINDOW_MS)
+}
+
+/** 当前进展只保留一行：合并空白，去掉首尾空格，1～200 字。 */
+function parseProgress(value: unknown): string {
+  if (typeof value !== 'string') throw requestInvalid('当前进展必须是文本')
+  const text = value.replace(/\s+/g, ' ').trim()
+  if (!text) throw requestInvalid('当前进展不能为空')
+  if (text.length > PROGRESS_MAX) throw requestInvalid(`当前进展不能超过 ${PROGRESS_MAX} 字`)
+  return text
 }

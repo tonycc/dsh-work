@@ -514,6 +514,7 @@ export type WorkspaceActivityKind =
   | 'project_task_reassigned'
   | 'project_task_run_succeeded'
   | 'project_task_run_failed'
+  | 'project_task_progress_updated'
 
 export type WorkspaceActivityObjectType = 'member' | 'agent_member' | 'file' | 'workspace' | 'brief' | 'project_task'
 
@@ -547,7 +548,7 @@ export interface ProjectArchive {
 
 /** S4：两类任务状态相同，由人推进；单次执行的结果见 `latestRunStatus`。 */
 export type ProjectTaskStatus = 'todo' | 'in_progress' | 'done'
-export type ProjectTaskAction = 'edit' | 'remove' | 'start' | 'set_status' | 'complete' | 'resume'
+export type ProjectTaskAction = 'edit' | 'remove' | 'start' | 'set_status' | 'complete' | 'resume' | 'update_progress'
 
 /** S4：Agent 任务的执行规则；“工作日”是 weekly + 周一至周五。 */
 export interface ProjectTaskSchedule {
@@ -598,6 +599,9 @@ export interface ProjectTask {
   deliverableFiles: ProjectTaskFile[]
   completionNote: string | null
   completedAt: string | null
+  /** 当前进展：一句话；Agent 任务执行成功后自动写入，成员可改写。 */
+  progress: string | null
+  progressUpdatedAt: string | null
   dueDate: string | null
   createdAt: string
   updatedAt: string
@@ -616,6 +620,7 @@ export interface ProjectTaskEvent {
     | 'status_changed' | 'completed' | 'reassigned' | 'edited'
     | 'schedule_changed' | 'schedule_paused' | 'schedule_resumed' | 'schedule_stopped'
     | 'scheduled_run' | 'execution_skipped' | 'execution_missed'
+    | 'progress_updated'
   sessionId: string | null
   /** 定时执行类事件的 actor 是规则设置人（仅归因），界面显示为“定时执行”。 */
   actor: { userId: string; displayName: string }
@@ -631,6 +636,9 @@ export interface ProjectTaskEvent {
     slot?: string
     /** 服务重启中断后的自动重试：被重试的那次执行的 Run。 */
     retryOf?: string
+    /** progress_updated：新的当前进展；auto 为 Agent 执行后自动写入。 */
+    progress?: string
+    agentName?: string
     title?: string
     description?: string
     dueDate?: string | null

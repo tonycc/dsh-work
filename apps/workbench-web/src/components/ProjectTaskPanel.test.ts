@@ -57,6 +57,8 @@ function task(overrides: Partial<ProjectTask> = {}): ProjectTask {
     deliverableFiles: [],
     completionNote: null,
     completedAt: null,
+    progress: null,
+    progressUpdatedAt: null,
     dueDate: null,
     createdAt: '2026-09-10T00:00:00.000Z',
     updatedAt: '2026-09-10T00:00:00.000Z',
@@ -272,6 +274,31 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
     await flushPromises()
     expect(router.replace).toHaveBeenLastCalledWith('/workspaces/ws-team/tasks/ptask-2/thread/session-2')
     expect(wrapper.get('[data-testid="project-task-info"]').text()).toContain('交付文件')
+  })
+
+  it('当前进展：列表在标题下显示进展与更新时间，详情顶部可改写', async () => {
+    const updatedAt = new Date(Date.now() - 2 * 3600_000).toISOString()
+    const withProgress = task({ progress: '已汇总 3 个渠道', progressUpdatedAt: updatedAt, allowedActions: ['edit', 'update_progress'] })
+    vi.mocked(workbenchApi.listProjectTasks).mockResolvedValue(page([withProgress, task({ id: 'ptask-2' })]))
+    const list = mountPanel()
+    await flushPromises()
+    const progress = list.findAll('[data-testid="project-task-progress"]')
+    expect(progress).toHaveLength(1)
+    expect(progress[0]!.text()).toBe('已汇总 3 个渠道 · 2 小时前')
+    list.unmount()
+
+    route.name = 'workspace-task'
+    route.params = { id: 'ws-team', taskId: 'ptask-1' }
+    vi.spyOn(workbenchApi, 'getProjectTask').mockResolvedValue(withProgress)
+    const save = vi.spyOn(workbenchApi, 'setProjectTaskProgress').mockResolvedValue(withProgress)
+    vi.spyOn(ElMessageBox, 'prompt').mockResolvedValue({ value: '  已汇总全部渠道 ', action: 'confirm' } as never)
+    const wrapper = mountPanel({ detailTaskId: 'ptask-1' })
+    await flushPromises()
+    const line = wrapper.get('[data-testid="project-task-detail-progress"]')
+    expect(line.text()).toContain('已汇总 3 个渠道')
+    await line.trigger('click')
+    await flushPromises()
+    expect(save).toHaveBeenCalledWith('ws-team', 'ptask-1', '已汇总全部渠道')
   })
 
   it('任务详情：“最近执行”进入该次执行详情，执行中的 Agent 任务可停止（D37 去掉“执行详情”按钮）', async () => {

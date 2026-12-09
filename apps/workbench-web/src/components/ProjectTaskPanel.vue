@@ -18,6 +18,7 @@ import type {
   WorkspaceFile,
   WorkspaceMember,
 } from '@/types/domain'
+import { formatActivityTime } from '@/utils/activity-time'
 import { notifyActionFailure } from '@/utils/feedback'
 import {
   formatRunMoment,
@@ -267,6 +268,10 @@ provide(projectTaskDetailKey, {
     if (!task) return false
     return startTask(task, prompt)
   },
+  setProgress: async (text) => {
+    const task = detailTask.value
+    return task ? saveProgress(task, text) : false
+  },
   openComplete: () => {
     if (detailTask.value) openComplete(detailTask.value)
   },
@@ -407,6 +412,44 @@ async function removeTask(task: ProjectTask) {
   }
 }
 
+/** 当前进展的更新时间：“2 小时前”。 */
+function progressTime(task: ProjectTask) {
+  return task.progressUpdatedAt ? formatActivityTime(task.progressUpdatedAt) : ''
+}
+
+async function saveProgress(task: ProjectTask, text: string): Promise<boolean> {
+  try {
+    await workbenchApi.setProjectTaskProgress(props.workspaceId, task.id, text)
+    await refresh()
+    return true
+  } catch (error) {
+    notifyActionFailure('更新当前进展', `任务“${task.title}”`, error, '检查内容后重试。')
+    onWriteFailed(error)
+    return false
+  }
+}
+
+/** 改写当前进展（Agent 自动写入的也可改写）。 */
+async function editProgress(task: ProjectTask) {
+  let value: string
+  try {
+    ({ value } = await ElMessageBox.prompt('', '当前进展', {
+      inputValue: task.progress ?? '',
+      inputPlaceholder: '一句话说明任务到哪了',
+      confirmButtonText: '保存',
+      cancelButtonText: '取消',
+      inputValidator: (input: string) => {
+        const text = input.trim()
+        if (!text) return '请填写当前进展'
+        return text.length <= 200 || '不超过 200 字'
+      },
+    }) as { value: string })
+  } catch {
+    return
+  }
+  if (value.trim() !== task.progress) await saveProgress(task, value.trim())
+}
+
 function assigneeInitial(task: ProjectTask) {
   return task.assignee.type === 'agent' ? '' : (task.assignee.displayName.trim().charAt(0) || '?').toUpperCase()
 }
@@ -458,6 +501,9 @@ defineExpose({ reload: load })
               <td class="project-tasks__col-index">{{ index + 1 }}</td>
               <td class="project-task__main">
                 <RouterLink class="project-task__title" data-testid="project-task-open" :to="taskPath(task.id)">{{ task.title }}</RouterLink>
+                <p v-if="task.progress" class="project-task__progress" data-testid="project-task-progress">
+                  {{ task.progress }}<span class="project-task__progress-time"> · {{ progressTime(task) }}</span>
+                </p>
                 <p v-if="task.description" class="project-task__description">{{ task.description }}</p>
                 <p v-if="task.inputFiles.length" class="project-task__meta">
                   引用文件：{{ task.inputFiles.map(file => `${file.name}（V${file.versionNo}）`).join('、') }}
@@ -624,6 +670,20 @@ defineExpose({ reload: load })
             </el-dropdown>
           </div>
         </header>
+
+        <component
+          :is="can(detailTask, 'update_progress') ? 'button' : 'div'"
+          v-if="detailTask.progress"
+          class="project-task-detail__progress"
+          data-testid="project-task-detail-progress"
+          :type="can(detailTask, 'update_progress') ? 'button' : undefined"
+          :title="can(detailTask, 'update_progress') ? '修改当前进展' : undefined"
+          @click="can(detailTask, 'update_progress') && editProgress(detailTask)"
+        >
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-7 4 14 3-7h4" /></svg>
+          <span class="project-task-detail__progress-text">{{ detailTask.progress }}</span>
+          <time class="project-task-detail__progress-time" :datetime="detailTask.progressUpdatedAt ?? undefined">{{ progressTime(detailTask) }}</time>
+        </component>
 
         <!-- 协作模式没有右栏（收起或窄屏）时：一行任务摘要，可展开完整任务信息或请宿主打开信息栏。 -->
         <div v-if="collab && !taskInfoTarget" class="project-task-summary" data-testid="project-task-summary">
@@ -888,6 +948,55 @@ defineExpose({ reload: load })
 .project-task__title:hover {
   color: #2f6bdc;
   text-decoration: underline;
+}
+
+.project-task__progress {
+  margin: 2px 0 0;
+  overflow: hidden;
+  color: #667085;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-task__progress-time,
+.project-task-detail__progress-time {
+  color: #98a2b3;
+}
+
+.project-task-detail__progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+  color: #344054;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+}
+
+button.project-task-detail__progress {
+  cursor: pointer;
+}
+
+button.project-task-detail__progress:hover .project-task-detail__progress-text {
+  text-decoration: underline;
+}
+
+.project-task-detail__progress svg {
+  flex: 0 0 auto;
+}
+
+.project-task-detail__progress-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.project-task-detail__progress-time {
+  flex: 0 0 auto;
+  font-size: 12px;
 }
 
 .project-task__title:focus-visible {

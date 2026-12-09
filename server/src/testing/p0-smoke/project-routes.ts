@@ -14,6 +14,8 @@ interface SmokeTask {
   status: 'todo' | 'in_progress' | 'done'
   completionNote: string | null
   completedAt: string | null
+  progress: string | null
+  progressUpdatedAt: string | null
   dueDate: string | null
   createdAt: string
   updatedAt: string
@@ -104,7 +106,7 @@ export function registerSmokeProjectRoutes(router: Router) {
     nextRunAt: null,
     inputFiles: [],
     deliverableFiles: [],
-    allowedActions: ['edit', 'remove', 'set_status', 'complete'],
+    allowedActions: ['edit', 'remove', 'set_status', 'complete', 'update_progress'],
   })
 
   // 新建群组 / 项目空间的同事候选（不含本人 U00001）：只用于验证成员选择器展示与搜索，
@@ -277,6 +279,8 @@ export function registerSmokeProjectRoutes(router: Router) {
       status: 'todo',
       completionNote: null,
       completedAt: null,
+      progress: null,
+      progressUpdatedAt: null,
       dueDate: typeof body.dueDate === 'string' && body.dueDate ? body.dueDate : null,
       createdAt: now,
       updatedAt: now,
@@ -300,6 +304,22 @@ export function registerSmokeProjectRoutes(router: Router) {
       : null
     task.completedAt = body.status === 'done' ? new Date().toISOString() : null
     task.updatedAt = new Date().toISOString()
+    return envelope('workbench', view(task))
+  })
+  router.put(`${basePath}/workspaces/:workspaceId/project-tasks/:taskId/progress`, async (request, context) => {
+    requireRequestIdentity(context, 'workbench')
+    const invalid = requireSmokeSpace(context.params['workspaceId'])
+    if (invalid) return invalid
+    const task = tasks.find(item => item.id === context.params['taskId'])
+    if (!task) return httpResult(404, { error: { code: 'project_task_not_found', message: '任务不存在或已移除' } })
+    const body = await readJsonBody<{ progress?: unknown }>(request)
+    const progress = typeof body.progress === 'string' ? body.progress.replace(/\s+/g, ' ').trim() : ''
+    if (!progress || progress.length > 200) {
+      return httpResult(422, { error: { code: 'invalid_request', message: '当前进展须为 1～200 字' } })
+    }
+    task.progress = progress
+    task.progressUpdatedAt = new Date().toISOString()
+    task.updatedAt = task.progressUpdatedAt
     return envelope('workbench', view(task))
   })
 }

@@ -179,6 +179,8 @@ function projectTask(overrides: Partial<ProjectTask> = {}): ProjectTask {
     deliverableFiles: [],
     completionNote: null,
     completedAt: null,
+    progress: null,
+    progressUpdatedAt: null,
     dueDate: null,
     createdAt: '2026-09-10T09:00:00.000Z',
     updatedAt: '2026-09-10T10:00:00.000Z',
@@ -987,6 +989,7 @@ describe('ConversationView 空间内嵌套视图（TW-10 导航）', () => {
         events: ref(eventValues ?? []),
         can: () => true,
         start: vi.fn().mockResolvedValue(true),
+        setProgress: vi.fn().mockResolvedValue(true),
         openComplete: vi.fn(),
         refresh: vi.fn().mockResolvedValue(undefined),
         ...rest,
@@ -1235,6 +1238,38 @@ describe('ConversationView 空间内嵌套视图（TW-10 导航）', () => {
 
       await wrapper.get('[data-testid="task-complete-from-conversation"]').trigger('click')
       expect(detail.openComplete).toHaveBeenCalled()
+    })
+
+    it('员工任务：勾选“设为当前进展”后，发言同时更新任务的当前进展', async () => {
+      const employeeTask = projectTask({
+        assignee: { type: 'employee', userId: 'U00002', displayName: '周航' },
+        status: 'in_progress',
+        latestRunId: null,
+      })
+      api.listProjectTasks.mockResolvedValue(page([employeeTask]))
+      api.getSessionThread.mockResolvedValue(sessionThread())
+      api.postSessionMessage.mockResolvedValue({ messageId: 'm9', sessionId: 'session-001' })
+      const detail = bridge({
+        taskValue: employeeTask,
+        eventValues: [
+          { id: 'e1', kind: 'progress_updated', sessionId: 'session-001', actor: { userId: 'U00002', displayName: '周航' }, metadata: { progress: '已核对前 20 个' }, createdAt: '2026-09-10T10:00:01.000Z' },
+        ],
+      })
+      const { wrapper } = await mountView({ item: null, bridge: detail })
+      expect(wrapper.findAll('[data-testid="task-conversation-event"]').map(node => node.text()).join())
+        .toContain('周航 将当前进展更新为“已核对前 20 个”')
+      expect(wrapper.find('[data-testid="task-send-hint"]').exists()).toBe(false)
+      await wrapper.get('[data-testid="task-send-as-progress"] input').setValue(true)
+      wrapper.getComponent(TaskComposer).vm.$emit('submit', { prompt: '等财务权限，预计明天核完', files: [], workspaceId: 'ws-team', mentions: [] })
+      await flushPromises()
+      expect(api.postSessionMessage).toHaveBeenCalledWith('session-001', '等财务权限，预计明天核完', expect.any(String), [])
+      expect(detail.setProgress).toHaveBeenCalledWith('等财务权限，预计明天核完')
+
+      // 不勾选时只发言。
+      vi.mocked(detail.setProgress).mockClear()
+      wrapper.getComponent(TaskComposer).vm.$emit('submit', { prompt: '补一句评论', files: [], workspaceId: 'ws-team', mentions: [] })
+      await flushPromises()
+      expect(detail.setProgress).not.toHaveBeenCalled()
     })
   })
 

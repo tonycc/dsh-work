@@ -213,7 +213,9 @@ export class RunEventRecorder {
         void this.deps.sessionSummaries?.scheduleAfterRun(run)
         // 引用页脚是给读者的出处说明，不是任务成果，不进入档案。
         void this.deps.projectArchivist?.afterTaskRun(run, this.modelOutputs.get(event.attempt_id) ?? assistantOutput)
-        void this.deps.projectTasks?.noteTaskRunTerminal?.(run.sessionId, 'succeeded', { id: run.id, requestedBy: run.requestedBy })
+        void this.deps.projectTasks?.noteTaskRunTerminal?.(run.sessionId, 'succeeded', {
+          id: run.id, requestedBy: run.requestedBy, output: this.modelOutputs.get(event.attempt_id) ?? assistantOutput,
+        })
       } else await this.onSystemRunTerminal(run, 'succeeded', assistantOutput)
       this.assistantOutputs.delete(event.attempt_id)
       this.modelOutputs.delete(event.attempt_id)
