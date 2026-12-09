@@ -21,6 +21,8 @@ const props = defineProps<{
   workspaceName: string
   /** 空间成员且空间未归档；由宿主按服务端身份判定。 */
   canEdit: boolean
+  /** 群信息里的简洁样式：不可收起、无卡片边框、编辑只留图标、不显示版本行。 */
+  plain?: boolean
 }>()
 
 const brief = ref<ProjectBrief | null>(null)
@@ -34,7 +36,7 @@ let requestSeq = 0
 
 /** 右栏卡片可收起（项目空间 S2）；收起状态只是本浏览器的偏好，读写失败时按展开处理。 */
 const collapsedStorageKey = 'dsh-work.project-brief.collapsed'
-const collapsed = ref(readCollapsed())
+const collapsed = ref(props.plain ? false : readCollapsed())
 
 function readCollapsed() {
   try {
@@ -112,8 +114,22 @@ defineExpose({ reload: load })
 </script>
 
 <template>
-  <section class="project-brief" :aria-labelledby="briefTitleId" data-testid="project-brief">
-    <header class="project-brief__header">
+  <section class="project-brief" :class="{ 'project-brief--plain': plain }" :aria-labelledby="briefTitleId" data-testid="project-brief">
+    <header v-if="plain" class="project-brief__header">
+      <h3 :id="briefTitleId">项目简报</h3>
+      <button
+        v-if="canEdit && brief"
+        type="button"
+        class="project-brief__icon"
+        data-testid="project-brief-edit"
+        aria-label="编辑简报"
+        title="编辑简报"
+        @click="openEditor"
+      >
+        <el-icon><EditPen /></el-icon>
+      </button>
+    </header>
+    <header v-else class="project-brief__header">
       <h2 :id="briefTitleId">
         <button
           class="project-brief__toggle"
@@ -147,12 +163,12 @@ defineExpose({ reload: load })
     <template v-else-if="brief">
       <p class="project-brief__content" data-testid="project-brief-content">{{ brief.content }}</p>
       <p v-if="brief.dueDate" class="project-brief__due" data-testid="project-brief-due">截止 {{ brief.dueDate }}</p>
-      <p class="project-brief__meta">
+      <p v-if="!plain" class="project-brief__meta">
         第 {{ brief.versionNo }} 版 · {{ brief.updatedBy.displayName }} 更新于 {{ formatTime(brief.updatedAt) }}
       </p>
     </template>
     <div v-else class="project-brief__empty">
-      <p>还没有项目简报。写下目标、范围与约束，Agent 承接任务时会参考它。</p>
+      <p v-if="!plain">还没有项目简报。写下目标、范围与约束，Agent 承接任务时会参考它。</p>
       <el-button v-if="canEdit" data-testid="project-brief-create" size="small" type="primary" plain @click="openEditor">
         填写简报
       </el-button>
@@ -305,6 +321,47 @@ defineExpose({ reload: load })
   color: var(--dsh-color-text);
   font-size: var(--dsh-font-size-caption);
 }
+
+/* 群信息（原型）：无卡片边框，标题与正文同为信息栏小节样式。 */
+.project-brief--plain {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.project-brief--plain .project-brief__header h3 {
+  margin: 0;
+  color: var(--dsh-color-ink);
+  font-size: var(--dsh-font-size-body);
+  font-weight: 600;
+}
+
+.project-brief__icon {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsh-radius-sm);
+  color: var(--dsh-color-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.project-brief__icon:hover { color: var(--dsh-color-ink); background: var(--dsh-color-canvas); }
+
+.project-brief--plain .project-brief__content { margin-top: 6px; }
+
+.project-brief--plain .project-brief__due {
+  margin-top: 6px;
+  padding: 0;
+  background: transparent;
+  color: var(--dsh-color-muted);
+}
+
+.project-brief--plain .project-brief__empty { margin-top: 6px; }
 
 /* 下拉与日期控件在网格表单中显式撑满：宽度由内容决定时，Element Plus 的尺寸计算会在视口变化后反复抖动。 */
 .project-field__control {

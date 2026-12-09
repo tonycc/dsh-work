@@ -25,7 +25,6 @@ test('PS-E2E-01 项目简报查看与编辑', async ({ page }) => {
   await expect(editor).toBeHidden()
   await expect(page.getByTestId('project-brief-content')).toHaveText(content)
   await expect(page.getByTestId('project-brief-due')).toContainText('2026-12-31')
-  await expect(brief).toContainText('林岚 更新于')
 
   // 清空截止时间：保存后不再显示截止标记。
   await brief.getByRole('button', { name: '编辑简报' }).click()
@@ -73,29 +72,13 @@ test('PS-E2E-02 员工任务创建与完成', async ({ page }) => {
   await expect(row.getByTestId('project-task-note')).toContainText('已按华东、华南分组')
 })
 
-test('PS-E2E-01 右栏项目简报与成员可收起，刷新后保持', async ({ page }) => {
+test('PS-E2E-01 群信息按原型：简报、成员头像，没有用量与提醒入口', async ({ page }) => {
   await page.goto('/c/chats/group/ws-supply?info=1')
-  const briefToggle = page.getByTestId('project-brief').getByRole('button', { name: '项目简报' })
-  await briefToggle.click()
-  await expect(briefToggle).toHaveAttribute('aria-expanded', 'false')
-  await expect(page.getByTestId('project-brief-content')).toBeHidden()
-  await briefToggle.click()
-  await expect(page.getByTestId('project-brief-content')).toBeVisible()
-  const membersToggle = page.getByRole('button', { name: '成员', exact: true })
-  await membersToggle.click()
-  await expect(membersToggle).toHaveAttribute('aria-expanded', 'false')
-  await expect(page.getByTestId('panel-employee-section')).toBeHidden()
-  await membersToggle.click()
-  await expect(page.getByTestId('panel-employee-section')).toBeVisible()
-
-  // 收起状态是本浏览器偏好：两者都收起后刷新，仍保持收起（人工验收 6.9）。
-  await briefToggle.click()
-  await membersToggle.click()
-  await expect(briefToggle).toHaveAttribute('aria-expanded', 'false')
-  await expect(membersToggle).toHaveAttribute('aria-expanded', 'false')
-  await page.reload()
-  await expect(page.getByTestId('panel-employee-section')).toBeHidden()
-  await expect(membersToggle).toHaveAttribute('aria-expanded', 'false')
-  await expect(briefToggle).toHaveAttribute('aria-expanded', 'false')
-  await expect(page.getByTestId('project-brief-content')).toBeHidden()
+  const info = page.getByTestId('collab-group-info')
+  await expect(info.getByRole('heading', { name: '项目简报' })).toBeVisible()
+  await expect(info.getByTestId('group-info-member').first()).toBeVisible()
+  await expect(info).not.toContainText('空间用量')
+  await expect(info).not.toContainText('关闭提醒')
+  await info.getByRole('button', { name: '收起群信息' }).click()
+  await expect(info).toBeHidden()
 })

@@ -23,6 +23,7 @@ import type {
   WorkspaceUsage,
 } from '@/types/domain'
 import WorkspaceMemberDialog from '@/components/WorkspaceMemberDialog.vue'
+import CollabGroupInfo from '@/components/collab/CollabGroupInfo.vue'
 import WorkspaceDetailView from './WorkspaceDetailView.vue'
 
 function page(items: ProjectTask[], nextCursor: string | null = null): ProjectTaskPage {
@@ -199,12 +200,12 @@ describe('WorkspaceDetailView 团队分支与个人空间红线', () => {
     vi.spyOn(workbenchApi, 'listProjectTasks').mockResolvedValue(page([]))
   })
 
-  it('renders the Agent segment for a team space and loads members via the T4 API', async () => {
+  it('renders 群信息 for a team space and loads members via the T4 API', async () => {
     const { wrapper } = await mountView(workspace())
 
     expect(workbenchApi.listWorkspaceAgentMembers).toHaveBeenCalledWith('ws-team')
     expect(workbenchApi.listWorkspaceMembers).toHaveBeenCalledWith('ws-team')
-    expect(wrapper.find('[data-testid="panel-agent-section"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="collab-group-info"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="panel-employee-section"]').exists()).toBe(true)
   })
 
@@ -220,8 +221,9 @@ describe('WorkspaceDetailView 团队分支与个人空间红线', () => {
     })
     const { wrapper } = await mountView(workspace(), { ownerName: '林岚' })
 
-    expect(wrapper.find('[data-testid="panel-manage-members"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="panel-workspace-settings"]').exists()).toBe(true)
+    expect(wrapper.findAll('[data-testid="group-info-member"]').map(node => node.text())).toEqual(['周周航创建人', '林林岚'])
+    expect(wrapper.find('[data-testid="group-info-settings"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="group-info-archive"]').exists()).toBe(false)
   })
 
   it('treats the server-declared owner as owner even when they are not the workspace creator', async () => {
@@ -232,48 +234,33 @@ describe('WorkspaceDetailView 团队分支与个人空间红线', () => {
     // 创建者是「林岚」，当前用户是转交后的新负责人「周航」。
     const { wrapper } = await mountView(workspace(), { ownerName: '周航' })
 
-    expect(wrapper.find('[data-testid="panel-manage-members"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="panel-workspace-settings"]').exists()).toBe(true)
-    // 服务端确认 owner：4-T2 的空间用量区块与详情弹窗随之挂载（默认关闭）。
-    expect(wrapper.find('[data-testid="panel-usage-section"]').exists()).toBe(true)
-    // 成员、Agent、空间设置、用量详情，以及项目简报与任务的编辑弹窗均默认关闭。
+    expect(wrapper.find('[data-testid="group-info-archive"]').exists()).toBe(true)
+    // 成员、Agent、空间设置，以及项目简报与任务的编辑弹窗均默认关闭。
     const states = wrapper.findAllComponents(ElDialog).map(dialog => dialog.props('modelValue'))
-    expect(states.length).toBeGreaterThanOrEqual(4)
+    expect(states.length).toBeGreaterThanOrEqual(3)
     expect(states.every(open => open === false)).toBe(true)
   })
 
-  it('opens the team management entry only for the resolved owner', async () => {
-    // 服务端确认当前用户为 owner（评审 M7 后不再按「负责人姓名 == 登录者姓名」回退）。
+  it('群信息的“添加”与“群设置”打开对应弹窗', async () => {
     vi.mocked(workbenchApi.listWorkspaceMembers).mockResolvedValue({ items: [], currentUserRole: 'owner' })
     const { wrapper } = await mountView(workspace(), { ownerName: '林岚' })
+    const info = wrapper.findComponent(CollabGroupInfo)
+    expect(managementDialogStates(wrapper)).toEqual([false, false, false])
 
-    const entry = wrapper.find('[data-testid="panel-manage-members"]')
-    expect(entry.exists()).toBe(true)
-    const settingsEntry = wrapper.find('[data-testid="panel-workspace-settings"]')
-    expect(settingsEntry.exists()).toBe(true)
-    // 服务端确认 owner：4-T2 的空间用量区块随之挂载。
-    expect(wrapper.find('[data-testid="panel-usage-section"]').exists()).toBe(true)
-    expect(managementDialogStates(wrapper)).toEqual([false, false, false, false])
-
-    // 团队分支才挂载 2.6 成员管理弹窗与 2.7 空间设置弹窗。
-    await entry.trigger('click')
+    info.vm.$emit('add-members')
     await flushPromises()
-    expect(managementDialogStates(wrapper)).toEqual([true, false, false, false])
+    expect(managementDialogStates(wrapper)).toEqual([true, false, false])
     expect(wrapper.find('.member-dialog__body').exists()).toBe(true)
 
-    await settingsEntry.trigger('click')
+    await wrapper.get('[data-testid="group-info-settings"]').trigger('click')
     await flushPromises()
-    expect(managementDialogStates(wrapper)).toEqual([true, false, true, false])
+    expect(managementDialogStates(wrapper)).toEqual([true, false, true])
     expect(wrapper.find('.settings-dialog__body').exists()).toBe(true)
 
-    // 「管理 Agent」独立入口：右栏 Agent 区块触发第二个弹窗，成员弹窗不再混管 Agent。
-    const agentEntry = wrapper.find('[data-testid="panel-manage-agents"]')
-    expect(agentEntry.exists()).toBe(true)
-    await agentEntry.trigger('click')
+    info.vm.$emit('add-agents')
     await flushPromises()
-    expect(managementDialogStates(wrapper)).toEqual([true, true, true, false])
+    expect(managementDialogStates(wrapper)).toEqual([true, true, true])
     expect(wrapper.find('[data-testid="member-section-agent"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="member-section-employee"]').exists()).toBe(true)
   })
 
   it('群组头部“新建任务”打开新建任务弹窗，任务页签不再重复提供', async () => {
@@ -507,7 +494,7 @@ describe('WorkspaceDetailView 归档只读态（design §2.7 / AC-14 / AC-23）'
   })
 })
 
-describe('WorkspaceDetailView 团队动态与通知（TW-08 / 3-T8）', () => {
+describe('WorkspaceDetailView 群信息最近动态（TW-08 / 3-T8）', () => {
   beforeEach(() => {
     route.params = { id: 'ws-team' }
     route.query = {}
@@ -522,112 +509,18 @@ describe('WorkspaceDetailView 团队动态与通知（TW-08 / 3-T8）', () => {
     vi.spyOn(workbenchApi, 'unmuteWorkspaceNotifications').mockResolvedValue(notificationState())
   })
 
-  it('摘要只取 3 条，未读徽标取服务端数字并在标记已读后清零', async () => {
+  it('群信息只取最新 3 条动态，不再请求未读与静音状态', async () => {
     vi.mocked(workbenchApi.listWorkspaceActivity).mockResolvedValue(activityPage([
       activityItem({ id: 'a-1' }),
       activityItem({ id: 'a-2' }),
       activityItem({ id: 'a-3' }),
       activityItem({ id: 'a-4' }),
     ]))
-    vi.mocked(workbenchApi.getWorkspaceNotifications).mockResolvedValue(notificationView({ unreadCount: 4 }))
     const { wrapper } = await mountView(workspace())
 
     expect(workbenchApi.listWorkspaceActivity).toHaveBeenCalledWith('ws-team', { limit: 3 })
-    expect(wrapper.findAll('[data-testid="panel-activity-row"]')).toHaveLength(3)
-    expect(wrapper.find('[data-testid="panel-activity-unread"]').text()).toContain('4')
-
-    await wrapper.find('[data-testid="panel-activity-mark-read"]').trigger('click')
-    await flushPromises()
-
-    expect(workbenchApi.markWorkspaceNotificationsRead).toHaveBeenCalledWith('ws-team')
-    expect(wrapper.find('[data-testid="panel-activity-unread"]').exists()).toBe(false)
-  })
-
-  it('静音后徽标消失，但动态列表仍渲染全部条目（服务端 0 也不过滤）', async () => {
-    vi.mocked(workbenchApi.listWorkspaceActivity).mockResolvedValue(activityPage([
-      activityItem({ id: 'a-1' }),
-      activityItem({ id: 'a-2' }),
-    ]))
-    // 服务端在静音时返回 0；即便返回非 0，前端也不得显示徽标。
-    vi.mocked(workbenchApi.getWorkspaceNotifications).mockResolvedValue(
-      notificationView({ muted: true, mutedAt: '2026-09-10T08:00:00.000Z', unreadCount: 5 }),
-    )
-    const { wrapper } = await mountView(workspace())
-
-    expect(wrapper.find('[data-testid="panel-activity-unread"]').exists()).toBe(false)
-    expect(wrapper.findAll('[data-testid="panel-activity-row"]')).toHaveLength(2)
-
-    await wrapper.find('[data-testid="panel-activity-mute"]').trigger('click')
-    await flushPromises()
-
-    expect(workbenchApi.unmuteWorkspaceNotifications).toHaveBeenCalledWith('ws-team')
-    expect(wrapper.findAll('[data-testid="panel-activity-row"]')).toHaveLength(2)
-  })
-
-  it('查看全部抽屉以 limit=20 分页，并按 nextCursor 加载更多', async () => {
-    vi.mocked(workbenchApi.listWorkspaceActivity).mockImplementation(async (_workspaceId, input = {}) => {
-      if (input.limit === 3) return activityPage([activityItem({ id: 'a-summary' })])
-      if (input.cursor === 'cursor-1') return activityPage([activityItem({ id: 'a-2' }), activityItem({ id: 'a-3' })])
-      return activityPage([activityItem({ id: 'a-1' })], 'cursor-1')
-    })
-    const { wrapper } = await mountView(workspace())
-
-    await wrapper.find('[data-testid="panel-activity-view-all"]').trigger('click')
-    await flushPromises()
-
-    expect(workbenchApi.listWorkspaceActivity).toHaveBeenCalledWith('ws-team', { limit: 20 })
-    expect(wrapper.findAll('[data-testid="activity-drawer-row"]')).toHaveLength(1)
-    expect(wrapper.find('[data-testid="activity-drawer-end"]').exists()).toBe(false)
-
-    await wrapper.find('[data-testid="activity-drawer-load-more"]').trigger('click')
-    await flushPromises()
-
-    expect(workbenchApi.listWorkspaceActivity).toHaveBeenLastCalledWith('ws-team', { cursor: 'cursor-1', limit: 20 })
-    expect(wrapper.findAll('[data-testid="activity-drawer-row"]')).toHaveLength(3)
-    expect(wrapper.find('[data-testid="activity-drawer-end"]').exists()).toBe(true)
-  })
-
-  it('动态加载失败时摘要就地显示重试，重试会重新请求且不清空其它区块', async () => {
-    const listActivity = vi.mocked(workbenchApi.listWorkspaceActivity)
-    listActivity.mockRejectedValueOnce(new Error('boom'))
-    listActivity.mockResolvedValueOnce(activityPage([activityItem({ id: 'a-1' })]))
-    const { wrapper } = await mountView(workspace())
-
-    expect(wrapper.find('[data-testid="panel-activity-error"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="panel-employee-section"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="panel-agent-section"]').exists()).toBe(true)
-    expect(listActivity).toHaveBeenCalledTimes(1)
-
-    await wrapper.find('[data-testid="panel-activity-retry"]').trigger('click')
-    await flushPromises()
-
-    expect(listActivity).toHaveBeenCalledTimes(2)
-    expect(wrapper.find('[data-testid="panel-activity-error"]').exists()).toBe(false)
-    expect(wrapper.findAll('[data-testid="panel-activity-row"]')).toHaveLength(1)
-  })
-
-  it('归档空间仍渲染动态与「标记已读／关闭提醒」入口', async () => {
-    vi.mocked(workbenchApi.listWorkspaceActivity).mockResolvedValue(activityPage([
-      activityItem({ id: 'a-1', kind: 'workspace_archived', objectType: 'workspace', objectId: 'ws-team' }),
-    ]))
-    vi.mocked(workbenchApi.getWorkspaceNotifications).mockResolvedValue(notificationView({ unreadCount: 1 }))
-    const { wrapper } = await mountView(workspace({ status: 'archived', archivedAt: '2026-09-11T00:00:00.000Z' }))
-
-    expect(wrapper.find('[data-testid="panel-activity-section"]').exists()).toBe(true)
-    expect(wrapper.findAll('[data-testid="panel-activity-row"]')).toHaveLength(1)
-    expect(wrapper.find('[data-testid="panel-activity-mark-read"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="panel-activity-mute"]').exists()).toBe(true)
-  })
-
-  it('解析不到文件名的动态显示中性占位，绝不把 objectId 当名称渲染', async () => {
-    vi.mocked(workbenchApi.listWorkspaceActivity).mockResolvedValue(activityPage([
-      activityItem({ kind: 'file_uploaded', objectId: 'wfile-secret-id' }),
-    ]))
-    const { wrapper } = await mountView(workspace())
-
-    const row = wrapper.find('[data-testid="panel-activity-row"]')
-    expect(row.text()).toContain('一个文件')
-    expect(wrapper.text()).not.toContain('wfile-secret-id')
+    expect(wrapper.findAll('[data-testid="group-info-activity"]')).toHaveLength(3)
+    expect(workbenchApi.getWorkspaceNotifications).not.toHaveBeenCalled()
   })
 
   it('个人空间不发出任何动态／通知请求（AC-23）', async () => {
@@ -642,28 +535,8 @@ describe('WorkspaceDetailView 团队动态与通知（TW-08 / 3-T8）', () => {
 
     expect(workbenchApi.listWorkspaceActivity).not.toHaveBeenCalled()
     expect(workbenchApi.getWorkspaceNotifications).not.toHaveBeenCalled()
-    expect(wrapper.find('[data-testid="panel-activity-section"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="collab-group-info"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('最近动态')
-  })
-
-  it('抽屉关闭按钮有 aria-label，关闭后焦点回到触发的「查看全部」按钮', async () => {
-    const { wrapper } = await mountView(workspace())
-    // happy-dom 只对已挂到 document 的元素维护 activeElement。
-    document.body.appendChild(wrapper.element)
-    const trigger = wrapper.find('[data-testid="panel-activity-view-all"]')
-    ;(trigger.element as HTMLElement).focus()
-    expect(document.activeElement).toBe(trigger.element)
-    await trigger.trigger('click')
-    await flushPromises()
-
-    const close = wrapper.find('[data-testid="activity-drawer-close"]')
-    expect(close.attributes('aria-label')).toBe('关闭全部动态')
-
-    await close.trigger('click')
-    await flushPromises()
-
-    expect(document.activeElement).toBe(trigger.element)
-    wrapper.unmount()
   })
 })
 
