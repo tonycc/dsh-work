@@ -21,21 +21,26 @@ test('employee can inspect shared files and workspace artifacts', async ({ page 
   // Prototype 文件没有服务端确认的 canReference，团队文件不得提供引用入口。
   await expect(filesPanel.getByRole('button', { name: '引用到对话' })).toHaveCount(0)
 
-  await workspaceTabs.getByRole('tab', { name: /^成果/ }).click()
-  await expect(page.locator('#workspace-panel-artifacts')).toBeVisible()
-  await expect(page.getByText('华东区订单交付风险清单.xlsx', { exact: true })).toBeVisible()
-  await expect(page.getByText('华东区交付风险分析报告.pdf', { exact: true })).toBeVisible()
+  // 2026-12：成果并入“文件”页签，不再有单独的“成果”页签；“全部”同时列出上传文件与成果。
+  await expect(workspaceTabs.getByRole('tab', { name: /^成果/ })).toHaveCount(0)
+  await expect(filesPanel.getByText('华东区订单交付风险清单.xlsx', { exact: true })).toBeVisible()
+
+  await filesPanel.getByRole('radio', { name: /^成果/ }).click()
+  await expect(filesPanel.getByText('华东区订单交付风险清单.xlsx', { exact: true })).toBeVisible()
+  await expect(filesPanel.getByText('华东区交付风险分析报告.pdf', { exact: true })).toBeVisible()
+  await expect(filesPanel.getByText('八月生产计划_v3.xlsx', { exact: true })).toHaveCount(0)
 })
 
 test('employee can preview an HTML artifact inside a sandboxed frame', async ({ page }) => {
   // ART-E2E-01：HTML 成果沙箱预览。
+  // 成果在“文件”页签的“成果”筛选下（2026-12 合并），旧的 ?tab=artifacts 直接进入该筛选。
   await page.goto('/c/chats/group/ws-supply?tab=artifacts')
 
-  const htmlCard = page.locator('.artifact-card', { hasText: '华东区交付风险看板.html' })
+  const htmlCard = page.getByTestId('workspace-artifact-row').filter({ hasText: '华东区交付风险看板.html' })
   await expect(htmlCard).toBeVisible()
   await expect(htmlCard.getByRole('button', { name: '预览' })).toBeVisible()
   // 非 HTML 成果不提供预览入口。
-  const xlsxCard = page.locator('.artifact-card', { hasText: '华东区订单交付风险清单.xlsx' })
+  const xlsxCard = page.getByTestId('workspace-artifact-row').filter({ hasText: '华东区订单交付风险清单.xlsx' })
   await expect(xlsxCard.getByRole('button', { name: '预览' })).toHaveCount(0)
 
   await htmlCard.getByRole('button', { name: '预览' }).click()

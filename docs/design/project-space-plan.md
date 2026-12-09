@@ -565,3 +565,8 @@
 - 迁移 0174：删除 `workspace_archive_versions`、`workspace_archive_inputs`、`workspace_archivist_state` 与 `user_preferences`。旧运行的上下文回执仍能显示当时带入的项目档案。
 - 验收目录：MODE-API-01 标为已移除。
 
+### 14.9 文件与成果合并（2026-12）
+
+- 群组页签只剩“对话 / 任务 / 文件”：原“成果”页签并入“文件”，列表按“全部 / 上传 / 成果”筛选；成果与上传文件一样可“引用到对话”（按成果版本文件引用）。旧链接 `?tab=artifacts` 进入“成果”筛选。
+- 数据不变；成果列表接口补充 `fileId` 与 `canReference`，供“引用到对话”使用。现行规则见 [feature-rules 3.5](../development/feature-rules.md#35-共享文件与版本)。
+

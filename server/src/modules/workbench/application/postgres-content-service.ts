@@ -516,6 +516,8 @@ export class PostgresContentService {
       initiatedBy: string | null
       textPreview: ArtifactTextPreviewState | null
       textPreviewError: string | null
+      fileId: string
+      canReference: boolean
     }[]>`
       with member_workspaces as materialized (
         select workspace_id
@@ -526,7 +528,7 @@ export class PostgresContentService {
         select a.id, a.name, a.artifact_type as "artifactType", av.version_no as version,
                f.id as "fileId", f.size_bytes as "sizeBytes", av.created_at as "createdAt",
                av.source_run_id as "runId", a.workspace_id as "workspaceId",
-               a.session_id as "sessionId",
+               a.session_id as "sessionId", f.scan_status as "scanStatus", f.removed_at as "fileRemovedAt",
                w.workspace_type as "workspaceType", s.status as "sourceSessionStatus"
           from artifacts a
           join artifact_versions av on av.tenant_id = a.tenant_id and av.artifact_id = a.id
@@ -558,7 +560,18 @@ export class PostgresContentService {
              va."workspaceType", va."sourceSessionStatus",
              pt.id as "taskId", pt.title as "taskTitle",
              agv.agent_spec #>> '{metadata,name}' as "agentName", agv.version as "agentVersion",
-             ru.display_name as "initiatedBy"
+             ru.display_name as "initiatedBy",
+             va."fileId",
+             -- 群组“文件”页签的“引用到对话”（2026-12）：与对话中成果的 canReference 同一口径
+             -- （扫描通过、未移除，且有解析文本或为执行容器可挂载原件的二进制成果）。
+             (va."scanStatus" = 'clean' and va."fileRemovedAt" is null and (
+               va."artifactType" in ('xlsx', 'docx', 'pptx', 'pdf', 'png', 'jpg')
+               or exists (
+                 select 1 from file_extractions fe_ref
+                  where fe_ref.tenant_id = ${tenantId} and fe_ref.file_id = va."fileId"
+                    and fe_ref.status = 'succeeded' and fe_ref.extractor_version = 'm4-basic-v1'
+               )
+             )) as "canReference"
         from visible_artifacts va
         left join lateral (
           select fe.status, fe.error_message
@@ -607,6 +620,8 @@ export class PostgresContentService {
       createdAt: formatDateTime(row.createdAt),
       runId: row.runId,
       workspaceId: row.workspaceId,
+      fileId: row.fileId,
+      canReference: row.canReference === true,
       summary: row.sourceSessionStatus === 'archived' ? '原对话已从历史中移除；成果独立保留，下载仍需当前授权。' : '由 DSH Runtime 本轮回答发布，保留来源 Run 与不可覆盖版本。',
       origin: row.workspaceType === 'team' ? {
         projectTask: row.taskId && row.taskTitle ? { id: row.taskId, title: row.taskTitle } : null,

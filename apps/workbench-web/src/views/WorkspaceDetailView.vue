@@ -16,7 +16,6 @@ import ProjectBriefCard from '@/components/ProjectBriefCard.vue'
 import ProjectTaskPanel from '@/components/ProjectTaskPanel.vue'
 import ProjectTaskEditorDialog from '@/components/ProjectTaskEditorDialog.vue'
 import WorkspaceFilesTab from '@/components/WorkspaceFilesTab.vue'
-import WorkspaceArtifactsTab from '@/components/WorkspaceArtifactsTab.vue'
 import WorkspaceAgentMemberDialog from '@/components/WorkspaceAgentMemberDialog.vue'
 import WorkspaceMemberDialog from '@/components/WorkspaceMemberDialog.vue'
 import AddGroupMembersDialog from '@/components/AddGroupMembersDialog.vue'
@@ -29,8 +28,8 @@ import { useWorkspaceActivity } from '@/composables/useWorkspaceActivity'
 import { spaceRoutes, spaceView } from '@/composables/space-routes'
 import { PROJECT_PLANNER_AGENT_ID } from '@/utils/project-planner'
 
-type WorkspaceTab = 'tasks' | 'conversation' | 'files' | 'artifacts'
-const WORKSPACE_TABS: WorkspaceTab[] = ['tasks', 'conversation', 'files', 'artifacts']
+type WorkspaceTab = 'tasks' | 'conversation' | 'files'
+const WORKSPACE_TABS: WorkspaceTab[] = ['tasks', 'conversation', 'files']
 /** 只有项目空间才有的页签；个人空间深链到这些页签时退回默认页签。 */
 const TEAM_ONLY_TABS: WorkspaceTab[] = ['tasks']
 
@@ -152,11 +151,16 @@ const {
 } = useWorkspaceActivity({ workspace, isTeam, files: activityFiles })
 const defaultTab: WorkspaceTab = 'conversation'
 
-/** 查询参数把“对话”页签写作 chat（12.5），其余页签同名。 */
+/**
+ * 查询参数把“对话”页签写作 chat（12.5），其余页签同名。“成果”页签已并入“文件”（2026-12）：
+ * 旧的 `?tab=artifacts` 进入文件页签并筛选成果。
+ */
 function fromQueryTab(raw: unknown): string {
   const value = String(raw ?? '')
-  return value === 'chat' ? 'conversation' : value
+  if (value === 'chat') return 'conversation'
+  return value === 'artifacts' ? 'files' : value
 }
+const filesFilter = computed(() => (route.query.tab === 'artifacts' ? 'artifacts' as const : undefined))
 const workspaceTabs = computed(() => [
   ...(isTeam.value ? [{
     id: 'tasks' as const,
@@ -170,13 +174,8 @@ const workspaceTabs = computed(() => [
   },
   {
     id: 'files' as const,
-    label: isPersonal.value ? '文件' : '共享文件',
-    count: workspace.value?.files.length ?? 0,
-  },
-  {
-    id: 'artifacts' as const,
-    label: '成果',
-    count: workspaceArtifacts.value.length,
+    label: '文件',
+    count: (workspace.value?.files.length ?? 0) + workspaceArtifacts.value.length,
   },
 ])
 
@@ -339,10 +338,10 @@ const plannerMember = computed(() => agentMembers.value.find(member =>
   && member.allowedActions.includes('start_conversation')))
 const headerScope = computed(() => ({
   workspace: workspace.value,
-  // 页签顺序为“对话 / 任务 / 文件 / 成果”（D30），对话在前。
+  // 页签顺序为“对话 / 任务 / 文件”（D30），对话在前；成果在文件页签内筛选（2026-12）。
   tabs: [...workspaceTabs.value]
     .sort((a, b) => Number(b.id === 'conversation') - Number(a.id === 'conversation'))
-    .map(tab => ({ id: tab.id === 'conversation' ? 'chat' : tab.id, label: tab.id === 'files' ? '文件' : tab.label, count: tab.count })),
+    .map(tab => ({ id: tab.id === 'conversation' ? 'chat' : tab.id, label: tab.label, count: tab.count })),
   activeTab: activeTab.value === 'conversation' ? 'chat' : activeTab.value,
   canManageMembers: canWriteTeamContent.value,
   canCreateTask: canWriteTeamContent.value,
@@ -446,6 +445,8 @@ const chatScope = computed(() => ({
         >
           <WorkspaceFilesTab
             :workspace="workspace"
+            :artifacts="workspaceArtifacts"
+            :initial-filter="filesFilter"
             :is-team="isTeam"
             :is-personal="isPersonal"
             :is-archived="isArchived"
@@ -453,16 +454,6 @@ const chatScope = computed(() => ({
             :can-reference-file-version="canReferenceFileVersion"
             @use-file="useWorkspaceFile"
           />
-        </section>
-
-        <section
-          v-if="activeTab === 'artifacts'"
-          id="workspace-panel-artifacts"
-          class="workspace-tab-pane"
-          role="tabpanel"
-          aria-labelledby="workspace-tab-artifacts"
-        >
-          <WorkspaceArtifactsTab :artifacts="workspaceArtifacts" />
         </section>
       </div>
     </main>

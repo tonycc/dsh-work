@@ -145,12 +145,18 @@ test.describe('PS-E2E-03 引用文件、成果标注与他人续接', () => {
         .toHaveCount(1, { timeout: 20_000 })
       await expect(owner.page.getByTestId('task-conversation-run')).toHaveCount(2)
 
-      // 第 2 步：成果页签按任务与发起人标注两次执行各自的成果。
+      // 第 2 步：文件页签的“成果”筛选按任务与发起人标注两次执行各自的成果（旧 ?tab=artifacts 进入该筛选）。
       await owner.page.goto(`/c/chats/group/${seed.workspaceId}?tab=artifacts`)
       const origins = owner.page.getByTestId('artifact-card-origin').filter({ hasText: `任务「${title}」` })
       await expect(origins).toHaveCount(2)
       await expect(origins.filter({ hasText: /项目空间助手 \S+ · 周衡 发起$/ })).toHaveCount(1)
       await expect(origins.filter({ hasText: /项目空间助手 \S+ · 林岚 发起$/ })).toHaveCount(1)
+
+      // 成果与上传文件同样可以引用到对话：回到对话页签，输入区上方带着该成果。
+      const artifactRow = owner.page.getByTestId('workspace-artifact-row').filter({ has: origins }).first()
+      const artifactName = (await artifactRow.locator('.workspace-file-row__name-text').textContent())?.trim() ?? ''
+      await artifactRow.getByTestId('workspace-artifact-reference').click()
+      await expect(owner.page.getByTestId('group-referenced-file')).toContainText(artifactName)
     } finally {
       await owner.context.close()
     }

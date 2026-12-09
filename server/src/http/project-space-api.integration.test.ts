@@ -903,6 +903,20 @@ test('团队成果：标注所属项目任务、承接 Agent 版本与发起人�
     initiatedBy: 'artifact-origin-other',
   })
 
+  // 群组“文件”页签引用成果（2026-12）：列表带版本文件；有解析文本后才可引用。
+  assert.equal(byName(`${ws.id}-task.txt`)?.fileId, `file-${ws.id}-task`)
+  assert.equal(byName(`${ws.id}-task.txt`)?.canReference, false)
+  await database`
+    insert into file_extractions (
+      id, tenant_id, file_id, extractor_version, detected_type, status,
+      text_storage_key, text_sha256, character_count, created_at
+    ) values (
+      ${`extract-${ws.id}-task`}, ${tenantId}, ${`file-${ws.id}-task`}, 'm4-basic-v1', 'text', 'succeeded',
+      ${`text/${ws.id}-task`}, ${'b'.repeat(64)}, 16, now()
+    )
+  `
+  assert.equal((await content.listArtifacts(ws.viewer)).find(artifact => artifact.name === `${ws.id}-task.txt`)?.canReference, true)
+
   // 任务被移除后成果保留，但不再标注所属任务。
   await waitForRun(running.latestRunId!)
   assert.equal((await api('DELETE', `${base}/workspaces/${ws.id}/project-tasks/${task.id}`, { as: ws.member })).status, 200)
