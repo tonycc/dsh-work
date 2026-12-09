@@ -632,6 +632,9 @@ test.describe('MODE-E2E-17 @ 同事站内提醒（P1）', () => {
         return ((await response.json()).data.items as unknown[]).length
       }).toBe(0)
       await expect(groupRow.getByTestId('conversation-mention')).toHaveCount(0)
+      // 接收人仍停在该群组时，新的 @ 会随实时刷新直接记为已读；先离开群组再触发第二次提醒。
+      await receiver.page.goto('/c/groups')
+      await expect(receiver.page.getByRole('heading', { name: '群组', exact: true })).toBeVisible()
 
       // 第 5 步：再被 @ 一次后移出空间，提醒不再显示。
       const preset = page.getByRole('button', { name: '改为讨论' })
