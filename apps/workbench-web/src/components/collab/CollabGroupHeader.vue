@@ -6,7 +6,8 @@ import type { Workspace } from '@/types/domain'
 
 /**
  * 群组头部（S5d，12.3；2026-12 改进第 3 步）：一行内依次是群组名称与成员数、“＋”添加成员（空间成员）、
- * “对话 / 任务 / 文件 / 成果 / 档案”页签，右侧固定“新建任务”与“⋯”群信息。窄屏时页签单独占一行。
+ * “对话 / 任务 / 文件 / 成果”页签，右侧固定“拆解项目”“新建任务”与“⋯”群信息。窄屏时页签单独占一行，
+ * 两个按钮只留图标，标题行优先给群名。
  * 数据来自项目空间详情的同一份状态。
  */
 const props = defineProps<{
@@ -72,6 +73,8 @@ useContainerPageTitle(() => props.workspace.name)
         class="collab-group-header__plan"
         :icon="Share"
         data-testid="collab-plan-project"
+        aria-label="拆解项目"
+        title="拆解项目"
         @click="emit('plan-project', plannerName)"
       >
         拆解项目
@@ -82,6 +85,8 @@ useContainerPageTitle(() => props.workspace.name)
         type="primary"
         :icon="Plus"
         data-testid="collab-create-task"
+        aria-label="新建任务"
+        title="新建任务"
         @click="emit('create-task')"
       >
         新建任务
@@ -237,7 +242,12 @@ useContainerPageTitle(() => props.workspace.name)
   .collab-group-header { padding: 6px 12px 0; }
   .collab-group-header__top { min-height: 0; row-gap: 4px; }
   .collab-group-header__back { display: grid; }
-  .collab-group-header__title { flex: 1 1 0; }
+  .collab-group-header__title { flex: 1 1 0; overflow: hidden; }
+  .collab-group-header__plan,
+  .collab-group-header__create { width: 32px; height: 32px; padding: 0; }
+  .collab-group-header__plan + .collab-group-header__create { margin-left: 0; }
+  .collab-group-header__plan :deep(.el-icon + span),
+  .collab-group-header__create :deep(.el-icon + span) { display: none; }
   .collab-group-header__spacer { display: none; }
   .collab-group-header__tabs { order: 1; flex: 1 0 100%; gap: 16px; margin-left: 0; }
   .collab-group-header__tab { padding: 6px 2px 8px; }

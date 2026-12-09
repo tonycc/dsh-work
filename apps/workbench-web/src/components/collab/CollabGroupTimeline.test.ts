@@ -170,7 +170,8 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
       mentionOptions: [{ id: 'wam-1', name: '库存助手' }, { id: 'wam-plan', name: '规划助手' }],
       plannerMemberId: 'wam-plan',
     } as never)
-    expect(wrapper.text()).toContain('发送后交给 @库存助手 执行')
+    expect(wrapper.get('[data-testid="group-preset"]').text()).toBe('@库存助手')
+    expect(wrapper.find('[aria-label="改为讨论"]').exists()).toBe(true)
   })
 
   it('“拆解项目”的草稿填进输入框，并通知宿主已填入', async () => {
@@ -222,7 +223,7 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
       { id: 'wam-2', name: '排产助手', kind: 'agent' },
       ...colleagueOptions,
     ])
-    expect(wrapper.text()).toContain('@ 同事只提醒对方')
+    expect(wrapper.find('.collab-group-timeline__preset').exists()).toBe(false)
     const store = useTaskStore()
     const post = vi.spyOn(store, 'postSessionMessage').mockResolvedValue(undefined as never)
     const start = vi.spyOn(store, 'startRunWithSessionFiles').mockResolvedValue({ id: 'run-z' } as TaskRun)

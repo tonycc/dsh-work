@@ -556,18 +556,30 @@ onBeforeUnmount(() => {
             <el-tag closable effect="plain" @close="emit('clear-file')">{{ pendingFile.name }}</el-tag>
           </div>
           <p v-if="singleAgent" class="collab-group-timeline__preset">
-            <template v-if="preselect">
-              发送后交给 @{{ singleAgent.name }} 执行（只 @ 同事时作为讨论发送）
-              <button type="button" class="collab-group-timeline__preset-toggle" @click="preselect = false">
-                <el-icon><Close /></el-icon>改为讨论
+            <span v-if="preselect" class="collab-group-timeline__preset-chip is-on" data-testid="group-preset">
+              @{{ singleAgent.name }}
+              <button
+                type="button"
+                class="collab-group-timeline__preset-toggle"
+                aria-label="改为讨论"
+                title="改为讨论"
+                @click="preselect = false"
+              >
+                <el-icon><Close /></el-icon>
               </button>
-            </template>
-            <template v-else>
-              不 @ Agent 的消息只是讨论，不会触发执行
-              <button type="button" class="collab-group-timeline__preset-toggle" @click="preselect = true">交给 @{{ singleAgent.name }}</button>
-            </template>
+            </span>
+            <button
+              v-else
+              type="button"
+              class="collab-group-timeline__preset-chip collab-group-timeline__preset-toggle"
+              :aria-label="`交给 @${singleAgent.name}`"
+              :title="`交给 @${singleAgent.name}`"
+              data-testid="group-preset"
+              @click="preselect = true"
+            >
+              @{{ singleAgent.name }}
+            </button>
           </p>
-          <p v-else class="collab-group-timeline__preset">群聊中 @ Agent 才会执行，@ 同事只提醒对方，其他消息只是成员间讨论。</p>
           <TaskComposer
             ref="composer"
             compact
@@ -768,13 +780,38 @@ onBeforeUnmount(() => {
   background: var(--collab-canvas, var(--dsh-color-canvas));
 }
 
-.collab-group-timeline__preset-toggle {
+/* 唯一工作 Agent 预选：实心胶囊表示发送即交给它执行，点 × 改为讨论；虚线胶囊表示讨论，点它再交给 Agent。 */
+.collab-group-timeline__preset-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px dashed var(--dsh-color-border-strong);
+  border-radius: 12px;
+  color: var(--dsh-color-muted);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.collab-group-timeline__preset-chip.is-on {
+  padding-right: 4px;
+  border: 1px solid transparent;
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+  cursor: default;
+}
+
+.collab-group-timeline__preset-chip.is-on .collab-group-timeline__preset-toggle {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
   padding: 0;
   border: 0;
-  color: var(--el-color-primary);
+  border-radius: 50%;
+  color: inherit;
   background: transparent;
   cursor: pointer;
 }
