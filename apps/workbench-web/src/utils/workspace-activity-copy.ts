@@ -19,6 +19,8 @@ export interface WorkspaceActivityDescriptor {
   safeMetadata?: Record<string, unknown> | null
   /** 宿主从文件列表解析出的文件名；解析不到时省略。 */
   fileName?: string
+  /** 服务端按当前任务解析出的任务标题；任务已移除或非任务动态时为空。 */
+  taskTitle?: string | null
 }
 
 const ROLE_LABELS: Record<string, string> = {
@@ -55,6 +57,19 @@ function versionLabel(value: unknown): string | null {
   return `V${numeric}`
 }
 
+/** 元数据里的名称（Agent 名、负责人名）：只接受非空字符串，过长截断。 */
+function nameValue(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.trim()) return null
+  const trimmed = value.trim()
+  return trimmed.length > 40 ? `${trimmed.slice(0, 40)}…` : trimmed
+}
+
+function taskLabel(taskTitle: unknown): string | null {
+  if (typeof taskTitle !== 'string' || !taskTitle.trim()) return null
+  const trimmed = taskTitle.trim()
+  return `任务“${trimmed.length > 60 ? `${trimmed.slice(0, 60)}…` : trimmed}”`
+}
+
 function fileLabel(fileName: string | undefined): string {
   return fileName ? `文件“${fileName}”` : '一个文件'
 }
@@ -63,6 +78,7 @@ function fileLabel(fileName: string | undefined): string {
 export function describeWorkspaceActivity(input: WorkspaceActivityDescriptor): string {
   const actor = actorName(input.actorDisplayName)
   const metadata = input.safeMetadata ?? {}
+  const task = taskLabel(input.taskTitle)
 
   switch (input.kind) {
     case 'member_added': {
@@ -107,10 +123,27 @@ export function describeWorkspaceActivity(input: WorkspaceActivityDescriptor): s
       const version = versionLabel(metadata['versionNo'])
       return version ? `${actor} 更新了项目简报（${version}）` : `${actor} 更新了项目简报`
     }
-    case 'project_task_created':
-      return metadata['assigneeType'] === 'agent' ? `${actor} 创建了一项 Agent 任务` : `${actor} 创建了一项任务`
+    case 'project_task_created': {
+      const agentTask = metadata['assigneeType'] === 'agent'
+      if (task) return agentTask ? `${actor} 创建了 Agent ${task}` : `${actor} 创建了${task}`
+      return agentTask ? `${actor} 创建了一项 Agent 任务` : `${actor} 创建了一项任务`
+    }
     case 'project_task_completed':
-      return `${actor} 完成了一项任务`
+      return task ? `${actor} 完成了${task}` : `${actor} 完成了一项任务`
+    case 'project_task_reassigned': {
+      const assignee = nameValue(metadata['assigneeName'])
+      if (task && assignee) return `${actor} 把${task}改派给 ${assignee}`
+      if (assignee) return `${actor} 把一项任务改派给 ${assignee}`
+      return task ? `${actor} 改派了${task}` : `${actor} 改派了一项任务`
+    }
+    case 'project_task_run_succeeded': {
+      const agent = nameValue(metadata['agentName']) ?? 'Agent'
+      return task ? `${agent} 完成了${task}的一次执行` : `${agent} 完成了一次任务执行`
+    }
+    case 'project_task_run_failed': {
+      const agent = nameValue(metadata['agentName']) ?? 'Agent'
+      return task ? `${agent} 执行${task}失败` : `${agent} 的一次任务执行失败`
+    }
     default:
       // 服务端 kind 是闭合集合，但响应值仍可能越界（版本错配/被篡改）。渲染一句中性
       // 文案而不是空白行，也绝不回退去展示 objectId。

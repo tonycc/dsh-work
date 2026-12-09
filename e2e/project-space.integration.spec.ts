@@ -348,7 +348,8 @@ test.describe('PS-E2E-08 执行规则（项目空间 S4）', () => {
     await dialog.getByTestId('project-task-assignee').click()
     await page.getByRole('option', { name: /项目空间助手/ }).click()
     const rule = dialog.getByTestId('project-task-schedule-editor')
-    await expect(rule.getByRole('radio', { name: '每天' })).toBeChecked()
+    await expect(rule.getByRole('radio', { name: '手动' })).toBeChecked()
+    await expect(rule.getByTestId('project-task-schedule-time')).toHaveCount(0)
     await rule.getByText('工作日', { exact: true }).click()
     await dialog.getByRole('button', { name: '保存并立即执行' }).click()
     await expect(dialog).toBeHidden()
@@ -377,6 +378,11 @@ test.describe('PS-E2E-08 执行规则（项目空间 S4）', () => {
     await expect(page.getByTestId('task-conversation-run').filter({ hasText: /定时执行 · 执行完成/ }))
       .toHaveCount(1, { timeout: 20_000 })
     await expect(page.getByText('按任务说明执行本期工作')).toHaveCount(0)
+
+    // Agent 执行结果写进空间的最近动态，带任务标题。
+    await page.goto(`/workspaces/${seed.workspaceId}?tab=tasks`)
+    await expect(page.locator('.workspace-activity').filter({ hasText: `项目空间助手 完成了任务“${title}”的一次执行` }).first())
+      .toBeVisible({ timeout: 20_000 })
   })
 
 })

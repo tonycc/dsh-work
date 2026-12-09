@@ -511,6 +511,9 @@ export type WorkspaceActivityKind =
   | 'brief_updated'
   | 'project_task_created'
   | 'project_task_completed'
+  | 'project_task_reassigned'
+  | 'project_task_run_succeeded'
+  | 'project_task_run_failed'
 
 export type WorkspaceActivityObjectType = 'member' | 'agent_member' | 'file' | 'workspace' | 'brief' | 'project_task'
 
@@ -651,7 +654,7 @@ export interface ProjectTaskInput {
   assignee: { type: 'employee' | 'agent'; id: string }
   inputFileIds?: string[]
   dueDate?: string | null
-  /** S4：Agent 任务的执行规则；不传时服务端默认每天 09:00。 */
+  /** S4：Agent 任务的执行规则；不传时服务端默认手动。 */
   schedule?: ProjectTaskScheduleInput
   /** S4：新建时“保存并立即执行”。 */
   startNow?: boolean
@@ -670,6 +673,8 @@ export interface WorkspaceActivityItem {
   objectId: string
   /** safeMetadata：仅含 id／角色／版本号白名单，不含名称与正文。 */
   safeMetadata: Record<string, unknown>
+  /** 任务类动态：服务端按当前任务解析的标题；任务已移除时为 null。 */
+  taskTitle?: string | null
   occurredAt: string
 }
 
