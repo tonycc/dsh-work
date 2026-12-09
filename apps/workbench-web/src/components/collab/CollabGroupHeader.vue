@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, MoreFilled, Plus } from '@element-plus/icons-vue'
+import { ArrowLeft, MoreFilled, Plus, Share } from '@element-plus/icons-vue'
 
 import { useContainerPageTitle } from '@/composables/useContainerPageTitle'
 import type { Workspace } from '@/types/domain'
@@ -15,12 +15,15 @@ const props = defineProps<{
   activeTab: string
   canManageMembers: boolean
   canCreateTask?: boolean
+  /** 可发起执行的规划助手成员名称；为空时不显示“拆解项目”。 */
+  plannerName?: string | null
   infoOpen: boolean
 }>()
 const emit = defineEmits<{
   'select-tab': [tab: string]
   'add-member': []
   'create-task': []
+  'plan-project': [plannerName: string]
   'toggle-info': []
   back: []
 }>()
@@ -64,6 +67,15 @@ useContainerPageTitle(() => props.workspace.name)
         </button>
       </nav>
       <span class="collab-group-header__spacer" aria-hidden="true"></span>
+      <el-button
+        v-if="canCreateTask && plannerName"
+        class="collab-group-header__plan"
+        :icon="Share"
+        data-testid="collab-plan-project"
+        @click="emit('plan-project', plannerName)"
+      >
+        拆解项目
+      </el-button>
       <el-button
         v-if="canCreateTask"
         class="collab-group-header__create"
@@ -113,6 +125,7 @@ useContainerPageTitle(() => props.workspace.name)
   flex: 1;
 }
 
+.collab-group-header__plan,
 .collab-group-header__create {
   flex: 0 0 auto;
 }

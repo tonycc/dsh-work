@@ -24,6 +24,7 @@ import { PostgresProjectArchiveService } from '../modules/workbench/application/
 import { PostgresProjectService } from '../modules/workbench/application/postgres-project-service.ts'
 import { ProjectTaskTools } from '../modules/workbench/application/project-task-tools.ts'
 import { PostgresWorkspaceAgentMemberService } from '../modules/workbench/application/postgres-workspace-agent-member-service.ts'
+import { listWorkbenchAgentEntries, PROJECT_PLANNER_AGENT_ID } from '../modules/agent/agent-workbench-directory.ts'
 import { RequestError } from '../domain/request-errors.ts'
 import { PlatformToolError } from '../modules/runtime/platform-tool-contract.ts'
 import { fixtureAgentSpec } from '../testing/agent-spec-fixture.ts'
@@ -104,6 +105,15 @@ test('list / get 返回本空间任务与可指派成员，不含任务对话内
   assert.ok(listed.members.some(item => item.type === 'employee' && item.id === space.member))
   assert.ok(listed.members.some(item => item.type === 'agent' && item.id === space.agentMemberId))
   assert.ok(!JSON.stringify(listed).includes('任务对话'))
+  // 方案 14.4：拆解项目需要项目目标——列表带当前项目简报；Agent 成员带简介，便于按职责分配。
+  assert.equal((listed as unknown as { brief: unknown }).brief, null)
+  assert.equal(
+    (listed.members.find(item => item.id === space.agentMemberId) as { description?: string } | undefined)?.description,
+    'S6 集成测试助手。',
+  )
+  await projects.saveBrief(space.id, space.owner, { content: '本季度把渠道退货率降到 3% 以下', dueDate: '2099-03-31' })
+  const withBrief = await tools.list({}, manifest(space.member), signal) as { brief: { content: string; dueDate: string | null } | null }
+  assert.deepEqual(withBrief.brief, { content: '本季度把渠道退货率降到 3% 以下', dueDate: '2099-03-31' })
 
   const existing = listed.tasks.find(task => task.title === '已有员工任务')!
   const detail = await tools.get({ taskId: existing.id }, manifest(space.member), signal) as {
@@ -111,6 +121,25 @@ test('list / get 返回本空间任务与可指派成员，不含任务对话内
   }
   assert.equal(detail.task.id, existing.id)
   assert.equal(detail.task.description, '说明')
+})
+
+test('迁移 0172：内置规划助手已发布、开启项目任务管理，补加到现有项目空间，不进入员工的 AI 同事目录', async () => {
+  const [planner] = await database<{ status: string; spec: { capabilities: { projectTasks: boolean } }; approved: boolean }[]>`
+    select a.status, av.agent_spec as spec,
+           exists (select 1 from agent_capability_approvals c
+                    where c.tenant_id = a.tenant_id and c.agent_id = a.id and c.capability_key = 'switch:projectTasks') as approved
+      from agents a join agent_versions av on av.tenant_id = a.tenant_id and av.id = a.active_version_id
+     where a.tenant_id = ${tenantId} and a.id = ${PROJECT_PLANNER_AGENT_ID}`
+  assert.equal(planner?.status, 'published')
+  assert.equal(planner?.spec.capabilities.projectTasks, true)
+  assert.equal(planner?.approved, true)
+  const [member] = await database<{ status: string }[]>`
+    select status from workspace_agent_members
+     where tenant_id = ${tenantId} and workspace_id = 'ws-supply' and agent_id = ${PROJECT_PLANNER_AGENT_ID}`
+  assert.equal(member?.status, 'available')
+  const directory = await listWorkbenchAgentEntries(database, space.member)
+  assert.ok(directory.length > 0)
+  assert.ok(!directory.some(entry => entry.id === PROJECT_PLANNER_AGENT_ID))
 })
 
 test('create：发起人归因 + via；Agent 任务固定手动且不立即执行', async () => {

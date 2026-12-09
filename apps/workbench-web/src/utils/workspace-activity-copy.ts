@@ -124,6 +124,11 @@ export function describeWorkspaceActivity(input: WorkspaceActivityDescriptor): s
       return version ? `${actor} 更新了项目简报（${version}）` : `${actor} 更新了项目简报`
     }
     case 'project_task_created': {
+      const batch = typeof metadata['batchCount'] === 'number' ? metadata['batchCount'] : 0
+      if (batch > 1) {
+        const via = nameValue(metadata['viaAgentName'])
+        return via ? `${actor} 经 ${via} 新建了 ${batch} 个任务` : `${actor} 新建了 ${batch} 个任务`
+      }
       const agentTask = metadata['assigneeType'] === 'agent'
       if (task) return agentTask ? `${actor} 创建了 Agent ${task}` : `${actor} 创建了${task}`
       return agentTask ? `${actor} 创建了一项 Agent 任务` : `${actor} 创建了一项任务`

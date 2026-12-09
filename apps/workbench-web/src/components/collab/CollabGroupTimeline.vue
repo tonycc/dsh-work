@@ -41,8 +41,12 @@ const props = defineProps<{
   focusSessionId?: string
   /** 文件页签“引用到对话”带来的空间文件。 */
   pendingFile: WorkspaceFile | null
+  /** 内置规划助手成员：只在拆解项目时 @，不作为“只有一个 Agent 时预选”的对象。 */
+  plannerMemberId?: string | null
+  /** 头部“拆解项目”：每次 seq 递增时把 text 填进输入框，由人发送。 */
+  draftRequest?: { seq: number; text: string } | null
 }>()
-const emit = defineEmits<{ 'clear-file': []; 'open-info': [] }>()
+const emit = defineEmits<{ 'clear-file': []; 'open-info': []; 'draft-applied': [] }>()
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -59,8 +63,18 @@ const scroller = ref<HTMLElement>()
 const expandedQuiet = ref<Set<string>>(new Set())
 let generation = 0
 
+const composer = ref<InstanceType<typeof TaskComposer> | null>(null)
+let handledDraftSeq = 0
+watch([() => props.draftRequest, composer], ([request, instance]) => {
+  if (!request || !instance || request.seq <= handledDraftSeq) return
+  handledDraftSeq = request.seq
+  instance.setDraft(request.text)
+  emit('draft-applied')
+}, { immediate: true })
+
 /** 只有一个可发起的 Agent 成员时预选它（3.4）；用户可取消改为纯讨论。 */
-const singleAgent = computed(() => props.mentionOptions.length === 1 ? props.mentionOptions[0] : undefined)
+const workAgents = computed(() => props.mentionOptions.filter(option => option.id !== props.plannerMemberId))
+const singleAgent = computed(() => workAgents.value.length === 1 ? workAgents.value[0] : undefined)
 const composerOptions = computed<MentionOption[]>(() => [
   ...props.mentionOptions.map(option => ({ ...option, kind: 'agent' as const })),
   ...(props.colleagueOptions ?? []),
@@ -70,7 +84,10 @@ watch(singleAgent, () => { preselect.value = true })
 
 type MessageItem = Extract<WorkspaceTimelineItem, { kind: 'message' }>
 /** 显示条目：消息带格式化好的时间，可直接作为消息组件的 props。 */
-type DisplayItem = (Exclude<WorkspaceTimelineItem, { kind: 'message' }> | (MessageItem & { createdAt: string })) & { divider?: string }
+type TaskItem = Extract<WorkspaceTimelineItem, { kind: 'task' }>
+/** 同一次 Agent 执行新建的多个任务（规划助手拆解项目）合为一张汇总卡片（方案 14.4）。 */
+interface TaskBatchItem { kind: 'task-batch'; id: string; at: string; actorName: string | null; viaAgentName: string | null; tasks: TaskItem[] }
+type DisplayItem = (Exclude<WorkspaceTimelineItem, { kind: 'message' }> | (MessageItem & { createdAt: string }) | TaskBatchItem) & { divider?: string }
 type RunItem = Extract<WorkspaceTimelineItem, { kind: 'run' }>
 
 /** 已加载范围内有 Agent 回复的执行：执行记录由回复代表，不再单独显示。 */
@@ -96,13 +113,46 @@ function displayItem(item: WorkspaceTimelineItem, divider: string | undefined): 
 /** 旧到新显示；讨论消息与执行换到另一段会话时插入“话题 · 时间”分隔。 */
 const displayItems = computed<DisplayItem[]>(() => {
   let session: string | undefined
-  return [...items.value].reverse().filter(item => item.kind !== 'run' || !repliedRunIds.value.has(item.runId)).map(item => {
+  const list = [...items.value].reverse().filter(item => item.kind !== 'run' || !repliedRunIds.value.has(item.runId)).map(item => {
     if (item.kind !== 'message' && item.kind !== 'run') return displayItem(item, undefined)
     if (item.sessionId === session) return displayItem(item, undefined)
     session = item.sessionId
     return displayItem(item, `${item.sessionTitle} · ${formatTime(item.at)}`)
   })
+  return groupCreatedTasks(list)
 })
+
+function batchRunId(item: DisplayItem) {
+  return item.kind === 'task' && item.event === 'created' && item.viaRunId ? item.viaRunId : null
+}
+
+/** 同一执行新建的任务之间只隔着这次执行的回复等条目时也合并：按 viaRunId 收拢到第一张卡片的位置。 */
+function groupCreatedTasks(list: DisplayItem[]): DisplayItem[] {
+  const counts = new Map<string, number>()
+  for (const item of list) {
+    const runId = batchRunId(item)
+    if (runId) counts.set(runId, (counts.get(runId) ?? 0) + 1)
+  }
+  const batches = new Map<string, TaskBatchItem>()
+  const result: DisplayItem[] = []
+  for (const item of list) {
+    const runId = batchRunId(item)
+    if (!runId || (counts.get(runId) ?? 0) < 2) {
+      result.push(item)
+      continue
+    }
+    const task = item as TaskItem
+    const batch = batches.get(runId)
+    if (batch) {
+      batch.tasks.push(task)
+      continue
+    }
+    const next: TaskBatchItem = { kind: 'task-batch', id: `batch:${runId}`, at: task.at, actorName: task.actorName, viaAgentName: task.viaAgentName, tasks: [task] }
+    batches.set(runId, next)
+    result.push(next)
+  }
+  return result
+}
 
 /** 发送续写的讨论：最近一条讨论消息或执行记录所在的会话。 */
 const latestSessionId = computed(() =>
@@ -431,6 +481,30 @@ onBeforeUnmount(() => {
             />
 
             <article
+              v-else-if="item.kind === 'task-batch'"
+              class="collab-task-card"
+              data-testid="group-task-batch-card"
+            >
+              <header class="collab-task-card__head">
+                <span class="collab-task-card__icon" aria-hidden="true"><el-icon><Document /></el-icon></span>
+                <span class="collab-task-card__event">{{ item.actorName ?? '成员' }} 新建了 {{ item.tasks.length }} 个任务</span>
+                <span v-if="item.viaAgentName" class="collab-task-card__via">经 {{ item.viaAgentName }}</span>
+                <span class="collab-task-card__time">{{ formatTime(item.at) }}</span>
+              </header>
+              <ul class="collab-task-card__batch">
+                <li v-for="entry in item.tasks" :key="entry.id">
+                  <button type="button" class="collab-task-card__batch-row" :aria-label="`打开任务：${entry.task.title}`" @click="openTask(entry)">
+                    <span class="collab-task-card__batch-title">{{ entry.task.title }}</span>
+                    <span class="collab-task-card__batch-owner">{{ entry.task.assigneeName }}</span>
+                    <el-tag size="small" effect="plain" :type="entry.task.status === 'done' ? 'success' : entry.task.status === 'in_progress' ? 'primary' : 'info'">
+                      {{ entry.task.removed ? '已删除' : taskStatusLabels[entry.task.status] }}
+                    </el-tag>
+                  </button>
+                </li>
+              </ul>
+            </article>
+
+            <article
               v-else-if="item.kind === 'task'"
               class="collab-task-card"
               :class="{ 'collab-task-card--quiet': item.run?.quiet && !expandedQuiet.has(item.id) }"
@@ -495,6 +569,7 @@ onBeforeUnmount(() => {
           </p>
           <p v-else class="collab-group-timeline__preset">群聊中 @ Agent 才会执行，@ 同事只提醒对方，其他消息只是成员间讨论。</p>
           <TaskComposer
+            ref="composer"
             compact
             :mention-options="composerOptions"
             :files-require-mention="!(preselect && singleAgent)"
@@ -627,6 +702,32 @@ onBeforeUnmount(() => {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
+
+.collab-task-card__batch {
+  margin: 8px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--dsh-color-border);
+  list-style: none;
+}
+
+.collab-task-card__batch-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--dsh-color-border);
+  background: transparent;
+  cursor: pointer;
+  font-size: var(--dsh-font-size-caption);
+  text-align: left;
+}
+
+.collab-task-card__batch li:last-child .collab-task-card__batch-row { border-bottom: 0; }
+.collab-task-card__batch-row:hover { background: var(--collab-row-hover, var(--dsh-color-canvas)); }
+.collab-task-card__batch-title { min-width: 0; flex: 1; overflow: hidden; color: var(--dsh-color-ink); text-overflow: ellipsis; white-space: nowrap; }
+.collab-task-card__batch-owner { flex: 0 0 auto; color: var(--dsh-color-muted); }
 
 .collab-task-card__quiet {
   width: 100%;

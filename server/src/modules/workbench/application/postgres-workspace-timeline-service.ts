@@ -55,6 +55,8 @@ export type WorkspaceTimelineItem =
       actorName: string | null
       /** 经 Agent 写入时标注“经 某 Agent”（S6）。 */
       viaAgentName: string | null
+      /** 经 Agent 新建任务的那次执行（2026-12 第 4 步）：同一执行新建的多个任务在群聊中合为一张汇总卡片。 */
+      viaRunId?: string | null
       task: {
         id: string
         title: string
@@ -256,7 +258,7 @@ export class PostgresWorkspaceTimelineService {
         union all
         select p.kind, p.id, p.at,
                jsonb_build_object('event', 'created', 'actorName', cu.display_name,
-                 'viaAgentName', t.created_via ->> 'agentName',
+                 'viaAgentName', t.created_via ->> 'agentName', 'viaRunId', t.created_via ->> 'runId',
                  'task', ${taskJson(sql)}, 'run', null, 'note', null)
           from page p
           join tasks t on t.id = p.task_id

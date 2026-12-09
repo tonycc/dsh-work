@@ -236,6 +236,24 @@
 **覆盖：** 第 1 步由 P1 浏览器旅程覆盖；第 2、3 步由组件单测与服务端集成测试覆盖；第 4、5 步由服务端集成测试与首句提取单测覆盖。
 **未覆盖：** 改写进展的浏览器旅程；真实 DSH 回复的首句质量（P2）。
 
+### PS-E2E-11 规划助手拆解项目（2026-12 改进第 4 步）
+
+**优先级：** P1
+**角色：** 项目空间成员
+**运行层级：** P1 浏览器旅程（受控 Runtime）+ 服务端集成测试 + 组件单测
+**前置数据：** 专用可丢弃 PostgreSQL；项目空间含规划助手（迁移 0172）与一个可用 Agent 成员
+**spec：** `e2e/project-space.integration.spec.ts`、`server/src/http/project-task-tools.integration.test.ts`、`server/src/http/workspace-agent-member-api.integration.test.ts`、`server/src/http/workspace-timeline-api.integration.test.ts`、`apps/workbench-web/src/components/collab/CollabGroupTimeline.test.ts`、`apps/workbench-web/src/components/collab/CollabGroupHeader.test.ts`、`apps/workbench-web/src/utils/workspace-activity.test.ts`
+**方案：** [项目空间方案第 14.4 节](../../docs/design/project-space-plan.md)
+
+1. 协作模式群组标题行点“拆解项目”：切到对话页签，群聊输入框填好“@规划助手 按项目目标拆解任务，直接加到任务列表”并聚焦，未自动发送。
+2. 规划助手已预置、开启项目任务管理并加入现有项目空间；新建项目空间自动加入；员工的 AI 同事目录中没有规划助手。
+3. `project_tasks_list` 返回项目简报与 Agent 成员简介。
+4. 同一次执行新建的多个任务：群聊中合为一张“新建了 N 个任务 · 经 规划助手”的卡片，点任务进入任务详情；最近动态合为一条“经 规划助手 新建了 N 个任务”。
+
+**验收：** 拆解由人发送后经既有 Run 链路执行，任务经项目任务工具直接创建，不需人确认。
+**覆盖：** 第 1 步由 P1 浏览器旅程覆盖；第 2、3 步由服务端集成测试覆盖；第 4 步由服务端集成测试（`viaRunId`）与组件单测覆盖。
+**未覆盖：** 真实 DSH 下规划助手的拆解质量（P2，需真实模型）。
+
 ### PS-S6-01 Agent 查看与维护项目任务（项目空间 S6）
 
 **优先级：** P1（工具与权限）+ P0（结果卡片展示）

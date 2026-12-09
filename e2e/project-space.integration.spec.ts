@@ -546,6 +546,21 @@ test.describe('MODE-E2E-16 协作模式群组任务详情（D37）', () => {
   })
 })
 
+test.describe('PS-E2E-11 规划助手拆解项目（2026-12 第 4 步）', () => {
+  test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00002' } })
+
+  test('标题行“拆解项目”切到对话页签，在群聊输入框填好 @规划助手 的请求，由人发送', async ({ page }) => {
+    const seed = await loadSeed(page)
+    await page.request.put('/api/workbench/v1/me/preferences', { data: { uiMode: 'collab' } })
+    await page.goto(`/c/chats/group/${seed.workspaceId}?tab=tasks`)
+    await page.getByRole('button', { name: '拆解项目', exact: true }).click()
+    await expect(page).toHaveURL(new RegExp(`/c/chats/group/${seed.workspaceId}$`))
+    const chat = page.getByRole('region', { name: '群聊' })
+    await expect(composerInput(chat)).toHaveValue('@规划助手 按项目目标拆解任务，直接加到任务列表')
+    await expect(composerInput(chat)).toBeFocused()
+  })
+})
+
 test.describe('MODE-E2E-09 协作模式归档群组（S5d）', () => {
   // 归档夹具空间的成员是负责人 U00001（与 PS-E2E-04 归档用例同一身份）。
   test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00001' } })

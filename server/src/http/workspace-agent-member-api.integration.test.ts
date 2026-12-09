@@ -1222,12 +1222,16 @@ test('创建团队空间自动加入默认 Agent 成员并派生 agent_member �
   assert.equal(created.status, 201)
   const workspace = created.body.data as { id: string }
 
-  const members = await database<AgentMemberRow[]>`
+  // 方案 14.4：内置规划助手随新空间加入（与所选 Agent 同一组写入）。
+  const allMembers = await database<AgentMemberRow[]>`
     select id, agent_id as "agentId", agent_version_id as "agentVersionId",
            status, added_by as "addedBy"
       from workspace_agent_members
      where tenant_id = ${tenantId} and workspace_id = ${workspace.id}
   `
+  assert.deepEqual(allMembers.map(member => member.agentId).sort(), ['agent-dsh-work-assistant', 'agent-project-planner'])
+  assert.ok(allMembers.every(member => member.status === 'available' && member.addedBy === ownerId))
+  const members = allMembers.filter(member => member.agentId === 'agent-dsh-work-assistant')
   assert.equal(members.length, 1)
   assert.equal(members[0]?.agentId, 'agent-dsh-work-assistant')
   assert.equal(members[0]?.status, 'available')
@@ -1243,7 +1247,7 @@ test('创建团队空间自动加入默认 Agent 成员并派生 agent_member �
   for (const source of sources) {
     assert.equal(source.sourceType, 'agent_member')
     assert.equal(source.status, 'active')
-    assert.equal(source.sourceRefId, members[0]?.id)
+    assert.ok(allMembers.some(member => member.id === source.sourceRefId))
   }
   assert.ok(sources.some(source => source.capabilityType === 'agent' && source.capabilityVersionId === members[0]?.agentVersionId))
 })
@@ -1294,9 +1298,17 @@ test('新建项目空间加入所选 Agent；未选择或不可加入的 Agent �
   const workspace = created.body.data as { id: string; name: string }
   assert.equal(workspace.name, '新品上市')
   const rows = await agentMemberRows(workspace.id)
-  assert.deepEqual(rows.map(row => [row.agentId, row.status, row.addedBy]), [[agent.id, 'available', ownerId]])
+  // 方案 14.4：内置规划助手随新空间加入。
+  assert.deepEqual(
+    rows.map(row => [row.agentId, row.status, row.addedBy]).sort(),
+    [[agent.id, 'available', ownerId], ['agent-project-planner', 'available', ownerId]].sort(),
+  )
+  const planner = rows.find(row => row.agentId === 'agent-project-planner')!
+  const removedPlanner = await api('DELETE', `/api/workbench/v1/workspaces/${workspace.id}/agent-members/${planner.id}`, { as: ownerId })
+  assert.equal(removedPlanner.status, 200)
 
-  const last = await api('DELETE', `/api/workbench/v1/workspaces/${workspace.id}/agent-members/${rows[0]!.id}`, { as: ownerId })
+  const selected = rows.find(row => row.agentId === agent.id)!
+  const last = await api('DELETE', `/api/workbench/v1/workspaces/${workspace.id}/agent-members/${selected.id}`, { as: ownerId })
   assert.equal(last.status, 409)
   assert.match(errorMessage(last), /至少需要保留一个 Agent 成员/)
 })
@@ -1368,7 +1380,7 @@ test('新建项目空间时一并加入同事：候选不含本人、数据范�
     { userId: narrowId, role: 'member', addedBy: ownerId },
     { userId: wideId, role: 'member', addedBy: ownerId },
   ].sort((a, b) => a.userId.localeCompare(b.userId)))
-  assert.deepEqual((await agentMemberRows(workspaceId)).map(row => row.agentId), [agent.id])
+  assert.deepEqual((await agentMemberRows(workspaceId)).map(row => row.agentId).sort(), [agent.id, 'agent-project-planner'].sort())
   const activity = await database<{ objectId: string }[]>`
     select object_id as "objectId" from workspace_activity_events
      where tenant_id = ${tenantId} and workspace_id = ${workspaceId} and kind = 'member_added' order by object_id`

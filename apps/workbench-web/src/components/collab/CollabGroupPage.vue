@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import CollabGroupHeader from './CollabGroupHeader.vue'
@@ -24,6 +24,9 @@ provideSpaceRoutes(collabSpaceRoutes)
 const infoOpen = computed(() => route.query.info === '1')
 const addMembersRequest = ref(0)
 const createTaskRequest = ref(0)
+/** “拆解项目”：切到对话页签，在群聊输入框填好 @规划助手 的请求，由人发送（方案 14.4）。 */
+const draftRequest = ref<{ seq: number; text: string } | null>(null)
+let draftSeq = 0
 const pendingFile = ref<WorkspaceFile | null>(null)
 const focusSessionId = computed(() => typeof route.query.session === 'string' ? route.query.session : undefined)
 
@@ -43,16 +46,24 @@ function setInfoOpen(open: boolean) {
 
 /** 切换页签回到群组首页（离开任务详情或执行详情），对话页签不写参数。 */
 function selectTab(tab: string) {
-  void router.replace({
+  return router.replace({
     name: 'collab-group-chat',
     params: { id: props.workspaceId },
     query: withQuery({ tab: tab === 'chat' ? undefined : tab, session: undefined }),
   })
 }
 
+/** 先切到对话页签，群聊输入框可见后再填入草稿（隐藏时无法聚焦）。 */
+async function planProject(plannerName: string) {
+  await selectTab('chat')
+  await nextTick()
+  draftSeq += 1
+  draftRequest.value = { seq: draftSeq, text: `@${plannerName} 按项目目标拆解任务，直接加到任务列表` }
+}
+
 function useFile(file: WorkspaceFile) {
   pendingFile.value = file
-  selectTab('chat')
+  void selectTab('chat')
 }
 </script>
 
@@ -71,9 +82,10 @@ function useFile(file: WorkspaceFile) {
         <CollabGroupHeader
           v-bind="scope"
           :info-open="infoOpen"
-          @select-tab="selectTab"
+          @select-tab="tab => void selectTab(tab)"
           @add-member="addMembersRequest += 1"
           @create-task="createTaskRequest += 1"
+          @plan-project="planProject"
           @toggle-info="setInfoOpen(!infoOpen)"
           @back="emit('back')"
         />
@@ -85,11 +97,14 @@ function useFile(file: WorkspaceFile) {
           :archived="scope.archived"
           :role-known="scope.roleKnown"
           :mention-options="scope.mentionOptions"
+          :planner-member-id="scope.plannerMemberId"
           :colleague-options="scope.colleagueOptions"
           :has-agent-members="scope.hasAgentMembers"
           :focus-session-id="focusSessionId"
           :pending-file="pendingFile"
+          :draft-request="draftRequest"
           @clear-file="pendingFile = null"
+          @draft-applied="draftRequest = null"
           @open-info="setInfoOpen(true)"
         />
       </template>

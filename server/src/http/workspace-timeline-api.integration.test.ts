@@ -126,8 +126,16 @@ test('S6：群聊只显示经 Agent 的编辑、改派与状态推进；人直�
     const card = (result.body.data.items as Array<Record<string, any>>).find(item => item.id === 'td:s6-event-agent-edit')!
     assert.equal(card.event, 'edited')
     assert.equal(card.viaAgentName, '库存助手')
+
+    // 方案 14.4：经 Agent 新建的任务卡片带上那次执行，群聊据此把同一执行新建的任务合为一张汇总卡片。
+    await database`update project_tasks set created_via = ${database.json(via)} where tenant_id = ${tenantId} and id = 's5d-task-agent'`
+    const withVia = await get(member, `/workspaces/${workspaceId}/timeline`)
+    const created = (withVia.body.data.items as Array<Record<string, any>>).find(item => item.id === 'tc:s5d-task-agent')!
+    assert.equal(created.viaAgentName, '库存助手')
+    assert.equal(created.viaRunId, 's5d-run-d1')
   } finally {
     await database`delete from project_task_events where tenant_id = ${tenantId} and id like 's6-event-%'`
+    await database`update project_tasks set created_via = null where tenant_id = ${tenantId} and id = 's5d-task-agent'`
   }
 })
 

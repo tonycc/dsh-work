@@ -540,7 +540,9 @@ test('concurrent revokes of different sources serialize per workspace and never 
 test('listGrantSources groups active sources by capability and includes legacy sources', async () => {
   // The seeded ws-supply grants were backfilled with legacy_unresolved sources by migration 0022.
   await database.begin(async transaction => {
-    const groups = await grantSources.listGrantSources(transaction, 'ws-supply')
+    // 迁移 0172 为现有空间补加的规划助手授权来源是 agent_member，不属于旧数据。
+    const groups = (await grantSources.listGrantSources(transaction, 'ws-supply'))
+      .filter(group => group.capabilityVersionId !== 'agent-version-project-planner-1')
     // 种子的 Agent 与 Skill 授权；工具授权已随内置工具代码化删除。
     assert.equal(groups.length, 2)
     for (const group of groups) {

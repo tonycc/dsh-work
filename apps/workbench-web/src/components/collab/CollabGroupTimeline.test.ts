@@ -139,6 +139,48 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     expect(cards.find(card => card.text().includes('修改了任务'))!.text()).toContain('截止 2026-10-25 → 2026-10-24')
   })
 
+  it('同一次执行新建的多个任务合为一张汇总卡片，点任务进入任务详情（方案 14.4）', async () => {
+    const task = (id: string, title: string) => ({ id, title, status: 'todo' as const, assigneeType: 'employee' as const, assigneeName: '周衡', schedule: null, removed: false })
+    const created = (id: string, title: string, at: string) => ({
+      kind: 'task' as const, id: `tc:${id}`, at, event: 'created' as const, actorName: '周衡', viaAgentName: '规划助手', viaRunId: 'run-plan',
+      task: task(id, title), run: null, note: null,
+    })
+    api.getWorkspaceTimeline.mockResolvedValue({
+      workspaceId: 'ws-1',
+      items: [
+        { kind: 'message', id: 'm:r', at: '2026-10-09T00:02:00Z', sessionId: 's1', sessionTitle: '拆解', role: 'assistant', content: '已新建 2 个任务', senderId: null, senderName: null, agentName: '规划助手', runId: 'run-plan', runRequesterName: '周衡' },
+        created('p2', '整理渠道数据', '2026-10-09T00:01:00Z'),
+        created('p1', '访谈三家经销商', '2026-10-09T00:00:00Z'),
+      ],
+      nextCursor: null,
+    })
+    const wrapper = await mountTimeline()
+    expect(wrapper.findAll('[data-testid="group-task-card"]')).toHaveLength(0)
+    const card = wrapper.get('[data-testid="group-task-batch-card"]')
+    expect(card.text()).toContain('周衡 新建了 2 个任务')
+    expect(card.get('.collab-task-card__via').text()).toBe('经 规划助手')
+    const rows = card.findAll('.collab-task-card__batch-row')
+    expect(rows.map(row => row.text())).toEqual([expect.stringContaining('访谈三家经销商'), expect.stringContaining('整理渠道数据')])
+    await rows[1]!.trigger('click')
+    expect(router.push).toHaveBeenCalledWith(expect.stringContaining('/tasks/p2'))
+  })
+
+  it('规划助手不算作“只有一个 Agent 时预选”的对象：仍预选唯一的工作 Agent', async () => {
+    const wrapper = await mountTimeline({
+      mentionOptions: [{ id: 'wam-1', name: '库存助手' }, { id: 'wam-plan', name: '规划助手' }],
+      plannerMemberId: 'wam-plan',
+    } as never)
+    expect(wrapper.text()).toContain('发送后交给 @库存助手 执行')
+  })
+
+  it('“拆解项目”的草稿填进输入框，并通知宿主已填入', async () => {
+    const wrapper = await mountTimeline()
+    await wrapper.setProps({ draftRequest: { seq: 1, text: '@规划助手 按项目目标拆解任务，直接加到任务列表' } })
+    await flushPromises()
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('@规划助手 按项目目标拆解任务，直接加到任务列表')
+    expect(wrapper.emitted('draft-applied')).toHaveLength(1)
+  })
+
   it('opens the task detail and run detail inside the group', async () => {
     const wrapper = await mountTimeline()
     await wrapper.get('[aria-label="打开任务：库存周报"]').trigger('click')
