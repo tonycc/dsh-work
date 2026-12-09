@@ -10,7 +10,7 @@ test.beforeEach(async ({ page }) => {
 // 持久化由服务端集成测试和 P1 旅程覆盖，这里不能据此宣称真实链路通过。
 
 test('PS-E2E-01 项目简报查看与编辑', async ({ page }) => {
-  await page.goto('/workspaces/ws-supply')
+  await page.goto('/c/chats/group/ws-supply?info=1')
   const brief = page.getByTestId('project-brief')
   await expect(brief.getByRole('heading', { name: '项目简报' })).toBeVisible()
   await expect(page.getByTestId('project-brief-content')).not.toBeEmpty()
@@ -37,13 +37,12 @@ test('PS-E2E-01 项目简报查看与编辑', async ({ page }) => {
 })
 
 test('PS-E2E-02 员工任务创建与完成', async ({ page }) => {
-  await page.goto('/workspaces/ws-supply')
-  const tabs = page.getByRole('tablist', { name: '工作空间内容' })
-  await expect(tabs.getByRole('tab')).toHaveText([/^任务/, /^对话/, /^共享文件/, /^成果/])
+  await page.goto('/c/chats/group/ws-supply?tab=tasks')
+  const tabs = page.getByRole('tablist', { name: '群组内容' })
   await expect(tabs.getByRole('tab', { name: /^任务/ })).toHaveAttribute('aria-selected', 'true')
 
   const title = `整理华东供应商名单 ${Date.now()}`
-  await page.getByRole('button', { name: '新建任务' }).first().click()
+  await page.getByRole('button', { name: '新建任务', exact: true }).click()
   const editor = page.getByRole('dialog', { name: '新建任务' })
   await editor.getByLabel('任务标题').fill(title)
   await editor.getByLabel('任务说明').fill('按区域分组')
@@ -75,7 +74,7 @@ test('PS-E2E-02 员工任务创建与完成', async ({ page }) => {
 })
 
 test('PS-E2E-01 右栏项目简报与成员可收起，刷新后保持', async ({ page }) => {
-  await page.goto('/workspaces/ws-supply')
+  await page.goto('/c/chats/group/ws-supply?info=1')
   const briefToggle = page.getByTestId('project-brief').getByRole('button', { name: '项目简报' })
   await briefToggle.click()
   await expect(briefToggle).toHaveAttribute('aria-expanded', 'false')

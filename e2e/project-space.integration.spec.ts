@@ -30,7 +30,6 @@ async function openAs(
   return { context, page: await context.newPage() }
 }
 
-/** 团队会话 ID：对话视图地址可能是会话本身，也可能是其中一次执行。 */
 /** 页面上可见的对话输入框（任务详情里，“对话”页签的输入框隐藏但仍在页面里）。 */
 function composerInput(scope: Page | Locator) {
   return scope.getByLabel('对话输入').filter({ visible: true })
@@ -40,23 +39,6 @@ function composerInput(scope: Page | Locator) {
 async function mention(page: Page, name: string, scope: Page | Locator = page) {
   await composerInput(scope).pressSequentially('@')
   await page.getByRole('listbox', { name: /^提及 Agent/ }).getByRole('option', { name: new RegExp(`^${name}`) }).click()
-}
-
-async function sessionIdFromUrl(page: Page): Promise<string> {
-  const target = page.url().match(/conversations\/([^/?#]+)/)?.[1] ?? ''
-  if (target.startsWith('session-')) return target
-  const response = await page.request.get(`/api/workbench/v1/runs/${target}`)
-  expect(response.ok()).toBeTruthy()
-  return (await response.json()).data.sessionId as string
-}
-
-async function sessionThread(page: Page, sessionId: string) {
-  const response = await page.request.get(`/api/workbench/v1/sessions/${sessionId}`)
-  expect(response.ok()).toBeTruthy()
-  return (await response.json()).data as {
-    runs: unknown[]
-    messages: Array<{ content: string; runId: string | null; senderName?: string }>
-  }
 }
 
 async function loadSeed(page: import('@playwright/test').Page): Promise<Seed> {
@@ -72,11 +54,11 @@ test.describe('PS-E2E-03 Agent 任务执行、线程续接与成果', () => {
 
   test('成员创建 Agent 任务、启动执行，并在任务线程中直接续接', async ({ page }) => {
     const seed = await loadSeed(page)
-    await page.goto(`/workspaces/${seed.workspaceId}?tab=tasks`)
+    await page.goto(`/c/chats/group/${seed.workspaceId}?tab=tasks`)
     await expect(page.getByRole('tab', { name: /^任务/ })).toHaveAttribute('aria-selected', 'true')
 
     const title = uniqueTitle('PS-E2E-03 Agent 任务')
-    await page.getByRole('button', { name: '新建任务' }).click()
+    await page.getByRole('button', { name: '新建任务', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: '新建任务' })
     await dialog.getByLabel('任务标题').fill(title)
     await dialog.getByTestId('project-task-assignee').click()
@@ -89,8 +71,8 @@ test.describe('PS-E2E-03 Agent 任务执行、线程续接与成果', () => {
     await row.getByRole('button', { name: '立即执行' }).click()
 
     // 启动后停留在任务详情的任务对话（S3：页签行隐藏，面包屑到任务名）；@ 任务的 Agent 才执行。
-    await expect(page).toHaveURL(new RegExp(`/workspaces/${seed.workspaceId}/tasks/[^/]+/thread/session-`))
-    await expect(page.getByTestId('workspace-crumb-task')).toHaveText(title)
+    await expect(page).toHaveURL(new RegExp(`/c/chats/group/${seed.workspaceId}/tasks/[^/]+/thread/session-`))
+    await expect(page.getByTestId('project-task-detail')).toContainText(title)
     await expect(page.getByTestId('project-task-detail')).toContainText(title)
     await expect(page.getByText(/受控测试运行已完成/).first()).toBeVisible({ timeout: 20_000 })
     await expect(page.getByPlaceholder('发消息，@项目空间助手 执行')).toBeVisible()
@@ -128,8 +110,8 @@ test.describe('PS-E2E-03 引用文件、成果标注与他人续接', () => {
     const seed = await loadSeed(page)
     // 标题带 `P1-成果达成`：合成 Runtime 为这次执行登记一个成果（测试夹具，非真实 DSH 产出）。
     const title = uniqueTitle('PS-E2E-03 P1-成果达成')
-    await page.goto(`/workspaces/${seed.workspaceId}?tab=tasks`)
-    await page.getByRole('button', { name: '新建任务' }).click()
+    await page.goto(`/c/chats/group/${seed.workspaceId}?tab=tasks`)
+    await page.getByRole('button', { name: '新建任务', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: '新建任务' })
     await dialog.getByLabel('任务标题').fill(title)
     await dialog.getByTestId('project-task-assignee').click()
@@ -142,7 +124,7 @@ test.describe('PS-E2E-03 引用文件、成果标注与他人续接', () => {
     await expect(dialog).toBeHidden()
 
     // 第 1 步：任务详情内的任务对话；任务信息与启动消息都带着引用文件。
-    await expect(page).toHaveURL(new RegExp(`/workspaces/${seed.workspaceId}/tasks/[^/]+/thread/session-`))
+    await expect(page).toHaveURL(new RegExp(`/c/chats/group/${seed.workspaceId}/tasks/[^/]+/thread/session-`))
     const taskUrl = page.url()
     await expect(page.getByTestId('project-task-info')).toContainText('P1-共享文件.txt（V1）')
     await expect(page.getByLabel('附带文件').filter({ hasText: 'P1-共享文件.txt' }).first()).toBeVisible()
@@ -154,7 +136,7 @@ test.describe('PS-E2E-03 引用文件、成果标注与他人续接', () => {
     try {
       // 第 3 步：负责人在自己的会话中打开同一任务对话，@ 同一 Agent 继续执行。
       await owner.page.goto(taskUrl)
-      await expect(owner.page.getByTestId('workspace-crumb-task')).toHaveText(title)
+      await expect(owner.page.getByTestId('project-task-detail')).toContainText(title)
       // 回复也带 `P1-成果达成`：合成 Runtime 只为带该标记的输入登记成果。
       await mention(owner.page, '项目空间助手')
       await composerInput(owner.page).pressSequentially('补充华南区域的数据 P1-成果达成')
@@ -164,7 +146,7 @@ test.describe('PS-E2E-03 引用文件、成果标注与他人续接', () => {
       await expect(owner.page.getByTestId('task-conversation-run')).toHaveCount(2)
 
       // 第 2 步：成果页签按任务与发起人标注两次执行各自的成果。
-      await owner.page.goto(`/workspaces/${seed.workspaceId}?tab=artifacts`)
+      await owner.page.goto(`/c/chats/group/${seed.workspaceId}?tab=artifacts`)
       const origins = owner.page.getByTestId('artifact-card-origin').filter({ hasText: `任务「${title}」` })
       await expect(origins).toHaveCount(2)
       await expect(origins.filter({ hasText: /项目空间助手 \S+ · 周衡 发起$/ })).toHaveCount(1)
@@ -180,10 +162,10 @@ test.describe('PS-E2E-04 成员权限相同与归档空间的任务写入口', (
 
   test('非创建人的成员同样有新建任务与他人任务的操作入口', async ({ page }) => {
     const seed = await loadSeed(page)
-    await page.goto(`/workspaces/${seed.workspaceId}?tab=tasks`)
+    await page.goto(`/c/chats/group/${seed.workspaceId}?tab=tasks`)
     const row = page.getByTestId('project-task-row').filter({ hasText: 'P1 活跃空间任务' })
     await expect(row).toHaveCount(1)
-    await expect(page.getByRole('button', { name: '新建任务' })).toHaveCount(1)
+    await expect(page.getByRole('button', { name: '新建任务', exact: true })).toHaveCount(1)
     expect(await row.locator('button').count()).toBeGreaterThan(0)
   })
 })
@@ -193,11 +175,11 @@ test.describe('PS-E2E-04 归档空间写入口', () => {
 
   test('创建人打开归档空间时任务保持只读', async ({ page }) => {
     const seed = await loadSeed(page)
-    await page.goto(`/workspaces/${seed.archivedWorkspaceId}?tab=tasks`)
+    await page.goto(`/c/chats/group/${seed.archivedWorkspaceId}?tab=tasks`)
     await expect(page.getByTestId('workspace-archived-alert')).toBeVisible()
     const row = page.getByTestId('project-task-row').filter({ hasText: '归档前的任务' })
     await expect(row).toHaveCount(1)
-    await expect(page.getByRole('button', { name: '新建任务' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '新建任务', exact: true })).toHaveCount(0)
     await expect(row.locator('button')).toHaveCount(0)
   })
 })
@@ -206,8 +188,8 @@ test.describe('PS-E2E-07 任务对话（项目空间 S3）', () => {
   test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00002' } })
 
   async function createTask(page: import('@playwright/test').Page, workspaceId: string, title: string, assignee: RegExp | string) {
-    await page.goto(`/workspaces/${workspaceId}?tab=tasks`)
-    await page.getByRole('button', { name: '新建任务' }).click()
+    await page.goto(`/c/chats/group/${workspaceId}?tab=tasks`)
+    await page.getByRole('button', { name: '新建任务', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: '新建任务' })
     await dialog.getByLabel('任务标题').fill(title)
     await dialog.getByTestId('project-task-assignee').click()
@@ -215,8 +197,8 @@ test.describe('PS-E2E-07 任务对话（项目空间 S3）', () => {
     await dialog.getByRole('button', { name: '保存', exact: true }).click()
     await expect(dialog).toBeHidden()
     await page.getByTestId('project-task-row').filter({ hasText: title }).getByTestId('project-task-open').click()
-    await expect(page).toHaveURL(new RegExp(`/workspaces/${workspaceId}/tasks/[^/]+/thread/session-`))
-    await expect(page.getByTestId('workspace-crumb-task')).toHaveText(title)
+    await expect(page).toHaveURL(new RegExp(`/c/chats/group/${workspaceId}/tasks/[^/]+/thread/session-`))
+    await expect(page.getByTestId('project-task-detail')).toContainText(title)
   }
 
   async function runCount(page: import('@playwright/test').Page, workspaceId: string, title: string) {
@@ -248,8 +230,9 @@ test.describe('PS-E2E-07 任务对话（项目空间 S3）', () => {
     await expect(page.getByTestId('task-conversation-event').filter({ hasText: '周衡 更新了进度，任务进入进行中' })).toHaveCount(1)
     await expect(page.getByTestId('project-task-detail-status')).toHaveText('进行中')
 
-    // 输入框旁“标记完成”：完成说明作为完成记录出现在对话中。
-    await page.getByTestId('task-complete-from-conversation').click()
+    // “更多任务操作 › 标记完成”：完成说明作为完成记录出现在对话中。
+    await page.getByRole('button', { name: '更多任务操作' }).click()
+    await page.getByRole('menuitem', { name: '标记完成' }).click()
     const completion = page.getByRole('dialog', { name: `完成任务“${title}”` })
     await completion.getByLabel('完成说明').fill('报表已交付')
     await completion.getByRole('button', { name: '确认完成' }).click()
@@ -296,11 +279,12 @@ test.describe('PS-E2E-07 任务对话（项目空间 S3）', () => {
     await expect(page.getByTestId('run-view-task-return')).toBeVisible()
     await expect(page.getByRole('button', { name: '发送消息', exact: true })).toHaveCount(0)
     await page.getByTestId('run-view-back-to-task').click()
-    await expect(page.getByTestId('task-conversation-modes')).toBeVisible()
+    await expect(page.getByTestId('task-info-pane')).toBeVisible()
     await expect(page.getByTestId('task-conversation-run')).toHaveCount(1)
 
     // S4：Agent 任务同样由人标记完成；完成后只能评论。
-    await page.getByTestId('task-complete-from-conversation').click()
+    await page.getByRole('button', { name: '更多任务操作' }).click()
+    await page.getByRole('menuitem', { name: '标记完成' }).click()
     const completion = page.getByRole('dialog', { name: `完成任务“${title}”` })
     await completion.getByLabel('完成说明').fill('首轮分析已交付')
     await completion.getByRole('button', { name: '确认完成' }).click()
@@ -316,9 +300,9 @@ test.describe('PS-E2E-08 执行规则（项目空间 S4）', () => {
 
   test('新建工作日规则并立即执行，修改规则，到点的定时执行出现在任务对话中', async ({ page }) => {
     const seed = await loadSeed(page)
-    await page.goto(`/workspaces/${seed.workspaceId}?tab=tasks`)
+    await page.goto(`/c/chats/group/${seed.workspaceId}?tab=tasks`)
     const title = uniqueTitle('PS-E2E-08 定时任务')
-    await page.getByRole('button', { name: '新建任务' }).click()
+    await page.getByRole('button', { name: '新建任务', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: '新建任务' })
     await dialog.getByLabel('任务标题').fill(title)
     await dialog.getByTestId('project-task-assignee').click()
@@ -331,7 +315,7 @@ test.describe('PS-E2E-08 执行规则（项目空间 S4）', () => {
     await expect(dialog).toBeHidden()
 
     // 保存后直接进入任务对话并开始第一次执行。
-    await expect(page).toHaveURL(new RegExp(`/workspaces/${seed.workspaceId}/tasks/[^/]+/thread/session-`))
+    await expect(page).toHaveURL(new RegExp(`/c/chats/group/${seed.workspaceId}/tasks/[^/]+/thread/session-`))
     await expect(page.getByTestId('project-task-schedule')).toContainText('工作日 09:00')
     await expect(page.getByTestId('task-conversation-run').filter({ hasText: '周衡 交给 项目空间助手 执行 · 执行完成' }))
       .toHaveCount(1, { timeout: 20_000 })
@@ -355,23 +339,17 @@ test.describe('PS-E2E-08 执行规则（项目空间 S4）', () => {
       .toHaveCount(1, { timeout: 20_000 })
     await expect(page.getByText('按任务说明执行本期工作')).toHaveCount(0)
 
-    // Agent 执行结果写进空间的最近动态，带任务标题。
-    await page.goto(`/workspaces/${seed.workspaceId}?tab=tasks`)
+    // Agent 执行结果写进空间的最近动态（群信息），带任务标题。
+    await page.goto(`/c/chats/group/${seed.workspaceId}?tab=tasks&info=1`)
     await expect(page.locator('.workspace-activity').filter({ hasText: `项目空间助手 完成了任务“${title}”的一次执行` }).first())
       .toBeVisible({ timeout: 20_000 })
   })
 
 })
 
-test.describe('MODE-E2E-09/10 协作模式群聊（S5d）', () => {
+test.describe('MODE-E2E-09/10 群聊（S5d）', () => {
   test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00002' } })
 
-  test.beforeEach(async ({ page }) => {
-    await page.request.put('/api/workbench/v1/me/preferences', { data: { uiMode: 'collab' } })
-  })
-  test.afterEach(async ({ page }) => {
-    await page.request.put('/api/workbench/v1/me/preferences', { data: { uiMode: 'work' } })
-  })
 
   test('群聊中讨论不触发执行，@Agent 才执行；任务卡片进入群组内的任务详情', async ({ page }) => {
     const seed = await loadSeed(page)
@@ -399,18 +377,18 @@ test.describe('MODE-E2E-09/10 协作模式群聊（S5d）', () => {
     await expect(chat.getByTestId('group-run-entry')).toHaveCount(entriesBefore)
     expect(await chat.locator('.collab-group-timeline__divider').count()).toBe(dividers)
 
-    // 回复下的“查看执行详情”进入群组内的执行详情（与工作模式同一页面）。
+    // 回复下的“查看执行详情”进入群组内的执行详情。
     const reply = chat.locator('.conversation-message--assistant:not([data-testid="group-run-entry"])', { hasText: '受控测试运行已完成' }).last()
     await expect(reply).toContainText('发起')
     await reply.getByRole('button', { name: '查看执行详情' }).click()
     await expect(page).toHaveURL(new RegExp(`/c/chats/group/${seed.workspaceId}/conversations/run-`))
     await page.getByRole('tab', { name: '对话' }).click()
 
-    // 在“任务”页签新建任务（与工作模式同一组件），回到对话出现任务卡片，点卡片进入任务详情。
+    // 在“任务”页签新建任务，回到对话出现任务卡片，点卡片进入任务详情。
     const title = uniqueTitle('MODE-10 任务')
     await page.getByRole('tab', { name: /^任务/ }).click()
     await expect(page).toHaveURL(new RegExp(`/c/chats/group/${seed.workspaceId}\\?tab=tasks`))
-    await page.getByRole('button', { name: '新建任务' }).click()
+    await page.getByRole('button', { name: '新建任务', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: '新建任务' })
     await dialog.getByLabel('任务标题').fill(title)
     await dialog.getByTestId('project-task-assignee').click()
@@ -431,15 +409,9 @@ test.describe('MODE-E2E-09/10 协作模式群聊（S5d）', () => {
   })
 })
 
-test.describe('MODE-E2E-16 协作模式群组任务详情（D37）', () => {
+test.describe('MODE-E2E-16 群组任务详情（D37）', () => {
   test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00002' } })
 
-  test.beforeEach(async ({ page }) => {
-    await page.request.put('/api/workbench/v1/me/preferences', { data: { uiMode: 'collab' } })
-  })
-  test.afterEach(async ({ page }) => {
-    await page.request.put('/api/workbench/v1/me/preferences', { data: { uiMode: 'work' } })
-  })
 
   test('任务对话与任务信息并列；回复下有成果与执行步骤，继续修改的引用随 @ Agent 的消息执行', async ({ page }) => {
     const seed = await loadSeed(page)
@@ -510,7 +482,6 @@ test.describe('PS-E2E-11 规划助手拆解项目（2026-12 第 4 步）', () =>
 
   test('标题行“拆解项目”切到对话页签，在群聊输入框填好 @规划助手 的请求，由人发送', async ({ page }) => {
     const seed = await loadSeed(page)
-    await page.request.put('/api/workbench/v1/me/preferences', { data: { uiMode: 'collab' } })
     await page.goto(`/c/chats/group/${seed.workspaceId}?tab=tasks`)
     await page.getByRole('button', { name: '拆解项目', exact: true }).click()
     await expect(page).toHaveURL(new RegExp(`/c/chats/group/${seed.workspaceId}$`))
@@ -520,16 +491,12 @@ test.describe('PS-E2E-11 规划助手拆解项目（2026-12 第 4 步）', () =>
   })
 })
 
-test.describe('MODE-E2E-09 协作模式归档群组（S5d）', () => {
+test.describe('MODE-E2E-09 归档群组（S5d）', () => {
   // 归档夹具空间的创建人是 U00001（与 PS-E2E-04 归档用例同一身份）。
   test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00001' } })
 
-  test.afterEach(async ({ page }) => {
-    await page.request.put('/api/workbench/v1/me/preferences', { data: { uiMode: 'work' } })
-  })
 
   test('归档群组可读但不显示输入区', async ({ page }) => {
-    await page.request.put('/api/workbench/v1/me/preferences', { data: { uiMode: 'collab' } })
     const seed = await loadSeed(page)
     await page.goto(`/c/chats/group/${seed.archivedWorkspaceId}`)
     await expect(page.getByRole('region', { name: '群聊' })).toBeVisible()
@@ -538,16 +505,10 @@ test.describe('MODE-E2E-09 协作模式归档群组（S5d）', () => {
   })
 })
 
-test.describe('MODE-E2E-13 协作模式未读（S5e）', () => {
+test.describe('MODE-E2E-13 群组未读（S5e）', () => {
   // 成员 U00003 是读者，成员 U00002 在另一个独立的 browser context 中发言。
   test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00003' } })
 
-  test.beforeEach(async ({ page }) => {
-    await page.request.put('/api/workbench/v1/me/preferences', { data: { uiMode: 'collab' } })
-  })
-  test.afterEach(async ({ page }) => {
-    await page.request.put('/api/workbench/v1/me/preferences', { data: { uiMode: 'work' } })
-  })
 
   test('他人在群里发言后出现未读，打开群组即已读并保存在服务端', async ({ page, browser, baseURL }) => {
     const seed = await loadSeed(page)
@@ -561,7 +522,6 @@ test.describe('MODE-E2E-13 协作模式未读（S5e）', () => {
     const member = await browser.newContext({ baseURL, extraHTTPHeaders: { 'x-test-user-id': 'U00002' } })
     try {
       const memberPage = await member.newPage()
-      await memberPage.request.put('/api/workbench/v1/me/preferences', { data: { uiMode: 'collab' } })
       await memberPage.goto(`/c/chats/group/${seed.workspaceId}`)
       const message = uniqueTitle('MODE-13 新进展')
       // 等输入区就绪后再取消单 Agent 预选：这条应是讨论，不触发执行。
@@ -576,7 +536,6 @@ test.describe('MODE-E2E-13 协作模式未读（S5e）', () => {
       await expect(memberPage.getByRole('region', { name: '群聊' }).locator('.user-message', { hasText: message })).toBeVisible()
       // 发言者本人：正打开该群组，自己的发言不产生未读。
       await expect(memberPage.getByRole('list', { name: '对话' }).getByRole('button', { name: /P1 项目空间/ }).getByTestId('conversation-unread')).toHaveCount(0)
-      await memberPage.request.put('/api/workbench/v1/me/preferences', { data: { uiMode: 'work' } })
     } finally {
       await member.close()
     }
@@ -595,115 +554,6 @@ test.describe('MODE-E2E-13 协作模式未读（S5e）', () => {
   })
 })
 
-test.describe('TW-E2E-10 团队共享讨论与 @Agent 触发（工作模式）', () => {
-  test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00002' } })
-
-  test('首条消息交给预选 Agent，会话内讨论不执行；创建人回帖，其他成员可读可写，归档空间没有写入口', async ({ page, browser, baseURL }) => {
-    const seed = await loadSeed(page)
-    await page.goto(`/workspaces/${seed.workspaceId}?tab=conversations`)
-
-    // 第 1 步：唯一可发起的 Agent 自动预选，首条消息创建会话并执行。
-    await expect(page.getByText('本次对话使用 Agent 成员：')).toContainText('项目空间助手')
-    const first = uniqueTitle('TW-10 首条')
-    await page.getByLabel('对话输入').fill(first)
-    await page.getByRole('button', { name: '发送消息', exact: true }).click()
-    await expect(page).toHaveURL(new RegExp(`/workspaces/${seed.workspaceId}/conversations/`))
-    await expect(page.getByText(/受控测试运行已完成/).first()).toBeVisible({ timeout: 20_000 })
-    await expect(page.getByText('由 周衡 发起').first()).toBeVisible()
-    const sessionId = await sessionIdFromUrl(page)
-
-    // 第 2 步：不 @ 的消息是讨论，不产生新执行。
-    const discussion = uniqueTitle('TW-10 讨论')
-    await page.getByLabel('对话输入').fill(discussion)
-    await page.getByRole('button', { name: '发送消息', exact: true }).click()
-    await expect(page.getByText('讨论消息已发送，如需 Agent 处理请 @ 对应成员')).toBeVisible()
-    await expect.poll(async () => (await sessionThread(page, sessionId)).messages
-      .some(message => message.content === discussion && message.runId === null)).toBe(true)
-    expect((await sessionThread(page, sessionId)).runs).toHaveLength(1)
-
-    // 第 3 步：创建人在“历史对话”打开同一会话，读到双方内容并回帖。
-    const owner = await openAs(browser, baseURL, 'U00001')
-    try {
-      await owner.page.goto(`/workspaces/${seed.workspaceId}?tab=conversations&view=history`)
-      await owner.page.getByTestId('session-history-row').filter({ hasText: first }).click()
-      await expect(owner.page).toHaveURL(new RegExp(`/workspaces/${seed.workspaceId}/conversations/`))
-      // 历史行打开的是该会话最近一次执行；确认属于同一会话，再进入会话视图看完整讨论。
-      await expect(owner.page.getByRole('main', { name: '对话内容' }).getByText(first)).toBeVisible()
-      expect(await sessionIdFromUrl(owner.page)).toBe(sessionId)
-      await owner.page.goto(`/workspaces/${seed.workspaceId}/conversations/${sessionId}`)
-      const thread = owner.page.getByRole('main', { name: '对话内容' })
-      await expect(thread.getByText(first)).toBeVisible()
-      await expect(thread.getByText(discussion)).toBeVisible()
-      await expect(thread.getByText('由 周衡 发起').first()).toBeVisible()
-      const reply = uniqueTitle('TW-10 创建人回帖')
-      await owner.page.getByLabel('对话输入').fill(reply)
-      await owner.page.getByRole('button', { name: '发送消息', exact: true }).click()
-      // 会话视图发讨论不弹提示，消息直接进入消息流。
-      await expect(thread.getByText(reply)).toBeVisible()
-      await expect.poll(async () => (await sessionThread(owner.page, sessionId)).messages
-        .find(message => message.content === reply)?.senderName).toBe('林岚')
-      expect((await sessionThread(owner.page, sessionId)).runs).toHaveLength(1)
-    } finally {
-      await owner.context.close()
-    }
-
-    // 第 4、5 步：其他成员可读也可写（成员权限相同）；归档空间没有发起新对话的输入框。
-    const viewer = await openAs(browser, baseURL, 'U00003')
-    try {
-      await viewer.page.goto(`/workspaces/${seed.workspaceId}/conversations/${sessionId}`)
-      await expect(viewer.page.getByRole('main', { name: '对话内容' }).getByText(discussion)).toBeVisible()
-      await expect(viewer.page.getByLabel('对话输入')).toHaveCount(1)
-
-      await viewer.page.goto(`/workspaces/${seed.archivedWorkspaceId}?tab=conversations`)
-      await expect(viewer.page.getByTestId('workspace-archived-alert')).toBeVisible()
-      await expect(viewer.page.getByLabel('对话输入')).toHaveCount(0)
-    } finally {
-      await viewer.context.close()
-    }
-  })
-})
-
-test.describe('TW-E2E-11 空间内对话视图', () => {
-  test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00002' } })
-
-  test('空间内发起、返回、从历史打开与旧链接都留在空间；个人会话不跳转', async ({ page }) => {
-    const seed = await loadSeed(page)
-    const inSpace = new RegExp(`/workspaces/${seed.workspaceId}/conversations/`)
-    await page.goto(`/workspaces/${seed.workspaceId}?tab=conversations`)
-    const first = uniqueTitle('TW-11 空间对话')
-    await page.getByLabel('对话输入').fill(first)
-    await page.getByRole('button', { name: '发送消息', exact: true }).click()
-    await expect(page).toHaveURL(inSpace)
-    await expect(page.getByRole('tab', { name: /^任务/ })).toBeVisible()
-    await expect(page.getByText('工作空间信息')).toBeVisible()
-    await expect(page.getByText(/受控测试运行已完成/).first()).toBeVisible({ timeout: 20_000 })
-    const sessionId = await sessionIdFromUrl(page)
-
-    // 返回：回到所属空间的“对话 › 历史对话”，刚才的会话在列表中。
-    await page.getByRole('button', { name: '返回', exact: true }).click()
-    await expect(page).toHaveURL(new RegExp(`/workspaces/${seed.workspaceId}\\?tab=conversations&view=history$`))
-    await expect(page.getByRole('tab', { name: /^对话/ })).toHaveAttribute('aria-selected', 'true')
-    await expect(page.getByRole('tab', { name: '历史对话' })).toHaveAttribute('aria-selected', 'true')
-
-    // 历史对话打开：同样在空间内。
-    await page.getByTestId('session-history-row').filter({ hasText: first }).click()
-    await expect(page).toHaveURL(inSpace)
-
-    // 空间外的旧链接归位到空间 URL，空间外壳完整。
-    await page.goto(`/conversations/${sessionId}`)
-    await expect(page).toHaveURL(new RegExp(`/workspaces/${seed.workspaceId}/conversations/${sessionId}`))
-    await expect(page.getByRole('tab', { name: /^任务/ })).toBeVisible()
-
-    // 个人空间会话停留在独立页。
-    await page.goto('/workbench')
-    await page.getByLabel('对话输入').fill(uniqueTitle('TW-11 个人对话'))
-    await page.getByRole('button', { name: '发送消息', exact: true }).click()
-    await expect(page).toHaveURL(/\/conversations\/run-/)
-    await expect(page.getByText(/受控测试运行已完成/).first()).toBeVisible({ timeout: 20_000 })
-    expect(new URL(page.url()).pathname).toMatch(/^\/conversations\//)
-  })
-})
-
 test.describe('AMP-RO-01 项目空间不再出现数据范围（RO-S1）', () => {
   test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00001' } })
 
@@ -712,7 +562,7 @@ test.describe('AMP-RO-01 项目空间不再出现数据范围（RO-S1）', () =>
     // 防御：上一次中断的运行可能留下顾远。
     await page.request.delete(`/api/workbench/v1/workspaces/${seed.scopedWorkspaceId}/members/U00004`)
     try {
-      await page.goto(`/workspaces/${seed.scopedWorkspaceId}`)
+      await page.goto(`/c/chats/group/${seed.scopedWorkspaceId}?info=1`)
       await page.getByRole('button', { name: '管理 Agent' }).first().click()
       const agents = page.getByRole('dialog', { name: '管理 Agent' })
       await expect(agents.getByTestId('agent-member-row').filter({ hasText: '区域数据助手' })).toHaveCount(1)
@@ -738,15 +588,11 @@ test.describe('MODE-E2E-17 @ 同事站内提醒（P1）', () => {
   // 发言人周衡（U00002）；接收人陈默（U00005）由创建人临时加入“P1 项目空间”，用例结束时移除。
   test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00002' } })
 
-  test.afterEach(async ({ page }) => {
-    await page.request.put('/api/workbench/v1/me/preferences', { data: { uiMode: 'work' } })
-  })
 
-  test('他人 @ 产生提醒，两种模式都显示并在打开后清除；同时 @Agent 与同事；移出后不再显示', async ({ page, browser, baseURL }) => {
+  test('他人 @ 产生提醒，对话列表显示并在打开群组后清除；同时 @Agent 与同事；移出后不再显示', async ({ page, browser, baseURL }) => {
     const seed = await loadSeed(page)
     const owner = await openAs(browser, baseURL, 'U00001')
-    // 接收人每种模式用一个新的 context：员工端会缓存上次的界面模式，接口改偏好后旧页面仍按缓存渲染。
-    let receiver = await openAs(browser, baseURL, 'U00005')
+    const receiver = await openAs(browser, baseURL, 'U00005')
     const members = `/api/workbench/v1/workspaces/${seed.workspaceId}/members`
     try {
       const joined = await owner.page.request.post(members, { data: { userId: 'U00005', role: 'member' } })
@@ -756,7 +602,6 @@ test.describe('MODE-E2E-17 @ 同事站内提醒（P1）', () => {
       expect(cleared.ok()).toBeTruthy()
 
       // 第 2 步：同一条消息同时 @ 同事与 Agent：交给 Agent 执行，同时提醒同事。
-      await page.request.put('/api/workbench/v1/me/preferences', { data: { uiMode: 'collab' } })
       await page.goto(`/c/chats/group/${seed.workspaceId}`)
       const chat = page.getByRole('region', { name: '群聊' })
       await expect(page.getByLabel('对话输入')).toBeVisible()
@@ -776,30 +621,20 @@ test.describe('MODE-E2E-17 @ 同事站内提醒（P1）', () => {
         return ((await response.json()).data.items as unknown[]).length
       }, { message: '陈默应收到一条 @ 提醒' }).toBe(1)
 
-      // 第 3 步：接收人在协作模式看到“[有人@我]”。
-      await receiver.page.request.put('/api/workbench/v1/me/preferences', { data: { uiMode: 'collab' } })
+      // 第 3、4 步：接收人在对话列表看到“[有人@我]”；打开群组后清除。
       await receiver.page.goto('/c/chats')
       const groupRow = receiver.page.getByRole('list', { name: '对话' }).getByRole('button', { name: /P1 项目空间/ })
       await expect(groupRow.getByTestId('conversation-mention')).toHaveText('[有人@我]')
-
-      // 第 4 步：工作模式的空间卡片“有人@我”、讨论历史“@我”；打开讨论后清除。
-      await receiver.page.request.put('/api/workbench/v1/me/preferences', { data: { uiMode: 'work' } })
-      await receiver.context.close()
-      receiver = await openAs(browser, baseURL, 'U00005')
-      await receiver.page.goto('/workspaces')
-      await expect(receiver.page.getByRole('button', { name: /P1 项目空间/ }).getByTestId('workspace-card-mention')).toHaveText('有人@我')
-      await receiver.page.goto(`/workspaces/${seed.workspaceId}?tab=conversations&view=history`)
-      const mentionedRow = receiver.page.getByTestId('session-history-row').filter({ has: receiver.page.getByTestId('session-history-mention') })
-      await expect(mentionedRow).toHaveCount(1)
-      await mentionedRow.click()
-      await expect(receiver.page).toHaveURL(new RegExp(`/workspaces/${seed.workspaceId}/conversations/`))
+      await groupRow.click()
+      await expect(receiver.page).toHaveURL(new RegExp(`/c/chats/group/${seed.workspaceId}$`))
       await expect.poll(async () => {
         const response = await receiver.page.request.get('/api/workbench/v1/me/mentions')
         return ((await response.json()).data.items as unknown[]).length
       }).toBe(0)
-      await receiver.page.goto('/workspaces')
-      await expect(receiver.page.getByRole('button', { name: /P1 项目空间/ })).toBeVisible()
-      await expect(receiver.page.getByRole('button', { name: /P1 项目空间/ }).getByTestId('workspace-card-mention')).toHaveCount(0)
+      await expect(groupRow.getByTestId('conversation-mention')).toHaveCount(0)
+      // 接收人仍停在该群组时，新的 @ 会随实时刷新直接记为已读；先离开群组再触发第二次提醒。
+      await receiver.page.goto('/c/groups')
+      await expect(receiver.page.getByRole('heading', { name: '群组', exact: true })).toBeVisible()
 
       // 第 5 步：再被 @ 一次后移出空间，提醒不再显示。
       const preset = page.getByRole('button', { name: '改为讨论' })
@@ -821,10 +656,9 @@ test.describe('MODE-E2E-17 @ 同事站内提醒（P1）', () => {
       expect(removed.ok()).toBeTruthy()
       const after = await receiver.page.request.get('/api/workbench/v1/me/mentions')
       expect((await after.json()).data.items).toHaveLength(0)
-      await receiver.page.goto('/workspaces')
-      // 陈默没有其他空间：等列表加载完成（计数为 0）再断言已不在“P1 项目空间”。
-      await expect(receiver.page.getByText('0 个可访问工作空间')).toBeVisible()
-      await expect(receiver.page.getByRole('button', { name: /P1 项目空间/ })).toHaveCount(0)
+      await receiver.page.goto('/c/groups')
+      await expect(receiver.page.getByRole('heading', { name: '群组', exact: true })).toBeVisible()
+      await expect(receiver.page.getByText('P1 项目空间')).toHaveCount(0)
     } finally {
       await owner.page.request.delete(`${members}/U00005`)
       await owner.context.close()

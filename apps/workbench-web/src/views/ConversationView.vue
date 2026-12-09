@@ -331,7 +331,7 @@ function goBack() {
     return
   }
   if (window.history.length > 1) router.back()
-  else void router.push('/workbench')
+  else void router.push('/c/chats')
 }
 
 function scrollToBottom(behavior: 'auto' | 'smooth' = 'smooth') {
@@ -1175,7 +1175,7 @@ watch(
       <template #extra>
         <el-button
           type="primary"
-          @click="isEmbeddedInWorkspace ? router.push(spaceRoutes.home(embeddedWorkspaceId)) : router.push('/workbench')"
+          @click="isEmbeddedInWorkspace ? router.push(spaceRoutes.home(embeddedWorkspaceId)) : router.push('/c/chats')"
         >
           {{ isEmbeddedInWorkspace ? '返回工作空间' : '返回工作台' }}
         </el-button>

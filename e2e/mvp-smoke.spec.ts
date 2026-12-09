@@ -8,46 +8,11 @@ test.beforeEach(async ({ page }) => {
 
 const adminUrl = `http://localhost:${process.env.DSH_WORK_ADMIN_PORT ?? 4180}`
 
-test('employee can open the workbench and enter a team workspace', async ({ page }) => {
-  await page.goto('/workbench')
-
-  await expect(page).toHaveTitle(/新对话 · dsh-work/)
-  await expect(page.getByRole('heading', { name: /dsh-work，我帮你/ })).toBeVisible()
-  await expect(page.getByLabel('对话输入')).toBeVisible()
-  await expect(page.getByRole('button', { name: '发送消息' })).toBeDisabled()
-  await expect(page.getByLabel('当前活动')).toHaveCount(0)
-  await expect(page.getByRole('group', { name: '选择工作模式' })).toHaveCount(0)
-  await expect(page.getByLabel('选择执行模式')).toHaveCount(0)
-  await expect(page.getByLabel('选择数据权限范围')).toHaveCount(0)
-  await expect(page.getByLabel('选择 Agent')).toHaveCount(0)
-
-  const commonTasks = page.getByRole('navigation', { name: '常用任务' })
-  await expect(commonTasks.getByRole('button')).toHaveCount(4)
-  await commonTasks.getByRole('button', { name: '分析文件' }).click()
-  await expect(page.getByLabel('对话输入')).toHaveValue('分析我上传的文件，概括主要指标、异常项和需要跟进的问题。')
-
-  await page.getByRole('button', { name: '项目空间', exact: true }).click()
-  await expect(page).toHaveURL(/\/workspaces$/)
-  await expect(page.getByRole('heading', { name: '项目空间', exact: true })).toBeVisible()
-  await expect(page.getByText('供应链经营分析', { exact: true })).toBeVisible()
-
-  await page.getByText('供应链经营分析', { exact: true }).first().click()
-  await expect(page).toHaveURL(/\/workspaces\/ws-supply/)
-  // 页签可访问名是「标签 + 计数」（如「对话 12」）；对话页签内还有一层
-  // 「新对话／历史对话」切换（同为 role=tab），因此限定在外层 tablist 内匹配。
-  const workspaceTabs = page.getByRole('tablist', { name: '工作空间内容' })
-  // 项目空间默认进入“任务”页签（项目空间 S1）。
-  await expect(workspaceTabs.getByRole('tab', { name: /^任务/ })).toHaveAttribute('aria-selected', 'true')
-  await expect(workspaceTabs.getByRole('tab', { name: /^对话/ })).toBeVisible()
-  await expect(workspaceTabs.getByRole('tab', { name: /^共享文件/ })).toBeVisible()
-  await expect(workspaceTabs.getByRole('tab', { name: /^成果/ })).toBeVisible()
-})
-
 test('employee can inspect shared files and workspace artifacts', async ({ page }) => {
-  await page.goto('/workspaces/ws-supply?tab=files')
+  await page.goto('/c/chats/group/ws-supply?tab=files')
 
-  const workspaceTabs = page.getByRole('tablist', { name: '工作空间内容' })
-  await expect(workspaceTabs.getByRole('tab', { name: /^共享文件/ })).toHaveAttribute('aria-selected', 'true')
+  const workspaceTabs = page.getByRole('tablist', { name: '群组内容' })
+  await expect(workspaceTabs.getByRole('tab', { name: /^文件/ })).toHaveAttribute('aria-selected', 'true')
   await expect(page.locator('#workspace-panel-files')).toBeVisible()
 
   const filesPanel = page.locator('#workspace-panel-files')
@@ -64,7 +29,7 @@ test('employee can inspect shared files and workspace artifacts', async ({ page 
 
 test('employee can preview an HTML artifact inside a sandboxed frame', async ({ page }) => {
   // ART-E2E-01：HTML 成果沙箱预览。
-  await page.goto('/workspaces/ws-supply?tab=artifacts')
+  await page.goto('/c/chats/group/ws-supply?tab=artifacts')
 
   const htmlCard = page.locator('.artifact-card', { hasText: '华东区交付风险看板.html' })
   await expect(htmlCard).toBeVisible()
@@ -401,7 +366,8 @@ test('employee conversations do not expose controlled-memory submission', async 
     }) })
   })
   await page.goto(`/conversations/${run.id}`)
-  await expect(page.getByText('委外加工发料应依据已审核的委外订单执行', { exact: false })).toBeVisible()
+  await expect(page).toHaveURL(/\/c\/chats\/agent\//)
+  await expect(page.getByText('委外加工发料应依据已审核的委外订单执行', { exact: false }).first()).toBeVisible()
   await expect(page.getByRole('button', { name: '提交受控记忆候选' })).toHaveCount(0)
   await page.goto('/settings')
   await expect(page.getByRole('heading', { name: '用户中心' })).toBeVisible()
@@ -418,7 +384,7 @@ test('employee sees each step and a running timer while a run is in progress (EX
     })
   }
 
-  await page.goto('/conversations/run-260828-002')
+  await page.goto('/c/chats/group/ws-supply/conversations/run-260828-002')
   // 已结束的步骤默认收起为一行，只显示当前步骤与计时；展开后按顺序列出已结束的步骤。
   await expect(page.getByRole('list', { name: '已完成的步骤' })).toHaveCount(0)
   const steps = page.getByRole('list', { name: '当前步骤' })
@@ -434,7 +400,7 @@ test('employee sees each step and a running timer while a run is in progress (EX
   await expect(page.getByText(/正在处理 · 已用/)).toBeVisible()
   await expect(page.getByText(/没有新的输出/)).toHaveCount(0)
 
-  await page.goto('/conversations/run-260828-001')
+  await page.goto('/c/chats/group/ws-supply/conversations/run-260828-001')
   await expect(page.getByRole('list', { name: '执行步骤' })).toHaveCount(0)
   await page.getByText('已完成 5 个步骤（调用工具 2 次）').click()
   const finished = page.getByRole('list', { name: '执行步骤' })

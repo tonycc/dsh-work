@@ -541,10 +541,9 @@ const chatScope = computed(() => ({
     v-else-if="!workspace"
     icon="warning"
     title="工作空间不存在或你没有访问权限"
-    sub-title="请返回工作空间列表重新选择。"
-  >
+      >
     <template #extra>
-      <el-button type="primary" @click="router.push('/workspaces')">返回工作空间</el-button>
+      <el-button type="primary" @click="router.push('/c/groups')">返回群组</el-button>
     </template>
   </el-result>
 
@@ -1027,7 +1026,7 @@ const chatScope = computed(() => ({
         @saved="onWorkspaceSettingsSaved"
         @archive-changed="onWorkspaceStatusChanged"
         @transferred="refreshTeamMembers"
-        @exited="router.push('/workspaces')"
+        @exited="router.push('/c/groups')"
       />
 
       <!--

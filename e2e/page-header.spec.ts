@@ -11,7 +11,6 @@ test.beforeEach(async ({ page }) => {
 
 const pages: Array<[path: string, title: string]> = [
   ['/automations', '我的定时任务'],
-  ['/workspaces', '项目空间'],
   ['/history', '历史对话'],
   ['/files', '我的文件'],
   ['/settings', '用户中心'],
@@ -40,7 +39,7 @@ for (const [path, title] of pages) {
     await expect(banner.locator('p')).toHaveCount(0)
 
     // 占满内容区宽度，不进入左侧导航；高度保持紧凑。
-    const navigation = await page.getByRole('navigation', { name: '员工工作台主导航' }).boundingBox()
+    const navigation = await page.getByRole('navigation', { name: '协作模式主导航' }).boundingBox()
     const box = await banner.boundingBox()
     expect(box && navigation && box.x >= navigation.x + navigation.width - 1).toBe(true)
     expect(box && box.x + box.width).toBeGreaterThanOrEqual((page.viewportSize()?.width ?? 0) - 1)
@@ -51,7 +50,7 @@ for (const [path, title] of pages) {
 }
 
 test('SHELL-HEADER-01: on narrow screens the header sticks to the top above the tab bar', async ({ page }) => {
-  // 窄屏（浏览器与钉钉相同）固定协作模式，没有网页顶栏：页头吸在屏幕顶部，底部是标签栏。
+  // 窄屏（浏览器与钉钉相同）没有网页顶栏：页头吸在屏幕顶部，底部是标签栏。
   await page.setViewportSize({ width: 375, height: 760 })
   await page.goto('/automations')
   await expect(page.getByRole('navigation', { name: '协作模式主导航' })).toBeVisible()

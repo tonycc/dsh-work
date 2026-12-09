@@ -121,7 +121,7 @@ test('LOCAL-AUTH-P1 administrator provisions an employee, changes revoke session
     await expect(drawer.getByRole('button', { name: '停用账号', exact: true })).toBeVisible()
     await signIn(employee, username, privatePassword)
     await expect(employee.getByRole('heading', { name: '用户中心', exact: true })).toBeVisible()
-    await employee.getByRole('button', { name: '打开用户中心' }).click()
+    await employee.getByRole('button', { name: '打开用户菜单' }).click()
     await employee.getByRole('menuitem', { name: '退出登录', exact: true }).click()
     await expect(employee).toHaveURL(`${workbenchUrl}/login`)
     await drawer.getByRole('button', { name: 'Close this dialog' }).click()

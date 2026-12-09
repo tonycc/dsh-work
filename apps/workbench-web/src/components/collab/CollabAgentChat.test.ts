@@ -120,6 +120,15 @@ describe('CollabAgentChat (S5c 单聊)', () => {
     expect(order.slice(0, 4)).toEqual(['r-0', 'r-1', 'r-2', 'r-3'])
   })
 
+  it('reads run details even when the recent-run list already cached them, so cards from earlier rounds show', async () => {
+    // 启动时的最近执行列表不带推荐等卡片：缓存里已有终态执行也要按详情再读一次。
+    useTaskStore().upsert(run('r-new', 's-new', '列表中的本周'))
+    api.getAgentConversation.mockResolvedValue(conversation())
+    const wrapper = await mountChat()
+    expect(api.getRun).toHaveBeenCalledWith('r-new')
+    expect(wrapper.text()).toContain('回答：本周')
+  })
+
   it('continues the latest session through the existing run entry', async () => {
     api.getAgentConversation.mockResolvedValue(conversation())
     const wrapper = await mountChat()

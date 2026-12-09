@@ -36,7 +36,7 @@ const visibleSkills = computed(() => contentStore.skills.filter((skill) =>
 ))
 
 function useSkill(skill: WorkbenchSkill) {
-  void router.push({ path: '/workbench', query: { skill: skill.id } })
+  void router.push({ name: 'collab-chats', query: { skill: skill.id } })
 }
 
 function showDetails(skill: WorkbenchSkill) {
