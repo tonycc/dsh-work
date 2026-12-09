@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 
+import { AGENT_CAPABILITIES } from '../../domain/agent-capabilities.ts'
 import { PostgresAgentService } from '../../modules/agent/postgres-agent-service.ts'
 import { PostgresAgentAccessService } from '../../modules/agent/agent-access-service.ts'
 import { PostgresAuthorizationService } from '../../modules/authorization/postgres-authorization-service.ts'
@@ -85,7 +86,7 @@ test('0158 把已有 Agent 声明的能力记为已批准，有知识库查看�
   ])
 })
 
-test('0168 把开启即批准之前已开启、仍待批准的能力开关记为已批准，预置的 Skill 创建专家除外', async () => {
+test('0168 把开启即批准之前已开启、仍待批准的能力开关记为已批准；撤销过的与预置专家的“创建 Skill”除外', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-0168-baseline-'))
   for (const file of await readdir(migrations)) {
     if (file.endsWith('.sql') && file < '0168') await cp(join(migrations, file), join(directory, file))
@@ -109,29 +110,52 @@ test('0168 把开启即批准之前已开启、仍待批准的能力开关记为
     `
     await sql`update agents set draft_version_id = ${`${id}-v1`} where tenant_id = ${tenantId} and id = ${id}`
   }
-  await agent('agent-sw-a', { skills: ['skill-sw-x@1.0.0'], webSearch: true, projectTasks: true, planning: true, askUser: false })
-  await agent('agent-skill-creator', { skills: [], webSearch: false, projectTasks: false, skillCreation: true })
+  // 迁移中的开关键必须覆盖全部能力开关。
+  await agent('agent-sw-all', Object.fromEntries([['skills', []], ...AGENT_CAPABILITIES.map(item => [item.key, true])]))
+  await agent('agent-sw-a', { skills: ['skill-sw-x@1.0.0'], webSearch: true, projectTasks: true, planning: true, webFetch: true, askUser: false })
+  await agent('agent-sw-done', { skills: [], webSearch: true, projectTasks: false })
+  await agent('agent-skill-creator', { skills: [], webSearch: true, projectTasks: false, skillCreation: true })
   await sql`
-    insert into agent_capability_approvals (tenant_id, agent_id, capability_key) values (${tenantId}, 'agent-sw-a', 'switch:webSearch')
+    insert into agent_capability_approvals (tenant_id, agent_id, capability_key) values
+      (${tenantId}, 'agent-sw-a', 'switch:webSearch'), (${tenantId}, 'agent-sw-done', 'switch:webSearch')
   `
-  const revision = async (id: string) => (await sql<{ revision: number }[]>`
+  // 管理员撤销过 agent-sw-a 的“读取网页”：迁移不能重新批准。
+  await sql`
+    insert into audit_events (id, tenant_id, actor_type, actor_id, action, object_type, object_id, result, trace_id, safe_context)
+    values ('audit-0168-test-revoke', ${tenantId}, 'user', 'U00008', 'agent.access.update', 'agent', 'agent-sw-a', 'success', 'trace-0168-test',
+            ${sql.json({ detail: '更新权限', capabilities: { added: [], removed: ['switch:webFetch'] } } as never)})
+  `
+  const revision = async (id: string) => Number((await sql<{ revision: number }[]>`
     select access_revision as revision from agents where tenant_id = ${tenantId} and id = ${id}
-  `)[0]!.revision
-  const before = await revision('agent-sw-a')
+  `)[0]!.revision)
+  const before = Object.fromEntries(await Promise.all(['agent-sw-a', 'agent-sw-done'].map(async id => [id, await revision(id)])))
 
   await runMigrations(sql, migrations)
 
   const approvals = await sql<{ agentId: string; key: string }[]>`
     select agent_id as "agentId", capability_key as key from agent_capability_approvals
-     where tenant_id = ${tenantId} and agent_id in ('agent-sw-a', 'agent-skill-creator')
+     where tenant_id = ${tenantId} and agent_id in ('agent-sw-a', 'agent-sw-done', 'agent-skill-creator')
      order by agent_id, capability_key
   `
   assert.deepEqual(approvals.map(row => `${row.agentId} ${row.key}`), [
+    'agent-skill-creator switch:webSearch',
     'agent-sw-a switch:planning',
     'agent-sw-a switch:projectTasks',
     'agent-sw-a switch:webSearch',
+    'agent-sw-done switch:webSearch',
   ])
-  assert.equal(await revision('agent-sw-a'), Number(before) + 1)
+  const all = await sql<{ key: string }[]>`
+    select capability_key as key from agent_capability_approvals where tenant_id = ${tenantId} and agent_id = 'agent-sw-all' order by 1
+  `
+  assert.deepEqual(all.map(row => row.key), AGENT_CAPABILITIES.map(item => `switch:${item.key}`).sort())
+  assert.equal(await revision('agent-sw-a'), before['agent-sw-a'] + 1)
+  assert.equal(await revision('agent-sw-done'), before['agent-sw-done'])
+  const audits = await sql<{ agentId: string; added: string[] }[]>`
+    select object_id as "agentId", safe_context -> 'added' as added from audit_events
+     where tenant_id = ${tenantId} and action = 'agent.access.auto_approve' and actor_type = 'system'
+       and object_id in ('agent-sw-a', 'agent-sw-done')
+  `
+  assert.deepEqual([...audits], [{ agentId: 'agent-sw-a', added: ['switch:planning', 'switch:projectTasks'] }])
 })
 
 test('声明的能力未批准时拒绝执行；撤销批准推进授权版本，知识库检索未批准不阻断（AE-02）', async () => {
