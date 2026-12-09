@@ -276,11 +276,11 @@ describe('WorkspaceDetailView 团队分支与个人空间红线', () => {
     expect(openCreateDialogs()).toBe(1)
   })
 
-  it('opens a group on the 对话 tab with tabs 对话／任务／文件／成果 and the brief in the side panel', async () => {
+  it('opens a group on the 对话 tab with tabs 对话／任务／文件 and the brief in the side panel', async () => {
     const { wrapper } = await mountView(workspace())
 
     const header = wrapper.get('[data-testid="header-scope"]')
-    expect(header.text()).toBe('对话/任务/文件/成果')
+    expect(header.text()).toBe('对话/任务/文件')
     expect(header.attributes('data-active')).toBe('chat')
     expect(wrapper.find('[data-testid="chat-slot"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="project-brief"]').exists()).toBe(true)
@@ -434,6 +434,56 @@ describe('WorkspaceDetailView 归档只读态（design §2.7 / AC-14 / AC-23）'
     })
     const origins = wrapper.findAll('[data-testid="artifact-card-origin"]').map(node => node.text())
     expect(origins).toEqual(['任务「分析缺货原因」 · 缺货分析助手 1.2.0 · 周衡 发起', '缺货分析助手 1.2.0 · 林岚 发起'])
+  })
+
+  it('lists uploads and artifacts in one 文件 tab, filtered by 全部／上传／成果 (2026-12)', async () => {
+    route.query = { tab: 'files' }
+    const file: WorkspaceFile = { id: 'file-1', name: '库存明细.xlsx', type: 'XLSX', size: '12 KB', uploadedBy: '周航', uploadedAt: '2026-09-09 10:00', canReference: true }
+    const { wrapper } = await mountView(workspace({ files: [file] }), { artifacts: [artifact] })
+
+    const names = () => wrapper.findAll('.workspace-file-row__name-text').map(node => node.text())
+    expect(wrapper.get('[data-testid="header-scope"]').attributes('data-active')).toBe('files')
+    expect(names()).toEqual(['库存明细.xlsx', '季度报告.xlsx'])
+    expect(wrapper.get('[data-testid="workspace-files-filter-all"]').text()).toBe('全部2')
+
+    await wrapper.get('[data-testid="workspace-files-filter-uploads"]').trigger('click')
+    expect(names()).toEqual(['库存明细.xlsx'])
+    await wrapper.get('[data-testid="workspace-files-filter-artifacts"]').trigger('click')
+    expect(names()).toEqual(['季度报告.xlsx'])
+  })
+
+  it('opens the 成果 filter of the 文件 tab from the retired ?tab=artifacts link', async () => {
+    route.query = { tab: 'artifacts' }
+    const file: WorkspaceFile = { id: 'file-1', name: '库存明细.xlsx', type: 'XLSX', size: '12 KB', uploadedBy: '周航', uploadedAt: '2026-09-09 10:00' }
+    const { wrapper } = await mountView(workspace({ files: [file] }), { artifacts: [artifact] })
+
+    expect(wrapper.get('[data-testid="header-scope"]').attributes('data-active')).toBe('files')
+    expect(wrapper.get('[data-testid="workspace-files-filter-artifacts"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.text()).not.toContain('库存明细.xlsx')
+  })
+
+  it('references an artifact to the group chat by its version file, only when the server allows it', async () => {
+    route.query = { tab: 'files' }
+    const { wrapper } = await mountView(workspace(), {
+      artifacts: [
+        { ...artifact, id: 'artifact-ok', name: '可引用.md', fileId: 'file-artifact-ok', canReference: true },
+        { ...artifact, id: 'artifact-no', name: '不可引用.md', fileId: 'file-artifact-no', canReference: false },
+      ],
+    })
+
+    const buttons = wrapper.findAll('[data-testid="workspace-artifact-reference"]')
+    expect(buttons).toHaveLength(1)
+    await buttons[0]!.trigger('click')
+    const referenced = (wrapper.emitted('use-file') ?? []).map(([file]) => file as WorkspaceFile)
+    expect(referenced.map(file => [file.id, file.name])).toEqual([['file-artifact-ok', '可引用.md']])
+  })
+
+  it('does not offer artifact references in an archived workspace', async () => {
+    route.query = { tab: 'files' }
+    const { wrapper } = await mountView(archivedWorkspace(), { artifacts: [{ ...artifact, fileId: 'file-a', canReference: true }] })
+
+    expect(wrapper.text()).toContain('季度报告.xlsx')
+    expect(wrapper.find('[data-testid="workspace-artifact-reference"]').exists()).toBe(false)
   })
 
   it('offers 恢复空间 only to the owner and restores after confirmation', async () => {
