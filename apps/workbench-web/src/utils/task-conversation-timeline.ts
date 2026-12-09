@@ -97,6 +97,10 @@ export function describeTaskEvent(event: ProjectTaskEvent) {
     return event.metadata.reason === 'busy' ? `${prefix}：上一次执行尚未结束` : `${prefix}：未能受理，下次到点再试`
   }
   if (event.kind === 'execution_missed') return `错过 ${event.metadata.count ?? 1} 次定时执行（服务未运行），不补跑`
+  if (event.kind === 'progress_updated') {
+    const progress = `“${event.metadata.progress ?? ''}”`
+    return event.metadata.auto ? `当前进展更新为${progress}` : `${event.actor.displayName} 将当前进展更新为${progress}`
+  }
   if (event.kind === 'edited') return `${event.actor.displayName} 修改了任务${viaSuffix(event)}`
   if (event.kind === 'reassigned') {
     return `${event.actor.displayName} 将负责人从 ${event.metadata.from || '—'} 改为 ${event.metadata.to || '—'}${viaSuffix(event)}`

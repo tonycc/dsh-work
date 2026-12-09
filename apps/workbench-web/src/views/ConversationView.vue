@@ -387,6 +387,10 @@ const threadHasActiveRun = computed(() =>
 const taskNotStarted = computed(() => isAgentTaskConversation.value && !(sessionThread.value?.runs.length ?? 0))
 /** Agent 任务对话的发送方式：默认交给 Agent，可选“仅评论”；执行中只能评论。 */
 const sendMode = ref<'agent' | 'comment'>('agent')
+/** 员工任务对话：这条发言同时设为任务的当前进展。 */
+const asProgress = ref(false)
+const canSetProgressFromConversation = computed(() =>
+  isEmployeeTaskConversation.value && Boolean(taskDetail?.can('update_progress')))
 /** S4：已完成的 Agent 任务不再执行，改回进行中后才能交给 Agent。 */
 const agentTaskDone = computed(() => isAgentTaskConversation.value && conversationTask.value?.status === 'done')
 const effectiveSendMode = computed<'agent' | 'comment'>(() =>
@@ -542,6 +546,11 @@ async function submitTaskConversation(
         ElMessage.warning('引用的成果需要交给 Agent 处理；只评论时请先移除引用。')
         return
       }
+      const setProgress = asProgress.value && canSetProgressFromConversation.value
+      if (setProgress && payload.prompt.trim().length > 200) {
+        ElMessage.warning('当前进展不超过 200 字，请精简后再发送。')
+        return
+      }
       if (payload.files.length) {
         ElMessage.warning(isAgentTaskConversation.value
           ? '评论不支持附件；需要 Agent 处理文件时请选择“交给 Agent”。'
@@ -549,6 +558,7 @@ async function submitTaskConversation(
         return
       }
       await taskStore.postSessionMessage(sessionId, payload.prompt)
+      if (setProgress && taskDetail && await taskDetail.setProgress(payload.prompt)) asProgress.value = false
     }
     payload.confirm?.()
     await refreshTaskConversation()
@@ -1101,7 +1111,15 @@ watch(
                 仅评论
               </button>
             </div>
-            <span class="task-conversation-modes__hint" data-testid="task-send-hint">
+            <el-checkbox
+              v-if="canSetProgressFromConversation"
+              v-model="asProgress"
+              class="task-conversation-modes__progress"
+              data-testid="task-send-as-progress"
+            >
+              设为当前进展
+            </el-checkbox>
+            <span v-else class="task-conversation-modes__hint" data-testid="task-send-hint">
               <template v-if="isEmployeeTaskConversation">发言对空间成员可见，不会触发 Agent</template>
               <template v-else-if="threadHasActiveRun">{{ taskAgentLabel }} 执行中，暂时只能评论</template>
               <template v-else-if="agentTaskDone">任务已完成，暂时只能评论</template>

@@ -18,6 +18,8 @@ export interface ProjectTaskDetailBridge {
   can: (action: ProjectTaskAction) => boolean
   /** 启动尚未执行的 Agent 任务，可附补充要求；成功返回 true。 */
   start: (prompt?: string) => Promise<boolean>
+  /** 更新当前进展（任务对话里“设为当前进展”）；成功返回 true，失败已提示。 */
+  setProgress: (text: string) => Promise<boolean>
   /** 打开员工任务的“标记完成”弹窗。 */
   openComplete: () => void
   /** 对话中发生了可能改变任务状态的动作（发言、执行）后刷新任务与事件。 */

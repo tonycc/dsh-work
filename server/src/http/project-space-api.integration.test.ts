@@ -61,6 +61,8 @@ interface TaskView {
   assignee: { type: string; agentMemberId?: string; userId?: string }
   completionNote: string | null
   allowedActions: string[]
+  progress?: string | null
+  progressUpdatedAt?: string | null
   latestRunStatus?: string | null
   schedule?: { kind: string; timezone: string; timeOfDay?: string; weekdays?: number[] } | null
   scheduleState?: string | null
@@ -120,7 +122,7 @@ test('员工任务：成员创建并指派，承接人推进到完成，只读�
   assert.equal(created.status, 201)
   const task = created.body.data as TaskView
   assert.equal(task.status, 'todo')
-  assert.deepEqual(task.allowedActions, ['edit', 'remove', 'set_status', 'complete'])
+  assert.deepEqual(task.allowedActions, ['edit', 'remove', 'set_status', 'complete', 'update_progress'])
   // S3：员工任务创建时就有任务对话，首条消息为任务标题与说明。
   assert.ok(task.sessionId)
   const conversation = await api('GET', `${base}/sessions/${task.sessionId}`, { as: ws.viewer })
@@ -257,6 +259,14 @@ test('Agent 任务：启动生成任务线程并带上当前简报，线程内�
   assert.equal(runItem?.taskTitle, '分析缺货原因')
   assert.equal(runItem?.safeMetadata['runId'], running.latestRunId)
   assert.ok(typeof runItem?.safeMetadata['agentName'] === 'string' && runItem.safeMetadata['agentName'])
+  // 执行成功后取最终回复首句写入当前进展，并在任务对话中记一条系统记录。
+  assert.equal(runItem?.safeMetadata['progressUpdated'], true)
+  const progressed = await taskById(ws, task.id)
+  assert.equal(progressed.progress, '项目空间测试回答')
+  assert.ok(progressed.progressUpdatedAt)
+  const autoProgress = ((await api('GET', `${base}/workspaces/${ws.id}/project-tasks/${task.id}/events`, { as: ws.member })).body.data as Array<{ kind: string; metadata: Record<string, unknown> }>)
+    .filter(event => event.kind === 'progress_updated')
+  assert.deepEqual(autoProgress.map(event => [event.metadata['progress'], event.metadata['auto'], event.metadata['runId']]), [['项目空间测试回答', true, running.latestRunId]])
 
   // 简报更新后，线程内回复（不 @、不带成员关联）交给同一 Agent，并带上新版本简报。
   await api('PUT', `${base}/workspaces/${ws.id}/brief`, { as: ws.owner, body: { content: '目标：缺货率降到 2%' } })
@@ -454,6 +464,26 @@ test('S3 员工任务对话：承接人首次发言自动进行中，不能交�
   assert.equal((await taskById(ws, task.id)).status, 'in_progress')
   const autoEvents = (await api('GET', `${base}/workspaces/${ws.id}/project-tasks/${task.id}/events`, { as: ws.member })).body.data as Array<{ kind: string; metadata: Record<string, unknown> }>
   assert.deepEqual(autoEvents.map(event => [event.kind, event.metadata['auto']]), [['status_changed', true]])
+
+  // 当前进展：负责人更新；只读成员与无关成员被拒；30 分钟内的多次更新在最近动态里只记一条。
+  const progressPath = `${base}/workspaces/${ws.id}/project-tasks/${task.id}/progress`
+  assert.equal((await api('PUT', progressPath, { as: ws.viewer, body: { progress: '只读' } })).status, 403)
+  assert.equal((await api('PUT', progressPath, { as: ws.other, body: { progress: '越权' } })).status, 403)
+  assert.equal((await api('PUT', progressPath, { as: ws.member, body: { progress: '   ' } })).status, 422)
+  assert.equal((await api('PUT', progressPath, { as: ws.member, body: { progress: '长'.repeat(201) } })).status, 422)
+  const firstProgress = await api('PUT', progressPath, { as: ws.member, body: { progress: '  已核对前 20 个\n SKU ' } })
+  assert.equal(firstProgress.status, 200, JSON.stringify(firstProgress.body))
+  assert.equal((firstProgress.body.data as TaskView).progress, '已核对前 20 个 SKU')
+  assert.ok((firstProgress.body.data as TaskView).progressUpdatedAt)
+  assert.ok((firstProgress.body.data as TaskView).allowedActions.includes('update_progress'))
+  await api('PUT', progressPath, { as: ws.member, body: { progress: '等财务权限，预计明天核完' } })
+  await api('PUT', progressPath, { as: ws.member, body: { progress: '等财务权限，预计明天核完' } })
+  assert.equal((await taskById(ws, task.id)).progress, '等财务权限，预计明天核完')
+  const progressEvents = ((await api('GET', `${base}/workspaces/${ws.id}/project-tasks/${task.id}/events`, { as: ws.viewer })).body.data as Array<{ kind: string; metadata: Record<string, unknown> }>)
+    .filter(event => event.kind === 'progress_updated')
+  assert.deepEqual(progressEvents.map(event => event.metadata['progress']), ['已核对前 20 个 SKU', '等财务权限，预计明天核完'], '相同内容不重复记录')
+  assert.equal((await activityKinds(ws.id)).filter(kind => kind === 'project_task_progress_updated').length, 1)
+  assert.ok(!(await taskById(ws, task.id, ws.other)).allowedActions.includes('update_progress'))
 
   // 员工任务的对话不能 @Agent 发起执行。
   assert.equal((await api('POST', `${base}/sessions/${sessionId}/runs`, {
@@ -1114,8 +1144,8 @@ async function joinAgent(ws: { id: string; owner: string }, label: string): Prom
   return (joined.body.data as { id: string }).id
 }
 
-async function taskById(ws: { id: string; member: string }, taskId: string): Promise<TaskView> {
-  const list = await api('GET', `${base}/workspaces/${ws.id}/project-tasks`, { as: ws.member })
+async function taskById(ws: { id: string; member: string }, taskId: string, as = ws.member): Promise<TaskView> {
+  const list = await api('GET', `${base}/workspaces/${ws.id}/project-tasks`, { as })
   const task = (list.body.data as { items: TaskView[] }).items.find(item => item.id === taskId)
   assert.ok(task, `任务不存在：${taskId}`)
   return task

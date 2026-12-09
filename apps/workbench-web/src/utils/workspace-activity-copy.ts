@@ -138,8 +138,11 @@ export function describeWorkspaceActivity(input: WorkspaceActivityDescriptor): s
     }
     case 'project_task_run_succeeded': {
       const agent = nameValue(metadata['agentName']) ?? 'Agent'
-      return task ? `${agent} 完成了${task}的一次执行` : `${agent} 完成了一次任务执行`
+      const done = task ? `${agent} 完成了${task}的一次执行` : `${agent} 完成了一次任务执行`
+      return metadata['progressUpdated'] === true ? `${done}，进展已更新` : done
     }
+    case 'project_task_progress_updated':
+      return task ? `${actor} 更新了${task}的进展` : `${actor} 更新了一项任务的进展`
     case 'project_task_run_failed': {
       const agent = nameValue(metadata['agentName']) ?? 'Agent'
       return task ? `${agent} 执行${task}失败` : `${agent} 的一次任务执行失败`

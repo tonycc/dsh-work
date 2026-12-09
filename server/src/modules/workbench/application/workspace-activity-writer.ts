@@ -28,6 +28,7 @@ export type WorkspaceActivityKind =
   | 'project_task_reassigned'
   | 'project_task_run_succeeded'
   | 'project_task_run_failed'
+  | 'project_task_progress_updated'
 
 export type WorkspaceActivityObjectType = 'member' | 'agent_member' | 'file' | 'workspace' | 'brief' | 'project_task'
 
