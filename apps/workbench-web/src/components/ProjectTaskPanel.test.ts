@@ -199,7 +199,8 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
     vm.editor.assignee = 'agent:wam-1'
     await flushPromises()
     expect(wrapper.find('[data-testid="project-task-schedule-editor"]').exists()).toBe(true)
-    expect(vm.editor.schedule).toEqual({ mode: 'daily', timeOfDay: '09:00', weekdays: [1] })
+    // 新建 Agent 任务默认手动执行。
+    expect(vm.editor.schedule).toEqual({ mode: 'manual', timeOfDay: '09:00', weekdays: [1] })
     vm.editor.schedule.mode = 'weekdays'
     vm.editor.schedule.timeOfDay = '18:00'
     await flushPromises()

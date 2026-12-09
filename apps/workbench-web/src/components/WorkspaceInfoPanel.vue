@@ -44,6 +44,7 @@ interface WorkspaceActivityInfo {
   actorDisplayName: string
   safeMetadata: Record<string, unknown>
   fileName?: string
+  taskTitle?: string
   /** 相对时间或日期。 */
   time: string
   /** 原始 ISO 时间，供 `<time datetime>` 使用。 */
@@ -209,6 +210,7 @@ function activityDescription(item: WorkspaceActivityInfo) {
     actorDisplayName: item.actorDisplayName,
     safeMetadata: item.safeMetadata,
     fileName: item.fileName,
+    taskTitle: item.taskTitle,
   })
 }
 

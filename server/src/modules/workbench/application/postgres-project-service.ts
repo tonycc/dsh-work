@@ -109,8 +109,8 @@ export interface ProjectTaskThreadPort {
   noteTaskConversationMessage(sessionId: string, userId: string): Promise<void>
   /** S4：任务对话中的执行已受理：待办的 Agent 任务进入进行中。不抛错。 */
   noteTaskRunStarted?(sessionId: string): Promise<void>
-  /** S4：任务对话中的执行结束：成功清零、失败累计，连续失败达到上限时暂停定时执行。不抛错。 */
-  noteTaskRunTerminal?(sessionId: string, status: 'succeeded' | 'failed'): Promise<void>
+  /** S4：任务对话中的执行结束：成功清零、失败累计，连续失败达到上限时暂停定时执行；结果写入最近动态。不抛错。 */
+  noteTaskRunTerminal?(sessionId: string, status: 'succeeded' | 'failed', run?: { id: string; requestedBy: string | null }): Promise<void>
 }
 
 /** 经 Agent 写入的归因（S6）：动作人仍是发起成员，另记执行的 Agent 成员与 Run。 */
@@ -328,7 +328,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
     const dueDate = optionalDate(input.dueDate, '截止时间')
     const inputFileIds = parseFileIds(input.inputFileIds, '引用文件')
     if (assignee.type === 'employee' && inputFileIds.length) throw requestInvalid('只有 Agent 任务可以引用执行输入文件')
-    // S4：每个 Agent 任务都有执行规则，未指定时默认每天 09:00；员工任务没有执行规则。
+    // S4：每个 Agent 任务都有执行规则，未指定时默认手动；员工任务没有执行规则。
     if (assignee.type === 'employee' && input.schedule !== undefined && input.schedule !== null) {
       throw requestInvalid('只有 Agent 任务可以设置执行规则')
     }
@@ -572,7 +572,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
       if (assigneeType === 'employee' && scheduleInput && input.schedule !== null) {
         throw requestInvalid('只有 Agent 任务可以设置执行规则')
       }
-      // S4：执行规则只属于 Agent 任务。改派给员工时删除；从员工改派给 Agent 时按输入或默认每天建立；
+      // S4：执行规则只属于 Agent 任务。改派给员工时删除；从员工改派给 Agent 时按输入或默认手动建立；
       // 修改规则时由修改人接管归因，暂停清除、失败计数清零，从当前时刻重新计算下次时间点。
       // S6：经 Agent 改派给（另一个）Agent 时固定手动规则（D34）；经 Agent 不接受执行规则输入，
       // 负责人未变时保留原规则。
@@ -629,6 +629,17 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
       }
       if (inputFileIds) await this.replaceTaskFiles(transaction, taskId, 'input', inputFileIds)
       else if (assigneeType === 'employee') await this.replaceTaskFiles(transaction, taskId, 'input', [])
+      if (assigneeChanged) {
+        await recordWorkspaceActivity(transaction, {
+          workspaceId, kind: 'project_task_reassigned', actorUserId, objectType: 'project_task', objectId: taskId,
+          dedupeKey: `project-task-reassigned:${taskId}:${await activityTransitionToken(transaction)}`,
+          metadata: {
+            assigneeType,
+            assigneeName: await assigneeName(transaction, assigneeType, assigneeUserId ?? assigneeAgentMemberId),
+            ...(via ? { viaAgentMemberId: via.agentMemberId, viaAgentName: via.agentName, viaRunId: via.runId } : {}),
+          },
+        })
+      }
     })
     } catch (error) {
       if (freshSessionId) await this.discardUnstartedThread(freshSessionId, null)
@@ -967,50 +978,73 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
 
   /**
    * S4：任务对话中的执行结束。成功清零失败计数；失败累计，连续失败达到上限且定时执行启用中时暂停，
-   * 并在任务对话中留下系统记录。停止（取消）不计入。不抛错。
+   * 并在任务对话中留下系统记录。停止（取消）不计入。执行结果另写一条最近动态（按 Run 去重），
+   * 动作人是发起执行的成员（定时执行时为规则设置人）。不抛错。
    */
-  async noteTaskRunTerminal(sessionId: string, status: 'succeeded' | 'failed'): Promise<void> {
+  async noteTaskRunTerminal(
+    sessionId: string,
+    status: 'succeeded' | 'failed',
+    run?: { id: string; requestedBy: string | null },
+  ): Promise<void> {
     try {
-      if (status === 'succeeded') {
-        await this.database`
-          update project_tasks set consecutive_failures = 0
-           where tenant_id = ${tenantId} and session_id = ${sessionId} and removed_at is null
-             and assignee_type = 'agent' and consecutive_failures <> 0
-        `
-        return
-      }
       await this.database.begin(async (transaction) => {
         const [task] = await transaction<{
           id: string; workspaceId: string; schedule: ProjectTaskSchedule | null; scheduleState: ProjectTaskScheduleState | null
-          setBy: string | null; failures: number
+          setBy: string | null; createdBy: string; failures: number; agentMemberId: string | null
         }[]>`
           select id, workspace_id as "workspaceId", schedule, schedule_state as "scheduleState", schedule_set_by as "setBy",
-                 consecutive_failures as failures
+                 created_by as "createdBy", consecutive_failures as failures,
+                 assignee_agent_member_id as "agentMemberId"
             from project_tasks
            where tenant_id = ${tenantId} and session_id = ${sessionId} and removed_at is null and assignee_type = 'agent'
            for update
         `
         if (!task) return
-        const failures = task.failures + 1
-        const pause = failures >= SCHEDULE_FAILURE_LIMIT && task.scheduleState === 'active'
-          && task.schedule !== null && task.schedule.kind !== 'manual'
-        await transaction`
-          update project_tasks
-             set consecutive_failures = ${failures},
-                 schedule_state = ${pause ? 'paused' : task.scheduleState},
-                 schedule_reason = ${pause ? 'consecutive_failures' : null},
-                 next_slot_utc = case when ${pause} then null else next_slot_utc end
-           where tenant_id = ${tenantId} and id = ${task.id}
-        `
-        if (pause && task.setBy) {
-          await this.recordTaskEvent(transaction, {
-            taskId: task.id, sessionId, kind: 'schedule_paused', actorUserId: task.setBy,
-            metadata: { reason: 'consecutive_failures', failures },
-          })
-          await notifyScheduleHalted(transaction, {
-            taskId: task.id, workspaceId: task.workspaceId, setBy: task.setBy, state: 'paused', reason: 'consecutive_failures',
-          })
+        if (status === 'succeeded') {
+          if (task.failures !== 0) {
+            await transaction`
+              update project_tasks set consecutive_failures = 0
+               where tenant_id = ${tenantId} and id = ${task.id}
+            `
+          }
+        } else {
+          const failures = task.failures + 1
+          const pause = failures >= SCHEDULE_FAILURE_LIMIT && task.scheduleState === 'active'
+            && task.schedule !== null && task.schedule.kind !== 'manual'
+          await transaction`
+            update project_tasks
+               set consecutive_failures = ${failures},
+                   schedule_state = ${pause ? 'paused' : task.scheduleState},
+                   schedule_reason = ${pause ? 'consecutive_failures' : null},
+                   next_slot_utc = case when ${pause} then null else next_slot_utc end
+             where tenant_id = ${tenantId} and id = ${task.id}
+          `
+          if (pause && task.setBy) {
+            await this.recordTaskEvent(transaction, {
+              taskId: task.id, sessionId, kind: 'schedule_paused', actorUserId: task.setBy,
+              metadata: { reason: 'consecutive_failures', failures },
+            })
+            await notifyScheduleHalted(transaction, {
+              taskId: task.id, workspaceId: task.workspaceId, setBy: task.setBy, state: 'paused', reason: 'consecutive_failures',
+            })
+          }
         }
+        if (!run) return
+        const [requester] = run.requestedBy ? await transaction<{ id: string }[]>`
+          select id from users where tenant_id = ${tenantId} and id = ${run.requestedBy}
+        ` : []
+        await recordWorkspaceActivity(transaction, {
+          workspaceId: task.workspaceId,
+          kind: status === 'succeeded' ? 'project_task_run_succeeded' : 'project_task_run_failed',
+          actorUserId: requester?.id ?? task.setBy ?? task.createdBy,
+          objectType: 'project_task', objectId: task.id,
+          dedupeKey: `project-task-run:${run.id}`,
+          metadata: {
+            agentMemberId: task.agentMemberId,
+            agentName: await assigneeName(transaction, 'agent', task.agentMemberId),
+            runId: run.id,
+          },
+        })
       })
     } catch (error) {
       console.error('Project task run terminal sync failed:', error)
@@ -1456,9 +1490,9 @@ function needsNewConversation(
 
 const platformTimezone = resolvePlatformTimezone(process.env['DSH_WORK_TIMEZONE'])
 
-/** S4：解析执行规则；未指定时默认每天 09:00。时区取平台默认时区，不接受客户端指定。 */
+/** S4：解析执行规则；未指定时默认手动执行。时区取平台默认时区，不接受客户端指定。 */
 function parseSchedule(value: unknown): ProjectTaskSchedule {
-  if (value === undefined || value === null) return { kind: 'daily', timezone: platformTimezone, timeOfDay: '09:00' }
+  if (value === undefined || value === null) return { kind: 'manual', timezone: platformTimezone }
   if (typeof value !== 'object' || Array.isArray(value)) throw requestInvalid('执行规则无效')
   const { kind, timeOfDay, weekdays } = value as { kind?: unknown; timeOfDay?: unknown; weekdays?: unknown }
   if (weekdays !== undefined && !Array.isArray(weekdays)) throw requestInvalid('执行星期必须是数组')

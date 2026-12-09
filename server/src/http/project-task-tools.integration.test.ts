@@ -177,10 +177,11 @@ test('update：编辑写入 edited 事件并带 via；只读成员写入被拒',
 })
 
 test('update：负责人未变时保留原执行规则；经 Agent 改派给 Agent 记改派事件并改为手动', async () => {
-  // 人建的 Agent 任务：默认每天执行。
+  // 人建的 Agent 任务：设为每天执行（未指定时默认手动）。
   const daily = await projects.createTask(space.id, space.owner, {
     title: '每日库存检查',
     assignee: { type: 'agent', id: space.agentMemberId },
+    schedule: { kind: 'daily', timeOfDay: '09:00' },
   })
   assert.equal(daily.schedule?.kind, 'daily')
   await tools.update({

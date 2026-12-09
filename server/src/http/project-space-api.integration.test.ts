@@ -33,6 +33,9 @@ import { LocalObjectStorage } from '../infrastructure/storage/local-object-stora
 import { Router } from './router.ts'
 import { registerConversationRoutes } from './workbench/conversation-routes.ts'
 import { registerProjectRoutes } from './workbench/project-routes.ts'
+import { registerWorkspaceActivityRoutes } from './workbench/workspace-activity-routes.ts'
+import { PostgresWorkspaceActivityService } from '../modules/workbench/application/postgres-workspace-activity-service.ts'
+import { PostgresWorkspaceService } from '../modules/workbench/application/postgres-workspace-service.ts'
 import { registerWorkspaceAgentMemberRoutes } from './workbench/workspace-agent-member-routes.ts'
 import { fixtureAgentSpec } from '../testing/agent-spec-fixture.ts'
 import { grantRoleVisibility } from '../testing/visibility-fixture.ts'
@@ -198,11 +201,9 @@ test('Agent 任务：启动生成任务线程并带上当前简报，线程内�
   assert.equal(task.status, 'todo')
   assert.ok(task.allowedActions.includes('start'))
   assert.ok(task.sessionId, 'S3：Agent 任务创建时就有任务对话')
-  // S4：未指定执行规则时默认每天 09:00（平台时区），下一次时间点已排好。
-  assert.equal(task.schedule?.kind, 'daily')
-  assert.equal(task.schedule?.timeOfDay, '09:00')
-  assert.equal(task.scheduleState, 'active')
-  assert.ok(task.nextRunAt)
+  // 未指定执行规则时默认手动：不排下次时间点，由人发起执行。
+  assert.equal(task.schedule?.kind, 'manual')
+  assert.equal(task.nextRunAt, null)
   assert.equal((await api('POST', `${base}/workspaces/${ws.id}/project-tasks/${task.id}/start`, { as: ws.member, body: {} })).status, 422)
   // 未开始执行前可以先评论（不触发执行）。
   assert.equal((await api('POST', `${base}/sessions/${task.sessionId}/messages`, {
@@ -247,6 +248,15 @@ test('Agent 任务：启动生成任务线程并带上当前简报，线程内�
   const afterRun = await taskById(ws, task.id)
   assert.equal(afterRun.status, 'in_progress', 'S4：执行成功不改任务状态，由人标记完成')
   assert.equal(afterRun.latestRunStatus, 'succeeded')
+  // 执行成功写进最近动态：带 Agent 名，读取时解析任务标题。
+  await waitForCondition(async () => (await activityKinds(ws.id)).includes('project_task_run_succeeded'))
+  const feed = (await api('GET', `${base}/workspaces/${ws.id}/activity?limit=5`, { as: ws.viewer })).body.data as {
+    items: Array<{ kind: string; taskTitle: string | null; safeMetadata: Record<string, unknown> }>
+  }
+  const runItem = feed.items.find(item => item.kind === 'project_task_run_succeeded')
+  assert.equal(runItem?.taskTitle, '分析缺货原因')
+  assert.equal(runItem?.safeMetadata['runId'], running.latestRunId)
+  assert.ok(typeof runItem?.safeMetadata['agentName'] === 'string' && runItem.safeMetadata['agentName'])
 
   // 简报更新后，线程内回复（不 @、不带成员关联）交给同一 Agent，并带上新版本简报。
   await api('PUT', `${base}/workspaces/${ws.id}/brief`, { as: ws.owner, body: { content: '目标：缺货率降到 2%' } })
@@ -466,11 +476,20 @@ test('S3 员工任务对话：承接人首次发言自动进行中，不能交�
   assert.equal(toAgent.status, 200, JSON.stringify(toAgent.body))
   const agentSessionId = (toAgent.body.data as TaskView).sessionId
   assert.ok(agentSessionId && agentSessionId !== sessionId)
+  // 两次改派都写进最近动态，带改派后的负责人名。
+  const reassignedFeed = ((await api('GET', `${base}/workspaces/${ws.id}/activity?limit=10`, { as: ws.member })).body.data as {
+    items: Array<{ kind: string; taskTitle: string | null; safeMetadata: Record<string, unknown> }>
+  }).items.filter(item => item.kind === 'project_task_reassigned')
+  assert.equal(reassignedFeed.length, 2)
+  assert.deepEqual(reassignedFeed.map(item => item.safeMetadata['assigneeType']), ['agent', 'employee'])
+  assert.ok(reassignedFeed.every(item => item.taskTitle === task.title && item.safeMetadata['assigneeName']))
+  // 从员工改派给 Agent 时同样默认手动。
+  assert.equal((toAgent.body.data as TaskView).schedule?.kind, 'manual')
   const fresh = await api('GET', `${base}/sessions/${agentSessionId}`, { as: ws.member })
   assert.deepEqual((fresh.body.data as { messages: Array<{ content: string }> }).messages.map(message => message.content), ['核对交付差异'])
 })
 
-test('S4 执行规则：默认每天、保存并立即执行、由人标记完成，完成后停止定时、重新打开恢复', async () => {
+test('S4 执行规则：默认手动、保存并立即执行、由人标记完成，完成后停止定时、重新打开恢复', async () => {
   await drainRuntime()
   const ws = await seedSpace('schedule')
   const agentMemberId = await joinAgent(ws, 'schedule')
@@ -671,7 +690,7 @@ test('S4 连续失败：连续失败 3 次暂停定时执行，成功清零，�
   const agentMemberId = await joinAgent(ws, 'failing')
   const tasksPath = `${base}/workspaces/${ws.id}/project-tasks`
   const task = (await api('POST', tasksPath, {
-    as: ws.member, body: { title: '每日对账', assignee: { type: 'agent', id: agentMemberId } },
+    as: ws.member, body: { title: '每日对账', assignee: { type: 'agent', id: agentMemberId }, schedule: { kind: 'daily', timeOfDay: '09:00' } },
   })).body.data as TaskView
   const runOnce = async (index: number, outcome: 'fail' | 'succeed', expectedFailures: number) => {
     const started = await api('POST', `${tasksPath}/${task.id}/start`, { as: ws.member, body: { idempotencyKey: `failing-${index}-${task.id}` } })
@@ -704,6 +723,10 @@ test('S4 连续失败：连续失败 3 次暂停定时执行，成功清零，�
   assert.ok(paused.allowedActions.includes('start'), '暂停不影响手动执行')
   const events = (await api('GET', `${tasksPath}/${task.id}/events`, { as: ws.viewer })).body.data as Array<{ kind: string }>
   assert.ok(events.some(event => event.kind === 'schedule_paused'))
+  // 每次执行结果各写一条最近动态（按 Run 去重）。
+  const runActivity = (await activityKinds(ws.id)).filter(kind => kind.startsWith('project_task_run_'))
+  assert.equal(runActivity.filter(kind => kind === 'project_task_run_failed').length, 5)
+  assert.equal(runActivity.filter(kind => kind === 'project_task_run_succeeded').length, 1)
   const resumed = (await api('POST', `${tasksPath}/${task.id}/schedule/resume`, { as: ws.member })).body.data as TaskView
   assert.equal(resumed.scheduleState, 'active')
   assert.ok(resumed.nextRunAt)
@@ -1430,6 +1453,7 @@ before(async () => {
   registerWorkspaceAgentMemberRoutes(router, agentMembers, authorization)
   registerConversationRoutes(router, conversations, orchestration, runs, agents, authorization, undefined, undefined, agentMembers)
   registerProjectRoutes(router, projects, authorization, projectArchive)
+  registerWorkspaceActivityRoutes(router, new PostgresWorkspaceActivityService(database, new PostgresWorkspaceService(database)), authorization)
   server = createServer((request, response) => void router.handle(request, response))
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)

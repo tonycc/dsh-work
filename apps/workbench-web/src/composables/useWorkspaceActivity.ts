@@ -73,6 +73,7 @@ export function useWorkspaceActivity(options: {
         actorDisplayName: item.actorDisplayName,
         safeMetadata: item.safeMetadata,
         fileName: display?.fileName,
+        taskTitle: display?.taskTitle,
       }),
     }
   }))

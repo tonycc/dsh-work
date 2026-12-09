@@ -95,6 +95,7 @@ function describe(item: WorkspaceActivityItem) {
     kind: item.kind,
     actorDisplayName: item.actorDisplayName,
     safeMetadata: item.safeMetadata,
+    taskTitle: item.taskTitle,
   })
 }
 

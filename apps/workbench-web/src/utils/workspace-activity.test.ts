@@ -6,7 +6,7 @@ import { describeWorkspaceActivity, type WorkspaceActivityKind } from '@/utils/w
 import type { WorkspaceActivityItem, WorkspaceFile } from '@/types/domain'
 import { buildActivityDisplayItems, resolveActivityFileName } from './workspace-activity'
 
-/** 服务端动态 kind 的闭合集合（迁移 0026，0088 扩充项目空间动态），前端必须逐一给出可读文案。 */
+/** 服务端动态 kind 的闭合集合（迁移 0026，0088、0170 扩充项目空间动态），前端必须逐一给出可读文案。 */
 const ALL_KINDS: WorkspaceActivityKind[] = [
   'member_added',
   'member_removed',
@@ -23,6 +23,9 @@ const ALL_KINDS: WorkspaceActivityKind[] = [
   'brief_updated',
   'project_task_created',
   'project_task_completed',
+  'project_task_reassigned',
+  'project_task_run_succeeded',
+  'project_task_run_failed',
 ]
 
 function item(overrides: Partial<WorkspaceActivityItem> = {}): WorkspaceActivityItem {
@@ -142,11 +145,36 @@ describe('团队动态文案（design §2.9 / TW-08）', () => {
   })
 })
 
+describe('任务类动态文案', () => {
+  it('带任务标题、负责人与 Agent 名', () => {
+    expect(describeWorkspaceActivity({
+      kind: 'project_task_reassigned', actorDisplayName: '林岚', taskTitle: '核对库存',
+      safeMetadata: { assigneeType: 'agent', assigneeName: '研究助手' },
+    })).toBe('林岚 把任务“核对库存”改派给 研究助手')
+    expect(describeWorkspaceActivity({
+      kind: 'project_task_run_succeeded', actorDisplayName: '林岚', taskTitle: '核对库存',
+      safeMetadata: { agentName: '研究助手' },
+    })).toBe('研究助手 完成了任务“核对库存”的一次执行')
+    expect(describeWorkspaceActivity({
+      kind: 'project_task_run_failed', actorDisplayName: '林岚', taskTitle: '核对库存',
+      safeMetadata: { agentName: '研究助手' },
+    })).toBe('研究助手 执行任务“核对库存”失败')
+    expect(describeWorkspaceActivity({ kind: 'project_task_completed', actorDisplayName: '林岚', taskTitle: '核对库存' }))
+      .toBe('林岚 完成了任务“核对库存”')
+  })
+
+  it('任务已移除或名称越界时降级为中性文案', () => {
+    expect(describeWorkspaceActivity({
+      kind: 'project_task_run_failed', actorDisplayName: '林岚', taskTitle: null, safeMetadata: { agentName: 42 },
+    })).toBe('Agent 的一次任务执行失败')
+  })
+})
+
 describe('团队动态 kind 集合与服务端契约一致', () => {
-  it('前端 kind 集合与最新迁移（0088）的 CHECK 约束逐一相等', () => {
+  it('前端 kind 集合与最新迁移（0170）的 CHECK 约束逐一相等', () => {
     // 判别性：任何一侧加了新 kind 而另一侧没跟上，这条用例都会红——避免只靠
     // 「两处联合类型长得一样」这种人工同步。
-    const sql = readFileSync(findMigration('0088_project_space.sql'), 'utf8')
+    const sql = readFileSync(findMigration('0170_project_task_activity.sql'), 'utf8')
     const check = sql.match(/workspace_activity_events_kind_check\s+check\s*\(kind\s+in\s*\(([\s\S]*?)\)\)/i)
     expect(check).not.toBeNull()
     const serverKinds = [...check![1]!.matchAll(/'([a-z_]+)'/g)].map(match => match[1]!).sort()

@@ -15,6 +15,8 @@ export interface WorkspaceActivityDisplayItem {
   safeMetadata: Record<string, unknown>
   /** 解析出的文件名；解析不到时省略。 */
   fileName?: string
+  /** 任务类动态的任务标题。 */
+  taskTitle?: string
   /** 相对时间或日期（design §4 的「相对／绝对时间」）。 */
   time: string
   /** 原始 ISO 时间，供 `<time datetime>` 提供机器可读值（design §4）。 */
@@ -49,6 +51,7 @@ export function buildActivityDisplayItems(
       actorDisplayName: item.actorDisplayName,
       safeMetadata: item.safeMetadata ?? {},
       ...(fileName ? { fileName } : {}),
+      ...(typeof item.taskTitle === 'string' && item.taskTitle ? { taskTitle: item.taskTitle } : {}),
       time: formatActivityTime(item.occurredAt),
       occurredAt: item.occurredAt,
     }

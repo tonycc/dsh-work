@@ -25,6 +25,9 @@ export type WorkspaceActivityKind =
   | 'brief_updated'
   | 'project_task_created'
   | 'project_task_completed'
+  | 'project_task_reassigned'
+  | 'project_task_run_succeeded'
+  | 'project_task_run_failed'
 
 export type WorkspaceActivityObjectType = 'member' | 'agent_member' | 'file' | 'workspace' | 'brief' | 'project_task'
 
