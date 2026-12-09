@@ -85,6 +85,55 @@ test('0158 把已有 Agent 声明的能力记为已批准，有知识库查看�
   ])
 })
 
+test('0168 把开启即批准之前已开启、仍待批准的能力开关记为已批准，预置的 Skill 创建专家除外', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-0168-baseline-'))
+  for (const file of await readdir(migrations)) {
+    if (file.endsWith('.sql') && file < '0168') await cp(join(migrations, file), join(directory, file))
+  }
+  const database = await createThrowawayDatabase({ namePrefix: 'dsh_0168', migrationsDirectory: directory })
+  databases.push(database)
+  await rm(directory, { recursive: true, force: true })
+  const sql = database.client
+  const agent = async (id: string, capabilities: Record<string, unknown>) => {
+    await sql`
+      insert into agents (id, tenant_id, name, description, welcome_message, owner_user_id, created_by, status)
+      values (${id}, ${tenantId}, ${id}, '迁移 0168 的合成数据。', '', 'U00008', 'U00008', 'draft')
+    `
+    await sql`
+      insert into agent_versions
+      select (jsonb_populate_record(null::agent_versions, to_jsonb(av) || jsonb_build_object(
+        'id', ${`${id}-v1`}::text, 'agent_id', ${id}::text, 'version', '0.1.0', 'status', 'draft',
+        'agent_spec', jsonb_set(av.agent_spec, '{capabilities}', ${sql.json(capabilities as never)}::jsonb)))).*
+        from agent_versions av
+       where av.id = (select active_version_id from agents where tenant_id = ${tenantId} and id = 'agent-dsh-work-assistant')
+    `
+    await sql`update agents set draft_version_id = ${`${id}-v1`} where tenant_id = ${tenantId} and id = ${id}`
+  }
+  await agent('agent-sw-a', { skills: ['skill-sw-x@1.0.0'], webSearch: true, projectTasks: true, planning: true, askUser: false })
+  await agent('agent-skill-creator', { skills: [], webSearch: false, projectTasks: false, skillCreation: true })
+  await sql`
+    insert into agent_capability_approvals (tenant_id, agent_id, capability_key) values (${tenantId}, 'agent-sw-a', 'switch:webSearch')
+  `
+  const revision = async (id: string) => (await sql<{ revision: number }[]>`
+    select access_revision as revision from agents where tenant_id = ${tenantId} and id = ${id}
+  `)[0]!.revision
+  const before = await revision('agent-sw-a')
+
+  await runMigrations(sql, migrations)
+
+  const approvals = await sql<{ agentId: string; key: string }[]>`
+    select agent_id as "agentId", capability_key as key from agent_capability_approvals
+     where tenant_id = ${tenantId} and agent_id in ('agent-sw-a', 'agent-skill-creator')
+     order by agent_id, capability_key
+  `
+  assert.deepEqual(approvals.map(row => `${row.agentId} ${row.key}`), [
+    'agent-sw-a switch:planning',
+    'agent-sw-a switch:projectTasks',
+    'agent-sw-a switch:webSearch',
+  ])
+  assert.equal(await revision('agent-sw-a'), Number(before) + 1)
+})
+
 test('声明的能力未批准时拒绝执行；撤销批准推进授权版本，知识库检索未批准不阻断（AE-02）', async () => {
   const database = await createThrowawayDatabase({ namePrefix: 'dsh_agent_capability', maxConnections: 4 })
   databases.push(database)
