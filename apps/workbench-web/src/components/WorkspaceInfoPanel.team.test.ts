@@ -86,11 +86,9 @@ describe('WorkspaceInfoPanel 团队分支', () => {
     expect(agentSection.findAll('[data-testid="panel-agent-status"]')).toHaveLength(2)
   })
 
-  it('lists the built-in 项目档案员 under Agent without counting it (项目空间 S2)', () => {
+  it('shows the empty Agent state without a system row (项目档案员已下线)', () => {
     const wrapper = mountPanel({ agentMembers: [] })
-    const archivist = wrapper.get('[data-testid="panel-archivist-row"]')
-    expect(archivist.text()).toContain('项目档案员')
-    expect(archivist.text()).toContain('系统')
+    expect(wrapper.find('[data-testid="panel-archivist-row"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="panel-agent-count"]').text()).toBe('0 个 Agent')
     expect(wrapper.text()).toContain('尚未加入 Agent')
   })

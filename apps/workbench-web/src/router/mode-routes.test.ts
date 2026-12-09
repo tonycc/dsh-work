@@ -40,7 +40,9 @@ describe('employee mode route mapping (project space plan 12.5)', () => {
     expect(mapped('/c/chats/agent/agent-ops?session=session-1', 'work')).toBe('/conversations/session-1')
     expect(mapped('/c/chats/group/ws-supply', 'work')).toBe('/workspaces/ws-supply')
     expect(mapped('/c/chats/group/ws-supply?tab=chat', 'work')).toBe('/workspaces/ws-supply?tab=conversation')
-    expect(mapped('/c/chats/group/ws-supply?tab=archive&info=1', 'work')).toBe('/workspaces/ws-supply?tab=archive')
+    expect(mapped('/c/chats/group/ws-supply?tab=files&info=1', 'work')).toBe('/workspaces/ws-supply?tab=files')
+    // 档案页签已下线：旧链接只保留到群组本身。
+    expect(mapped('/c/chats/group/ws-supply?tab=archive', 'work')).toBe('/workspaces/ws-supply')
     expect(mapped('/c/chats/group/ws-supply?tab=tasks&task=task-7', 'work')).toBe('/workspaces/ws-supply/tasks/task-7')
     expect(mapped('/c/chats/group/ws-supply/tasks/task-7', 'work')).toBe('/workspaces/ws-supply/tasks/task-7')
     expect(mapped('/c/chats/group/ws-supply/tasks/task-7/thread/run-9', 'work')).toBe('/workspaces/ws-supply/tasks/task-7/thread/run-9')
@@ -59,7 +61,6 @@ describe('employee mode route mapping (project space plan 12.5)', () => {
       '/workspaces/ws-supply',
       '/workspaces/ws-supply?tab=files',
       '/workspaces/ws-supply?tab=artifacts',
-      '/workspaces/ws-supply?tab=archive',
       '/workspaces/ws-supply?tab=conversation',
       '/workspaces/ws-supply/tasks/task-7',
       '/workspaces/ws-supply/conversations/run-3',

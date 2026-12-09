@@ -11,7 +11,6 @@ import {
   FolderOpened,
   InfoFilled,
   List,
-  Notebook,
 } from '@element-plus/icons-vue'
 
 import { useContentStore } from '@/stores/content'
@@ -24,7 +23,6 @@ import type {
 } from '@/types/domain'
 import ConversationStarter from '@/components/ConversationStarter.vue'
 import ProjectBriefCard from '@/components/ProjectBriefCard.vue'
-import ProjectArchivePanel from '@/components/ProjectArchivePanel.vue'
 import ProjectTaskPanel from '@/components/ProjectTaskPanel.vue'
 import ProjectTaskEditorDialog from '@/components/ProjectTaskEditorDialog.vue'
 import WorkspaceFilesTab from '@/components/WorkspaceFilesTab.vue'
@@ -43,10 +41,10 @@ import { useWorkspaceUsage } from '@/composables/useWorkspaceUsage'
 import { spaceView, useSpaceRoutes } from '@/composables/space-routes'
 import { PROJECT_PLANNER_AGENT_ID } from '@/utils/project-planner'
 
-type WorkspaceTab = 'tasks' | 'conversation' | 'files' | 'artifacts' | 'archive'
-const WORKSPACE_TABS: WorkspaceTab[] = ['tasks', 'conversation', 'files', 'artifacts', 'archive']
+type WorkspaceTab = 'tasks' | 'conversation' | 'files' | 'artifacts'
+const WORKSPACE_TABS: WorkspaceTab[] = ['tasks', 'conversation', 'files', 'artifacts']
 /** 只有项目空间才有的页签；个人空间深链到这些页签时退回默认页签。 */
-const TEAM_ONLY_TABS: WorkspaceTab[] = ['tasks', 'archive']
+const TEAM_ONLY_TABS: WorkspaceTab[] = ['tasks']
 /** 对话页签内的视图：新对话（默认）/ 历史对话（design §2.2）。 */
 type ConversationView = 'new' | 'history'
 
@@ -60,7 +58,7 @@ const props = withDefaults(
     /**
      * 布局（员工端双模式 S5d，D30）：page 为 A 的项目空间页；collab 为 B 群组页内嵌——
      * 头部（成员、页签、群信息）与“对话”页签内容由宿主经 header / chat 插槽提供，任务、文件、
-     * 成果、档案页签、信息栏与各弹窗仍是本组件同一实现。
+     * 成果页签、信息栏与各弹窗仍是本组件同一实现。
      */
     layout?: 'page' | 'collab'
     /** collab：信息栏是否展开（宿主的“群信息”按钮控制）。 */
@@ -119,8 +117,6 @@ const activeTab = ref<WorkspaceTab>(
 )
 /** 项目任务数（页签计数），由任务面板加载后回传。 */
 const projectTaskCount = ref(0)
-/** 项目档案条目数（页签计数，项目空间 S2），由档案面板加载后回传；未打开过档案页签时不显示计数。 */
-const projectArchiveCount = ref<number | null>(null)
 /** 默认新对话；`?view=history` 深链在空间对象就绪后由 watch 恢复（仅团队）。 */
 const conversationView = ref<ConversationView>('new')
 const conversationViews: Array<{ id: ConversationView; label: string }> = [
@@ -264,12 +260,6 @@ const workspaceTabs = computed(() => [
     count: workspaceArtifacts.value.length,
     icon: Document,
   },
-  ...(isTeam.value ? [{
-    id: 'archive' as const,
-    label: '档案',
-    count: projectArchiveCount.value ?? '',
-    icon: Notebook,
-  }] : []),
 ])
 
 /**
@@ -285,7 +275,7 @@ function workspaceBaseLocation(query: LocationQuery) {
 }
 
 /**
- * 页签栏在窄屏横向滚动（项目空间 S2 起有五个页签）：激活的页签（含 `?tab=` 深链）滚入可视区域。
+ * 页签栏在窄屏横向滚动：激活的页签（含 `?tab=` 深链）滚入可视区域。
  */
 watch(
   () => [activeTab.value, workspace.value?.id] as const,
@@ -378,8 +368,8 @@ watch(
       return
     }
     const value = tab === undefined || tab === null || tab === '' ? defaultTab.value : String(tab)
-    // 个人空间没有任务与档案页签：深链 ?tab=tasks / ?tab=archive 退回默认页签。
-    if (TEAM_ONLY_TABS.includes(value as WorkspaceTab) && !isTeam.value) {
+    // 个人空间没有任务页签；已下线的档案页签（?tab=archive，方案 14.5）同样退回默认页签。
+    if (value === 'archive' || (TEAM_ONLY_TABS.includes(value as WorkspaceTab) && !isTeam.value)) {
       activeTab.value = defaultTab.value
       return
     }
@@ -520,7 +510,7 @@ const plannerMember = computed(() => agentMembers.value.find(member =>
   && member.allowedActions.includes('start_conversation')))
 const headerScope = computed(() => ({
   workspace: workspace.value,
-  // B 的页签顺序为“对话 / 任务 / 文件 / 成果 / 档案”（D30），对话在前。
+  // B 的页签顺序为“对话 / 任务 / 文件 / 成果”（D30），对话在前。
   tabs: [...workspaceTabs.value]
     .sort((a, b) => Number(b.id === 'conversation') - Number(a.id === 'conversation'))
     .map(tab => ({ id: tab.id === 'conversation' ? 'chat' : tab.id, label: tab.id === 'files' ? '文件' : tab.label, count: tab.count })),
@@ -671,15 +661,6 @@ const chatScope = computed(() => ({
           @open-info="openTaskInfo"
           @count="projectTaskCount = $event"
           @detail-title="taskDetailTitle = $event"
-          @stale="onProjectContentStale"
-        />
-
-        <ProjectArchivePanel
-          v-if="isTeam && activeTab === 'archive'"
-          :workspace-id="workspace.id"
-          :workspace-name="workspace.name"
-          :can-write="canWriteTeamContent"
-          @count="projectArchiveCount = $event"
           @stale="onProjectContentStale"
         />
 

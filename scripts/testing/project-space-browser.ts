@@ -1,9 +1,8 @@
 /**
- * P1 项目空间浏览器夹具（PS-E2E-00/03/04/06/07/08、TW-E2E-10/11、MODE-E2E-09/10/13/16/17）。
+ * P1 项目空间浏览器夹具（PS-E2E-00/03/04/07/08、TW-E2E-10/11、MODE-E2E-09/10/13/16/17）。
  *
  * 专用可丢弃 PostgreSQL + 真实 HTTP API；Runtime 是确定性合成实现，
- * 不连接模型、MCP 或真实 DSH。档案整理运行返回固定的 JSON 整理结果，
- * 用于验证“任务完成 → 档案员整理 → 档案版本更新”的平台链路，不证明真实模型质量。
+ * 不连接模型、MCP 或真实 DSH，不证明真实模型质量。
  */
 import { randomUUID } from 'node:crypto'
 
@@ -11,112 +10,9 @@ import { envelope } from '../../server/src/http/router.ts'
 import { personalWorkbenchFixture, testTenant } from '../../server/src/infrastructure/postgres/personal-workbench-test-fixture.ts'
 import { PersonalBrowserRuntime } from '../../server/src/infrastructure/postgres/personal-browser-runtime.ts'
 import { publishDraftWithSealedTrial } from '../../server/src/infrastructure/postgres/test-release-fixture.ts'
-import type {
-  AgentRuntimePort,
-  RuntimeEvent,
-  RuntimeEventListener,
-  RuntimeExecutionSnapshot,
-  RuntimeManifest,
-} from '../../server/src/modules/runtime/runtime-types.ts'
 
 const port = Number(process.env.DSH_WORK_SERVER_PORT ?? 4394)
-// 档案条目按本次整理的任务标题生成：用例标题带随机后缀，重跑时条目不重复，
-// 断言也不会被上一次运行留下的同名条目“提前满足”。
-const archivedItemPrefix = 'P1 归档：'
-
-/** 从档案员输入中取出本批任务标题（archivistRunPrompt 的“新完成的任务成果”JSON）。 */
-function archivedItemsFor(manifest: RuntimeManifest): string[] {
-  const message = manifest.input.message
-  const marker = '新完成的任务成果（JSON，按完成顺序）：\n'
-  const start = message.indexOf(marker)
-  if (start < 0) return []
-  try {
-    const materials = JSON.parse(message.slice(start + marker.length)) as Array<{ task?: unknown }>
-    return materials
-      .map(material => typeof material.task === 'string' ? `${archivedItemPrefix}${material.task}已完成` : '')
-      .filter(Boolean)
-  } catch {
-    return []
-  }
-}
-
-interface ArchiveExecution {
-  snapshot: RuntimeExecutionSnapshot
-  events: RuntimeEvent[]
-  listeners: Set<RuntimeEventListener>
-}
-
-/** 普通运行交给合成 Runtime；档案整理运行返回可解析的整理结果。 */
-class ProjectSpaceBrowserRuntime implements AgentRuntimePort {
-  readonly base = new PersonalBrowserRuntime()
-  private readonly archives = new Map<string, ArchiveExecution>()
-
-  async execute(manifest: RuntimeManifest) {
-    if (manifest.purpose !== 'project-archive') return this.base.execute(manifest)
-    const snapshot: RuntimeExecutionSnapshot = {
-      runId: manifest.run_id, attemptId: manifest.attempt_id, status: 'queued',
-      acceptedAt: new Date().toISOString(), startedAt: null, endedAt: null,
-      manifestSha256: 'synthetic-p1-archive', attemptDirectory: '/test-only',
-      errorCode: null, errorMessage: null,
-    }
-    const state: ArchiveExecution = { snapshot, events: [], listeners: new Set() }
-    this.archives.set(manifest.run_id, state)
-    const emit = (eventType: RuntimeEvent['event_type'], message: string, safeMetadata: Record<string, unknown> = {}) => {
-      const event: RuntimeEvent = {
-        event_id: randomUUID(), run_id: manifest.run_id, attempt_id: manifest.attempt_id,
-        sequence: state.events.length + 1, event_type: eventType, display_message: message,
-        safe_metadata: { synthetic: true, ...safeMetadata }, occurred_at: new Date().toISOString(),
-        trace_id: `trace-${manifest.run_id}`, parent_event_id: null,
-      }
-      state.events.push(event)
-      state.listeners.forEach(listener => listener(event))
-    }
-    const done = new Promise<RuntimeExecutionSnapshot>(resolve => {
-      setImmediate(() => {
-        emit('run.started', 'P1 档案整理开始')
-        emit('assistant.completed', `\`\`\`json\n${JSON.stringify({ add: archivedItemsFor(manifest) })}\n\`\`\``)
-        snapshot.status = 'completed'
-        snapshot.startedAt = new Date().toISOString()
-        snapshot.endedAt = new Date().toISOString()
-        emit('run.completed', 'P1 档案整理完成')
-        resolve(structuredClone(snapshot))
-      })
-    })
-    return { runId: manifest.run_id, attemptId: manifest.attempt_id, acceptedAt: snapshot.acceptedAt, done }
-  }
-
-  subscribe(runId: string, listener: RuntimeEventListener) {
-    const archive = this.archives.get(runId)
-    if (!archive) return this.base.subscribe(runId, listener)
-    archive.events.forEach(listener)
-    archive.listeners.add(listener)
-    return () => archive.listeners.delete(listener)
-  }
-
-  status(runId: string) {
-    return this.archives.get(runId)?.snapshot ?? this.base.status(runId)
-  }
-
-  async cancel(runId: string) {
-    const archive = this.archives.get(runId)
-    if (!archive) return this.base.cancel(runId)
-    if (!['queued', 'running'].includes(archive.snapshot.status)) return { accepted: false }
-    archive.snapshot.status = 'cancelled'
-    archive.snapshot.endedAt = new Date().toISOString()
-    return { accepted: true }
-  }
-
-  async health() {
-    return this.base.health()
-  }
-
-  async close() {
-    this.archives.clear()
-    await this.base.close()
-  }
-}
-
-const runtime = new ProjectSpaceBrowserRuntime()
+const runtime = new PersonalBrowserRuntime()
 const fixture = await personalWorkbenchFixture('dsh_ps_p1_browser', {
   port,
   runtime,
@@ -126,7 +22,7 @@ const fixture = await personalWorkbenchFixture('dsh_ps_p1_browser', {
 
 // MODE-E2E-16：带 `P1-成果达成` 的执行登记一个文本成果（含 source_attempt_id），对应真实 Adapter
 // 在 run.completed 前登记成果；成果名带 runId，重跑与多次执行时可区分。
-runtime.base.hooks.registerArtifact = async manifest => {
+runtime.hooks.registerArtifact = async manifest => {
   if (!manifest.session_id) throw new Error('P1 成果登记需要会话内的 Attempt')
   const name = `P1-任务成果-${manifest.run_id.slice(-6)}.txt`
   const file = await fixture.content.storeSessionFile(
@@ -290,7 +186,6 @@ fixture.router.get('/api/workbench/v1/test/fixtures', () => envelope('workbench'
   agentId: created.agent.id,
   agentMemberId: agentMember.id,
   ownerTaskId: ownerTask.id,
-  archivedItemPrefix,
   synthetic: true,
 }))
 

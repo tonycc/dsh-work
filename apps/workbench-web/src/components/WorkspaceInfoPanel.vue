@@ -390,14 +390,6 @@ const usageEstimatedCount = computed(() => normalizeUsageCount(props.usageSummar
         </article>
       </div>
       <p v-else class="workspace-info-panel__empty">尚未加入 Agent</p>
-      <!-- 项目空间 S2：项目档案员是平台内置的系统运行，每个项目空间都有，不占 Agent 名额、不可移除。 -->
-      <div class="workspace-agent-list">
-        <article data-testid="panel-archivist-row" class="workspace-agent workspace-agent--system">
-          <span class="workspace-agent__icon"><el-icon><Cpu /></el-icon></span>
-          <strong>项目档案员</strong>
-          <span class="workspace-agent__system">系统</span>
-        </article>
-      </div>
       </div>
     </section>
 
@@ -812,19 +804,6 @@ const usageEstimatedCount = computed(() => normalizeUsageCount(props.usageSummar
   grid-template-columns: 26px minmax(0, 1fr) 5px;
   align-items: center;
   gap: 8px;
-}
-
-.workspace-agent--system {
-  grid-template-columns: 26px minmax(0, 1fr) auto;
-}
-
-.workspace-agent__system {
-  padding: 0 6px;
-  border-radius: 999px;
-  color: #6f756f;
-  background: #e9ebe8;
-  font-size: var(--dsh-font-size-micro);
-  line-height: 18px;
 }
 
 .workspace-info-panel__toggle {

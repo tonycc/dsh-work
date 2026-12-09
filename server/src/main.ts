@@ -94,7 +94,6 @@ import { ContainerArtifactTextExtractor } from './modules/workbench/application/
 import { PostgresWorkspaceMemberService } from './modules/workbench/application/postgres-workspace-member-service.ts'
 import { PostgresWorkspaceLifecycleService } from './modules/workbench/application/postgres-workspace-lifecycle-service.ts'
 import { PostgresWorkspaceAgentMemberService } from './modules/workbench/application/postgres-workspace-agent-member-service.ts'
-import { PostgresProjectArchiveService } from './modules/workbench/application/postgres-project-archive-service.ts'
 import { PostgresProjectService } from './modules/workbench/application/postgres-project-service.ts'
 import { mapProjectTaskToolError, ProjectTaskTools } from './modules/workbench/application/project-task-tools.ts'
 import { PostgresWorkspaceActivityService } from './modules/workbench/application/postgres-workspace-activity-service.ts'
@@ -654,8 +653,7 @@ async function start() {
   memoryProposalSweep.unref()
   const workspaceAgentMembers = new PostgresWorkspaceAgentMemberService(database, authorization, agents)
   // 项目空间 S1：任务线程端口供编排使用，编排构造后再接回启动执行能力。
-  const projectArchive = new PostgresProjectArchiveService(database)
-  const projects = new PostgresProjectService(database, workspaceAgentMembers, projectArchive)
+  const projects = new PostgresProjectService(database, workspaceAgentMembers)
   runtimePorts.provide('projectTaskTools', new ProjectTaskTools(projects, database))
   conversations.setRecommendationReader(runtimePorts.provide('agentRecommendations', new AgentRecommendationService(database, agents, authorization)))
   conversations.setUserQuestionReader(runtimePorts.provide('userQuestions', new AgentUserQuestionService(database)))
@@ -684,7 +682,6 @@ async function start() {
       tasks,
       memory: controlledMemory,
       projectTasks: projects,
-      projectArchive,
       timezone: resolvePlatformTimezone(process.env.DSH_WORK_TIMEZONE),
       builtinSkills,
       // MR-S3：运行结束时按模型网关的逐次请求记录写入用量（实际模型、请求次数、缓存读写）。
@@ -726,16 +723,6 @@ async function start() {
   registerSkillInstallationRoutes(router, installationService)
   const restartRecovery = await orchestration.recoverAfterServiceRestart()
   await persistentWait.reconcileOrphans()
-  // 项目空间 S2：清扫重启中断的档案整理批次，避免空间长期停在“整理中”。
-  // 与下面的成果解析补写一样，恢复失败只记录日志，不阻断服务启动。
-  const archiveRecovery = await projectArchive.recoverInterruptedUpdates()
-    .catch(error => {
-      console.error('project archive recovery failed', error)
-      return { finished: 0, abandoned: 0 }
-    })
-  if (archiveRecovery.finished > 0 || archiveRecovery.abandoned > 0) {
-    console.warn('project archive recovery completed', archiveRecovery)
-  }
   // EX-02：为旧成果补写原文解析，使其可在后续对话中“继续修改”；失败只记录，不阻断启动。
   await content.backfillArtifactExtractions()
     .then(result => { if (result.extracted > 0) console.warn('artifact extraction backfill completed', result) })
@@ -821,7 +808,7 @@ async function start() {
   registerWorkspaceTimelineRoutes(router, new PostgresWorkspaceTimelineService(database, new PostgresWorkspaceService(database)), authorization)
   registerWorkspaceUsageRoutes(router, workspaceUsage, authorization)
   registerWorkspaceAgentMemberRoutes(router, workspaceAgentMembers, authorization)
-  registerProjectRoutes(router, projects, authorization, projectArchive)
+  registerProjectRoutes(router, projects, authorization)
   registerOperationsRoutes(router, operations, new PostgresGrantReconciliationService(database, operations))
   registerDataProtectionRoutes(router, new PostgresDataProtectionAdminService(database, resolvePlatformTimezone(process.env.DSH_WORK_TIMEZONE)), 'postgres', authorization)
   registerModelUsageRoutes(router, new PostgresModelUsageService(database, resolvePlatformTimezone(process.env.DSH_WORK_TIMEZONE)))

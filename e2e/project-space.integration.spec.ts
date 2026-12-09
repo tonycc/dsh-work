@@ -11,7 +11,6 @@ type Seed = {
   agentId: string
   agentMemberId: string
   ownerTaskId: string
-  archivedItemPrefix: string
   synthetic: boolean
 }
 
@@ -203,46 +202,6 @@ test.describe('PS-E2E-04 归档空间写入口', () => {
   })
 })
 
-// 只覆盖目录 PS-E2E-06 的第 1 步（完成任务 → 档案员整理 → 档案页可见）；其余步骤见 TEST-CATALOG“未覆盖”。
-test.describe('PS-E2E-06 任务完成后档案员整理', () => {
-  test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00001' } })
-
-  test('完成员工任务触发档案整理，档案页可见整理结果', async ({ page }) => {
-    const seed = await loadSeed(page)
-    await page.goto(`/workspaces/${seed.workspaceId}?tab=tasks`)
-
-    const title = uniqueTitle('PS-E2E-06 员工任务')
-    const archivedItem = `${seed.archivedItemPrefix}${title}已完成`
-    await page.getByRole('button', { name: '新建任务' }).click()
-    const dialog = page.getByRole('dialog', { name: '新建任务' })
-    await dialog.getByLabel('任务标题').fill(title)
-    await dialog.getByTestId('project-task-assignee').click()
-    await page.getByRole('option', { name: '林岚' }).click()
-    await dialog.getByRole('button', { name: '保存', exact: true }).click()
-    await expect(dialog).toBeHidden()
-
-    const row = page.getByTestId('project-task-row').filter({ hasText: title })
-    await row.getByRole('button', { name: '完成' }).click()
-    const completion = page.getByRole('dialog', { name: `完成任务“${title}”` })
-    await completion.getByLabel('完成说明').fill('已按计划完成')
-    await completion.getByRole('button', { name: '确认完成' }).click()
-    await expect(completion).toBeHidden()
-
-    // 档案员整理经 Run/Attempt → Runtime Adapter 执行；用服务端状态等待，而不是固定延时。
-    await expect.poll(async () => {
-      const response = await page.request.get(`/api/workbench/v1/workspaces/${seed.workspaceId}/project-archive`)
-      if (!response.ok()) return false
-      const current = (await response.json()).data.current as { items?: string[] } | null
-      return current?.items?.includes(archivedItem) ?? false
-    }, { timeout: 30_000 }).toBe(true)
-
-    await page.getByRole('tab', { name: /^档案/ }).click()
-    await expect(page).toHaveURL(/tab=archive/)
-    await expect(page.getByTestId('project-archive-item').filter({ hasText: archivedItem })).toHaveCount(1)
-  })
-})
-
-// S3 统一任务与任务对话：员工与 Agent 任务都在任务详情的任务对话中推进。
 test.describe('PS-E2E-07 任务对话（项目空间 S3）', () => {
   test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00002' } })
 
