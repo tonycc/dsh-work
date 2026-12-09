@@ -954,7 +954,7 @@ defineExpose({ reload: load })
   margin: 2px 0 0;
   overflow: hidden;
   color: #667085;
-  font-size: 13px;
+  font-size: var(--dsh-font-size-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -996,7 +996,7 @@ button.project-task-detail__progress:hover .project-task-detail__progress-text {
 
 .project-task-detail__progress-time {
   flex: 0 0 auto;
-  font-size: 12px;
+  font-size: var(--dsh-font-size-badge);
 }
 
 .project-task__title:focus-visible {
