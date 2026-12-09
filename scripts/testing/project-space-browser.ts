@@ -210,6 +210,8 @@ await publishDraftWithSealedTrial(database, agents, created.agent.id, 'U00008')
 const agentMember = await workspaceAgentMembers.addAgentMember(
   workspace.id, created.agent.id, 'U00001', ['role-employee'],
 )
+// 方案 14.4：内置规划助手（迁移 0172 预置）随空间加入，群组标题行出现“拆解项目”。
+await workspaceAgentMembers.addAgentMember(workspace.id, 'agent-project-planner', 'U00001', ['role-employee'])
 
 // 已归档空间：含一条员工任务，用于只读写入口验收。
 const archived = await content.createWorkspace({ name: 'P1 已归档空间', description: 'P1 归档夹具' }, 'U00001')

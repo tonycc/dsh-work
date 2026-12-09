@@ -413,6 +413,19 @@ function performPrimaryAction() {
   }
   submit()
 }
+
+/** 由页面填好草稿（2026-12 第 4 步“拆解项目”预填 @规划助手）：替换输入内容，展开并聚焦到末尾，由人确认后发送。 */
+function setDraft(text: string) {
+  prompt.value = text
+  appliedMentions.value = []
+  expandComposer()
+  void nextTick(() => {
+    const input = inputRef.value
+    if (input) input.setSelectionRange(text.length, text.length)
+  })
+}
+
+defineExpose({ setDraft })
 </script>
 
 <template>

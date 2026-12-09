@@ -969,6 +969,8 @@ export type WorkspaceTimelineItem =
       event: 'created' | 'run_finished' | 'completed' | 'edited' | 'reassigned' | 'status_changed'
       actorName: string | null
       viaAgentName: string | null
+      /** 经 Agent 新建任务的那次执行：同一执行新建的多个任务合为一张汇总卡片。 */
+      viaRunId?: string | null
       task: {
         id: string; title: string; status: 'todo' | 'in_progress' | 'done'; assigneeType: 'employee' | 'agent'
         assigneeName: string; schedule: ProjectTaskSchedule | null; removed: boolean

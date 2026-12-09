@@ -50,8 +50,13 @@ export class ProjectTaskTools {
       matched.push(...page.items.filter(matches))
       cursor = page.nextCursor
     } while (cursor && scanned < LIST_SCAN_MAX)
-    const members = await this.listAssignableMembers(workspaceId)
+    const [members, brief] = await Promise.all([
+      this.listAssignableMembers(workspaceId),
+      this.projects.getBrief(workspaceId, actorUserId),
+    ])
     return {
+      // 2026-12 改进第 4 步：拆解项目需要项目目标，随列表返回当前项目简报。
+      brief: brief ? { content: brief.content, dueDate: brief.dueDate } : null,
       tasks: matched.slice(0, limit).map(summarizeTask),
       members,
       /** 符合条件的任务数；truncated 为 true 时只统计了最近 LIST_SCAN_MAX 条任务。 */
@@ -169,8 +174,8 @@ export class ProjectTaskTools {
          and wm.member_role in ('owner', 'admin', 'member')
        order by u.display_name, u.id
     `
-    const agents = await this.database<{ id: string; name: string }[]>`
-      select wam.id, a.name
+    const agents = await this.database<{ id: string; name: string; description: string }[]>`
+      select wam.id, a.name, a.description
         from workspace_agent_members wam
         join agents a on a.tenant_id = wam.tenant_id and a.id = wam.agent_id
        where wam.tenant_id = ${tenantId} and wam.workspace_id = ${workspaceId}
@@ -179,7 +184,7 @@ export class ProjectTaskTools {
     `
     return [
       ...employees.map(row => ({ type: 'employee' as const, id: row.id, name: row.name })),
-      ...agents.map(row => ({ type: 'agent' as const, id: row.id, name: row.name })),
+      ...agents.map(row => ({ type: 'agent' as const, id: row.id, name: row.name, description: row.description })),
     ]
   }
 

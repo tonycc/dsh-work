@@ -36,6 +36,8 @@ const props = withDefaults(
      * 也不能提交；缺省空数组，宁可漏开不可误开。
      */
     startableAgentMemberIds?: string[]
+    /** 内置规划助手成员：不作为唯一可发起 Agent 的预选对象（方案 14.4）。 */
+    plannerMemberId?: string | null
     /**
      * 团队会话必须绑定 Agent 成员（TW-02）。只有团队空间详情为 true；个人空间
      * 详情同样是 workspaceLocked，但不能被这条规则拦住（AC-23）。
@@ -142,7 +144,8 @@ const welcomeText = computed(() =>
  */
 const effectivePresetAgentMember = computed(() => {
   if (!props.workspaceLocked || !props.requiresAgentMember) return null
-  const startable = props.mentionOptions.filter(option => props.startableAgentMemberIds.includes(option.id))
+  const startable = props.mentionOptions.filter(option =>
+    props.startableAgentMemberIds.includes(option.id) && option.id !== props.plannerMemberId)
   return startable.length === 1 ? { ...startable[0]!, status: 'available' as const } : null
 })
 const composerMentionOptions = computed<MentionOption[]>(() => [

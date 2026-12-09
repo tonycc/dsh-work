@@ -41,6 +41,7 @@ import { useProjectSpace } from '@/composables/useProjectSpace'
 import { useWorkspaceActivity } from '@/composables/useWorkspaceActivity'
 import { useWorkspaceUsage } from '@/composables/useWorkspaceUsage'
 import { spaceView, useSpaceRoutes } from '@/composables/space-routes'
+import { PROJECT_PLANNER_AGENT_ID } from '@/utils/project-planner'
 
 type WorkspaceTab = 'tasks' | 'conversation' | 'files' | 'artifacts' | 'archive'
 const WORKSPACE_TABS: WorkspaceTab[] = ['tasks', 'conversation', 'files', 'artifacts', 'archive']
@@ -513,6 +514,10 @@ watch(() => props.addMembersRequest, (request, previous) => {
   if (collab.value && request > (previous ?? 0)) addMembersDialogOpen.value = true
 })
 /** collab 头部插槽：成员、页签与计数来自本组件同一份状态。 */
+/** 内置规划助手成员（方案 14.4）：可发起执行时头部显示“拆解项目”。 */
+const plannerMember = computed(() => agentMembers.value.find(member =>
+  member.agentId === PROJECT_PLANNER_AGENT_ID && member.status === 'available'
+  && member.allowedActions.includes('start_conversation')))
 const headerScope = computed(() => ({
   workspace: workspace.value,
   // B 的页签顺序为“对话 / 任务 / 文件 / 成果 / 档案”（D30），对话在前。
@@ -522,6 +527,7 @@ const headerScope = computed(() => ({
   activeTab: activeTab.value === 'conversation' ? 'chat' : activeTab.value,
   canManageMembers: isTeam.value && !isArchived.value && (currentUserRole.value === 'owner' || currentUserRole.value === 'admin'),
   canCreateTask: canWriteTeamContent.value,
+  plannerName: canWriteTeamContent.value ? plannerMember.value?.name ?? null : null,
 }))
 /** collab 对话插槽：群聊输入区的写权限与可 @ 的 Agent 与 A 的讨论同一口径。 */
 const chatScope = computed(() => ({
@@ -532,6 +538,7 @@ const chatScope = computed(() => ({
   mentionOptions: startableMentionOptions.value,
   colleagueOptions: canWriteTeamContent.value ? colleagueOptions.value : [],
   hasAgentMembers: agentMembers.value.length > 0,
+  plannerMemberId: plannerMember.value?.id ?? null,
 }))
 </script>
 
@@ -718,6 +725,7 @@ const chatScope = computed(() => ({
                 workspace-locked
                 :title="`在“${workspace.name}”中开始对话`"
                 :startable-agent-member-ids="isTeam ? startableAgentMemberIds : []"
+                :planner-member-id="plannerMember?.id ?? null"
                 :requires-agent-member="isTeam"
                 :can-discuss="!isTeam || canWriteTeamContent"
                 :mention-options="isTeam ? startableMentionOptions : []"

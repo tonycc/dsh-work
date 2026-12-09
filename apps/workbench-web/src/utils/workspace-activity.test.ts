@@ -230,6 +230,21 @@ describe('团队动态展示项装配', () => {
     expect(buildActivityDisplayItems('nope' as unknown as never[], files)).toEqual([])
   })
 
+  it('同一次 Agent 执行连续新建的任务合为一条“经 规划助手 新建了 N 个任务”', () => {
+    const created = (id: string, runId: string | undefined) => item({
+      id, kind: 'project_task_created', objectType: 'project_task', objectId: id, taskTitle: `任务${id}`,
+      safeMetadata: { assigneeType: 'employee', ...(runId ? { viaRunId: runId, viaAgentName: '规划助手' } : {}) },
+    })
+    const rows = buildActivityDisplayItems([
+      created('t3', 'run-1'), created('t2', 'run-1'), created('t1', 'run-1'), created('t0', undefined),
+    ], files)
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.safeMetadata['batchCount']).toBe(3)
+    expect(rows[0]!.taskTitle).toBeUndefined()
+    expect(describeWorkspaceActivity({ ...rows[0]!, actorDisplayName: '周衡' })).toBe('周衡 经 规划助手 新建了 3 个任务')
+    expect(describeWorkspaceActivity(rows[1]!)).toContain('任务t0')
+  })
+
   it('展示项带上原始 ISO 时间，供 <time datetime> 使用', () => {
     const [row] = buildActivityDisplayItems([item({})], files)
     expect(row?.occurredAt).toBe('2026-09-10T08:00:00.000Z')

@@ -12,6 +12,12 @@ import { visibleToUserSql } from '../authorization/resource-visibility.ts'
 /** Platform-seeded default assistant (0003 seed): ordered first and auto-joined by new team workspaces. */
 export const DEFAULT_WORKBENCH_AGENT_ID = 'agent-dsh-work-assistant'
 
+/**
+ * 内置规划助手（迁移 0172，2026-12 改进第 4 步）：只在项目空间中按项目目标拆解任务，随新空间自动加入；
+ * 不进入员工的 AI 同事目录（单聊里没有项目任务工具，用不上）。
+ */
+export const PROJECT_PLANNER_AGENT_ID = 'agent-project-planner'
+
 export interface WorkbenchAgentDefinition {
   id: string
   name: string
@@ -68,6 +74,7 @@ export async function listWorkbenchAgentEntries(
       from agents a
       join agent_versions av on av.tenant_id = a.tenant_id and av.id = a.active_version_id
       ${availableToUser(database, userId)}
+       and a.id <> ${PROJECT_PLANNER_AGENT_ID}
      order by case when a.id = ${DEFAULT_WORKBENCH_AGENT_ID} then 0 else 1 end,
               a.updated_at desc, a.id
   `

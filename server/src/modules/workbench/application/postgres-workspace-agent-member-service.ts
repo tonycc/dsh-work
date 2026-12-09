@@ -13,6 +13,7 @@ import { workspaceStateConflict } from './workspace-state-conflict-error.ts'
 import { insertNewSpaceEmployeeMembers, insertTeamWorkspaceRows } from './team-workspace-rows.ts'
 import { assertAddableEmployees } from './postgres-workspace-member-service.ts'
 import { PostgresWorkspaceGrantSourceService } from '../../authorization/postgres-workspace-grant-source-service.ts'
+import { PROJECT_PLANNER_AGENT_ID } from '../../agent/agent-workbench-directory.ts'
 import {
   currentTeamAuthRevision,
   recordWorkspaceActivity,
@@ -337,6 +338,12 @@ export class PostgresWorkspaceAgentMemberService {
     const prepared: Array<Awaited<ReturnType<PostgresWorkspaceAgentMemberService['prepareAgentJoin']>>> = []
     void actorRoleIds
     for (const agentId of unique) prepared.push(await this.prepareAgentJoin(agentId, actorUserId))
+    // 2026-12 改进第 4 步：内置规划助手随新空间加入（拆解项目固定由它执行）。规划助手不可用
+    // （停用、收窄了可见范围）时照常建空间，不因它失败。
+    if (!unique.includes(PROJECT_PLANNER_AGENT_ID)) {
+      const planner = await this.prepareAgentJoin(PROJECT_PLANNER_AGENT_ID, actorUserId).catch(() => null)
+      if (planner) prepared.push(planner)
+    }
     const workspaceId = `ws-${randomUUID()}`
     await this.database.begin(async transaction => {
       await insertTeamWorkspaceRows(transaction, workspaceId, input, actorUserId)

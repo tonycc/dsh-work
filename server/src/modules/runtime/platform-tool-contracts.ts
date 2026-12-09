@@ -122,7 +122,7 @@ export const platformToolContracts = {
   }),
   // 项目空间 S6：Agent 查看与维护项目任务。读取安全可重试；写入不重试，重放由操作登记去重。
   project_tasks_list: contract({
-    description: 'List project tasks of the project space this run belongs to, plus the members a task can be assigned to. Returns title, owner, status, due date and latest execution; never task conversation content. Use it before creating or changing a task to get task ids and member ids.',
+    description: 'List project tasks of the project space this run belongs to, plus the project brief (goal and due date) and the members a task can be assigned to (Agent members with their description). Returns title, owner, status, due date and latest execution; never task conversation content. Use it before creating or changing a task to get task ids and member ids.',
     inputSchema: {
       type: 'object', additionalProperties: false,
       properties: {

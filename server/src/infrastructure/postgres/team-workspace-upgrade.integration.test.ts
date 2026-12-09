@@ -59,6 +59,9 @@ after(async () => {
   if (baselineMigrationsDirectory) await rm(baselineMigrationsDirectory, { recursive: true, force: true })
 })
 
+/** 迁移 0172 为现有项目空间补加的规划助手授权（来源为 agent_member），不属于 0022 的回填对象。 */
+const PLANNER_VERSION = 'agent-version-project-planner-1'
+
 test('已有数据升级：0022 回填 legacy 来源并保持个人空间业务记录不变（AC-17/AC-27）', async () => {
   const results = await runMigrations(database)
   const applied = results.filter(result => result.applied).map(result => result.version)
@@ -69,9 +72,9 @@ test('已有数据升级：0022 回填 legacy 来源并保持个人空间业务�
   // 每条既有 grant 恰好回填一条 legacy_unresolved 来源（确定性 id）。
   const [counts] = await database<{ grants: number, sources: number, legacy: number }[]>`
     select (select count(*)::integer from workspace_capability_grants
-             where tenant_id = ${tenantId}) as grants,
+             where tenant_id = ${tenantId} and capability_version_id <> ${PLANNER_VERSION}) as grants,
            (select count(*)::integer from workspace_grant_sources
-             where tenant_id = ${tenantId}) as sources,
+             where tenant_id = ${tenantId} and capability_version_id <> ${PLANNER_VERSION}) as sources,
            (select count(*)::integer from workspace_grant_sources
              where tenant_id = ${tenantId} and source_type = 'legacy_unresolved') as legacy
   `
@@ -83,6 +86,7 @@ test('已有数据升级：0022 回填 legacy 来源并保持个人空间业务�
     select id, source_ref_id as "sourceRefId", status, created_by as "createdBy"
       from workspace_grant_sources
      where tenant_id = ${tenantId} and workspace_id = ${upgradeTeamWorkspaceId}
+       and capability_version_id <> ${PLANNER_VERSION}
        and capability_type = 'agent'
        and capability_version_id = 'agent-version-dsh-work-assistant-1'
   `
@@ -93,7 +97,7 @@ test('已有数据升级：0022 回填 legacy 来源并保持个人空间业务�
   assert.equal(upgradeSource?.sourceRefId, null, '来源不明的存量授权不能猜测为某个 Agent 所有')
   assert.equal(upgradeSource?.status, 'active')
 
-  // 新列默认值：allow_workspace_join 默认允许加入，team_auth_revision 默认 0。
+  // 新列默认值：allow_workspace_join 默认允许加入，team_auth_revision 默认 0（迁移 0172 补加规划助手时加 1）。
   const [agentDefaults] = await database<{ total: number, joinable: number }[]>`
     select count(*)::integer as total,
            count(*) filter (where allow_workspace_join)::integer as joinable
@@ -105,7 +109,7 @@ test('已有数据升级：0022 回填 legacy 来源并保持个人空间业务�
     select team_auth_revision as revision from workspaces
      where tenant_id = ${tenantId} and id = ${upgradeTeamWorkspaceId}
   `
-  assert.equal(revision?.revision, 0)
+  assert.equal(revision?.revision, 1)
 
   // 个人空间业务记录、保护触发器和唯一索引不被团队迁移改写。
   const after = await snapshot()
@@ -305,7 +309,8 @@ async function seedPreUpgradeData() {
 async function snapshot(): Promise<Snapshot> {
   const base = await baseSnapshot()
   const [sources] = await database<{ count: number }[]>`
-    select count(*)::integer as count from workspace_grant_sources where tenant_id = ${tenantId}
+    select count(*)::integer as count from workspace_grant_sources
+     where tenant_id = ${tenantId} and capability_version_id <> ${PLANNER_VERSION}
   `
   return { ...base, sourceCount: sources?.count ?? 0 }
 }
@@ -318,7 +323,8 @@ async function baseSnapshot(): Promise<Omit<Snapshot, 'sourceCount'>> {
   const [grants] = await database<{ count: number, agentCount: number }[]>`
     select count(*)::integer as count,
            count(*) filter (where capability_type = 'agent')::integer as "agentCount"
-      from workspace_capability_grants where tenant_id = ${tenantId} and capability_type <> 'tool'
+      from workspace_capability_grants
+     where tenant_id = ${tenantId} and capability_type <> 'tool' and capability_version_id <> ${PLANNER_VERSION}
   `
   const [personal] = await database<{ sessions: number, files: number, artifacts: number }[]>`
     select (select count(*)::integer from sessions s

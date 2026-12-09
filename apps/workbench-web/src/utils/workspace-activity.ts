@@ -43,7 +43,7 @@ export function buildActivityDisplayItems(
   // 响应越界（`items` 不是数组）时返回空列表，而不是让渲染期抛错掀翻整个详情页。
   if (!Array.isArray(items)) return []
   const readableFiles = Array.isArray(files) ? files : []
-  return items.map((item) => {
+  return groupBatchCreated(items.map((item) => {
     const fileName = item.objectType === 'file' ? resolveActivityFileName(item.objectId, readableFiles) : undefined
     return {
       id: item.id,
@@ -55,5 +55,26 @@ export function buildActivityDisplayItems(
       time: formatActivityTime(item.occurredAt),
       occurredAt: item.occurredAt,
     }
-  })
+  }))
+}
+
+/**
+ * 同一次 Agent 执行连续新建的任务（规划助手拆解项目，方案 14.4）合为一条：
+ * safeMetadata.batchCount 为任务数，文案“某人 经 规划助手 新建了 N 个任务”。
+ */
+function groupBatchCreated(items: WorkspaceActivityDisplayItem[]): WorkspaceActivityDisplayItem[] {
+  const result: WorkspaceActivityDisplayItem[] = []
+  for (const item of items) {
+    const runId = item.kind === 'project_task_created' ? item.safeMetadata['viaRunId'] : undefined
+    const previous = result.at(-1)
+    if (typeof runId === 'string' && runId && previous?.kind === 'project_task_created'
+      && previous.safeMetadata['viaRunId'] === runId) {
+      const count = typeof previous.safeMetadata['batchCount'] === 'number' ? previous.safeMetadata['batchCount'] : 1
+      const { taskTitle: _taskTitle, ...rest } = previous
+      result[result.length - 1] = { ...rest, safeMetadata: { ...previous.safeMetadata, batchCount: count + 1 } }
+      continue
+    }
+    result.push(item)
+  }
+  return result
 }
