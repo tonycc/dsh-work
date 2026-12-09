@@ -1,17 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { RouterLink, RouterView, useRoute, useRouter, type LocationQuery } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { RouterView, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import {
-  ArrowRight,
-  ChatDotRound,
-  Close,
-  Document,
-  Files,
-  FolderOpened,
-  InfoFilled,
-  List,
-} from '@element-plus/icons-vue'
+import { ArrowRight, Close } from '@element-plus/icons-vue'
 
 import { useContentStore } from '@/stores/content'
 import { workbenchApi } from '@/api/client'
@@ -21,7 +12,6 @@ import type {
   Workspace,
   WorkspaceFile,
 } from '@/types/domain'
-import ConversationStarter from '@/components/ConversationStarter.vue'
 import ProjectBriefCard from '@/components/ProjectBriefCard.vue'
 import ProjectTaskPanel from '@/components/ProjectTaskPanel.vue'
 import ProjectTaskEditorDialog from '@/components/ProjectTaskEditorDialog.vue'
@@ -30,7 +20,6 @@ import WorkspaceArtifactsTab from '@/components/WorkspaceArtifactsTab.vue'
 import WorkspaceAgentMemberDialog from '@/components/WorkspaceAgentMemberDialog.vue'
 import WorkspaceMemberDialog from '@/components/WorkspaceMemberDialog.vue'
 import AddGroupMembersDialog from '@/components/AddGroupMembersDialog.vue'
-import WorkspaceSessionHistory from '@/components/WorkspaceSessionHistory.vue'
 import WorkspaceSettingsDialog from '@/components/WorkspaceSettingsDialog.vue'
 import WorkspaceUsageDialog from '@/components/WorkspaceUsageDialog.vue'
 import WorkspaceInfoPanel from '@/components/WorkspaceInfoPanel.vue'
@@ -38,15 +27,13 @@ import { notifyActionFailure } from '@/utils/feedback'
 import { useProjectSpace } from '@/composables/useProjectSpace'
 import { useWorkspaceActivity } from '@/composables/useWorkspaceActivity'
 import { useWorkspaceUsage } from '@/composables/useWorkspaceUsage'
-import { spaceView, useSpaceRoutes } from '@/composables/space-routes'
+import { spaceRoutes, spaceView } from '@/composables/space-routes'
 import { PROJECT_PLANNER_AGENT_ID } from '@/utils/project-planner'
 
 type WorkspaceTab = 'tasks' | 'conversation' | 'files' | 'artifacts'
 const WORKSPACE_TABS: WorkspaceTab[] = ['tasks', 'conversation', 'files', 'artifacts']
 /** 只有项目空间才有的页签；个人空间深链到这些页签时退回默认页签。 */
 const TEAM_ONLY_TABS: WorkspaceTab[] = ['tasks']
-/** 对话页签内的视图：新对话（默认）/ 历史对话（design §2.2）。 */
-type ConversationView = 'new' | 'history'
 
 /**
  * 当前操作人角色可由路由宿主注入（测试与后续服务端返回角色字段时使用）；
@@ -55,38 +42,25 @@ type ConversationView = 'new' | 'history'
 const props = withDefaults(
   defineProps<{
     currentUserRole?: TeamMemberRole | null
-    /**
-     * 布局（员工端双模式 S5d，D30）：page 为 A 的项目空间页；collab 为 B 群组页内嵌——
-     * 头部（成员、页签、群信息）与“对话”页签内容由宿主经 header / chat 插槽提供，任务、文件、
-     * 成果页签、信息栏与各弹窗仍是本组件同一实现。
-     */
-    layout?: 'page' | 'collab'
-    /** collab：信息栏是否展开（宿主的“群信息”按钮控制）。 */
+    /** 信息栏是否展开（宿主的“群信息”按钮控制）。 */
     infoOpen?: boolean
-    /** collab：每次递增打开“管理成员”（宿主头部的“＋”）。 */
-    /** collab：群组头部“＋”每次加一，打开“添加成员”（与新建群组同一个成员选择器）。 */
+    /** 群组头部“＋”每次加一，打开“添加成员”（与新建群组同一个成员选择器）。 */
     addMembersRequest?: number
-    /** collab：标题行“新建任务”每次加一，在当前页签打开新建任务弹窗。 */
+    /** 标题行“新建任务”每次加一，在当前页签打开新建任务弹窗。 */
     createTaskRequest?: number
   }>(),
-  { currentUserRole: undefined, layout: 'page', infoOpen: false, addMembersRequest: 0, createTaskRequest: 0 },
+  { currentUserRole: undefined, infoOpen: false, addMembersRequest: 0, createTaskRequest: 0 },
 )
 const emit = defineEmits<{
   'update:infoOpen': [value: boolean]
-  /** collab：文件页签“引用到对话”交给宿主的群聊输入区。 */
+  /** 文件页签“引用到对话”交给宿主的群聊输入区。 */
   'use-file': [file: WorkspaceFile]
 }>()
-const collab = computed(() => props.layout === 'collab')
-const spaceRoutes = useSpaceRoutes()
 
 const route = useRoute()
 const router = useRouter()
 const contentStore = useContentStore()
-const starterRef = ref<{
-  useWorkspaceFile: (file: WorkspaceFile) => void
-}>()
-const tabButtonRefs = ref<HTMLButtonElement[]>([])
-const panelCollapsed = ref(props.layout === 'collab' && !props.infoOpen)
+const panelCollapsed = ref(!props.infoOpen)
 /** 右栏只在宽屏显示（≤1180px 时改为信息抽屉）：任务信息卡片据此决定传送到右栏还是就地显示。 */
 const wideQuery = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
   ? window.matchMedia('(min-width: 1181px)')
@@ -97,18 +71,13 @@ function onWideChange(event: MediaQueryListEvent) {
 }
 wideQuery?.addEventListener?.('change', onWideChange)
 onBeforeUnmount(() => wideQuery?.removeEventListener?.('change', onWideChange))
-/** 任务详情的标题（面包屑），由任务面板读取任务后回传。 */
-const taskDetailTitle = ref('')
 const mobileInfoOpen = ref(false)
 const memberDialogOpen = ref(false)
 const agentDialogOpen = ref(false)
 const addMembersDialogOpen = ref(false)
 const settingsDialogOpen = ref(false)
 
-/**
- * 项目空间 S1：项目空间默认进入“任务”页签，个人空间仍默认“对话”。空间类型在
- * 加载后才确定，因此未指定 `?tab=` 时由下方 watch 按类型落到默认页签。
- */
+/** 群组默认进入“对话”页签（D30）；`?tab=` 深链由下方 watch 按空间类型校正。 */
 const requestedTab = fromQueryTab(route.query.tab)
 const activeTab = ref<WorkspaceTab>(
   WORKSPACE_TABS.includes(requestedTab as WorkspaceTab) && !TEAM_ONLY_TABS.includes(requestedTab as WorkspaceTab)
@@ -117,17 +86,7 @@ const activeTab = ref<WorkspaceTab>(
 )
 /** 项目任务数（页签计数），由任务面板加载后回传。 */
 const projectTaskCount = ref(0)
-/** 默认新对话；`?view=history` 深链在空间对象就绪后由 watch 恢复（仅团队）。 */
-const conversationView = ref<ConversationView>('new')
-const conversationViews: Array<{ id: ConversationView; label: string }> = [
-  { id: 'new', label: '新对话' },
-  { id: 'history', label: '历史对话' },
-]
-/**
- * TW-10 空间内对话视图：子路由 /workspaces/:id/conversations/:target 命中时，
- * 对话面板正文切换为内嵌线程（router-view），「新对话/历史对话」切换条隐藏，
- * 由线程自身的返回控件回到列表。
- */
+/** 空间内对话视图：子路由 …/conversations/:target 命中时，对话页签正文切换为内嵌线程（router-view）。 */
 const isConversationThreadRoute = computed(() => spaceView(route) === 'conversation')
 /** 项目任务详情（含其任务线程子路由）：始终停留在“任务”页签。 */
 const taskDetailId = computed(() =>
@@ -142,14 +101,14 @@ const taskInfoTarget = computed(() =>
   taskDetailId.value && !panelCollapsed.value && wideLayout.value && taskInfoAnchor.value ? taskInfoAnchor.value : null)
 
 /**
- * 协作模式任务详情（D37）：右栏默认打开并显示“任务信息”，任务对话与任务信息并列；右栏顶部可切到
+ * 任务详情（D37）：右栏默认打开并显示“任务信息”，任务对话与任务信息并列；右栏顶部可切到
  * “群信息”。宿主的“群信息”按钮（infoOpen）对应切到群信息，关闭时回到任务信息。
  */
-const collabTaskDetail = computed(() => collab.value && Boolean(taskDetailId.value))
+const collabTaskDetail = computed(() => Boolean(taskDetailId.value))
 const asideView = ref<'task' | 'space'>(props.infoOpen ? 'space' : 'task')
 // 窄屏变宽时同样按进入任务详情处理：窄屏期间右栏不显示，变宽后应回到“任务信息并列”的默认。
 watch([collabTaskDetail, wideLayout], ([inDetail, wide]) => {
-  if (!collab.value || !wide) return
+  if (!wide) return
   if (inDetail) {
     asideView.value = props.infoOpen ? 'space' : 'task'
     panelCollapsed.value = false
@@ -173,7 +132,6 @@ const {
   workspaceMembers,
   currentUserRole,
   isOwner,
-  startableAgentMemberIds,
   startableMentionOptions,
   colleagueOptions,
   workspaceFiles: activityFiles,
@@ -220,138 +178,40 @@ const {
   retryUsage,
   openUsageDialog,
 } = useWorkspaceUsage({ workspace, workspaceId, canViewUsage })
-// B 群组默认“对话”页签（D30）；A 的项目空间默认“任务”。
-const defaultTab = computed<WorkspaceTab>(() => (isTeam.value && !collab.value ? 'tasks' : 'conversation'))
+const defaultTab: WorkspaceTab = 'conversation'
 
-/** B 的查询参数把“对话”页签写作 chat（12.5），其余页签同名。 */
+/** 查询参数把“对话”页签写作 chat（12.5），其余页签同名。 */
 function fromQueryTab(raw: unknown): string {
   const value = String(raw ?? '')
-  return props.layout === 'collab' && value === 'chat' ? 'conversation' : value
+  return value === 'chat' ? 'conversation' : value
 }
-/**
- * 归档执行轨（design §2.7）：归档隐藏新对话、上传等写入口，但历史、文件与成果
- * 内容保持可读。新对话入口只在活动空间渲染；归档时对话页签固定展示历史。
- */
-const showConversationStarter = computed(() => !isArchived.value)
-const showConversationViewSwitch = computed(() => isTeam.value && !isArchived.value)
-const showSessionHistory = computed(() => isTeam.value && (conversationView.value === 'history' || isArchived.value))
 const workspaceTabs = computed(() => [
   ...(isTeam.value ? [{
     id: 'tasks' as const,
     label: '任务',
     count: projectTaskCount.value,
-    icon: List,
   }] : []),
   {
     id: 'conversation' as const,
     label: '对话',
     count: workspace.value?.sessionCount ?? 0,
-    icon: ChatDotRound,
   },
   {
     id: 'files' as const,
     label: isPersonal.value ? '文件' : '共享文件',
     count: workspace.value?.files.length ?? 0,
-    icon: Files,
   },
   {
     id: 'artifacts' as const,
     label: '成果',
     count: workspaceArtifacts.value.length,
-    icon: Document,
   },
 ])
 
-/**
- * 页签/视图切换只写 query；但当当前处于空间内对话子路由
- * （/workspaces/:id/conversations/:target）时必须同时把路径归位到
- * /workspaces/:id，否则 isConversationThreadRoute 恒为 true，「新对话」
- * 输入框与文件引用永远无法浮现（评审修复）。
- */
-function workspaceBaseLocation(query: LocationQuery) {
-  return isConversationThreadRoute.value || taskDetailId.value
-    ? { path: spaceRoutes.home(workspaceId.value), query }
-    : { query }
-}
-
-/**
- * 页签栏在窄屏横向滚动：激活的页签（含 `?tab=` 深链）滚入可视区域。
- */
-watch(
-  () => [activeTab.value, workspace.value?.id] as const,
-  ([tab, workspaceId]) => {
-    if (!workspaceId) return
-    void nextTick(() => {
-      document.getElementById(`workspace-tab-${tab}`)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-    })
-  },
-  { immediate: true, flush: 'post' },
-)
-
-function selectTab(tab: WorkspaceTab) {
-  activeTab.value = tab
-  const query = { ...route.query }
-  if (tab === defaultTab.value) delete query.tab
-  else query.tab = tab
-  return router.replace(workspaceBaseLocation(query))
-}
-
-/**
- * 视图切换写入 `?view=history`（design §2.2）。只有团队空间渲染切换行：
- * 个人空间的 `conversationView` 恒为 `new`，既不渲染历史视图也不发历史请求（AC-23）。
- */
-function setConversationView(view: ConversationView) {
-  conversationView.value = view
-  const query = { ...route.query }
-  if (view === 'history') query.view = 'history'
-  else delete query.view
-  return router.replace(workspaceBaseLocation(query))
-}
-
-watch(
-  () => [route.query.view, isTeam.value] as const,
-  ([view, team]) => {
-    conversationView.value = team && String(view ?? '') === 'history' ? 'history' : 'new'
-  },
-  { immediate: true },
-)
-
-function onTabKeydown(event: KeyboardEvent, index: number) {
-  const keyTargets: Record<string, number> = {
-    ArrowLeft: (index - 1 + workspaceTabs.value.length) % workspaceTabs.value.length,
-    ArrowRight: (index + 1) % workspaceTabs.value.length,
-    Home: 0,
-    End: workspaceTabs.value.length - 1,
-  }
-  const targetIndex = keyTargets[event.key]
-  if (targetIndex === undefined) return
-  event.preventDefault()
-  const target = workspaceTabs.value[targetIndex]
-  if (!target) return
-  selectTab(target.id)
-  void nextTick(() => tabButtonRefs.value[targetIndex]?.focus())
-}
-
-async function useWorkspaceFile(file: WorkspaceFile) {
+function useWorkspaceFile(file: WorkspaceFile) {
   // 评审低1：团队文件引用资格由服务端显式判定，缺省/否决一律不放行。
   if (isTeam.value && file.canReference !== true) return
-  if (collab.value) {
-    emit('use-file', file)
-    return
-  }
-  // 处于空间内对话子路由时，selectTab/setConversationView 会触发路径归位，
-  // ConversationStarter 在导航确认后才挂载——必须等导航与渲染完成再取
-  // starterRef，否则引用被静默丢弃（评审修复）。
-  try {
-    if (isTeam.value) await setConversationView('new')
-    await selectTab('conversation')
-    mobileInfoOpen.value = false
-    await nextTick()
-    starterRef.value?.useWorkspaceFile(file)
-    ElMessage.success(`已将“${file.name}”带入新对话`)
-  } catch (error) {
-    notifyActionFailure('引用文件到对话', `文件“${file.name}”`, error, '请重试或刷新页面。')
-  }
+  emit('use-file', file)
 }
 
 watch(
@@ -367,10 +227,10 @@ watch(
       activeTab.value = 'tasks'
       return
     }
-    const value = tab === undefined || tab === null || tab === '' ? defaultTab.value : String(tab)
+    const value = tab === undefined || tab === null || tab === '' ? defaultTab : String(tab)
     // 个人空间没有任务页签；已下线的档案页签（?tab=archive，方案 14.5）同样退回默认页签。
     if (value === 'archive' || (TEAM_ONLY_TABS.includes(value as WorkspaceTab) && !isTeam.value)) {
-      activeTab.value = defaultTab.value
+      activeTab.value = defaultTab
       return
     }
     if (WORKSPACE_TABS.includes(value as WorkspaceTab)) activeTab.value = value as WorkspaceTab
@@ -423,11 +283,11 @@ function onWorkspaceStatusChanged() {
  * 任务或档案写入被拒绝：页面不实时推送空间状态，可能是空间已在别处归档或本人角色已变化。
  * 刷新空间与成员名册，只读态与写入口随服务端状态收敛（人工验收 7.2）。
  */
-/** collab：标题行“新建任务”在任何页签下都可用；保存后刷新任务列表，“保存并立即执行”时打开该任务。 */
+/** 标题行“新建任务”在任何页签下都可用；保存后刷新任务列表，“保存并立即执行”时打开该任务。 */
 const taskEditor = ref<InstanceType<typeof ProjectTaskEditorDialog> | null>(null)
 const taskPanel = ref<InstanceType<typeof ProjectTaskPanel> | null>(null)
 watch(() => props.createTaskRequest, (request, previous) => {
-  if (collab.value && request > (previous ?? 0) && canWriteTeamContent.value) taskEditor.value?.openCreate()
+  if (request > (previous ?? 0) && canWriteTeamContent.value) taskEditor.value?.openCreate()
 })
 function onHeaderTaskSaved(created: ProjectTask | null, startNow: boolean) {
   if (created && startNow && workspace.value) {
@@ -479,9 +339,8 @@ watch(workspace, (value) => {
   }
 }, { immediate: true })
 
-// collab：信息栏由宿主的“群信息”按钮控制；宽屏为右栏，窄屏为抽屉。收起后回传给宿主。
+// 信息栏由宿主的“群信息”按钮控制；宽屏为右栏，窄屏为抽屉。收起后回传给宿主。
 watch(() => props.infoOpen, (open) => {
-  if (!collab.value) return
   if (!wideLayout.value) {
     mobileInfoOpen.value = open
     return
@@ -498,19 +357,19 @@ const collabInfoShown = computed(() => wideLayout.value
   ? !panelCollapsed.value && (!collabTaskDetail.value || asideView.value === 'space')
   : mobileInfoOpen.value)
 watch(collabInfoShown, (open) => {
-  if (collab.value && open !== props.infoOpen) emit('update:infoOpen', open)
+  if (open !== props.infoOpen) emit('update:infoOpen', open)
 })
 watch(() => props.addMembersRequest, (request, previous) => {
-  if (collab.value && request > (previous ?? 0)) addMembersDialogOpen.value = true
+  if (request > (previous ?? 0)) addMembersDialogOpen.value = true
 })
-/** collab 头部插槽：成员、页签与计数来自本组件同一份状态。 */
+/** 头部插槽：成员、页签与计数来自本组件同一份状态。 */
 /** 内置规划助手成员（方案 14.4）：可发起执行时头部显示“拆解项目”。 */
 const plannerMember = computed(() => agentMembers.value.find(member =>
   member.agentId === PROJECT_PLANNER_AGENT_ID && member.status === 'available'
   && member.allowedActions.includes('start_conversation')))
 const headerScope = computed(() => ({
   workspace: workspace.value,
-  // B 的页签顺序为“对话 / 任务 / 文件 / 成果”（D30），对话在前。
+  // 页签顺序为“对话 / 任务 / 文件 / 成果”（D30），对话在前。
   tabs: [...workspaceTabs.value]
     .sort((a, b) => Number(b.id === 'conversation') - Number(a.id === 'conversation'))
     .map(tab => ({ id: tab.id === 'conversation' ? 'chat' : tab.id, label: tab.id === 'files' ? '文件' : tab.label, count: tab.count })),
@@ -519,7 +378,7 @@ const headerScope = computed(() => ({
   canCreateTask: canWriteTeamContent.value,
   plannerName: canWriteTeamContent.value ? plannerMember.value?.name ?? null : null,
 }))
-/** collab 对话插槽：群聊输入区的写权限与可 @ 的 Agent 与 A 的讨论同一口径。 */
+/** 对话插槽：群聊输入区的写权限与可 @ 的 Agent。 */
 const chatScope = computed(() => ({
   workspace: workspace.value,
   canWrite: canWriteTeamContent.value,
@@ -550,76 +409,10 @@ const chatScope = computed(() => ({
   <div
     v-else
     class="workspace-context-page"
-    :class="{ 'workspace-context-page--collapsed': panelCollapsed, 'workspace-context-page--embedded': collab }"
+    :class="{ 'workspace-context-page--collapsed': panelCollapsed }"
   >
     <main class="workspace-context-page__main">
-      <slot v-if="collab" name="header" v-bind="headerScope" />
-      <!-- B 群组页不显示面包屑：群组名称与页签由宿主头部给出，任务详情经“任务”页签返回列表（D37）。 -->
-      <div v-if="!collab" class="workspace-context-page__topbar">
-        <nav class="workspace-context-crumbs" aria-label="当前位置">
-          <template v-if="!collab">
-            <el-icon class="workspace-context-crumbs__icon" aria-hidden="true"><FolderOpened /></el-icon>
-            <RouterLink class="workspace-context-crumbs__link" to="/workspaces">{{ isPersonal ? '空间' : '项目' }}</RouterLink>
-            <span class="workspace-context-crumbs__sep" aria-hidden="true">/</span>
-          </template>
-          <template v-if="taskDetailId">
-            <RouterLink class="workspace-context-crumbs__link" data-testid="workspace-crumb-name" :to="spaceRoutes.home(workspace.id)">{{ workspace.name }}</RouterLink>
-            <span class="workspace-context-crumbs__sep" aria-hidden="true">/</span>
-            <RouterLink class="workspace-context-crumbs__link" data-testid="workspace-crumb-tasks" :to="spaceRoutes.tasks(workspace.id)">任务</RouterLink>
-            <span class="workspace-context-crumbs__sep" aria-hidden="true">/</span>
-            <strong class="workspace-context-crumbs__current" data-testid="workspace-crumb-task" aria-current="page">{{ taskDetailTitle || '任务详情' }}</strong>
-          </template>
-          <strong v-else class="workspace-context-crumbs__current" data-testid="workspace-crumb-name" aria-current="page">{{ workspace.name }}</strong>
-        </nav>
-        <div v-if="!collab" class="workspace-context-page__header-actions">
-          <button
-            v-if="panelCollapsed"
-            class="workspace-context-page__panel-open"
-            type="button"
-            aria-label="展开工作空间信息"
-            @click="panelCollapsed = false"
-          >
-            <el-icon><InfoFilled /></el-icon>
-            <span>空间信息</span>
-            <el-icon><ArrowRight /></el-icon>
-          </button>
-  
-          <button
-            class="workspace-context-page__mobile-info"
-            type="button"
-            aria-label="查看工作空间信息"
-            @click="mobileInfoOpen = true"
-          >
-            <el-icon><InfoFilled /></el-icon>
-            <span>空间信息</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- 任务详情（S3）隐藏页签行，经面包屑返回任务表格。 -->
-      <header v-if="!taskDetailId && !collab" class="workspace-context-page__header">
-        <nav class="workspace-context-tabs" role="tablist" aria-label="工作空间内容">
-          <button
-            v-for="(tab, index) in workspaceTabs"
-            :id="`workspace-tab-${tab.id}`"
-            :key="tab.id"
-            ref="tabButtonRefs"
-            class="workspace-context-tabs__item"
-            :class="{ 'is-active': activeTab === tab.id }"
-            type="button"
-            role="tab"
-            :aria-selected="activeTab === tab.id"
-            :aria-controls="`workspace-panel-${tab.id}`"
-            :tabindex="activeTab === tab.id ? 0 : -1"
-            @click="selectTab(tab.id)"
-            @keydown="onTabKeydown($event, index)"
-          >
-            <span>{{ tab.label }}</span>
-          </button>
-        </nav>
-
-      </header>
-
+      <slot name="header" v-bind="headerScope" />
       <el-alert
         v-if="isArchived"
         data-testid="workspace-archived-alert"
@@ -655,11 +448,9 @@ const chatScope = computed(() => ({
           :files="workspace.files"
           :detail-task-id="taskDetailId"
           :task-info-target="taskInfoTarget"
-          :collab="collab"
-          :can-open-info="collab && wideLayout"
+          :can-open-info="wideLayout"
           @open-info="openTaskInfo"
           @count="projectTaskCount = $event"
-          @detail-title="taskDetailTitle = $event"
           @stale="onProjectContentStale"
         />
 
@@ -670,57 +461,9 @@ const chatScope = computed(() => ({
           role="tabpanel"
           aria-labelledby="workspace-tab-conversation"
         >
-          <div
-            v-if="!collab && showConversationViewSwitch && !isConversationThreadRoute"
-            class="panel workspace-conversation-pane__viewbar"
-            data-testid="conversation-view-switch"
-            role="tablist"
-            aria-label="对话视图"
-          >
-            <button
-              v-for="view in conversationViews"
-              :key="view.id"
-              class="workspace-conversation-pane__view"
-              :class="{ 'is-active': conversationView === view.id }"
-              type="button"
-              role="tab"
-              :aria-selected="conversationView === view.id"
-              @click="setConversationView(view.id)"
-            >
-              {{ view.label }}
-            </button>
-          </div>
-
           <div class="workspace-conversation-pane__body">
             <RouterView v-if="isConversationThreadRoute" />
-            <slot v-else-if="collab" name="chat" v-bind="chatScope" />
-            <template v-else>
-              <ConversationStarter
-                v-if="showConversationStarter"
-                v-show="conversationView === 'new'"
-                ref="starterRef"
-                embedded
-                :workspace-id="workspace.id"
-                :workspace-name="workspace.name"
-                workspace-locked
-                :title="`在“${workspace.name}”中开始对话`"
-                :startable-agent-member-ids="isTeam ? startableAgentMemberIds : []"
-                :planner-member-id="plannerMember?.id ?? null"
-                :requires-agent-member="isTeam"
-                :can-discuss="!isTeam || canWriteTeamContent"
-                :mention-options="isTeam ? startableMentionOptions : []"
-                :colleague-options="isTeam && canWriteTeamContent ? colleagueOptions : []"
-              />
-
-              <WorkspaceSessionHistory
-                v-if="showSessionHistory"
-                :workspace-id="workspace.id"
-                :workspace-name="workspace.name"
-                :can-start-conversation="!isArchived && canWriteTeamContent"
-                :archived="isArchived"
-                @start-new="setConversationView('new')"
-              />
-            </template>
+            <slot v-else name="chat" v-bind="chatScope" />
           </div>
         </section>
 
@@ -755,7 +498,7 @@ const chatScope = computed(() => ({
     </main>
 
     <aside v-if="!panelCollapsed" class="workspace-context-page__aside">
-      <!-- 协作模式任务详情（D37）：右栏在“任务信息 / 群信息”之间切换；任务信息的占位元素常驻，切到群信息时只隐藏。 -->
+      <!-- 任务详情（D37）：右栏在“任务信息 / 群信息”之间切换；任务信息的占位元素常驻，切到群信息时只隐藏。 -->
       <div v-if="collabTaskDetail" class="workspace-aside-switch">
         <div class="workspace-aside-switch__tabs" role="tablist" aria-label="信息栏内容">
           <button
@@ -806,8 +549,7 @@ const chatScope = computed(() => ({
         :usage-summary="usageSummary"
         :usage-loading="usageLoading"
         :usage-error="usageError"
-        :compact="Boolean(taskDetailId) && !collab"
-        :title="taskDetailId && !collab ? '任务信息' : collab ? '群信息' : '工作空间信息'"
+        title="群信息"
         :headerless="collabTaskDetail"
         collapsible
         @collapse="panelCollapsed = true"
@@ -822,11 +564,6 @@ const chatScope = computed(() => ({
         @retry-usage="retryUsage"
       >
         <template v-if="isTeam" #lead>
-          <!-- 任务详情：任务信息卡片传送到这里，其下是所属空间的简报与摘要。 -->
-          <template v-if="taskDetailId && !collab">
-            <div id="workspace-task-info" ref="taskInfoAnchor" class="workspace-context-page__task-info"></div>
-            <span class="workspace-context-page__space-label">所属空间 · {{ workspace.name }}</span>
-          </template>
           <ProjectBriefCard
             :workspace-id="workspace.id"
             :workspace-name="workspace.name"
@@ -985,7 +722,6 @@ const chatScope = computed(() => ({
       />
 
       <ProjectTaskEditorDialog
-        v-if="collab && isTeam"
         ref="taskEditor"
         :workspace-id="workspace.id"
         :workspace-name="workspace.name"
@@ -1045,15 +781,6 @@ const chatScope = computed(() => ({
 </template>
 
 <style scoped>
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-}
-
 .workspace-context-state {
   min-height: 100vh;
   padding: 80px 10%;
@@ -1063,7 +790,7 @@ const chatScope = computed(() => ({
 .workspace-context-page {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 336px;
-  height: 100vh;
+  height: 100%;
   overflow: hidden;
   background: #fff;
 }
@@ -1072,182 +799,12 @@ const chatScope = computed(() => ({
   grid-template-columns: minmax(0, 1fr);
 }
 
-/* B 群组页内嵌（S5d）：高度跟随宿主内容区，不再占满视口。 */
-.workspace-context-page--embedded,
-.workspace-context-page--embedded .workspace-context-page__main,
-.workspace-context-page--embedded .workspace-context-page__aside {
-  height: 100%;
-}
-
 .workspace-context-page__main {
   display: flex;
   min-width: 0;
-  height: 100vh;
+  height: 100%;
   flex-direction: column;
   overflow: hidden;
-}
-
-.workspace-context-page__header {
-  position: relative;
-  z-index: 6;
-  display: flex;
-  flex: 0 0 auto;
-  align-items: stretch;
-  padding-top: 6px;
-  background: #fff;
-}
-
-/* 顶栏：左侧“项目 / 项目名称”面包屑，右侧收起右栏后的“空间信息”入口。 */
-.workspace-context-page__topbar {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 52px;
-  padding: 0 24px 0 28px;
-  border-bottom: 1px solid #ececee;
-  background: #fff;
-}
-
-.workspace-context-crumbs {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--dsh-font-size-body);
-}
-
-.workspace-context-crumbs__icon {
-  flex: 0 0 auto;
-  color: #6b6f6c;
-  font-size: var(--dsh-font-size-subheading);
-}
-
-.workspace-context-crumbs__link {
-  flex: 0 0 auto;
-  color: #6b6f6c;
-  text-decoration: none;
-}
-
-.workspace-context-crumbs__link:hover {
-  color: #1d201e;
-}
-
-.workspace-context-crumbs__link:focus-visible {
-  outline: 2px solid #7bb8a6;
-  outline-offset: 2px;
-  border-radius: 4px;
-}
-
-.workspace-context-crumbs__sep {
-  color: #b4b8b5;
-}
-
-.workspace-context-crumbs__current {
-  min-width: 0;
-  overflow: hidden;
-  color: #1d201e;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.workspace-context-page__header-actions {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 8px;
-}
-
-.workspace-context-page__panel-open,
-.workspace-context-page__mobile-info {
-  display: inline-flex;
-  align-items: center;
-  min-height: 30px;
-  gap: 6px;
-  padding: 0 9px;
-  border: 1px solid #e3e5e2;
-  border-radius: 8px;
-  color: #626762;
-  background: #fff;
-  cursor: pointer;
-  font-size: var(--dsh-font-size-badge);
-}
-
-.workspace-context-page__panel-open:hover,
-.workspace-context-page__mobile-info:hover {
-  border-color: #cbd5d0;
-  color: #244d40;
-  background: #f8fbf9;
-}
-
-.workspace-context-page__mobile-info {
-  display: none;
-}
-
-.workspace-context-tabs {
-  display: flex;
-  min-width: 0;
-  height: 56px;
-  flex: 1;
-  align-items: stretch;
-  gap: 8px;
-  padding: 0 20px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.workspace-context-tabs::-webkit-scrollbar {
-  display: none;
-}
-
-/* 参考“动态 / 计划 / 任务 / 资产”式页签：大字、无图标，选中项加粗并带短下划线。 */
-.workspace-context-tabs__item {
-  position: relative;
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  padding: 0 12px;
-  border: 0;
-  color: #6b6f6c;
-  background: transparent;
-  cursor: pointer;
-  font-size: var(--dsh-font-size-section);
-  transition: color 140ms ease;
-}
-
-.workspace-context-tabs__item::after {
-  position: absolute;
-  bottom: 6px;
-  left: 50%;
-  width: 26px;
-  height: 3px;
-  border-radius: 3px;
-  background: transparent;
-  content: '';
-  transform: translateX(-50%);
-}
-
-.workspace-context-tabs__item:hover {
-  color: #202420;
-}
-
-.workspace-context-tabs__item:focus-visible {
-  outline: 2px solid #7bb8a6;
-  outline-offset: -4px;
-  border-radius: 8px;
-}
-
-.workspace-context-tabs__item.is-active {
-  color: #1d201e;
-  font-weight: 650;
-}
-
-.workspace-context-tabs__item.is-active::after {
-  background: #1d201e;
 }
 
 .workspace-context-page__content {
@@ -1284,50 +841,6 @@ const chatScope = computed(() => ({
   background: #fff;
 }
 
-.workspace-conversation-pane__viewbar {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 4px;
-  min-height: 40px;
-  margin: 12px 20px 0;
-  padding: 4px;
-  border-radius: 10px;
-  box-shadow: none;
-}
-
-.workspace-conversation-pane__view {
-  display: inline-flex;
-  min-width: 92px;
-  min-height: 30px;
-  align-items: center;
-  justify-content: center;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 7px;
-  color: #626762;
-  background: transparent;
-  cursor: pointer;
-  font-size: var(--dsh-font-size-badge);
-  transition: color 140ms ease, background 140ms ease;
-}
-
-.workspace-conversation-pane__view:hover {
-  color: #244d40;
-  background: #f0f5f2;
-}
-
-.workspace-conversation-pane__view:focus-visible {
-  outline: 2px solid #7bb8a6;
-  outline-offset: -2px;
-}
-
-.workspace-conversation-pane__view.is-active {
-  color: #1c5f4a;
-  background: #e8f4ef;
-  font-weight: 650;
-}
-
 .workspace-conversation-pane__body {
   position: relative;
   min-height: 0;
@@ -1338,13 +851,13 @@ const chatScope = computed(() => ({
 .workspace-context-page__aside {
   display: flex;
   min-width: 0;
-  height: 100vh;
+  height: 100%;
   flex-direction: column;
   overflow: hidden;
   border-left: 1px solid #ececee;
 }
 
-/* 协作模式任务详情（D37）：右栏顶部的“任务信息 / 群信息”切换与收起。 */
+/* 任务详情（D37）：右栏顶部的“任务信息 / 群信息”切换与收起。 */
 .workspace-aside-switch {
   display: flex;
   flex: 0 0 auto;
@@ -1408,18 +921,6 @@ const chatScope = computed(() => ({
   flex: 1 1 auto;
   overflow-y: auto;
   padding: 0 12px 12px;
-}
-
-/* 右栏整体是一列卡片（简报经插槽排在面板标题之下），由信息面板统一滚动。 */
-.workspace-context-page__task-info:empty {
-  display: none;
-}
-
-.workspace-context-page__space-label {
-  margin-top: 6px;
-  padding: 0 4px;
-  color: #8a8e8b;
-  font-size: var(--dsh-font-size-micro);
 }
 
 .workspace-context-page__info {
@@ -1588,47 +1089,14 @@ const chatScope = computed(() => ({
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .workspace-context-page__aside,
-  .workspace-context-page__panel-open {
+  .workspace-context-page__aside {
     display: none;
-  }
-
-  .workspace-context-page__mobile-info {
-    display: inline-flex;
   }
 }
 
 @media (max-width: 640px) {
-  .workspace-context-tabs {
-    padding: 0 8px;
-  }
-
-  .workspace-context-page__topbar {
-    padding: 0 12px 0 16px;
-  }
-
-  .workspace-context-tabs__item {
-    padding: 0 8px;
-  }
-
   .workspace-tab-pane {
     padding: 24px 14px 38px;
-  }
-
-  .workspace-conversation-pane__viewbar {
-    margin: 10px 14px 0;
-  }
-}
-
-@media (max-width: 520px) {
-  .workspace-context-page__mobile-info span {
-    display: none;
-  }
-
-  .workspace-context-page__mobile-info {
-    width: 30px;
-    padding: 0;
-    justify-content: center;
   }
 }
 </style>

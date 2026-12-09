@@ -32,7 +32,6 @@ import { registerWorkspaceMemberRoutes } from './http/workbench/workspace-member
 import { registerWorkspaceAgentMemberRoutes } from './http/workbench/workspace-agent-member-routes.ts'
 import { registerProjectRoutes } from './http/workbench/project-routes.ts'
 import { registerWorkbenchAgentRoutes } from './http/workbench/agent-routes.ts'
-import { registerUserPreferenceRoutes } from './http/workbench/preference-routes.ts'
 import { registerDingTalkBindingRoutes } from './http/workbench/dingtalk-binding-routes.ts'
 import { PostgresDingTalkSelfBindingService } from './modules/identity/dingtalk/dingtalk-self-service.ts'
 import { registerConversationTargetRoutes } from './http/workbench/conversation-target-routes.ts'
@@ -97,7 +96,6 @@ import { PostgresWorkspaceAgentMemberService } from './modules/workbench/applica
 import { PostgresProjectService } from './modules/workbench/application/postgres-project-service.ts'
 import { mapProjectTaskToolError, ProjectTaskTools } from './modules/workbench/application/project-task-tools.ts'
 import { PostgresWorkspaceActivityService } from './modules/workbench/application/postgres-workspace-activity-service.ts'
-import { PostgresUserPreferenceService } from './modules/workbench/application/postgres-user-preference-service.ts'
 import { PostgresConversationTargetService } from './modules/workbench/application/postgres-conversation-target-service.ts'
 import { PostgresUserNotificationService } from './modules/workbench/application/postgres-user-notification-service.ts'
 import { PostgresWorkspaceTimelineService } from './modules/workbench/application/postgres-workspace-timeline-service.ts'
@@ -786,7 +784,6 @@ async function start() {
   registerWorkspaceMemberRoutes(router, workspaceMembers, authorization)
   registerWorkspaceLifecycleRoutes(router, workspaceLifecycle, authorization)
   registerWorkspaceActivityRoutes(router, workspaceActivity, authorization)
-  registerUserPreferenceRoutes(router, new PostgresUserPreferenceService(database))
   registerDingTalkBindingRoutes(router, new PostgresDingTalkSelfBindingService(database, dingtalkSettings))
   registerConversationTargetRoutes(router, new PostgresConversationTargetService(database, agents), authorization)
   const userNotifications = new PostgresUserNotificationService(database, { settings: platformSettings })

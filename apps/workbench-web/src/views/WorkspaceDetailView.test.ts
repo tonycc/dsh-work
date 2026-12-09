@@ -1,6 +1,5 @@
 import ElementPlus, { ElDialog, ElMessageBox } from 'element-plus'
 import { createPinia, setActivePinia } from 'pinia'
-import { defineComponent, h } from 'vue'
 import type { Component } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -23,7 +22,6 @@ import type {
   WorkspaceNotificationView,
   WorkspaceUsage,
 } from '@/types/domain'
-import ConversationStarter from '@/components/ConversationStarter.vue'
 import WorkspaceMemberDialog from '@/components/WorkspaceMemberDialog.vue'
 import WorkspaceDetailView from './WorkspaceDetailView.vue'
 
@@ -155,11 +153,17 @@ async function mountView(
     avatarText: '周',
     role: 'employee',
   })
+  // 群组页的信息栏默认收起，由宿主的“群信息”按钮打开；这里默认打开以覆盖右栏内容。
   const wrapper = mount(WorkspaceDetailView, {
-    props: options.props,
+    props: { infoOpen: true, ...options.props },
     global: {
       plugins: [pinia, ElementPlus],
-      stubs: options.stubs ?? { ConversationStarter: true },
+      stubs: options.stubs ?? {},
+    },
+    slots: {
+      // 宿主（群组页）经插槽提供头部与群聊：这里把作用域原样渲染出来供断言。
+      header: `<template #header="scope"><div data-testid="header-scope" :data-active="scope.activeTab">{{ scope.tabs.map(tab => tab.label).join('/') }}</div></template>`,
+      chat: `<template #chat="scope"><div data-testid="chat-slot" :data-can-write="String(scope.canWrite)">{{ scope.mentionOptions.map(option => option.id).join(',') }}</div></template>`,
     },
   })
   await flushPromises()
@@ -272,10 +276,10 @@ describe('WorkspaceDetailView 团队分支与个人空间红线', () => {
     expect(wrapper.find('[data-testid="member-section-employee"]').exists()).toBe(true)
   })
 
-  it('协作模式：群组头部“新建任务”打开新建任务弹窗，任务页签不再重复提供', async () => {
+  it('群组头部“新建任务”打开新建任务弹窗，任务页签不再重复提供', async () => {
     vi.mocked(workbenchApi.listWorkspaceMembers).mockResolvedValue({ items: [], currentUserRole: 'owner' })
     route.query = { tab: 'tasks' }
-    const { wrapper } = await mountView(workspace(), { ownerName: '林岚', props: { layout: 'collab' } })
+    const { wrapper } = await mountView(workspace(), { ownerName: '林岚' })
     const openCreateDialogs = () => wrapper.findAllComponents(ElDialog)
       .filter(dialog => dialog.props('title') === '新建任务' && dialog.props('modelValue')).length
     expect(wrapper.find('[data-testid="project-task-create"]').exists()).toBe(false)
@@ -285,149 +289,56 @@ describe('WorkspaceDetailView 团队分支与个人空间红线', () => {
     expect(openCreateDialogs()).toBe(1)
   })
 
-  it('opens a project space on the 任务 tab with the brief in the side panel (项目空间 S1)', async () => {
+  it('opens a group on the 对话 tab with tabs 对话／任务／文件／成果 and the brief in the side panel', async () => {
     const { wrapper } = await mountView(workspace())
 
-    expect(wrapper.findAll('.workspace-context-tabs [role="tab"]').map(tab => tab.text().replace(/\d+$/, ''))).toEqual(['任务', '对话', '共享文件', '成果'])
-    expect(wrapper.get('#workspace-tab-tasks').attributes('aria-selected')).toBe('true')
-    expect(wrapper.find('#workspace-panel-tasks').exists()).toBe(true)
+    const header = wrapper.get('[data-testid="header-scope"]')
+    expect(header.text()).toBe('对话/任务/文件/成果')
+    expect(header.attributes('data-active')).toBe('chat')
+    expect(wrapper.find('[data-testid="chat-slot"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="project-brief"]').exists()).toBe(true)
-    expect(workbenchApi.listProjectTasks).toHaveBeenCalledWith('ws-team')
     expect(workbenchApi.getProjectBrief).toHaveBeenCalledWith('ws-team')
   })
 
-  it('falls back to the 任务 tab for the retired ?tab=archive link (档案下线)', async () => {
+  it('opens the 任务 tab from ?tab=tasks and falls back to 对话 for the retired ?tab=archive link', async () => {
+    route.query = { tab: 'tasks' }
+    const tasks = await mountView(workspace())
+    expect(tasks.wrapper.get('[data-testid="header-scope"]').attributes('data-active')).toBe('tasks')
+    expect(tasks.wrapper.find('#workspace-panel-tasks').exists()).toBe(true)
+    expect(workbenchApi.listProjectTasks).toHaveBeenCalledWith('ws-team')
+    tasks.wrapper.unmount()
+
     route.query = { tab: 'archive' }
     const { wrapper } = await mountView(workspace())
-    expect(wrapper.find('#workspace-tab-archive').exists()).toBe(false)
-    expect(wrapper.get('#workspace-tab-tasks').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('[data-testid="header-scope"]').attributes('data-active')).toBe('chat')
   })
 
-  it('selecting the default 任务 tab drops ?tab from the URL', async () => {
-    route.query = { tab: 'files' }
-    const { wrapper } = await mountView(workspace())
-    await wrapper.get('#workspace-tab-tasks').trigger('click')
-    expect(router.replace).toHaveBeenLastCalledWith({ query: {} })
-  })
-
-  it('renders the 新对话／历史对话 switch for a team space and defaults to the new conversation', async () => {
-    const { wrapper } = await mountView(workspace())
-
-    const viewbar = wrapper.find('[data-testid="conversation-view-switch"]')
-    expect(viewbar.exists()).toBe(true)
-    expect(viewbar.findAll('button').map(button => button.text())).toEqual(['新对话', '历史对话'])
-    expect(viewbar.findAll('button')[0]?.classes()).toContain('is-active')
-    expect(wrapper.find('[data-testid="workspace-session-history"]').exists()).toBe(false)
-    // 默认新对话不拉取历史，避免无谓请求。
-    expect(workbenchApi.listWorkspaceSessions).not.toHaveBeenCalled()
-  })
-
-  it('writes ?view=history and replaces the starter with the history view', async () => {
-    const { wrapper } = await mountView(workspace())
-
-    await wrapper.findAll('[data-testid="conversation-view-switch"] button')[1]?.trigger('click')
-    await flushPromises()
-
-    expect(router.replace).toHaveBeenCalledWith({ query: { view: 'history' } })
-    expect(wrapper.find('[data-testid="workspace-session-history"]').exists()).toBe(true)
-    // 1B 历史视图默认按本人范围拉取。
-    expect(workbenchApi.listWorkspaceSessions).toHaveBeenCalledWith('ws-team', { limit: 20 })
-  })
-
-  it('exits the embedded conversation route when switching workspace tabs (TW-10)', async () => {
-    route.name = 'workspace-conversation'
-    route.params = { id: 'ws-team', conversationId: 'session-001' }
-    const { wrapper } = await mountView(workspace())
-
-    // 线程路由下正文是内嵌 RouterView；切页签必须同时归位路径，
-    // 否则旧线程一直占位、文件页签内容可达但 URL 语义错乱。
-    // 项目空间页签顺序：任务、对话、共享文件、成果。
-    await wrapper.findAll('[role="tab"]')[2]!.trigger('click')
-    expect(router.replace).toHaveBeenCalledWith({ path: '/workspaces/ws-team', query: { tab: 'files' } })
-  })
-
-  it('keeps the conversation tab active for an embedded task thread even with ?tab=tasks (PS-E2E-03)', async () => {
-    route.name = 'workspace-conversation'
+  it('keeps the 对话 tab for an embedded run detail even with ?tab=tasks (PS-E2E-03)', async () => {
+    route.name = 'collab-group-conversation'
     route.params = { id: 'ws-team', conversationId: 'run-001' }
     route.query = { tab: 'tasks' }
     const { wrapper } = await mountView(workspace())
 
-    const tabs = wrapper.findAll('[role="tab"]')
-    expect(tabs[1]!.attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('[data-testid="header-scope"]').attributes('data-active')).toBe('chat')
+    expect(wrapper.find('[data-testid="router-view"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="chat-slot"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="project-task-row"]').exists()).toBe(false)
   })
 
-  it('restores the history view from a ?view=history deep link after the workspace resolves', async () => {
-    route.query = { view: 'history' }
-    const { wrapper } = await mountView(workspace())
-
-    expect(wrapper.find('[data-testid="workspace-session-history"]').exists()).toBe(true)
-    expect(workbenchApi.listWorkspaceSessions).toHaveBeenCalledWith('ws-team', { limit: 20 })
-  })
-
-  it('guides a startable member from an empty personal history back to the new conversation', async () => {
-    route.query = { view: 'history' }
-    // TW-10：可写成员（服务端确认 member）即可发起讨论会话，无需可用 Agent。
-    vi.mocked(workbenchApi.listWorkspaceMembers).mockResolvedValue({
-      items: [{ userId: 'u-current', displayName: '周航', role: 'member', joinedAt: '2026-09-01T00:00:00.000Z' }],
-      currentUserRole: 'member',
-    })
-    vi.mocked(workbenchApi.listWorkspaceAgentMembers).mockResolvedValue([{
-      id: 'wam-1',
-      agentId: 'agent-1',
-      name: '订单分析助手',
-      description: '分析订单数据',
-      status: 'available',
-      version: '1.0.0',
-      addedBy: 'user-a',
-      createdAt: '2026-09-09T10:00:00.000Z',
-      allowedActions: ['start_conversation', 'disable', 'upgrade', 'remove'],
-    }])
-    vi.mocked(workbenchApi.listWorkspaceSessions).mockResolvedValue({ items: [], nextCursor: null })
-    const { wrapper } = await mountView(workspace())
-    await flushPromises()
-
-    // 本人尚无会话：显示「本人尚无对话」。
-    expect(wrapper.find('[data-testid="session-history-empty-own"]').exists()).toBe(true)
-    expect(workbenchApi.listWorkspaceSessions).toHaveBeenCalledWith('ws-team', { limit: 20 })
-
-    // 可写成员存在：引导回新对话并清掉 ?view=history。
-    const back = wrapper.find('[data-testid="session-history-empty-own"] button')
-    expect(back.text()).toBe('发起新对话')
-    await back.trigger('click')
-    await flushPromises()
-    expect(router.replace).toHaveBeenCalledWith({ query: {} })
-    expect(wrapper.find('[data-testid="workspace-session-history"]').exists()).toBe(false)
-  })
-
-  it('把可发起 Agent 成员传给新对话输入区（@ 提及与唯一成员自动预选在 starter 内完成）', async () => {
+  it('把可发起 Agent 成员交给群聊输入区，并随成员刷新同步', async () => {
     vi.mocked(workbenchApi.listWorkspaceAgentMembers).mockResolvedValue([agentMember()])
     const { wrapper } = await mountView(workspace())
     await flushPromises()
-
-    const starter = wrapper.findComponent(ConversationStarter)
-    expect(starter.props('requiresAgentMember')).toBe(true)
-    expect(starter.props('startableAgentMemberIds')).toEqual(['wam-1'])
-    expect(starter.props('mentionOptions')).toEqual([{ id: 'wam-1', name: '订单分析助手' }])
-    // 右栏不再提供「开始对话」入口：Agent 选择统一走输入区 @ 提及。
+    expect(wrapper.get('[data-testid="chat-slot"]').text()).toBe('wam-1')
     expect(wrapper.find('[data-testid="panel-agent-start"]').exists()).toBe(false)
-  })
 
-  it('可发起成员集合随成员刷新同步到输入区', async () => {
-    vi.mocked(workbenchApi.listWorkspaceAgentMembers).mockResolvedValue([agentMember()])
-    const { wrapper } = await mountView(workspace())
-    await flushPromises()
-    expect(wrapper.findComponent(ConversationStarter).props('startableAgentMemberIds')).toEqual(['wam-1'])
-
-    // 负责人随后加入第二个可用 Agent（经成员弹窗 refresh 链路重新加载）。
     vi.mocked(workbenchApi.listWorkspaceAgentMembers).mockResolvedValue([
       agentMember(),
       agentMember({ id: 'wam-2', agentId: 'agent-2', name: '库存助手' }),
     ])
     wrapper.findComponent(WorkspaceMemberDialog).vm.$emit('refresh')
     await flushPromises()
-
-    expect(wrapper.findComponent(ConversationStarter).props('startableAgentMemberIds')).toEqual(['wam-1', 'wam-2'])
+    expect(wrapper.get('[data-testid="chat-slot"]').text()).toBe('wam-1,wam-2')
   })
 
   it('renders no team UI and issues no member query for a personal space (AC-23)', async () => {
@@ -444,10 +355,7 @@ describe('WorkspaceDetailView 团队分支与个人空间红线', () => {
     expect(workbenchApi.listWorkspaceAgentMembers).not.toHaveBeenCalled()
     expect(workbenchApi.listWorkspaceMembers).not.toHaveBeenCalled()
     expect(workbenchApi.listMemberCandidates).not.toHaveBeenCalled()
-    // AC-23 红线：个人空间既不渲染「新对话／历史对话」切换，也不请求团队历史会话。
     expect(workbenchApi.listWorkspaceSessions).not.toHaveBeenCalled()
-    expect(wrapper.find('[data-testid="conversation-view-switch"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="workspace-session-history"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="panel-agent-section"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="panel-employee-section"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="panel-manage-members"]').exists()).toBe(false)
@@ -457,28 +365,10 @@ describe('WorkspaceDetailView 团队分支与个人空间红线', () => {
     // 个人空间右栏文案保持现状。
     expect(wrapper.text()).toContain('系统已为你创建唯一的默认个人空间')
     // 项目空间 S1：个人空间没有任务页签与简报，也不发相关请求。
-    expect(wrapper.find('#workspace-tab-tasks').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="header-scope"]').text()).not.toContain('任务')
     expect(wrapper.find('[data-testid="project-brief"]').exists()).toBe(false)
     expect(workbenchApi.listProjectTasks).not.toHaveBeenCalled()
     expect(workbenchApi.getProjectBrief).not.toHaveBeenCalled()
-  })
-
-  it('ignores a ?view=history deep link on a personal space without any team request (AC-23)', async () => {
-    route.params = { id: 'ws-personal' }
-    route.query = { view: 'history' }
-    const { wrapper } = await mountView(workspace({
-      id: 'ws-personal',
-      type: 'personal',
-      owner: '周航',
-      members: ['周航'],
-      memberCount: 1,
-    }), { ownerName: '周航' })
-
-    expect(workbenchApi.listWorkspaceSessions).not.toHaveBeenCalled()
-    expect(wrapper.find('[data-testid="conversation-view-switch"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="workspace-session-history"]').exists()).toBe(false)
-    // 新对话仍是唯一内容：个人空间行为与现状一致。
-    expect(wrapper.find('conversation-starter-stub').exists()).toBe(true)
   })
 })
 
@@ -518,27 +408,14 @@ describe('WorkspaceDetailView 归档只读态（design §2.7 / AC-14 / AC-23）'
     return workspace({ status: 'archived', archivedAt: '2026-09-11T00:00:00.000Z', ...overrides })
   }
 
-  it('shows the read-only alert, hides the new-conversation entry and keeps history readable', async () => {
+  it('shows the read-only alert and gives the group chat no write access', async () => {
     vi.mocked(workbenchApi.listWorkspaceMembers).mockResolvedValue({ items: [], currentUserRole: 'owner' })
     const { wrapper } = await mountView(archivedWorkspace())
 
     const alert = wrapper.find('[data-testid="workspace-archived-alert"]')
     expect(alert.exists()).toBe(true)
     expect(alert.text()).toContain('该空间已归档，仅保留有权限的只读查看与下载')
-    // 归档执行轨：新对话入口（含视图切换）不渲染。
-    expect(wrapper.find('conversation-starter-stub').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="conversation-view-switch"]').exists()).toBe(false)
-    // 内容本身不隐藏：历史对话仍可读。
-    expect(wrapper.find('[data-testid="workspace-session-history"]').exists()).toBe(true)
-    expect(workbenchApi.listWorkspaceSessions).toHaveBeenCalledWith('ws-team', { limit: 20 })
-  })
-
-  it('uses the archived empty state instead of the add-Agent guidance when the member has no history', async () => {
-    vi.mocked(workbenchApi.listWorkspaceMembers).mockResolvedValue({ items: [], currentUserRole: 'owner' })
-    const { wrapper } = await mountView(archivedWorkspace())
-
-    expect(wrapper.find('[data-testid="session-history-empty-archived"]').exists()).toBe(true)
-    expect(wrapper.text()).not.toContain('请联系负责人添加可用 Agent 成员')
+    expect(wrapper.get('[data-testid="chat-slot"]').attributes('data-can-write')).toBe('false')
   })
 
   it('hides upload entries but keeps shared files visible and readable when archived', async () => {
@@ -611,7 +488,7 @@ describe('WorkspaceDetailView 归档只读态（design §2.7 / AC-14 / AC-23）'
 
     expect(wrapper.find('[data-testid="workspace-archived-alert"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="workspace-restore"]').exists()).toBe(false)
-    expect(wrapper.find('conversation-starter-stub').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="chat-slot"]').attributes('data-can-write')).toBe('true')
   })
 
   it('shows no archived alert or restore entry on a personal space even if it carried the status (AC-23)', async () => {
@@ -1076,26 +953,12 @@ describe('WorkspaceDetailView 文件版本 UI（TW-07 / 3-T9）', () => {
     expect(workbenchApi.uploadWorkspaceFileVersion).not.toHaveBeenCalled()
   })
 
-  it('「引用此版本」把该版本的不可变对象 id 作为引用 id 传给新对话', async () => {
-    const referenced: WorkspaceFile[] = []
-    const starterStub = defineComponent({
-      name: 'ConversationStarter',
-      setup(_, { expose }) {
-        expose({
-          useWorkspaceFile: (file: WorkspaceFile) => {
-            referenced.push(file)
-          },
-        })
-        return () => h('div', { 'data-testid': 'starter-stub' })
-      },
-    })
+  it('「引用此版本」把该版本的不可变对象 id 作为引用 id 交给群聊', async () => {
     vi.mocked(workbenchApi.listWorkspaceFileVersions).mockResolvedValue(versionPage([
       versionItem({ versionNo: 3, fileId: 'file-object-3', current: true, note: null }),
       versionItem({ versionNo: 1, fileId: 'file-object-1', current: false }),
     ]))
-    const { wrapper } = await mountView(workspace({ files: [teamFile()] }), {
-      stubs: { ConversationStarter: starterStub },
-    })
+    const { wrapper } = await mountView(workspace({ files: [teamFile()] }))
 
     await wrapper.find('[data-testid="workspace-file-versions"]').trigger('click')
     await flushPromises()
@@ -1103,11 +966,11 @@ describe('WorkspaceDetailView 文件版本 UI（TW-07 / 3-T9）', () => {
     await rows[1]!.find('[data-testid="file-versions-reference"]').trigger('click')
     await flushPromises()
 
+    const referenced = (wrapper.emitted('use-file') ?? []).map(([file]) => file as WorkspaceFile)
     expect(referenced).toHaveLength(1)
     // 引用的是所选版本的对象 id，而不是逻辑文件 id 或文件列表当前版本。
     expect(referenced[0]!.id).toBe('file-object-1')
     expect(referenced[0]!.logicalFileId).toBe('wfile-1')
-    expect(router.replace).toHaveBeenCalled()
   })
 
   it('个人空间不渲染任何版本 UI，也不发出版本请求（AC-23）', async () => {

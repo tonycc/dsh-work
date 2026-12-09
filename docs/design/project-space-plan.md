@@ -500,6 +500,7 @@
 | 5 | 档案下线 | 已实现 |
 | 6 | 空间身份精简 | 已实现（迁移 0173） |
 | 7 | A 模式下线，旧链接映射到 B | 已实现 |
+| 收尾 | 清理第 5、7 步的遗留：群组页之外的空间详情布局、A 的地址表、界面模式偏好、项目档案存量与档案员目的 | 已实现（迁移 0174） |
 
 ### 14.1 第 1 步：默认手动、任务变化进动态
 
@@ -538,7 +539,7 @@
 
 - 界面：去掉“档案”页签（A 的空间详情与 B 的群组都去掉）、档案面板与信息栏中的“项目档案员（系统）”行；旧的 `?tab=archive` 链接退回默认页签，B ↔ A 映射不再带档案页签。
 - 服务端：不再注册 `/workspaces/:id/project-archive`（含 `/versions`、`/rollback`）；任务标记完成与 Agent 任务执行成功不再登记成果、不再触发档案员；Agent 任务执行的 Manifest 不再携带 `project_context.archive`。档案员入口、档案服务与启动时的整理恢复一并删除。
-- 存量：档案相关表与数据原样保留、不再读写，之后单独清理（不加迁移）。下线前已排队的 `project-archive` 运行在执行前复核时以“项目档案已下线”拒绝；运行中的整理运行结束后不再写入。Manifest 编译器、后台车道与 DSH 提示渲染仍认得 `project-archive` 目的与 `project_context.archive`，保证下线前固定的 Manifest（如审批后恢复）照常编译，随数据清理一并移除。
+- 存量：档案相关表与数据原样保留、不再读写，之后单独清理（不加迁移；已在收尾中删除，见 14.8）。下线前已排队的 `project-archive` 运行在执行前复核时以“项目档案已下线”拒绝；运行中的整理运行结束后不再写入。Manifest 编译器、后台车道与 DSH 提示渲染仍认得 `project-archive` 目的与 `project_context.archive`，保证下线前固定的 Manifest（如审批后恢复）照常编译，随数据清理一并移除。
 - 验收目录：PS-E2E-05、PS-E2E-06 标为已移除，右栏收起并入 PS-E2E-01。
 
 ### 14.6 第 6 步：空间身份精简
@@ -552,8 +553,15 @@
 
 ### 14.7 第 7 步：工作模式（A）下线
 
-- 员工端只保留协作模式：去掉 logo 上的模式切换菜单与工作模式外壳，任何页面都在协作模式外壳中打开；服务端的 `uiMode` 偏好接口保留，网页不再读取或写入。
+- 员工端只保留协作模式：去掉 logo 上的模式切换菜单与工作模式外壳，任何页面都在协作模式外壳中打开；服务端的 `uiMode` 偏好接口随后在收尾中删除（14.8）。
 - A 的地址只保留为跳转（12.5 的映射规则不变）：`/workbench`（带 `agent` 时到该 AI 同事的单聊，其余参数如 `skill` 原样带到 `/c/chats`）、`/conversations/:id` 与 `/tasks/:id`（到 `/c/chats?conversation=`）、`/agents`、`/workspaces`、`/workspaces/:id`（`tab` 换成群组页签）以及空间内的执行详情、任务详情与任务对话。站内通知直接给出协作模式地址，任务通知打开群组里的任务详情。
 - 下线的 A 页面：新对话工作台、AI 同事广场、项目空间列表。Skill 广场“去对话”进入 `/c/chats?skill=`；知识库详情去掉“用这个知识库提问”；我的文件去掉“引用到新对话”（协作模式没有对应入口）。
-- 未清理（后续）：项目空间详情页的整页布局（只在 A 使用）与 `workSpaceRoutes` 已无入口，代码暂留；服务端 `uiMode` 偏好字段与接口暂留。
+- 遗留代码（整页布局、`workSpaceRoutes`、`uiMode` 偏好）已在收尾中清理（14.8）。
+
+### 14.8 收尾：清理遗留
+
+- 前端：项目空间详情只保留群组页内嵌的布局（头部与群聊由群组页经插槽提供），去掉面包屑、独立页签行、“新对话 / 历史对话”切换、新对话输入区（`ConversationStarter`）与空间历史对话列表（`WorkspaceSessionHistory`）。群组内地址只有一套（`spaceRoutes`，`/c/chats/group/:id/...`），A 的 `/workspaces/...` 地址仍按 14.7 跳转。任务面板不再有“新建任务”按钮（入口在群组标题行），任务的编辑、标记完成 / 重新打开、移除只在任务详情的操作菜单里；任务对话旁的“标记完成”按钮去掉。
+- 服务端：删除 `GET/PUT /me/preferences` 与界面模式偏好服务。Manifest 契约去掉 `project-archive` 目的、`archive_target` 与 `project_context.archive`（`project_context` 只含项目简报）；后台车道去掉档案员。下线前固定、仍带 `project_context.archive` 的 Manifest 在恢复执行（重启恢复排队、审批后恢复）时去掉这一项再编译；下线前仍在队列里的整理运行在执行前复核时仍按目的字面值拒绝。
+- 迁移 0174：删除 `workspace_archive_versions`、`workspace_archive_inputs`、`workspace_archivist_state` 与 `user_preferences`。旧运行的上下文回执仍能显示当时带入的项目档案。
+- 验收目录：MODE-API-01 标为已移除。
 

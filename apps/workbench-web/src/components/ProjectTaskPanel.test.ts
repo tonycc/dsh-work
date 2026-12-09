@@ -71,6 +71,15 @@ function page(items: ProjectTask[], nextCursor: string | null = null): ProjectTa
   return { items, nextCursor, total: items.length }
 }
 
+/** 新建任务弹窗：入口在群组标题行（宿主调用 openCreate）。 */
+function mountEditor() {
+  return mount(ProjectTaskEditorDialog, {
+    props: { workspaceId: 'ws-team', workspaceName: '供应链项目', members, agentMembers: agents, files: [] },
+    global: { plugins: [ElementPlus] },
+    attachTo: document.body,
+  })
+}
+
 function mountPanel(props: Record<string, unknown> = {}) {
   return mount(ProjectTaskPanel, {
     props: {
@@ -97,11 +106,11 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
     vi.spyOn(workbenchApi, 'listProjectTasks').mockResolvedValue(page([]))
   })
 
-  it('shows an empty state with a create entry for writers and reports the count', async () => {
+  it('shows an empty state and reports the count; 新建任务固定在群组标题行，面板内不重复', async () => {
     const wrapper = mountPanel()
     await flushPromises()
     expect(wrapper.text()).toContain('还没有任务')
-    expect(wrapper.find('[data-testid="project-task-create"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="project-task-create"]').exists()).toBe(false)
     expect(wrapper.emitted('count')?.at(-1)).toEqual([0])
   })
 
@@ -161,12 +170,11 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
 
   it('creates a task for a colleague and offers all employees and available Agents', async () => {
     const create = vi.spyOn(workbenchApi, 'createProjectTask').mockResolvedValue(task())
-    const wrapper = mountPanel()
-    await flushPromises()
-    await wrapper.get('[data-testid="project-task-create"]').trigger('click')
+    const wrapper = mountEditor()
+    ;(wrapper.vm as unknown as { openCreate: () => void }).openCreate()
     await flushPromises()
 
-    const vm = wrapper.findComponent(ProjectTaskEditorDialog).vm as unknown as {
+    const vm = wrapper.vm as unknown as {
       editor: { assignee: string }
       employeeOptions: Array<{ label: string }>
       agentOptions: Array<{ label: string }>
@@ -186,17 +194,16 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
       inputFileIds: [],
       dueDate: null,
     })
-    expect(workbenchApi.listProjectTasks).toHaveBeenCalledTimes(2)
+    expect(wrapper.emitted('saved')?.at(-1)).toEqual([task(), false])
   })
 
   it('S4：新建 Agent 任务带执行规则，可“保存并立即执行”', async () => {
     const create = vi.spyOn(workbenchApi, 'createProjectTask')
       .mockResolvedValue(task({ status: 'in_progress', sessionId: 'session-3', latestRunId: 'run-3' }))
-    const wrapper = mountPanel()
+    const wrapper = mountEditor()
+    ;(wrapper.vm as unknown as { openCreate: () => void }).openCreate()
     await flushPromises()
-    await wrapper.get('[data-testid="project-task-create"]').trigger('click')
-    await flushPromises()
-    const vm = wrapper.findComponent(ProjectTaskEditorDialog).vm as unknown as { editor: { assignee: string; schedule: { mode: string; timeOfDay: string; weekdays: number[] } } }
+    const vm = wrapper.vm as unknown as { editor: { assignee: string; schedule: { mode: string; timeOfDay: string; weekdays: number[] } } }
     await wrapper.get('input[data-testid="project-task-title"]').setValue('每日缺货汇总')
     vm.editor.assignee = 'agent:wam-1'
     await flushPromises()
@@ -213,7 +220,7 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
       schedule: { kind: 'weekly', timeOfDay: '18:00', weekdays: [1, 2, 3, 4, 5] },
       startNow: true,
     }))
-    expect(router.push).toHaveBeenCalledWith('/workspaces/ws-team/tasks/ptask-1/thread/session-3')
+    expect(wrapper.emitted('saved')?.at(-1)?.[1]).toBe(true)
   })
 
   it('S4：暂停的定时执行可恢复', async () => {
@@ -240,18 +247,18 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
     await flushPromises()
     // 从表格启动不带补充要求（第 4 个参数只在任务对话里“交给 Agent”时传入）。
     expect(start).toHaveBeenCalledWith('ws-team', 'ptask-1', expect.stringMatching(/^project-task-start-ptask-1-/), undefined)
-    expect(router.push).toHaveBeenCalledWith('/workspaces/ws-team/tasks/ptask-1/thread/session-9')
+    expect(router.push).toHaveBeenCalledWith('/c/chats/group/ws-team/tasks/ptask-1/thread/session-9')
   })
 
   it('links each task title to its detail inside the 任务 tab', async () => {
     vi.mocked(workbenchApi.listProjectTasks).mockResolvedValue(page([task()]))
     const wrapper = mountPanel()
     await flushPromises()
-    expect(wrapper.get('[data-testid="project-task-open"]').attributes('href')).toBe('/workspaces/ws-team/tasks/ptask-1')
+    expect(wrapper.get('[data-testid="project-task-open"]').attributes('href')).toBe('/c/chats/group/ws-team/tasks/ptask-1')
   })
 
   it('任务详情：两类任务都直接打开任务对话（会话），标题与任务信息分开展示', async () => {
-    route.name = 'workspace-task'
+    route.name = 'collab-group-task'
     route.params = { id: 'ws-team', taskId: 'ptask-1' }
     const get = vi.spyOn(workbenchApi, 'getProjectTask')
       .mockResolvedValue(task({ status: 'in_progress', sessionId: 'session-9', latestRunId: 'run-9' }))
@@ -261,18 +268,20 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
     expect(workbenchApi.listProjectTaskEvents).toHaveBeenCalledWith('ws-team', 'ptask-1')
     expect(wrapper.find('[data-testid="project-task-row"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="project-task-detail"]').text()).toContain('分析缺货原因')
-    // 右栏不可见（未传传送目标）时任务信息卡片就地显示。
+    // 右栏不可见（未传传送目标）时先显示一行摘要，展开后任务信息卡片就地显示。
+    await wrapper.get('[data-testid="project-task-summary-toggle"]').trigger('click')
     expect(wrapper.get('[data-testid="project-task-info"]').text()).toContain('缺货分析助手')
     expect(wrapper.get('[data-testid="project-task-detail-status"]').text()).toBe('进行中')
-    expect(router.replace).toHaveBeenCalledWith('/workspaces/ws-team/tasks/ptask-1/thread/session-9')
-    expect(wrapper.emitted('detail-title')?.at(-1)).toEqual(['分析缺货原因'])
+    expect(router.replace).toHaveBeenCalledWith('/c/chats/group/ws-team/tasks/ptask-1/thread/session-9')
 
     vi.mocked(workbenchApi.getProjectTask).mockResolvedValue(task({
       id: 'ptask-2', assignee: { type: 'employee', userId: 'u-owner', displayName: '林岚' }, sessionId: 'session-2', allowedActions: [],
     }))
     await wrapper.setProps({ detailTaskId: 'ptask-2' })
     await flushPromises()
-    expect(router.replace).toHaveBeenLastCalledWith('/workspaces/ws-team/tasks/ptask-2/thread/session-2')
+    expect(router.replace).toHaveBeenLastCalledWith('/c/chats/group/ws-team/tasks/ptask-2/thread/session-2')
+    // 换任务后摘要回到收起状态。
+    await wrapper.get('[data-testid="project-task-summary-toggle"]').trigger('click')
     expect(wrapper.get('[data-testid="project-task-info"]').text()).toContain('交付文件')
   })
 
@@ -287,7 +296,7 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
     expect(progress[0]!.text()).toBe('已汇总 3 个渠道 · 2 小时前')
     list.unmount()
 
-    route.name = 'workspace-task'
+    route.name = 'collab-group-task'
     route.params = { id: 'ws-team', taskId: 'ptask-1' }
     vi.spyOn(workbenchApi, 'getProjectTask').mockResolvedValue(withProgress)
     const save = vi.spyOn(workbenchApi, 'setProjectTaskProgress').mockResolvedValue(withProgress)
@@ -302,7 +311,7 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
   })
 
   it('任务详情：“最近执行”进入该次执行详情，执行中的 Agent 任务可停止（D37 去掉“执行详情”按钮）', async () => {
-    route.name = 'workspace-task-thread'
+    route.name = 'collab-group-task-thread'
     route.params = { id: 'ws-team', taskId: 'ptask-1', conversationId: 'session-9' }
     vi.spyOn(workbenchApi, 'getProjectTask')
       .mockResolvedValue(task({ status: 'in_progress', sessionId: 'session-9', latestRunId: 'run-9', latestRunStatus: 'running' }))
@@ -312,27 +321,28 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
     expect(wrapper.find('[data-testid="router-view-stub"]').exists()).toBe(true)
     expect(router.replace).not.toHaveBeenCalled()
     expect(wrapper.find('[data-testid="project-task-run-detail"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="project-task-summary-toggle"]').trigger('click')
     expect(wrapper.get('[data-testid="project-task-latest-run-link"]').attributes('href'))
-      .toBe('/workspaces/ws-team/tasks/ptask-1/thread/run-9')
+      .toBe('/c/chats/group/ws-team/tasks/ptask-1/thread/run-9')
     await wrapper.get('[data-testid="project-task-stop"]').trigger('click')
     await flushPromises()
     expect(cancel).toHaveBeenCalledWith('run-9')
   })
 
-  it('协作模式任务详情（D37）：没有右栏时显示一行摘要，可就地展开；写操作收进菜单，卡片不再有按钮', async () => {
-    route.name = 'workspace-task-thread'
+  it('任务详情（D37）：没有右栏时显示一行摘要，可就地展开；写操作收进菜单，卡片不再有按钮', async () => {
+    route.name = 'collab-group-task-thread'
     route.params = { id: 'ws-team', taskId: 'ptask-1', conversationId: 'session-9' }
     vi.spyOn(workbenchApi, 'getProjectTask').mockResolvedValue(task({
       status: 'in_progress', sessionId: 'session-9', latestRunId: 'run-9', latestRunStatus: 'succeeded',
       latestRunAt: '2026-09-12T11:16:00.000Z', allowedActions: ['edit', 'remove', 'start', 'complete'],
     }))
-    const wrapper = mountPanel({ detailTaskId: 'ptask-1', collab: true })
+    const wrapper = mountPanel({ detailTaskId: 'ptask-1' })
     await flushPromises()
     const summary = wrapper.get('[data-testid="project-task-summary"]')
     expect(summary.text()).toContain('进行中')
     expect(summary.text()).toContain('缺货分析助手')
     expect(summary.text()).toContain('每天 09:00')
-    expect(summary.get('a').attributes('href')).toBe('/workspaces/ws-team/tasks/ptask-1/thread/run-9')
+    expect(summary.get('a').attributes('href')).toBe('/c/chats/group/ws-team/tasks/ptask-1/thread/run-9')
     expect(wrapper.find('[data-testid="project-task-info"]').exists()).toBe(false)
 
     await wrapper.get('[data-testid="project-task-summary-toggle"]').trigger('click')
@@ -342,11 +352,11 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
     expect(wrapper.find('[data-testid="project-task-more"]').exists()).toBe(true)
   })
 
-  it('协作模式任务详情（D37）：宿主能打开信息栏时，摘要请宿主打开而不是就地展开', async () => {
-    route.name = 'workspace-task-thread'
+  it('任务详情（D37）：宿主能打开信息栏时，摘要请宿主打开而不是就地展开', async () => {
+    route.name = 'collab-group-task-thread'
     route.params = { id: 'ws-team', taskId: 'ptask-1', conversationId: 'session-9' }
     vi.spyOn(workbenchApi, 'getProjectTask').mockResolvedValue(task({ status: 'in_progress', sessionId: 'session-9' }))
-    const wrapper = mountPanel({ detailTaskId: 'ptask-1', collab: true, canOpenInfo: true })
+    const wrapper = mountPanel({ detailTaskId: 'ptask-1', canOpenInfo: true })
     await flushPromises()
     await wrapper.get('[data-testid="project-task-summary-toggle"]').trigger('click')
     expect(wrapper.emitted('open-info')).toHaveLength(1)
@@ -354,7 +364,7 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
   })
 
   it('任务详情：没有任务对话的旧任务给出说明', async () => {
-    route.name = 'workspace-task'
+    route.name = 'collab-group-task'
     vi.spyOn(workbenchApi, 'getProjectTask').mockResolvedValue(task({ sessionId: null }))
     const wrapper = mountPanel({ detailTaskId: 'ptask-1' })
     await flushPromises()
@@ -363,28 +373,27 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
   })
 
   it('任务详情：任务不存在时提示并可重试', async () => {
-    route.name = 'workspace-task'
+    route.name = 'collab-group-task'
     const get = vi.spyOn(workbenchApi, 'getProjectTask')
       .mockRejectedValue(new WorkbenchApiError({ code: 'project_task_not_found', message: '任务不存在或已移除' }, 404, ''))
     const wrapper = mountPanel({ detailTaskId: 'missing' })
     await flushPromises()
     expect(wrapper.text()).toContain('任务不存在或已被移除')
-    expect(wrapper.emitted('detail-title')?.at(-1)).toEqual([''])
     await wrapper.findAll('button').find(button => button.text() === '重试')!.trigger('click')
     expect(get).toHaveBeenCalledTimes(2)
   })
 
   it('任务详情：移除任务后回到任务表格', async () => {
-    route.name = 'workspace-task'
+    route.name = 'collab-group-task'
     vi.spyOn(workbenchApi, 'getProjectTask').mockResolvedValue(task({ sessionId: null }))
     vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
     const remove = vi.spyOn(workbenchApi, 'removeProjectTask').mockResolvedValue({ removed: true })
     const wrapper = mountPanel({ detailTaskId: 'ptask-1' })
     await flushPromises()
-    await wrapper.get('[data-testid="project-task-info"]').findAll('button').find(button => button.text() === '移除')!.trigger('click')
+    wrapper.findComponent({ name: 'ElDropdown' }).vm.$emit('command', 'remove')
     await flushPromises()
     expect(remove).toHaveBeenCalledWith('ws-team', 'ptask-1')
-    expect(router.push).toHaveBeenCalledWith('/workspaces/ws-team')
+    expect(router.push).toHaveBeenCalledWith('/c/chats/group/ws-team?tab=tasks')
   })
 
   it('completes an employee task with a note', async () => {
@@ -459,7 +468,6 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
     await flushPromises()
     expect(lastPage.findAll('[data-testid="project-task-row"]')).toHaveLength(1)
     expect(lastPage.text()).not.toContain('还没有任务')
-    expect(lastPage.findAll('[data-testid="project-task-create"]')).toHaveLength(1)
 
     vi.mocked(workbenchApi.listProjectTasks).mockResolvedValue(page([task()], 'cursor-2'))
     const firstPage = mountPanel()

@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, provide, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
-import { spaceView, useSpaceRoutes } from '@/composables/space-routes'
+import { spaceRoutes, spaceView } from '@/composables/space-routes'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Cpu, MoreFilled, Plus } from '@element-plus/icons-vue'
+import { Cpu, MoreFilled } from '@element-plus/icons-vue'
 
 import { WorkbenchApiError, workbenchApi } from '@/api/client'
 import { projectTaskDetailKey } from '@/composables/project-task-detail'
@@ -51,21 +51,14 @@ const props = defineProps<{
   detailTaskId?: string | null
   /** 任务信息卡片的传送目标（右栏中已挂载的元素）；为空时卡片在主区就地显示。 */
   taskInfoTarget?: HTMLElement | null
-  /**
-   * 协作模式（D37）：编辑、标记完成、移除收进标题行的操作菜单；没有右栏时显示一行任务摘要，
-   * 任务信息另含任务说明。
-   */
-  collab?: boolean
-  /** 协作模式：宿主能打开信息栏（宽屏）时，摘要的“显示任务信息”请宿主打开，否则就地展开。 */
+  /** 宿主能打开信息栏（宽屏）时，摘要的“显示任务信息”请宿主打开，否则就地展开。 */
   canOpenInfo?: boolean
 }>()
 
 const emit = defineEmits<{
-  /** 协作模式：请宿主打开信息栏并切到任务信息。 */
+  /** 请宿主打开信息栏并切到任务信息。 */
   'open-info': []
   count: [value: number]
-  /** 任务详情的标题（面包屑使用）；离开详情或读取失败时为空。 */
-  'detail-title': [value: string]
   /** 写入被拒绝（如空间已在别处归档、角色变化）：宿主据此刷新空间状态与角色。 */
   stale: []
 }>()
@@ -148,7 +141,6 @@ const detailError = ref('')
 const stopping = ref(false)
 let detailSeq = 0
 
-const spaceRoutes = useSpaceRoutes()
 const listPath = computed(() => spaceRoutes.tasks(props.workspaceId))
 
 function taskPath(taskId: string) {
@@ -179,14 +171,12 @@ async function loadDetail() {
     if (seq !== detailSeq) return
     detailTask.value = task
     detailEvents.value = events
-    emit('detail-title', task.title)
     const path = threadPath(task)
     if (path && spaceView(route) === 'task' && props.detailTaskId === task.id) await router.replace(path)
   } catch (error) {
     if (seq !== detailSeq) return
     detailTask.value = null
     detailEvents.value = []
-    emit('detail-title', '')
     // 只有服务端明确判定任务不存在时才这样提示；其他失败（含接口缺失）一律按加载失败处理。
     detailError.value = error instanceof WorkbenchApiError && error.code === 'project_task_not_found'
       ? '任务不存在或已被移除'
@@ -205,7 +195,6 @@ watch(() => props.detailTaskId, (taskId) => {
   detailTask.value = null
   detailEvents.value = []
   detailError.value = ''
-  emit('detail-title', '')
   if (taskId) void loadDetail()
 }, { immediate: true })
 
@@ -218,12 +207,12 @@ function latestRunPath(task: ProjectTask) {
   return spaceRoutes.taskThread(props.workspaceId, task.id, task.latestRunId ?? '')
 }
 
-/** 协作模式没有右栏时，摘要下就地展开的完整任务信息；换任务时收起。 */
+/** 没有右栏时，摘要下就地展开的完整任务信息；换任务时收起。 */
 const inlineInfoOpen = ref(false)
 watch(() => props.detailTaskId, () => { inlineInfoOpen.value = false })
 
 type DetailCommand = 'edit' | 'complete' | 'reopen' | 'remove'
-/** 协作模式的操作菜单：按权限列出，与工作模式卡片按钮和对话中的“标记完成”同一套写动作。 */
+/** 任务详情的操作菜单：按权限列出编辑、标记完成 / 重新打开与移除。 */
 const detailMenuItems = computed(() => {
   const task = detailTask.value
   if (!task) return []
@@ -272,12 +261,7 @@ provide(projectTaskDetailKey, {
     const task = detailTask.value
     return task ? saveProgress(task, text) : false
   },
-  openComplete: () => {
-    if (detailTask.value) openComplete(detailTask.value)
-  },
   refresh: () => refresh(),
-  // getter：切换工作/协作模式而面板不重挂载时，对话里的“标记完成”随之出现或收起。
-  get completeInMenu() { return Boolean(props.collab) },
 })
 
 // 任务线程里续接、重试会切换到新的 Run：任务状态随之变化，重新读取。
@@ -310,7 +294,6 @@ function can(task: ProjectTask, action: ProjectTaskAction) {
 
 const editorDialog = ref<InstanceType<typeof ProjectTaskEditorDialog>>()
 const completeDialog = ref<InstanceType<typeof ProjectTaskCompleteDialog>>()
-const openCreate = () => editorDialog.value?.openCreate()
 const openEdit = (task: ProjectTask) => editorDialog.value?.openEdit(task)
 const openComplete = (task: ProjectTask) => completeDialog.value?.open(task)
 
@@ -470,13 +453,6 @@ defineExpose({ reload: load })
     aria-labelledby="workspace-tab-tasks"
   >
     <template v-if="!detailTaskId">
-    <!-- 列表为空时由空状态提供“新建任务”，工具栏只在有任务时出现，不重复创建入口。 -->
-    <!-- 协作模式的“新建任务”固定在群组标题行，这里不重复。 -->
-    <header v-if="canWrite && tasks.length && !collab" class="project-tasks__toolbar">
-      <el-button data-testid="project-task-create" :icon="Plus" @click="openCreate">
-        新建任务
-      </el-button>
-    </header>
 
     <p v-if="loading && !tasks.length" class="project-tasks__muted">正在加载任务…</p>
     <el-alert v-else-if="loadError" type="error" :closable="false" show-icon title="任务加载失败">
@@ -609,12 +585,7 @@ defineExpose({ reload: load })
         加载更多任务
       </el-button>
     </template>
-    <el-empty v-else description="还没有任务">
-      <template v-if="canWrite && !collab">
-        <p class="project-tasks__muted">从简报出发拆出第一项任务，交给同事或 Agent。</p>
-        <el-button data-testid="project-task-create" type="primary" :icon="Plus" @click="openCreate">新建任务</el-button>
-      </template>
-    </el-empty>
+    <el-empty v-else description="还没有任务" />
     </template>
 
     <template v-else>
@@ -626,7 +597,7 @@ defineExpose({ reload: load })
       </div>
 
       <template v-else-if="detailTask">
-        <header class="project-task-detail" :class="{ 'project-task-detail--collab': collab }" data-testid="project-task-detail">
+        <header class="project-task-detail" data-testid="project-task-detail">
           <h1 class="project-task-detail__title">{{ detailTask.title }}</h1>
           <div class="project-task-detail__header-actions">
             <el-button
@@ -648,8 +619,8 @@ defineExpose({ reload: load })
             >
               停止
             </el-button>
-            <!-- 协作模式（D37）：编辑、标记完成 / 重新打开、移除收进一个菜单，任务信息只做展示。 -->
-            <el-dropdown v-if="collab && detailMenuItems.length" trigger="click" @command="onDetailCommand">
+            <!-- D37：编辑、标记完成 / 重新打开、移除收进一个菜单，任务信息只做展示。 -->
+            <el-dropdown v-if="detailMenuItems.length" trigger="click" @command="onDetailCommand">
               <el-button
                 data-testid="project-task-more"
                 aria-label="更多任务操作"
@@ -686,8 +657,8 @@ defineExpose({ reload: load })
           <time class="project-task-detail__progress-time" :datetime="detailTask.progressUpdatedAt ?? undefined">{{ progressTime(detailTask) }}</time>
         </component>
 
-        <!-- 协作模式没有右栏（收起或窄屏）时：一行任务摘要，可展开完整任务信息或请宿主打开信息栏。 -->
-        <div v-if="collab && !taskInfoTarget" class="project-task-summary" data-testid="project-task-summary">
+        <!-- 没有右栏（收起或窄屏）时：一行任务摘要，可展开完整任务信息或请宿主打开信息栏。 -->
+        <div v-if="!taskInfoTarget" class="project-task-summary" data-testid="project-task-summary">
           <span class="project-task__status" :class="`project-task__status--${detailTask.status}`">{{ statusLabels[detailTask.status] }}</span>
           <span>{{ assigneeLabel(detailTask) }}</span>
           <template v-if="detailTask.assignee.type === 'agent'">
@@ -717,10 +688,10 @@ defineExpose({ reload: load })
           </el-button>
         </div>
 
-        <!-- 任务信息卡片：右栏可见时传送到右栏顶部，否则就地显示在标题下方（协作模式就地时按摘要展开）。 -->
+        <!-- 任务信息卡片：右栏可见时传送到右栏顶部，否则就地显示在标题下方（按摘要展开）。 -->
         <Teleport defer :to="taskInfoTarget || 'body'" :disabled="!taskInfoTarget">
           <section
-            v-if="taskInfoTarget || !collab || inlineInfoOpen"
+            v-if="taskInfoTarget || inlineInfoOpen"
             class="project-task-info"
             :class="{ 'project-task-info--inline': !taskInfoTarget }"
             aria-label="任务属性"
@@ -799,17 +770,9 @@ defineExpose({ reload: load })
                 </dd>
               </template>
             </dl>
-            <div v-if="collab && detailTask.description" class="project-task-info__description" data-testid="project-task-description">
+            <div v-if="detailTask.description" class="project-task-info__description" data-testid="project-task-description">
               <h2>任务说明</h2>
               <p>{{ detailTask.description }}</p>
-            </div>
-            <div
-              v-if="!collab && (can(detailTask, 'edit') || can(detailTask, 'remove') || (can(detailTask, 'set_status') && detailTask.status === 'done'))"
-              class="project-task-info__actions"
-            >
-              <el-button v-if="can(detailTask, 'set_status') && detailTask.status === 'done'" :loading="busyTaskId === detailTask.id" @click="setStatus(detailTask, 'in_progress')">重新打开</el-button>
-              <el-button v-if="can(detailTask, 'edit')" @click="openEdit(detailTask)">编辑</el-button>
-              <el-button v-if="can(detailTask, 'remove')" class="project-task-info__remove" @click="removeTask(detailTask)">移除</el-button>
             </div>
           </section>
         </Teleport>
@@ -861,15 +824,6 @@ defineExpose({ reload: load })
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
-}
-
-/* 工具栏：右侧创建入口。 */
-.project-tasks__toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 16px;
-  margin-bottom: 14px;
 }
 
 .project-tasks__muted {
@@ -1067,13 +1021,13 @@ button.project-task-detail__progress:hover .project-task-detail__progress-text {
   margin: 0 32px 12px;
 }
 
-/* 协作模式（D37）：标题行在群组页签之下，与任务对话之间以细线分隔。 */
-.project-task-detail--collab {
+/* D37：标题行在群组页签之下，与任务对话之间以细线分隔。 */
+.project-task-detail {
   padding: 12px 20px;
   border-bottom: 1px solid #f0f1f3;
 }
 
-.project-task-detail--collab .project-task-detail__title {
+.project-task-detail .project-task-detail__title {
   font-size: var(--dsh-font-size-section);
 }
 
@@ -1181,21 +1135,6 @@ button.project-task-detail__progress:hover .project-task-detail__progress-text {
 
 .project-task-info__empty {
   color: #8a8e8b !important;
-}
-
-.project-task-info__actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.project-task-info__actions .el-button {
-  flex: 1 1 0;
-  margin-left: 0;
-}
-
-.project-task-info__remove {
-  color: var(--dsh-color-danger);
 }
 
 .project-task__muted {

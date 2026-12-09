@@ -9,7 +9,7 @@ import { describeWorkspaceActivity } from '@/utils/workspace-activity-copy'
 import ConversationMessageItem from '@/components/conversation/ConversationMessageItem.vue'
 import CollabGroupRunEntry from './CollabGroupRunEntry.vue'
 import { workbenchApi } from '@/api/client'
-import { collabSpaceRoutes } from '@/composables/space-routes'
+import { spaceRoutes } from '@/composables/space-routes'
 import { useAuthStore } from '@/stores/auth'
 import { useCollabConversationStore } from '@/stores/collab-conversations'
 import { useTaskStore } from '@/stores/tasks'
@@ -217,7 +217,7 @@ function messageTag(item: Extract<WorkspaceTimelineItem, { kind: 'message' }>) {
 }
 
 function openRun(runId: string) {
-  void router.push(collabSpaceRoutes.conversation(props.workspaceId, runId))
+  void router.push(spaceRoutes.conversation(props.workspaceId, runId))
 }
 
 /** 尚未结束的执行（与执行详情一致）。 */
@@ -269,7 +269,7 @@ function openTask(item: Extract<WorkspaceTimelineItem, { kind: 'task' }>) {
     ElMessage.info('该任务已删除')
     return
   }
-  void router.push(collabSpaceRoutes.task(props.workspaceId, item.task.id))
+  void router.push(spaceRoutes.task(props.workspaceId, item.task.id))
 }
 
 function toggleQuiet(id: string) {

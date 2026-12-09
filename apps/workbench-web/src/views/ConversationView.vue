@@ -3,7 +3,7 @@ import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } fr
 import { useRoute, useRouter } from 'vue-router'
 import { useOpenRecommendedAgent } from '@/composables/useOpenRecommendedAgent'
 import { projectTaskDetailKey } from '@/composables/project-task-detail'
-import { spaceView, useSpaceRoutes } from '@/composables/space-routes'
+import { spaceRoutes, spaceView } from '@/composables/space-routes'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   ArrowDown,
@@ -89,7 +89,6 @@ const targetLoading = ref(false)
  * 任务信息、返回与任务标识由外层任务详情提供，线程内导航（续接产生新 Run、查看执行记录）
  * 停留在任务详情下。
  */
-const spaceRoutes = useSpaceRoutes()
 const isTaskThreadRoute = computed(() => spaceView(route) === 'task-thread')
 const isEmbeddedInWorkspace = computed(() =>
   spaceView(route) === 'conversation' || isTaskThreadRoute.value)
@@ -401,10 +400,6 @@ const canSetProgressFromConversation = computed(() =>
   isEmployeeTaskConversation.value && Boolean(taskDetail?.can('update_progress')))
 /** S4：已完成的 Agent 任务不再执行，改回进行中后才能交给 Agent。 */
 const agentTaskDone = computed(() => isAgentTaskConversation.value && conversationTask.value?.status === 'done')
-/** S4：两类任务都可在对话中“标记完成”；协作模式改由任务详情的操作菜单提供（D37）。 */
-const canCompleteFromConversation = computed(() =>
-  inTaskConversation.value && !taskDetail?.completeInMenu && conversationTask.value?.status !== 'done'
-  && Boolean(taskDetail?.can('complete')))
 const canStartFromConversation = computed(() => taskNotStarted.value && Boolean(taskDetail?.can('start')))
 const taskComposerPlaceholder = computed(() => {
   if (!inTaskConversation.value) return ''
@@ -1100,7 +1095,7 @@ watch(
             任务信息读取失败：{{ projectTaskError }}
             <el-button link type="primary" @click="reloadProjectTask">重试</el-button>
           </p>
-          <div v-if="canWriteSession && inTaskConversation && (isEmployeeTaskConversation || canCompleteFromConversation)" class="task-conversation-modes" data-testid="task-conversation-modes">
+          <div v-if="canWriteSession && isEmployeeTaskConversation" class="task-conversation-modes" data-testid="task-conversation-modes">
             <el-checkbox
               v-if="canSetProgressFromConversation"
               v-model="asProgress"
@@ -1109,20 +1104,9 @@ watch(
             >
               设为当前进展
             </el-checkbox>
-            <span v-else-if="isEmployeeTaskConversation" class="task-conversation-modes__hint" data-testid="task-send-hint">
+            <span v-else class="task-conversation-modes__hint" data-testid="task-send-hint">
               发言对空间成员可见，不会触发 Agent
             </span>
-            <el-button
-              v-if="canCompleteFromConversation"
-              class="task-conversation-modes__complete"
-              data-testid="task-complete-from-conversation"
-              type="success"
-              plain
-              size="small"
-              @click="taskDetail?.openComplete()"
-            >
-              标记完成
-            </el-button>
           </div>
           <RunComposer
             v-if="canWriteSession"
@@ -1633,10 +1617,6 @@ watch(
 .task-conversation-modes__hint {
   color: #8a8e8b;
   font-size: var(--dsh-font-size-micro);
-}
-
-.task-conversation-modes__complete {
-  margin-left: auto;
 }
 
 .conversation-end {

@@ -580,10 +580,6 @@ test('S4 执行规则：默认手动、保存并立即执行、由人标记完�
   assert.equal((await api('POST', `${base}/sessions/${task.sessionId}/runs`, {
     as: ws.member, body: { prompt: '再跑一次', idempotencyKey: `done-reply-${task.id}` },
   })).status, 409)
-  const [archived] = await database<{ count: number }[]>`
-    select count(*)::integer as count from workspace_archive_inputs where tenant_id = ${tenantId} and project_task_id = ${task.id}
-  `
-  assert.equal(archived?.count, 0)
   const events = (await api('GET', `${tasksPath}/${task.id}/events`, { as: ws.viewer })).body.data as Array<{ kind: string }>
   assert.ok(events.some(event => event.kind === 'schedule_changed'))
   assert.ok(events.some(event => event.kind === 'completed'))
@@ -788,7 +784,7 @@ test('个人空间不支持简报与任务', async () => {
 })
 
 // ---------------------------------------------------------------------------
-// 项目档案已下线（设计方案 14.5）
+// 项目档案已下线（设计方案 14.5、14.8）
 // ---------------------------------------------------------------------------
 
 test('项目档案已下线：接口不存在，任务完成不登记、不触发整理，Agent 任务执行不带档案', async () => {
@@ -799,11 +795,12 @@ test('项目档案已下线：接口不存在，任务完成不登记、不触�
     as: ws.member, body: { baseVersionNo: 0, items: ['x'] },
   })).status, 404)
 
-  const done = await completeEmployeeTask(ws, '整理到货记录', '已核对')
-  const [inputs] = await database<{ count: number }[]>`
-    select count(*)::integer as count from workspace_archive_inputs where tenant_id = ${tenantId} and project_task_id = ${done.id}
+  await completeEmployeeTask(ws, '整理到货记录', '已核对')
+  const [tables] = await database<{ count: number }[]>`
+    select count(*)::integer as count from information_schema.tables
+     where table_name in ('workspace_archive_versions', 'workspace_archive_inputs', 'workspace_archivist_state')
   `
-  assert.equal(inputs?.count, 0)
+  assert.equal(tables?.count, 0, '档案表已删除（迁移 0174）')
 
   const agentMemberId = await joinAgent(ws, 'archive-retired')
   const created = await api('POST', `${base}/workspaces/${ws.id}/project-tasks`, {

@@ -14,7 +14,6 @@ vi.mock('@/api/client', () => ({
     getNotificationUnreadCount: vi.fn(),
     markNotificationRead: vi.fn(),
     markAllNotificationsRead: vi.fn(),
-    getPreferences: vi.fn(),
   },
 }))
 

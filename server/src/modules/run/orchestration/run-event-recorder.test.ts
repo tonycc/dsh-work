@@ -166,7 +166,6 @@ test('MR-S3：网关计量同时交给预算与用量；取消的运行有网关
     } },
     sessionSummaries: undefined,
     persistentWait: undefined,
-    projectArchivist: undefined,
   })
   const budget = permissive<AttemptBudget>({ settle: async (...args: unknown[]) => { settled.push(args[3]) } })
   const recorder = new RunEventRecorder(deps, budget)
@@ -193,7 +192,6 @@ test('MR-S3：有请求成功却都没带回用量时退回会话日志或估算
     modelUsage: { summarizeAttempt: async () => lines },
     sessionSummaries: undefined,
     persistentWait: undefined,
-    projectArchivist: undefined,
   })
   const recorder = new RunEventRecorder(deps, permissive<AttemptBudget>())
   const base = { endpoint: 'chat', providerKey: 'p', modelKey: 'm', cacheReadTokens: null, cacheWriteTokens: null, inputTokens: 0, outputTokens: 0 }

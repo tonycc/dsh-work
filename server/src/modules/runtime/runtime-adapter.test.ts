@@ -1,3 +1,4 @@
+import { normalizePersistedRuntimeManifest } from './runtime-manifest-compatibility.ts'
 import assert from 'node:assert/strict'
 import { defaultPlatformSettings } from '../../domain/platform-settings.ts'
 import { execFileSync } from 'node:child_process'
@@ -436,20 +437,19 @@ describe('Runtime Manifest compiler', () => {
     assert.throws(() => compileRuntimeManifest({ ...input, timezone: 'Mars/Base' }), /timezone must be a valid IANA timezone/)
   })
 
-  it('renders the pinned project archive items alongside the brief (项目空间 S2)', () => {
+  it('drops a retired project archive pinned before 14.5 when a persisted Manifest resumes', () => {
     const input = manifest('run-project-archive', 'attempt-1')
-    const items = ['缺货集中在高周转 SKU 类目。', '决策：按类目设置安全库存。']
-    input.project_context = {
-      archive: {
-        version_id: 'warch-1', version_no: 7, items,
-        items_sha256: createHash('sha256').update(JSON.stringify(items)).digest('hex'),
-      },
-    }
-    const rendered = renderSystemPrompt(compileRuntimeManifest(input).manifest)
-    assert.match(rendered, /# 项目上下文/)
-    assert.match(rendered, /## 项目档案（第 7 版）\n- 缺货集中在高周转 SKU 类目。\n- 决策：按类目设置安全库存。/)
-    assert.doesNotMatch(rendered, /## 项目简报/)
-    assert.match(rendered, /不是新的操作授权/)
+    const content = '目标：缺货率降到 3%'
+    const brief = { version_id: 'wbrief-1', version_no: 1, content, content_sha256: createHash('sha256').update(content).digest('hex'), due_date: null }
+    const legacyArchive = { version_id: 'warch-1', version_no: 7, items: ['缺货集中在高周转 SKU 类目。'], items_sha256: 'x'.repeat(64) }
+    const withBrief = normalizePersistedRuntimeManifest({ ...input, project_context: { brief, archive: legacyArchive } } as unknown as RuntimeManifest)
+    assert.deepEqual(withBrief.project_context, { brief })
+    const rendered = renderSystemPrompt(compileRuntimeManifest(withBrief).manifest)
+    assert.match(rendered, /## 项目简报（第 1 版）/)
+    assert.doesNotMatch(rendered, /项目档案/)
+    const archiveOnly = normalizePersistedRuntimeManifest({ ...input, project_context: { archive: legacyArchive } } as unknown as RuntimeManifest)
+    assert.equal('project_context' in archiveOnly, false)
+    compileRuntimeManifest(archiveOnly)
   })
 
   it('tells DSH the exact tools and MCP server available to this Attempt', () => {
@@ -837,7 +837,7 @@ describe('DSH ACP Runtime Adapter', () => {
     assert.match(renderSystemPrompt({ ...base, purpose: 'automation' }), layout)
     assert.match(renderSystemPrompt({ ...base, purpose: 'agent-routine' }), layout)
     assert.match(renderSystemPrompt({ ...base, purpose: 'agent-release-trial' }), layout, 'release trials see the production text (F-02)')
-    for (const purpose of ['admin-assistant', 'admin-skill-install', 'session-summary', 'project-archive'] as const) {
+    for (const purpose of ['admin-assistant', 'admin-skill-install', 'session-summary'] as const) {
       assert.doesNotMatch(renderSystemPrompt({ ...base, purpose }), /# 回答排版/, `${purpose} output is not read by employees as a reply`)
     }
   })

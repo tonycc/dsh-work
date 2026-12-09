@@ -5,6 +5,7 @@ import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/p
 import { isAuthorizationDenial, requestInvalid } from '../../domain/authorization-errors.ts'
 import { canonicalJson } from '../runtime/canonical-json.ts'
 import { compileRuntimeManifest } from '../runtime/manifest-compiler.ts'
+import { normalizePersistedRuntimeManifest } from '../runtime/runtime-manifest-compatibility.ts'
 import type { DurablePermissionContext, DurableWaitDecision } from '../runtime/dsh-acp-runtime-adapter.ts'
 import type { RuntimeManifest, RuntimeResumeCheckpointContext } from '../runtime/runtime-types.ts'
 import type { JsonObject, RunRecord } from './run-types.ts'
@@ -338,7 +339,7 @@ export class PostgresPersistentWaitService {
     }
     if (input.decision === 'rejected') return this.reject(current, input)
 
-    const sourceManifest = current.sourceManifest as unknown as RuntimeManifest
+    const sourceManifest = normalizePersistedRuntimeManifest(current.sourceManifest as unknown as RuntimeManifest)
     try {
       await this.callbacks.reauthorize(sourceManifest)
     } catch (error) {

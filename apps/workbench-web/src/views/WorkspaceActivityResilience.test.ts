@@ -130,10 +130,11 @@ async function mountWith(
     role: 'employee',
   } as never)
   holders.route.params.id = routeId ?? workspaces[0]!.id
+  // 信息栏（动态、用量）在群组页默认收起，这里打开以覆盖右栏内容。
   const wrapper = mount(WorkspaceDetailView, {
+    props: { infoOpen: true },
     global: {
       plugins: [pinia, ElementPlus],
-      stubs: { ConversationStarter: true },
       config: { errorHandler: (error: unknown) => { renderErrors.push(error) } },
     },
   })

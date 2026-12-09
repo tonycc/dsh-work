@@ -6,6 +6,8 @@ import type { RunRecord } from '../run-types.ts'
 import { tenantId, type OrchestrationDependencies } from './orchestration-dependencies.ts'
 
 const ARCHIVE_RETIRED = '项目档案已下线，整理未执行'
+/** 项目档案员已删除（设计方案 14.5、14.8）：下线前持久化、仍在队列中的整理运行只按目的字面值拒绝。 */
+const isRetiredArchiveRun = (manifest: { purpose?: string }) => manifest.purpose === 'project-archive'
 
 /**
  * Execution-time authorization: the shared current-grant gate used by the Runtime, tool
@@ -51,7 +53,7 @@ export class ExecutionAuthorizationGate {
         return
       }
       // 项目档案已下线（设计方案 14.5）：下线前排队的整理运行一律不再执行。
-      if (manifest.purpose === 'project-archive') throw authorizationDenied(ARCHIVE_RETIRED)
+      if (isRetiredArchiveRun(manifest)) throw authorizationDenied(ARCHIVE_RETIRED)
       // 管理会话沿用 requireSession 的创建者门禁（workspace_id 为空的 admin
       // 受众走独立查询）；团队会话是共享讨论（TW-10），会话不绑定创建者与
       // Agent——非创建者成员亦可 @ 触发，其成员身份与按 Run 固定的 Agent
@@ -109,7 +111,7 @@ export class ExecutionAuthorizationGate {
         ? { denied: false }
         : { denied: true, reason: '会话已移除或空间已归档，摘要未执行' }
     }
-    if (manifest.purpose === 'project-archive') return { denied: true, reason: ARCHIVE_RETIRED }
+    if (isRetiredArchiveRun(manifest)) return { denied: true, reason: ARCHIVE_RETIRED }
     // 管理目的（admin-*）与发布试运行（agent-release-trial）都在执行时复核平台
     // 权限：试运行 Run 无 workspace_id，若只靠入队时校验，排队期间管理员被撤权
     // 仍会进入 DSH 执行。权限失效时 Run/Attempt 在此收敛为 failed。

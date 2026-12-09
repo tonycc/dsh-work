@@ -9,7 +9,6 @@ import { registerOrganizationRoutes } from '../../http/admin/organization-routes
 import { registerVisibilityRoutes } from '../../http/admin/visibility-routes.ts'
 import { registerKnowledgeAdminRoutes } from '../../http/admin/knowledge-admin-routes.ts'
 import { registerSkillInstallationRoutes } from '../../http/admin/skill-installation-routes.ts'
-import { registerUserPreferenceRoutes } from '../../http/workbench/preference-routes.ts'
 import { registerConversationTargetRoutes } from '../../http/workbench/conversation-target-routes.ts'
 import { registerUserNotificationRoutes } from '../../http/workbench/user-notification-routes.ts'
 import { registerKnowledgeRoutes } from '../../http/workbench/knowledge-routes.ts'
@@ -19,7 +18,6 @@ import { MemoryModelGovernanceRepository } from '../../modules/model/memory-mode
 import { ModelGovernanceService } from '../../modules/model/model-governance-service.ts'
 import { testApiAuthenticator } from '../test-identity.ts'
 import { AdminQueryService } from './admin-query-service.ts'
-import { MemoryUserPreferenceStore } from './memory-user-preferences.ts'
 import { MemoryDingTalkBindingStore } from './memory-dingtalk-binding.ts'
 import { registerDingTalkBindingRoutes } from '../../http/workbench/dingtalk-binding-routes.ts'
 import { MemoryConversationTargetStore } from './memory-conversation-targets.ts'
@@ -61,7 +59,6 @@ export function createSmokeRouter() {
   registerSkillInstallationRoutes(router)
   registerWorkbenchRoutes(router, workbenchQueries)
   registerSmokeProjectRoutes(router)
-  registerUserPreferenceRoutes(router, new MemoryUserPreferenceStore(), 'prototype-memory')
   registerDingTalkBindingRoutes(router, new MemoryDingTalkBindingStore(), 'prototype-memory')
   registerConversationTargetRoutes(router, new MemoryConversationTargetStore(repository), undefined, 'prototype-memory')
   registerUserNotificationRoutes(router, new MemoryUserNotificationStore(), undefined, 'prototype-memory')
