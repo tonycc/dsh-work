@@ -20,7 +20,6 @@ import type {
   AgentRuntimePort, RuntimeExecutionHandle, RuntimeExecutionSnapshot, RuntimeHealth, RuntimeManifest,
 } from '../modules/runtime/runtime-types.ts'
 import { PostgresConversationRepository } from '../modules/workbench/application/postgres-conversation-repository.ts'
-import { PostgresProjectArchiveService } from '../modules/workbench/application/postgres-project-archive-service.ts'
 import { PostgresProjectService } from '../modules/workbench/application/postgres-project-service.ts'
 import { ProjectTaskTools } from '../modules/workbench/application/project-task-tools.ts'
 import { PostgresWorkspaceAgentMemberService } from '../modules/workbench/application/postgres-workspace-agent-member-service.ts'
@@ -58,8 +57,7 @@ before(async () => {
   const authorization = new PostgresAuthorizationService(database)
   const agents = new PostgresAgentService(database)
   agentMembers = new PostgresWorkspaceAgentMemberService(database, authorization, agents)
-  const projectArchive = new PostgresProjectArchiveService(database)
-  projects = new PostgresProjectService(database, agentMembers, projectArchive)
+  projects = new PostgresProjectService(database, agentMembers)
   const conversations = new PostgresConversationRepository(database)
   const runs = new PostgresRunRepository(database)
   const orchestration = new RunOrchestrationService(
@@ -72,7 +70,7 @@ before(async () => {
     agents,
     undefined,
     authorization,
-    { agentMembers, projectTasks: projects, projectArchive, tasks: new PostgresTaskRepository(database) },
+    { agentMembers, projectTasks: projects, tasks: new PostgresTaskRepository(database) },
   )
   projects.attachRunStarter(orchestration)
   tools = new ProjectTaskTools(projects, database)
@@ -87,7 +85,7 @@ before(async () => {
     agents,
     undefined,
     authorization,
-    { agentMembers, projectTasks: projects, projectArchive, tasks: new PostgresTaskRepository(database) },
+    { agentMembers, projectTasks: projects, tasks: new PostgresTaskRepository(database) },
   )
   space = await seed()
 })

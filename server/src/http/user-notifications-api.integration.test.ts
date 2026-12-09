@@ -18,7 +18,6 @@ import type { AgentRuntimePort } from '../modules/runtime/runtime-types.ts'
 import { PostgresContentService } from '../modules/workbench/application/postgres-content-service.ts'
 import { PostgresConversationRepository } from '../modules/workbench/application/postgres-conversation-repository.ts'
 import { PostgresConversationTargetService } from '../modules/workbench/application/postgres-conversation-target-service.ts'
-import { PostgresProjectArchiveService } from '../modules/workbench/application/postgres-project-archive-service.ts'
 import { PostgresProjectService, SCHEDULE_FAILURE_LIMIT } from '../modules/workbench/application/postgres-project-service.ts'
 import { PostgresUserNotificationService } from '../modules/workbench/application/postgres-user-notification-service.ts'
 import { PostgresWorkspaceActivityService } from '../modules/workbench/application/postgres-workspace-activity-service.ts'
@@ -524,19 +523,18 @@ before(async () => {
   const authorization = new PostgresAuthorizationService(database)
   const agents = new PostgresAgentService(database)
   const agentMembers = new PostgresWorkspaceAgentMemberService(database, authorization, agents)
-  const projectArchive = new PostgresProjectArchiveService(database)
   projects = new PostgresProjectService(database, agentMembers)
   const content = new PostgresContentService(database, new LocalObjectStorage(storageRoot), authorization)
   const conversations = new PostgresConversationRepository(database)
   const runs = new PostgresRunRepository(database)
   orchestration = new RunOrchestrationService(
     runs, conversations, new ModelGovernanceService(new PostgresModelGovernanceRepository(database)), unusedRuntime,
-    content, undefined, agents, undefined, authorization, { agentMembers, projectTasks: projects, projectArchive, tasks: new PostgresTaskRepository(database) },
+    content, undefined, agents, undefined, authorization, { agentMembers, projectTasks: projects, tasks: new PostgresTaskRepository(database) },
   )
   projects.attachRunStarter(orchestration)
   const router = new Router({ authenticateApi: testApiAuthenticator })
   registerConversationRoutes(router, conversations, orchestration, runs, agents, authorization, undefined, undefined, agentMembers)
-  registerProjectRoutes(router, projects, authorization, projectArchive)
+  registerProjectRoutes(router, projects, authorization)
   registerWorkspaceAgentMemberRoutes(router, agentMembers, authorization)
   registerWorkspaceMemberRoutes(router, new PostgresWorkspaceMemberService(database, authorization), authorization)
   registerWorkspaceActivityRoutes(router, new PostgresWorkspaceActivityService(database, new PostgresWorkspaceService(database)), authorization)

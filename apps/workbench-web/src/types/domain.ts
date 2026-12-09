@@ -528,24 +528,6 @@ export interface ProjectBrief {
   updatedAt: string
 }
 
-/** 项目空间 S2：项目档案的一个版本（条目列表）。来源按版本记录。 */
-export interface ProjectArchiveVersion {
-  versionId: string
-  versionNo: number
-  items: string[]
-  sourceKind: 'archivist' | 'manual' | 'rollback'
-  /** 档案员版本所依据的项目任务。 */
-  sourceTasks: Array<{ id: string; title: string }>
-  rollbackFromVersionNo: number | null
-  createdBy: { userId: string; displayName: string } | null
-  createdAt: string
-}
-
-export interface ProjectArchive {
-  current: ProjectArchiveVersion | null
-  archivistRunning: boolean
-}
-
 /** S4：两类任务状态相同，由人推进；单次执行的结果见 `latestRunStatus`。 */
 export type ProjectTaskStatus = 'todo' | 'in_progress' | 'done'
 export type ProjectTaskAction = 'edit' | 'remove' | 'start' | 'set_status' | 'complete' | 'resume' | 'update_progress'

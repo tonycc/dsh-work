@@ -208,11 +208,8 @@ export class RunEventRecorder {
       })
       await this.deps.operations?.appendAudit('system', 'run.completed', run.id, 'success', event.trace_id, 'DSH Runtime 执行完成')
       // EX-02：会话 Run 结束后按需在后台生成摘要；无 Session 的 Run 可能就是摘要运行本身。
-      // 项目空间 S2：任务线程的一次执行成功后交给档案员整理（非任务线程时无操作）。
       if (run.sessionId) {
         void this.deps.sessionSummaries?.scheduleAfterRun(run)
-        // 引用页脚是给读者的出处说明，不是任务成果，不进入档案。
-        void this.deps.projectArchivist?.afterTaskRun(run, this.modelOutputs.get(event.attempt_id) ?? assistantOutput)
         void this.deps.projectTasks?.noteTaskRunTerminal?.(run.sessionId, 'succeeded', {
           id: run.id, requestedBy: run.requestedBy, output: this.modelOutputs.get(event.attempt_id) ?? assistantOutput,
         })
@@ -243,9 +240,8 @@ export class RunEventRecorder {
     }
   }
 
-  /** 无 Session 的系统运行（档案整理、会话摘要）结束时，交给对应入口保存结果。 */
+  /** 无 Session 的系统运行（会话摘要）结束时，交给对应入口保存结果。 */
   private async onSystemRunTerminal(run: RunRecord, status: 'succeeded' | 'failed' | 'cancelled', output: string) {
-    if (await this.deps.projectArchivist?.onRunTerminal(run, status, output)) return
     await this.deps.sessionSummaries?.onRunTerminal(run, status, output)
   }
 

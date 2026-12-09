@@ -387,7 +387,7 @@ test('MODE-E2E-09/10: a group shows its chat timeline, the shared tabs and the g
   await page.getByRole('list', { name: '对话' }).getByRole('button', { name: /^周林赵王供应链经营分析|供应链经营分析/ }).first().click()
   await expect(page).toHaveURL(/\/c\/chats\/group\/ws-supply$/)
   await expect(page.getByRole('heading', { name: '供应链经营分析', level: 1 })).toBeVisible()
-  await expect(page.getByRole('tab')).toHaveText([/^对话/, /^任务/, /^文件/, /^成果/, /^档案/])
+  await expect(page.getByRole('tab')).toHaveText([/^对话/, /^任务/, /^文件/, /^成果/])
   await expect(page.getByRole('tab', { name: '对话' })).toHaveAttribute('aria-selected', 'true')
   const chat = page.getByRole('region', { name: '群聊' })
   await expect(chat.getByText(/^分析华东区本月订单交付风险 · /)).toBeVisible()

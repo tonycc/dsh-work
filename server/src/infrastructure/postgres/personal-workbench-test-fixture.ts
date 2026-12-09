@@ -36,7 +36,6 @@ import { AutomationService } from '../../modules/automation/automation-service.t
 import { PostgresAutomationRepository } from '../../modules/automation/postgres-automation-repository.ts'
 import { defaultAutomationConfig } from '../../modules/automation/automation-types.ts'
 import { LocalObjectStorage } from '../storage/local-object-storage.ts'
-import { PostgresProjectArchiveService } from '../../modules/workbench/application/postgres-project-archive-service.ts'
 import { PostgresProjectService } from '../../modules/workbench/application/postgres-project-service.ts'
 import { PostgresWorkspaceAgentMemberService } from '../../modules/workbench/application/postgres-workspace-agent-member-service.ts'
 import { PostgresWorkspaceMemberService } from '../../modules/workbench/application/postgres-workspace-member-service.ts'
@@ -88,12 +87,11 @@ export async function personalWorkbenchFixture(prefix: string, options: {
   conversations.setSkillDraftReader(skillSubmissions)
   const automationRepository = new PostgresAutomationRepository(db.client)
   const runtime = options.runtime ?? new UnavailableRuntime('runtime-local-01')
-  const projectArchive = options.projectSpace ? new PostgresProjectArchiveService(db.client) : undefined
   const workspaceAgentMembers = options.projectSpace
     ? new PostgresWorkspaceAgentMemberService(db.client, auth, agents)
     : undefined
-  const projects = projectArchive && workspaceAgentMembers
-    ? new PostgresProjectService(db.client, workspaceAgentMembers, projectArchive)
+  const projects = workspaceAgentMembers
+    ? new PostgresProjectService(db.client, workspaceAgentMembers)
     : undefined
   // 输入预检用真实实现；默认路由固定按外部厂商处理（DLP-01、DLP-02）。
   const inputPolicy = new DataProtectionInputPreflight({
@@ -107,7 +105,6 @@ export async function personalWorkbenchFixture(prefix: string, options: {
       agentMembers: workspaceAgentMembers,
       tasks: new PostgresTaskRepository(db.client),
       projectTasks: projects,
-      projectArchive,
       inputPolicy,
     })
   if (projects) projects.attachRunStarter(orchestration)
@@ -135,7 +132,6 @@ export async function personalWorkbenchFixture(prefix: string, options: {
   // 站内通知（NC-S1/S2）：两种模式的铃铛都会请求，与 main.ts 一致挂上。
   registerUserNotificationRoutes(router, new PostgresUserNotificationService(db.client), auth)
   let projectResources: {
-    projectArchive: PostgresProjectArchiveService
     workspaceAgentMembers: PostgresWorkspaceAgentMemberService
     projects: PostgresProjectService
     workspaceMembers: PostgresWorkspaceMemberService
@@ -143,7 +139,7 @@ export async function personalWorkbenchFixture(prefix: string, options: {
     activity: PostgresWorkspaceActivityService
     usage: PostgresWorkspaceUsageService
   } | undefined
-  if (options.projectSpace && projects && projectArchive && workspaceAgentMembers) {
+  if (options.projectSpace && projects && workspaceAgentMembers) {
     const workspaceService = new PostgresWorkspaceService(db.client)
     const workspaceMembers = new PostgresWorkspaceMemberService(db.client, auth)
     const lifecycle = new PostgresWorkspaceLifecycleService(db.client)
@@ -151,12 +147,12 @@ export async function personalWorkbenchFixture(prefix: string, options: {
     const usage = new PostgresWorkspaceUsageService(db.client, workspaceService, auth)
     registerWorkspaceMemberRoutes(router, workspaceMembers, auth)
     registerWorkspaceAgentMemberRoutes(router, workspaceAgentMembers, auth)
-    registerProjectRoutes(router, projects, auth, projectArchive)
+    registerProjectRoutes(router, projects, auth)
     registerWorkspaceLifecycleRoutes(router, lifecycle, auth)
     registerWorkspaceActivityRoutes(router, activity, auth)
     registerWorkspaceUsageRoutes(router, usage, auth)
     registerWorkspaceTimelineRoutes(router, new PostgresWorkspaceTimelineService(db.client, workspaceService), auth)
-    projectResources = { projectArchive, workspaceAgentMembers, projects, workspaceMembers, lifecycle, activity, usage }
+    projectResources = { workspaceAgentMembers, projects, workspaceMembers, lifecycle, activity, usage }
   }
   if (options.browser) {
     registerWorkbenchAgentRoutes(router, agents, auth)

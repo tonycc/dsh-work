@@ -17,7 +17,6 @@ import { sha256 } from '../../runtime/canonical-json.ts'
 import { interruptedByRestartSql, noRecordedExternalEffectsSql, RESTART_RETRY_WINDOW_MS } from '../../../domain/restart-retry.ts'
 import type { RuntimeManifest } from '../../runtime/runtime-types.ts'
 import type { SessionAuthorizationContext } from '../../authorization/postgres-authorization-service.ts'
-import type { PostgresProjectArchiveService } from './postgres-project-archive-service.ts'
 import { activityTransitionToken, recordWorkspaceActivity } from './workspace-activity-writer.ts'
 import { progressFromReply } from './project-task-progress.ts'
 import { recordUserNotification } from '../../notification/user-notification-writer.ts'
@@ -177,11 +176,6 @@ export interface ProjectRunStarter {
   }): Promise<{ id: string } | null | undefined>
 }
 
-/** 任务完成后触发项目档案员（RunOrchestrationService 的子集）；不抛错。 */
-export interface ProjectArchivistTrigger {
-  scheduleProjectArchive(workspaceId: string, requestedBy: string): Promise<void>
-}
-
 export interface ProjectAgentMembers {
   requireAvailableAgentMemberVersion(workspaceId: string, workspaceAgentMemberId: string): Promise<{ agentId: string; agentVersionId: string }>
 }
@@ -225,21 +219,17 @@ interface TaskRow {
  */
 export class PostgresProjectService implements ProjectTaskThreadPort {
   private runs?: ProjectRunStarter
-  private archivist?: ProjectArchivistTrigger
   private readonly database: DatabaseClient
   private readonly agentMembers: ProjectAgentMembers
-  private readonly archive?: PostgresProjectArchiveService
 
-  constructor(database: DatabaseClient, agentMembers: ProjectAgentMembers, archive?: PostgresProjectArchiveService) {
+  constructor(database: DatabaseClient, agentMembers: ProjectAgentMembers) {
     this.database = database
     this.agentMembers = agentMembers
-    this.archive = archive
   }
 
   /** 编排服务依赖本服务的线程端口，故在构造后接线。 */
-  attachRunStarter(runs: ProjectRunStarter & Partial<ProjectArchivistTrigger>) {
+  attachRunStarter(runs: ProjectRunStarter) {
     this.runs = runs
-    if (runs.scheduleProjectArchive) this.archivist = runs as ProjectArchivistTrigger
   }
 
   // ---------------------------------------------------------------------------
@@ -694,7 +684,6 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
     const status = input.status
     const note = status === 'done' ? optionalText(input.completionNote, '完成说明', 4000) || null : null
     const deliverables = status === 'done' ? parseFileIds(input.deliverableFileIds, '交付文件') : []
-    let completed = false
     await this.database.begin(async (transaction) => {
       await lockActiveWorkspace(transaction, workspaceId)
       const role = await this.requireRole(transaction, workspaceId, actorUserId, writerRoles)
@@ -761,16 +750,8 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
             viaRunId: via.runId,
           } : {},
         })
-        if (this.archive) {
-          // 项目空间 S2：完成说明与交付文件名交给档案员整理（S4 起 Agent 任务标记完成同样登记）。
-          await this.archive.recordEmployeeTaskResult(transaction, {
-            workspaceId, taskId, title: task.title, note, deliverableNames: names.map(row => row.name),
-          })
-          completed = true
-        }
       }
     })
-    if (completed) await this.archivist?.scheduleProjectArchive(workspaceId, actorUserId)
     return this.requireTask(workspaceId, taskId, actorUserId)
   }
 
@@ -943,25 +924,19 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
          and assignee_type = 'agent'
     `
     if (!row) return null
-    const [brief, archive] = await Promise.all([
-      this.latestBrief(this.database, row.workspaceId),
-      this.archive?.archiveContext(row.workspaceId) ?? null,
-    ])
+    const brief = await this.latestBrief(this.database, row.workspaceId)
     return {
       taskId: row.taskId,
       agentMemberId: row.agentMemberId,
       status: row.status,
-      projectContext: brief || archive ? {
-        ...(brief ? {
-          brief: {
-            version_id: brief.versionId,
-            version_no: brief.versionNo,
-            content: brief.content,
-            content_sha256: sha256(brief.content),
-            due_date: brief.dueDate,
-          },
-        } : {}),
-        ...(archive ? { archive } : {}),
+      projectContext: brief ? {
+        brief: {
+          version_id: brief.versionId,
+          version_no: brief.versionNo,
+          content: brief.content,
+          content_sha256: sha256(brief.content),
+          due_date: brief.dueDate,
+        },
       } : null,
     }
   }

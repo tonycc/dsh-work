@@ -35,7 +35,6 @@ const groupTabsFromWork: Record<string, string> = {
   tasks: 'tasks',
   files: 'files',
   artifacts: 'artifacts',
-  archive: 'archive',
 }
 const workTabsFromGroup: Record<string, string> = Object.fromEntries(
   Object.entries(groupTabsFromWork).map(([work, group]) => [group, work]),
