@@ -135,7 +135,7 @@ function usageFixture(workspaceId = 'ws-team'): WorkspaceUsage {
 
 async function mountView(
   item: Workspace,
-  options: { ownerName?: string; artifacts?: Artifact[]; stubs?: Record<string, boolean | Component> } = {},
+  options: { ownerName?: string; artifacts?: Artifact[]; stubs?: Record<string, boolean | Component>; props?: Record<string, unknown> } = {},
 ) {
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -156,6 +156,7 @@ async function mountView(
     role: 'employee',
   })
   const wrapper = mount(WorkspaceDetailView, {
+    props: options.props,
     global: {
       plugins: [pinia, ElementPlus],
       stubs: options.stubs ?? { ConversationStarter: true },
@@ -270,6 +271,19 @@ describe('WorkspaceDetailView 团队分支与个人空间红线', () => {
     expect(managementDialogStates(wrapper)).toEqual([true, true, true, false])
     expect(wrapper.find('[data-testid="member-section-agent"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="member-section-employee"]').exists()).toBe(true)
+  })
+
+  it('协作模式：群组头部“新建任务”打开新建任务弹窗，任务页签不再重复提供', async () => {
+    vi.mocked(workbenchApi.listWorkspaceMembers).mockResolvedValue({ items: [], currentUserRole: 'owner' })
+    route.query = { tab: 'tasks' }
+    const { wrapper } = await mountView(workspace(), { ownerName: '林岚', props: { layout: 'collab' } })
+    const openCreateDialogs = () => wrapper.findAllComponents(ElDialog)
+      .filter(dialog => dialog.props('title') === '新建任务' && dialog.props('modelValue')).length
+    expect(wrapper.find('[data-testid="project-task-create"]').exists()).toBe(false)
+    expect(openCreateDialogs()).toBe(0)
+    await wrapper.setProps({ createTaskRequest: 1 })
+    await flushPromises()
+    expect(openCreateDialogs()).toBe(1)
   })
 
   it('opens a project space on the 任务 tab with the brief in the side panel (项目空间 S1)', async () => {
