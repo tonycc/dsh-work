@@ -11,6 +11,10 @@ update workspaces w
 
 update workspace_members set member_role = 'member' where member_role in ('admin', 'viewer');
 
+-- workspace_members 上有延迟到提交时执行的约束触发器（0022 team_workspace_single_owner），
+-- 上面的 update 会留下待执行的触发事件，带着它们 alter table 会报 55006。先让它们立即执行。
+set constraints team_workspace_single_owner immediate;
+
 alter table workspace_members drop constraint workspace_members_member_role_check;
 alter table workspace_members add constraint workspace_members_member_role_check
   check (member_role in ('owner', 'member'));
