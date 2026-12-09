@@ -111,7 +111,7 @@ export class PostgresConversationTargetService implements ConversationTargetStor
              case when t.type = 'group' then (
                select array_agg(member.display_name order by member.rank, member.joined_at, member.user_id)
                  from (select u.display_name, m.joined_at, m.user_id,
-                              case m.member_role when 'owner' then 0 when 'admin' then 1 else 2 end as rank
+                              case m.member_role when 'owner' then 0 else 1 end as rank
                          from workspace_members m
                          join users u on u.tenant_id = m.tenant_id and u.id = m.user_id
                         where m.tenant_id = ${tenantId} and m.workspace_id = t.id

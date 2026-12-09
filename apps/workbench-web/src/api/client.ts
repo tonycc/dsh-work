@@ -20,7 +20,6 @@ import type {
   SessionThread,
   TaskResult,
   TaskRun,
-  TeamMemberRole,
   UiMode,
   AgentConversation,
   ConversationLocation,
@@ -239,18 +238,18 @@ export const workbenchApi = {
     const suffix = search.size > 0 ? `?${search.toString()}` : ''
     return request<MemberCandidatePage>(`/member-candidates${suffix}`, { method: 'GET' })
   },
-  /** 团队空间名称/说明保存（仅负责人；说明传 `null` 显式清空）。 */
+  /** 团队空间名称/说明保存（成员都可改；说明传 `null` 显式清空）。 */
   updateWorkspace: (workspaceId: string, input: WorkspaceUpdateInput) =>
     request<Workspace>(`/workspaces/${encodeURIComponent(workspaceId)}`, {
       method: 'PATCH',
       body: JSON.stringify(input),
     }),
-  /** 归档团队空间（仅负责人）；有排队/运行中 Run 时服务端返回 409 state_conflict。 */
+  /** 归档团队空间（仅创建人）；有排队/运行中 Run 时服务端返回 409 state_conflict。 */
   archiveWorkspace: (workspaceId: string) =>
     request<WorkspaceLifecycleResult>(`/workspaces/${encodeURIComponent(workspaceId)}/archive`, {
       method: 'POST',
     }),
-  /** 恢复已归档团队空间（仅负责人）。 */
+  /** 恢复已归档团队空间（仅创建人）。 */
   restoreWorkspace: (workspaceId: string) =>
     request<WorkspaceLifecycleResult>(`/workspaces/${encodeURIComponent(workspaceId)}/restore`, {
       method: 'POST',
@@ -293,7 +292,7 @@ export const workbenchApi = {
       { method: 'GET' },
     ),
   /**
-   * 在既有逻辑文件下上传新版本（TW-07 / 3-T9，执行轨：归档与只读成员服务端返回
+   * 在既有逻辑文件下上传新版本（TW-07 / 3-T9，执行轨：归档空间与非成员服务端返回
    * 403）。文件名走 `X-File-Name`（必须 `encodeURIComponent`），更新说明走可选的
    * `X-File-Note`（≤500；留空则不发送该头部，服务端存 `null`）。
    */
@@ -360,14 +359,9 @@ export const workbenchApi = {
       { method: 'GET' },
     )
   },
-  addWorkspaceMember: (workspaceId: string, input: { userId: string; role: TeamMemberRole }) =>
+  addWorkspaceMember: (workspaceId: string, input: { userId: string; role?: 'member' }) =>
     request<WorkspaceMember>(`/workspaces/${encodeURIComponent(workspaceId)}/members`, {
       method: 'POST',
-      body: JSON.stringify(input),
-    }),
-  updateMemberRole: (workspaceId: string, userId: string, input: { role: TeamMemberRole }) =>
-    request<WorkspaceMember>(`/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(userId)}`, {
-      method: 'PATCH',
       body: JSON.stringify(input),
     }),
   removeWorkspaceMember: (workspaceId: string, userId: string) =>
@@ -531,8 +525,7 @@ export const workbenchApi = {
     ),
   /**
    * 空间用量（TW-09 / 4-T2，读取轨）。只展示 token 与调用次数，服务端不返回金额
-   * （口径 §1）。仅负责人／管理员可读：普通成员与只读成员服务端返回 403，个人空间
-   * 422，因此调用方必须先在角色门禁内判定后才请求（AC-30）。
+   * （口径 §1）。空间成员可读，非成员 403，个人空间 422（AC-30）。
    */
   listWorkspaceUsage: (workspaceId: string, input: WorkspaceUsageQuery = {}) => {
     const search = new URLSearchParams()

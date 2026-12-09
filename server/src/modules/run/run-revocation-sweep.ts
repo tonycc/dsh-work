@@ -275,8 +275,8 @@ export class RunRevocationSweep {
   /**
    * Re-checks whether the revocation is still effective RIGHT NOW:
    * - member_removed/member_exit: the user is still absent from the workspace;
-   * - role_changed: the current role denies run continuation (viewer is
-   *   read-only per the plan §5 matrix; absence also counts);
+   * - role_changed: only absence counts — since 设计方案 14.6 every remaining
+   *   identity (creator or member) may continue runs;
    * - agent_disabled/agent_removed: the workspace agent member is still
    *   disabled/removed (or the row is gone).
    */
@@ -307,7 +307,6 @@ export class RunRevocationSweep {
          and user_id = ${event.userId}
     `
     if (!member) return true
-    if (event.kind === 'role_changed') return member.role === 'viewer'
     // member_removed / member_exit: the user is a member again — no longer effective.
     return false
   }

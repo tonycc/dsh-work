@@ -29,7 +29,7 @@ const props = withDefaults(
     canStartConversation?: boolean
     /**
      * 归档只读态（design §2.7）：归档空间不引导「返回新对话」，空态改为只读说明，
-     * 不展示「请联系负责人添加可用 Agent 成员」（归档不是缺 Agent 能力）。
+     * 不展示「请先添加可用 Agent 成员」（归档不是缺 Agent 能力）。
      */
     archived?: boolean
   }>(),

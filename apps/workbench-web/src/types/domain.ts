@@ -747,8 +747,8 @@ export interface WorkspaceUsageQuery {
   range?: WorkspaceUsageRange
 }
 
-/** 团队空间员工角色：负责人、管理员、成员、只读成员。 */
-export type TeamMemberRole = 'owner' | 'admin' | 'member' | 'viewer'
+/** 空间身份（员工）：创建人与成员；成员权限相同，归档、恢复与转交只属于创建人。 */
+export type TeamMemberRole = 'owner' | 'member'
 
 /** 成员选择所需的最小员工字段；不暴露管理端全量身份数据。 */
 export interface MemberCandidate {
@@ -777,7 +777,7 @@ export interface WorkspaceMember {
 
 /**
  * 团队员工成员名册 + 调用者自己的角色。服务端返回调用者角色，使员工端按服务端
- * 状态渲染允许动作：负责人转交后创建者不再是负责人，不能按创建者推断权限。
+ * 状态渲染允许动作：创建人转交后原创建者不再是创建人，不能按内容创建者推断权限。
  */
 export interface WorkspaceMemberDirectory {
   items: WorkspaceMember[]
@@ -866,7 +866,7 @@ export interface WorkspaceAgentMember {
   unavailableReason?: string | null
   /**
    * 项目空间 S0：Agent 在本空间可交付的数据范围（Agent 授权 ∩ 全体现任成员共同范围）。
-   * 仅负责人与管理员获得；其他角色缺省。
+   * 全体成员可见。
    */
   deliverableDataScopes?: string[]
 }

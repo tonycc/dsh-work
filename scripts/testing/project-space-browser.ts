@@ -46,7 +46,7 @@ const tenantId = testTenant
 // 三个测试身份：负责人、成员、只读成员。
 for (const [id, name, subject] of [
   ['U00002', '周衡', 'bootstrap:p1-member'],
-  ['U00003', '苏晚', 'bootstrap:p1-viewer'],
+  ['U00003', '苏晚', 'bootstrap:p1-member-3'],
 ] as const) {
   await database`
     insert into users (id, tenant_id, external_subject, display_name, department_id, status)
@@ -65,7 +65,7 @@ if (!workspace) throw new Error('无法创建 P1 项目空间')
 await database`
   insert into workspace_members (tenant_id, workspace_id, user_id, member_role, added_by)
   values (${tenantId}, ${workspace.id}, 'U00002', 'member', 'U00001'),
-         (${tenantId}, ${workspace.id}, 'U00003', 'viewer', 'U00001')
+         (${tenantId}, ${workspace.id}, 'U00003', 'member', 'U00001')
   on conflict do nothing
 `
 await projects.saveBrief(workspace.id, 'U00001', {
@@ -78,7 +78,7 @@ await content.storeWorkspaceFile(
 )
 // 活跃空间的一条员工任务：只读成员能看到列表，但没有任何写入口。
 const ownerTask = await projects.createTask(workspace.id, 'U00001', {
-  title: 'P1 活跃空间任务', description: '只读成员只读', assignee: { type: 'employee', id: 'U00001' },
+  title: 'P1 活跃空间任务', description: 'P1 活跃空间任务说明', assignee: { type: 'employee', id: 'U00001' },
   inputFileIds: [], dueDate: null,
 })
 
@@ -114,7 +114,7 @@ const archived = await content.createWorkspace({ name: 'P1 已归档空间', des
 if (!archived) throw new Error('无法创建 P1 归档空间')
 await database`
   insert into workspace_members (tenant_id, workspace_id, user_id, member_role, added_by)
-  values (${tenantId}, ${archived.id}, 'U00003', 'viewer', 'U00001')
+  values (${tenantId}, ${archived.id}, 'U00003', 'member', 'U00001')
   on conflict do nothing
 `
 await projects.saveBrief(archived.id, 'U00001', { content: '归档前的简报。', dueDate: null })

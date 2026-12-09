@@ -151,7 +151,7 @@ export interface TaskRun {
   /** 已停止的 Run：请求停止的员工姓名（项目空间方案第 5 节，线程中标注由谁停止）。 */
   stoppedBy?: string | null
   /** 调用者在 Run 所属空间的当前角色（TW-10 读轨）；个人/独立空间为 null。 */
-  currentUserRole?: 'owner' | 'admin' | 'member' | 'viewer' | null
+  currentUserRole?: 'owner' | 'member' | null
   messages: ChatMessage[]
   steps: RunStep[]
   /**

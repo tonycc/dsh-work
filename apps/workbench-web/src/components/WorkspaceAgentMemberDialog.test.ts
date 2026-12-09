@@ -149,16 +149,18 @@ describe('WorkspaceAgentMemberDialog', () => {
     expect(panel.findAll('[data-testid="agent-action-disable"]')).toHaveLength(1)
   })
 
-  it('renders empty states with role-aware guidance', async () => {
-    const ownerView = mountDialog({ agentMembers: [], currentUserRole: 'owner' })
-    await flushPromises()
-    expect(panelOf(ownerView).text()).toContain('尚未加入 Agent')
-    expect(panelOf(ownerView).find('[data-testid="member-add-agent"]').exists()).toBe(true)
+  it('renders the empty state with an add entry for every member', async () => {
+    for (const currentUserRole of ['owner', 'member'] as const) {
+      const view = mountDialog({ agentMembers: [], currentUserRole })
+      await flushPromises()
+      expect(panelOf(view).text()).toContain('尚未加入 Agent')
+      expect(panelOf(view).find('[data-testid="member-add-agent"]').exists()).toBe(true)
+      view.unmount()
+    }
 
-    const memberView = mountDialog({ agentMembers: [], currentUserRole: 'member' })
+    const unknownView = mountDialog({ agentMembers: [], currentUserRole: null })
     await flushPromises()
-    expect(panelOf(memberView).text()).toContain('请联系负责人')
-    expect(panelOf(memberView).find('[data-testid="member-add-agent"]').exists()).toBe(false)
+    expect(panelOf(unknownView).find('[data-testid="member-add-agent"]').exists()).toBe(false)
   })
 
   it('runs the add-Agent confirmation flow with detail before joining', async () => {

@@ -76,7 +76,8 @@ export interface SessionAuthorizationContext {
   dataScopes: string[]
 }
 
-export type TeamMemberRole = 'owner' | 'admin' | 'member' | 'viewer'
+/** 空间身份（设计方案 14.6）：创建人与成员，权限相同，归档、恢复与转交仅创建人。 */
+export type TeamMemberRole = 'owner' | 'member'
 
 /**
  * Track selector for team-workspace authorization (batch 3 / 3-T1).
@@ -601,7 +602,6 @@ export class PostgresAuthorizationService {
 
     if (teamOptions?.enforceTeamExecution === true) {
       if (!snapshot.memberRole) throw authorizationDenied('当前用户已不是该团队空间成员')
-      if (snapshot.memberRole === 'viewer') throw authorizationDenied('当前用户角色为只读，不能继续执行任务')
       if (!snapshot.agentMemberStatus) {
         if (teamOptions.requireAgentMember === true) {
           throw authorizationDenied('Agent 未加入该团队空间，不能继续执行任务')
@@ -625,9 +625,9 @@ export class PostgresAuthorizationService {
 
   /**
    * Execution-time re-check for team-workspace runs (1A-T5): the same
-   * closure as authorizeRuntime plus the team role predicate — a viewer
-   * (只读成员) cannot run or continue runs (plan §5 权限矩阵), so a demotion
-   * must stop in-flight execution. Personal/standalone callers must skip this
+   * closure as authorizeRuntime plus the team membership predicate — a user
+   * removed from the space cannot run or continue runs, so removal must stop
+   * in-flight execution. Personal/standalone callers must skip this
    * method entirely and keep the existing path (AC-23).
    */
   async authorizeTeamRunExecution(input: {
@@ -1180,7 +1180,7 @@ export class PostgresAuthorizationService {
          and wm.member_role = 'owner'
     `
     if (rows.length !== 1) {
-      throw new Error(`工作空间负责人异常：需要且仅需要一名负责人，当前有 ${rows.length} 名`)
+      throw new Error(`工作空间创建人异常：需要且仅需要一名创建人，当前有 ${rows.length} 名`)
     }
     return rows[0].userId
   }
@@ -1339,7 +1339,7 @@ export class PostgresAuthorizationService {
   }
 
   /**
-   * 项目空间 S0：团队空间全体现任成员（含只读成员）共同持有的数据范围。每位成员的范围
+   * 项目空间 S0：团队空间全体现任成员共同持有的数据范围。每位成员的范围
    * 与 resolveDataScopes 同口径（本人授予 ∪ 有效角色授予 ∪ 空间授予）；停用账号不能
    * 读取任何内容，不计入。成员变动推进 team_auth_revision，执行前复核据此收紧在途任务。
    * `includeUserId` 用于添加成员前预览：把候选人视为成员计算。

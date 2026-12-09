@@ -101,7 +101,7 @@ export function registerSmokeProjectRoutes(router: Router) {
     })
   })
 
-  // 负责人视角的右栏还会读取动态、提醒与用量；冒烟数据给出空集合，页面呈现空态而不是报错。
+  // 创建人视角的右栏还会读取动态、提醒与用量；冒烟数据给出空集合，页面呈现空态而不是报错。
   router.get(`${basePath}/workspaces/:workspaceId/activity`, (_request, context) => {
     requireRequestIdentity(context, 'workbench')
     return requireSmokeSpace(context.params['workspaceId'])

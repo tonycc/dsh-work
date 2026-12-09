@@ -5,7 +5,7 @@ import { useContainerPageTitle } from '@/composables/useContainerPageTitle'
 import type { Workspace } from '@/types/domain'
 
 /**
- * 群组头部（S5d，12.3；2026-12 改进第 3 步）：一行内依次是群组名称与成员数、“＋”添加成员（负责人与协管人）、
+ * 群组头部（S5d，12.3；2026-12 改进第 3 步）：一行内依次是群组名称与成员数、“＋”添加成员（空间成员）、
  * “对话 / 任务 / 文件 / 成果 / 档案”页签，右侧固定“新建任务”与“⋯”群信息。窄屏时页签单独占一行。
  * 数据来自项目空间详情的同一份状态。
  */

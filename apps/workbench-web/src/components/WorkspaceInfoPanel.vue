@@ -9,7 +9,7 @@ import { describeWorkspaceActivity, type WorkspaceActivityKind } from '@/utils/w
 const membersPanelId = useId()
 const agentsPanelId = useId()
 
-type TeamMemberRole = 'owner' | 'admin' | 'member' | 'viewer'
+type TeamMemberRole = 'owner' | 'member'
 
 interface WorkspaceInfo {
   name: string
@@ -82,7 +82,7 @@ const props = withDefaults(
     unreadCount?: number
     /** 调用者本人是否关闭了该空间的提醒。 */
     muted?: boolean
-    /** 是否渲染「空间用量」区块（仅团队 + 负责人/管理员；宿主判定，面板不发请求）。 */
+    /** 是否渲染「空间用量」区块（仅团队成员；宿主判定，面板不发请求）。 */
     canViewUsage?: boolean
     /** 用量摘要（totals 的三个展示字段）：由宿主加载后传入。 */
     usageSummary?: WorkspaceUsageSummaryInfo | null
@@ -123,8 +123,7 @@ const emit = defineEmits<{
   collapse: []
   'manage-members': []
   /**
-   * 打开「管理 Agent」弹窗（负责人-only，与服务端写轨一致）：Agent 的添加与
-   * 生命周期操作全部限 owner，admin/member 在名册上已可读，不再给空入口。
+   * 打开「管理 Agent」弹窗：成员权限相同，任一成员都可添加与管理 Agent。
    */
   'manage-agents': []
   'open-settings': []
@@ -265,7 +264,7 @@ const usageEstimatedCount = computed(() => normalizeUsageCount(props.usageSummar
 
     <dl class="workspace-info-panel__facts">
       <div>
-        <dt>{{ workspace.type === 'personal' ? '空间归属' : '负责人' }}</dt>
+        <dt>{{ workspace.type === 'personal' ? '空间归属' : '创建人' }}</dt>
         <dd>{{ workspace.type === 'personal' ? '仅你本人' : workspace.owner }}</dd>
       </div>
       <div>
@@ -302,7 +301,7 @@ const usageEstimatedCount = computed(() => normalizeUsageCount(props.usageSummar
           <span data-testid="panel-employee-count">{{ workspace.memberCount }} 位员工<template v-if="compact"> · {{ agentMembers.length }} 个 Agent</template></span>
         </div>
         <button
-          v-if="currentUserRole === 'owner' || currentUserRole === 'admin'"
+          v-if="currentUserRole"
           data-testid="panel-manage-members"
           class="workspace-info-panel__link"
           type="button"
@@ -358,9 +357,9 @@ const usageEstimatedCount = computed(() => normalizeUsageCount(props.usageSummar
           </h3>
           <span data-testid="panel-agent-count">{{ agentMembers.length }} 个 Agent</span>
         </div>
-        <!-- 归档空间不允许 Agent 变更，弹窗只剩只读列表（右栏已展示），因此不给入口；成员管理保留移除与转交等治理动作。 -->
+        <!-- 归档空间不允许 Agent 变更，弹窗只剩只读列表（右栏已展示），因此不给入口；成员管理保留移除。 -->
         <button
-          v-if="currentUserRole === 'owner' && workspace.status !== 'archived'"
+          v-if="currentUserRole && workspace.status !== 'archived'"
           data-testid="panel-manage-agents"
           class="workspace-info-panel__link"
           type="button"
@@ -541,7 +540,7 @@ const usageEstimatedCount = computed(() => normalizeUsageCount(props.usageSummar
       </p>
     </section>
 
-    <div v-if="!compact && workspace.type === 'team' && currentUserRole === 'owner'" class="workspace-info-panel__settings">
+    <div v-if="!compact && workspace.type === 'team' && currentUserRole" class="workspace-info-panel__settings">
       <el-button data-testid="panel-workspace-settings" plain :icon="Setting" @click="emit('open-settings')">
         空间设置
       </el-button>
@@ -550,7 +549,7 @@ const usageEstimatedCount = computed(() => normalizeUsageCount(props.usageSummar
     <footer v-if="!compact" class="workspace-info-panel__footer">
       <el-icon><UserFilled /></el-icon>
       <span v-if="workspace.type === 'personal'">系统已为你创建唯一的默认个人空间</span>
-      <span v-else-if="workspace.status === 'archived'">该空间已归档，仅保留有权限的只读查看与下载；恢复入口由负责人操作。</span>
+      <span v-else-if="workspace.status === 'archived'">该空间已归档，仅保留查看与下载。</span>
       <span v-else>项目空间用于同事与 Agent 协同完成项目</span>
     </footer>
   </div>

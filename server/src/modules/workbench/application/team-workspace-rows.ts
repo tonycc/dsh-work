@@ -5,7 +5,7 @@ import { recordWorkspaceActivity } from './workspace-activity-writer.ts'
 import { recordUserNotification } from '../../notification/user-notification-writer.ts'
 
 
-/** 新建团队空间的两行：空间本身与创建人负责人身份。调用方负责事务与后续成员写入。 */
+/** 新建团队空间的两行：空间本身与创建人身份。调用方负责事务与后续成员写入。 */
 export async function insertTeamWorkspaceRows(
   transaction: DatabaseTransaction,
   workspaceId: string,

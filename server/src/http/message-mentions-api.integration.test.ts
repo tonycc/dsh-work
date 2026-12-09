@@ -69,7 +69,7 @@ async function setupWorkspace() {
   await createTeamWorkspace(workspaceId, [
     { userId: ownerId, role: 'owner' },
     { userId: memberId, role: 'member' },
-    { userId: viewerId, role: 'viewer' },
+    { userId: viewerId, role: 'member' },
   ])
   await createSkill({ id: 'skill-d38', toolRefs: ['read@1.0.0'] })
   const agent = await createPublishedAgent({ id: 'agent-d38', name: '提醒测试助手', skillRefs: ['skill-d38@1.0.0'] })
@@ -183,7 +183,7 @@ test('POST /me/mentions/read 只读本人在该讨论的提醒；打开群组同
   assert.equal((read.body.data as { read: number }).read, 1)
   assert.equal(await mentionCount(memberId), 0)
   assert.equal((await groupTarget(memberId))?.mentioned, false)
-  // 只读成员的提醒不受成员读取影响。
+  // 其他成员的提醒不受成员读取影响。
   assert.equal(await mentionCount(viewerId), 1)
 
   const opened = await api('POST', `${base}/me/conversation-targets/group/${workspaceId}/read`, { as: ownerId, body: {} })
@@ -278,7 +278,7 @@ async function createDirectoryUser(id: string, displayName: string) {
   `
 }
 
-async function createTeamWorkspace(workspaceId: string, members: Array<{ userId: string; role: 'owner' | 'admin' | 'member' | 'viewer' }>) {
+async function createTeamWorkspace(workspaceId: string, members: Array<{ userId: string; role: 'owner' | 'member' }>) {
   const ownerId = members[0]?.userId ?? 'U00001'
   await database`
     insert into workspaces (id, tenant_id, name, description, workspace_type, created_by, status)

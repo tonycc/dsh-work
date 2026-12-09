@@ -42,7 +42,7 @@ import {
 const props = defineProps<{
   workspaceId: string
   workspaceName: string
-  /** 非只读成员且空间未归档。 */
+  /** 空间成员且空间未归档。 */
   canWrite: boolean
   members: WorkspaceMember[]
   agentMembers: WorkspaceAgentMember[]
@@ -128,7 +128,7 @@ async function loadMore() {
 }
 
 /**
- * 写入失败后的收敛：页面不实时推送空间状态，停留在旧页面时（如空间已被负责人归档）
+ * 写入失败后的收敛：页面不实时推送空间状态，停留在旧页面时（如空间已被创建人归档）
  * 写入会被服务端拒绝；此时重新拉取列表并通知宿主刷新空间，写入口随之隐藏（人工验收 7.2）。
  */
 function onWriteFailed(error: unknown) {

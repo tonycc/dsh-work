@@ -171,7 +171,7 @@ export class ProjectTaskTools {
         from workspace_members wm
         join users u on u.tenant_id = wm.tenant_id and u.id = wm.user_id
        where wm.tenant_id = ${tenantId} and wm.workspace_id = ${workspaceId}
-         and wm.member_role in ('owner', 'admin', 'member')
+         and wm.member_role in ('owner', 'member')
        order by u.display_name, u.id
     `
     const agents = await this.database<{ id: string; name: string; description: string }[]>`

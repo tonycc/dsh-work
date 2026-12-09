@@ -84,7 +84,7 @@ export interface AgentMemberRecord {
   unavailableReason: string | null
   /**
    * 项目空间 S0：Agent 在本空间可交付的数据范围（Agent 授权 ∩ 全体现任成员共同范围）。
-   * 属于治理信息，只返回给负责人与管理员。
+   * 返回给全体成员（设计方案 14.6 起成员权限相同）。
    */
   deliverableDataScopes?: string[]
   allowedActions: AgentMemberAction[]
@@ -159,15 +159,14 @@ export class PostgresWorkspaceAgentMemberService {
 
   /**
    * Lists non-removed agent members with the allowed actions for the current
-   * actor: owners see manage actions, admins and members see 开始对话 while
-   * the member is available, viewers see none. Employee role semantics never
-   * apply to agents (TW-02).
+   * actor: every member sees the same manage actions (设计方案 14.6), plus
+   * 开始对话 while the Agent is available. Employee role semantics never apply
+   * to agents (TW-02).
    */
   async listAgentMembers(workspaceId: string, actorUserId: string): Promise<AgentMemberRecord[]> {
     // Agent 名册属读取轨（3-T1）：归档空间详情仍需展示 Agent 成员；加入/停用/升级/移出保持执行轨。
     await this.assertTeamWorkspace(workspaceId, { allowArchived: true })
-    const actorRole = await this.memberRoleOf(workspaceId, actorUserId)
-    if (!actorRole) throw authorizationDenied('当前用户不是该空间的成员')
+    if (!await this.memberRoleOf(workspaceId, actorUserId)) throw authorizationDenied('当前用户不是该空间的成员')
     const rows = await this.database<{
       id: string
       agentId: string
@@ -190,10 +189,7 @@ export class PostgresWorkspaceAgentMemberService {
          and wam.status <> 'removed'
        order by wam.created_at asc, wam.id asc
     `
-    const governance = actorRole === 'owner' || actorRole === 'admin'
-    const deliverable = governance
-      ? await this.deliverableDataScopesByAgent(workspaceId, rows.map(row => row.agentId))
-      : null
+    const deliverable = await this.deliverableDataScopesByAgent(workspaceId, rows.map(row => row.agentId))
     return rows.map(row => ({
       id: row.id,
       agentId: row.agentId,
@@ -204,14 +200,14 @@ export class PostgresWorkspaceAgentMemberService {
       addedBy: row.addedBy,
       createdAt: row.createdAt.toISOString(),
       unavailableReason: row.unavailableReason,
-      allowedActions: allowedActionsFor(actorRole, row.status, row.unavailableReason),
+      allowedActions: allowedActionsFor(row.status, row.unavailableReason),
       ...(deliverable ? { deliverableDataScopes: deliverable.get(row.agentId) ?? [] } : {}),
     }))
   }
 
   /**
    * 项目空间 S0：添加成员前预览。返回加入该员工后会失去部分可交付数据范围的 Agent 成员；
-   * 不改变任何状态。负责人与管理员可用（与添加成员同权限）。
+   * 不改变任何状态。全体成员可用（与添加成员同权限）。
    */
   async previewMemberDisclosureImpact(
     workspaceId: string,
@@ -219,7 +215,7 @@ export class PostgresWorkspaceAgentMemberService {
     actorUserId: string,
   ): Promise<Array<{ agentMemberId: string; name: string; lostDataScopes: string[] }>> {
     await this.assertTeamWorkspace(workspaceId)
-    await this.requireActorRole(workspaceId, actorUserId, ['owner', 'admin'])
+    await this.requireActorRole(workspaceId, actorUserId, ['owner', 'member'])
     const members = await this.database<{ id: string; agentId: string; name: string }[]>`
       select wam.id, wam.agent_id as "agentId", a.name
         from workspace_agent_members wam
@@ -305,7 +301,7 @@ export class PostgresWorkspaceAgentMemberService {
     actorRoleIds: string[] = [],
   ): Promise<AgentMemberRecord> {
     await this.assertTeamWorkspace(workspaceId)
-    await this.requireActorRole(workspaceId, actorUserId, ['owner'])
+    await this.requireActorRole(workspaceId, actorUserId, ['owner', 'member'])
     void actorRoleIds
     const prepared = await this.prepareAgentJoin(agentId, actorUserId)
 
@@ -320,7 +316,7 @@ export class PostgresWorkspaceAgentMemberService {
   /**
    * 新建项目空间（群组）并在同一事务中加入 Agent 成员（功能规则 3.3、方案 12.8：新建的空间至少
    * 有一个 Agent 成员）。所有 Agent 先按添加人当前角色校验版本、依赖闭包与可见范围；任一不能加入
-   * 则整个创建失败，不留下没有 Agent 的空间。创建人成为负责人。返回新空间 ID。
+   * 则整个创建失败，不留下没有 Agent 的空间。创建人成为空间创建人（`owner`）。返回新空间 ID。
    */
   async createTeamWorkspace(
     input: { name: string; description: string },
@@ -333,7 +329,7 @@ export class PostgresWorkspaceAgentMemberService {
     if (!unique.length) throw invalidRequest('新建项目空间至少需要选择一个 AI 同事')
     if (unique.length > 10) throw invalidRequest('新建项目空间时最多选择 10 个 AI 同事')
     const members = normalizeNewSpaceMembers(memberUserIds, actorUserId)
-    if (members.length < normalizeIds(memberUserIds).length) throw invalidRequest('创建人会自动成为负责人，无需选择自己')
+    if (members.length < normalizeIds(memberUserIds).length) throw invalidRequest('创建人会自动加入空间，无需选择自己')
     if (members.length > maxNewSpaceMembers) throw invalidRequest(`新建项目空间时最多选择 ${maxNewSpaceMembers} 位同事`)
     const prepared: Array<Awaited<ReturnType<PostgresWorkspaceAgentMemberService['prepareAgentJoin']>>> = []
     void actorRoleIds
@@ -375,8 +371,8 @@ export class PostgresWorkspaceAgentMemberService {
   ): Promise<string> {
     const { agentId, active, skillVersions } = prepared
     // P1-4：角色前置检查在事务外，拿到空间锁后必须复核当前角色——
-    // 负责人转交若发生在前置检查与加锁之间，旧负责人不得再改成员与授权。
-    await this.requireActorRole(workspaceId, actorUserId, ['owner'], transaction)
+    // 操作者若在前置检查与加锁之间被移出，不得再改成员与授权。
+    await this.requireActorRole(workspaceId, actorUserId, ['owner', 'member'], transaction)
     const [existing] = await transaction<MemberStateRow[]>`
       select id, agent_id as "agentId", agent_version_id as "agentVersionId", status
         from workspace_agent_members
@@ -431,7 +427,7 @@ export class PostgresWorkspaceAgentMemberService {
     actorUserId: string,
   ): Promise<AgentMemberRecord> {
     await this.assertTeamWorkspace(workspaceId)
-    await this.requireActorRole(workspaceId, actorUserId, ['owner'])
+    await this.requireActorRole(workspaceId, actorUserId, ['owner', 'member'])
     if (action === 'disable') return this.disableAgentMember(workspaceId, memberId, actorUserId)
     if (action === 'enable') return this.enableAgentMember(workspaceId, memberId, actorUserId)
     return this.upgradeAgentMember(workspaceId, memberId, actorUserId)
@@ -448,15 +444,15 @@ export class PostgresWorkspaceAgentMemberService {
     actorUserId: string,
   ): Promise<{ id: string; removed: true }> {
     await this.assertTeamWorkspace(workspaceId)
-    await this.requireActorRole(workspaceId, actorUserId, ['owner'])
+    await this.requireActorRole(workspaceId, actorUserId, ['owner', 'member'])
     const member = await this.requireMemberState(workspaceId, memberId)
     if (member.status === 'removed') throw workspaceStateConflict('Agent 成员已移出，不能重复移除')
 
     await this.database.begin(async transaction => {
       await lockWorkspaceRow(transaction, workspaceId)
       // P1-4：角色前置检查在事务外，拿到空间锁后必须复核当前角色——
-      // 负责人转交若发生在前置检查与加锁之间，旧负责人不得再改成员与授权。
-      await this.requireActorRole(workspaceId, actorUserId, ['owner'], transaction)
+      // 操作者若在前置检查与加锁之间被移出，不得再改成员与授权。
+      await this.requireActorRole(workspaceId, actorUserId, ['owner', 'member'], transaction)
       // 方案 6.3 门禁：对账完成前，涉及 legacy 歧义来源的破坏性调整必须被拒绝。
       await this.grantSources.assertNoUnresolvedLegacySources(transaction, workspaceId, '移除 Agent 成员')
       const [locked] = await transaction<MemberStateRow[]>`
@@ -545,8 +541,8 @@ export class PostgresWorkspaceAgentMemberService {
     await this.database.begin(async transaction => {
       await lockWorkspaceRow(transaction, workspaceId)
       // P1-4：角色前置检查在事务外，拿到空间锁后必须复核当前角色——
-      // 负责人转交若发生在前置检查与加锁之间，旧负责人不得再改成员与授权。
-      await this.requireActorRole(workspaceId, actorUserId, ['owner'], transaction)
+      // 操作者若在前置检查与加锁之间被移出，不得再改成员与授权。
+      await this.requireActorRole(workspaceId, actorUserId, ['owner', 'member'], transaction)
       // 同移除：停用也会撤销该成员的 agent_member 来源，必须先排除歧义 legacy 来源。
       await this.grantSources.assertNoUnresolvedLegacySources(transaction, workspaceId, '停用 Agent 成员')
       const [locked] = await transaction<MemberStateRow[]>`
@@ -593,8 +589,8 @@ export class PostgresWorkspaceAgentMemberService {
     await this.database.begin(async transaction => {
       await lockWorkspaceRow(transaction, workspaceId)
       // P1-4：角色前置检查在事务外，拿到空间锁后必须复核当前角色——
-      // 负责人转交若发生在前置检查与加锁之间，旧负责人不得再改成员与授权。
-      await this.requireActorRole(workspaceId, actorUserId, ['owner'], transaction)
+      // 操作者若在前置检查与加锁之间被移出，不得再改成员与授权。
+      await this.requireActorRole(workspaceId, actorUserId, ['owner', 'member'], transaction)
       const [locked] = await transaction<MemberStateRow[]>`
         select id, agent_id as "agentId", agent_version_id as "agentVersionId", status
           from workspace_agent_members
@@ -641,8 +637,8 @@ export class PostgresWorkspaceAgentMemberService {
     await this.database.begin(async transaction => {
       await lockWorkspaceRow(transaction, workspaceId)
       // P1-4：角色前置检查在事务外，拿到空间锁后必须复核当前角色——
-      // 负责人转交若发生在前置检查与加锁之间，旧负责人不得再改成员与授权。
-      await this.requireActorRole(workspaceId, actorUserId, ['owner'], transaction)
+      // 操作者若在前置检查与加锁之间被移出，不得再改成员与授权。
+      await this.requireActorRole(workspaceId, actorUserId, ['owner', 'member'], transaction)
       const [locked] = await transaction<MemberStateRow[]>`
         select id, agent_id as "agentId", agent_version_id as "agentVersionId", status
           from workspace_agent_members
@@ -717,7 +713,7 @@ export class PostgresWorkspaceAgentMemberService {
     userId: string,
     executor: DatabaseClient | DatabaseTransaction = this.database,
   ) {
-    const [member] = await executor<{ role: 'owner' | 'admin' | 'member' | 'viewer' }[]>`
+    const [member] = await executor<{ role: 'owner' | 'member' }[]>`
       select member_role as role from workspace_members
        where tenant_id = ${tenantId}
          and workspace_id = ${workspaceId}
@@ -730,13 +726,13 @@ export class PostgresWorkspaceAgentMemberService {
    * Service-level re-verification of the actor's current role. Route guards
    * run before this read, so a demotion racing in between (TOCTOU) must be
    * caught here. Pass the transaction to re-check while holding the workspace
-   * lock: a负责人转交 committed between the pre-check and the lock would
-   * otherwise let the previous owner still mutate members and grants.
+   * lock: a removal committed between the pre-check and the lock would
+   * otherwise let a former member still mutate members and grants.
    */
   private async requireActorRole(
     workspaceId: string,
     actorUserId: string,
-    allowedRoles: Array<'owner' | 'admin' | 'member' | 'viewer'>,
+    allowedRoles: Array<'owner' | 'member'>,
     executor: DatabaseClient | DatabaseTransaction = this.database,
   ) {
     const role = await this.memberRoleOf(workspaceId, actorUserId, executor)
@@ -760,8 +756,7 @@ export class PostgresWorkspaceAgentMemberService {
     memberId: string,
     actorUserId: string,
   ): Promise<AgentMemberRecord> {
-    const actorRole = await this.memberRoleOf(workspaceId, actorUserId)
-    if (!actorRole) throw authorizationDenied('当前用户不是该空间的成员')
+    if (!await this.memberRoleOf(workspaceId, actorUserId)) throw authorizationDenied('当前用户不是该空间的成员')
     const [row] = await this.database<{
       id: string
       agentId: string
@@ -794,7 +789,7 @@ export class PostgresWorkspaceAgentMemberService {
       addedBy: row.addedBy,
       createdAt: row.createdAt.toISOString(),
       unavailableReason: row.unavailableReason,
-      allowedActions: allowedActionsFor(actorRole, row.status, row.unavailableReason),
+      allowedActions: allowedActionsFor(row.status, row.unavailableReason),
     }
   }
 
@@ -848,22 +843,16 @@ function agentMemberNotFound(message: string): Error {
 }
 
 function allowedActionsFor(
-  role: 'owner' | 'admin' | 'member' | 'viewer',
   status: AgentMemberStatus,
   unavailableReason: string | null,
 ): AgentMemberAction[] {
   // 不可用（available + 原因）时不得给出 start_conversation：入口可点却必然失败。
   const canStart = status === 'available' && unavailableReason === null
-  if (role === 'owner') {
-    if (status !== 'available') return ['enable', 'remove']
-    return canStart
-      ? ['start_conversation', 'disable', 'upgrade', 'remove']
-      : ['disable', 'upgrade', 'remove']
-  }
-  if ((role === 'admin' || role === 'member') && canStart) {
-    return ['start_conversation']
-  }
-  return []
+  // 成员权限相同（设计方案 14.6）：任何成员都可添加、停用、升级与移出 Agent。
+  if (status !== 'available') return ['enable', 'remove']
+  return canStart
+    ? ['start_conversation', 'disable', 'upgrade', 'remove']
+    : ['disable', 'upgrade', 'remove']
 }
 
 function matchesKeyword(candidate: WorkspaceAgentCandidate, keyword: string) {
@@ -907,7 +896,7 @@ function normalizeIds(ids: string[]) {
   return [...new Set(ids.map(id => id.trim()).filter(Boolean))]
 }
 
-/** 去重并去掉创建人本人（创建人已是负责人）。 */
+/** 去重并去掉创建人本人（创建人已在空间中）。 */
 function normalizeNewSpaceMembers(ids: string[], actorUserId: string) {
   return normalizeIds(ids).filter(id => id !== actorUserId)
 }

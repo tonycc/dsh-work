@@ -23,8 +23,9 @@ export interface WorkspaceActivityDescriptor {
   taskTitle?: string | null
 }
 
+/** admin / viewer 只出现在空间身份精简（迁移 0173）之前的历史动态里。 */
 const ROLE_LABELS: Record<string, string> = {
-  owner: '负责人',
+  owner: '创建人',
   admin: '协管人',
   member: '成员',
   viewer: '只读成员',
@@ -57,7 +58,7 @@ function versionLabel(value: unknown): string | null {
   return `V${numeric}`
 }
 
-/** 元数据里的名称（Agent 名、负责人名）：只接受非空字符串，过长截断。 */
+/** 元数据里的名称（Agent 名、创建人名）：只接受非空字符串，过长截断。 */
 function nameValue(value: unknown): string | null {
   if (typeof value !== 'string' || !value.trim()) return null
   const trimmed = value.trim()
@@ -97,7 +98,7 @@ export function describeWorkspaceActivity(input: WorkspaceActivityDescriptor): s
         : `${actor} 调整了空间身份`
     }
     case 'owner_transferred':
-      return `${actor} 转交了负责人`
+      return `${actor} 转交了创建人`
     case 'agent_member_added':
       return `${actor} 添加了 Agent 成员`
     case 'agent_member_removed':

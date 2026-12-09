@@ -50,7 +50,7 @@ type ConversationView = 'new' | 'history'
 
 /**
  * 当前操作人角色可由路由宿主注入（测试与后续服务端返回角色字段时使用）；
- * 缺省时按 utils/member-roles 的保守口径从空间负责人推导。
+ * 缺省时使用服务端名册返回的身份。
  */
 const props = withDefaults(
   defineProps<{
@@ -379,7 +379,7 @@ watch(
 )
 
 /**
- * 恢复空间（design §2.7，负责人-only）：恢复不重新添加已移除成员、不扩大授权，
+ * 恢复空间（design §2.7，仅创建人）：恢复不重新添加已移除成员、不扩大授权，
  * 仅把空间置回 active，写入口随后按当前权限重新出现。确认前置，失败沿用
  * 结构化反馈（design §3 错误映射）。
  */
@@ -414,7 +414,7 @@ function onWorkspaceSettingsSaved(updated: Workspace) {
   else contentStore.workspaces.push(updated)
 }
 
-/** 归档/恢复后刷新服务端状态（含 archivedAt 与当前负责人）。 */
+/** 归档/恢复后刷新服务端状态（含 archivedAt 与当前创建人）。 */
 function onWorkspaceStatusChanged() {
   void contentStore.refresh()
 }
@@ -515,7 +515,7 @@ const headerScope = computed(() => ({
     .sort((a, b) => Number(b.id === 'conversation') - Number(a.id === 'conversation'))
     .map(tab => ({ id: tab.id === 'conversation' ? 'chat' : tab.id, label: tab.id === 'files' ? '文件' : tab.label, count: tab.count })),
   activeTab: activeTab.value === 'conversation' ? 'chat' : activeTab.value,
-  canManageMembers: isTeam.value && !isArchived.value && (currentUserRole.value === 'owner' || currentUserRole.value === 'admin'),
+  canManageMembers: canWriteTeamContent.value,
   canCreateTask: canWriteTeamContent.value,
   plannerName: canWriteTeamContent.value ? plannerMember.value?.name ?? null : null,
 }))
@@ -1001,11 +1001,10 @@ const chatScope = computed(() => ({
         v-model:open="addMembersDialogOpen"
         :workspace-id="workspace.id"
         :workspace-name="workspace.name"
-        :can-add-agents="currentUserRole === 'owner'"
         @added="refreshTeamMembers"
       />
 
-      <!-- 管理 Agent 独立入口（TW-10）：右栏 Agent 区块触发，负责人-only 操作。 -->
+      <!-- 管理 Agent 独立入口（TW-10）：右栏 Agent 区块触发。 -->
       <WorkspaceAgentMemberDialog
         v-model:open="agentDialogOpen"
         :workspace-id="workspace.id"
@@ -1032,8 +1031,8 @@ const chatScope = computed(() => ({
       />
 
       <!--
-        空间用量详情（4-T2）：只在负责人/管理员时挂载，普通成员／只读成员与角色未
-        解析时连组件都不存在（零请求）；个人空间外层 isTeam 已排除（AC-30 / AC-23）。
+        空间用量详情（4-T2）：只在空间成员时挂载，身份未解析时连组件都不存在
+        （零请求）；个人空间外层 isTeam 已排除（AC-30 / AC-23）。
       -->
       <WorkspaceUsageDialog
         v-if="canViewUsage"
@@ -1259,7 +1258,7 @@ const chatScope = computed(() => ({
   background: #fff;
 }
 
-/* 归档只读提示条（design §2.7）：页头下、内容之上，负责人可在条内恢复空间。 */
+/* 归档只读提示条（design §2.7）：页头下、内容之上，创建人可在条内恢复空间。 */
 .workspace-context-page__archive {
   flex: 0 0 auto;
   margin: 10px 20px 0;

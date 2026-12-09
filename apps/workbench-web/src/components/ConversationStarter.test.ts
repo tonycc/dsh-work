@@ -335,7 +335,7 @@ describe('ConversationStarter', () => {
     )
   })
 
-  it('只读成员在团队空间不能发言或发起执行（TW-10 只读口径）', async () => {
+  it('身份未知时在团队空间不能发言或发起执行（TW-10）', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const wrapper = mount(ConversationStarter, {
@@ -353,7 +353,7 @@ describe('ConversationStarter', () => {
     const createTask = vi.spyOn(taskStore, 'createTask')
     await flushPromises()
 
-    expect(wrapper.find('[data-testid="composer-blocked"]').text()).toContain('只读')
+    expect(wrapper.find('[data-testid="composer-blocked"]').text()).toContain('空间身份')
     expect(wrapper.find('.composer__send').attributes('disabled')).toBeDefined()
 
     wrapper.findComponent(TaskComposer).vm.$emit('submit', {

@@ -297,7 +297,7 @@ export class PostgresConversationRepository {
         createdAt: row.createdAt.toISOString(),
       }
     }
-    // 评审高2：团队会话的 INSERT 必须与「空间活跃 + 当前成员非 viewer」的复核
+    // 评审高2：团队会话的 INSERT 必须与「空间活跃 + 仍是成员」的复核
     // 在同一个空间锁事务里完成，否则预检到插入之间归档/撤权仍能穿透。
     // 个人空间保持本人规则不变；调用方已持有事务时（自动化受理）由其自治。
     if (!tx) {
@@ -320,7 +320,7 @@ export class PostgresConversationRepository {
              where tenant_id = ${tenantId} and workspace_id = ${workspaceId}
                and user_id = ${input.userId}
           `
-          if (!member || member.role === 'viewer') {
+          if (!member) {
             throw authorizationDenied('当前空间身份没有权限创建共享会话')
           }
           return insertSession(transaction)
@@ -414,8 +414,7 @@ export class PostgresConversationRepository {
       if (!workspace) throw authorizationDenied('Session 不存在或不可访问')
       await this.requireWritableWorkspace(workspace.id, userId, transaction)
       // 移除共享会话改变全队入口，属团队写入而非个人隐藏：团队会话的创建者
-      // 还必须持有非 viewer 角色。readableWorkspacePredicate 放行 viewer，
-      // 因此必须在空间锁内单独复核——成员降级与归档都在锁序内串行化。
+      // 还必须仍是成员，在空间锁内单独复核——成员移出与归档都在锁序内串行化。
       if (workspace.type === 'team') {
         const [membership] = await transaction<{ role: string }[]>`
           select member_role as role
@@ -424,7 +423,7 @@ export class PostgresConversationRepository {
              and workspace_id = ${workspace.id}
              and user_id = ${userId}
         `
-        if (!membership || membership.role === 'viewer') {
+        if (!membership) {
           throw authorizationDenied('当前空间身份没有权限移除该共享会话')
         }
       }
@@ -508,7 +507,7 @@ export class PostgresConversationRepository {
    * TW-10 shared-discussion commit. The orchestration-layer write check is only
    * a fast fail — this transaction takes the same workspaces → sessions lock
    * order as `archiveSession`/`createRun` and re-asserts 「空间活跃 + 会话活跃 +
-   * 调用者仍是非只读成员」inside the lock, so a demotion, removal or archive
+   * 调用者仍是空间成员」inside the lock, so a demotion, removal or archive
    * landing between the pre-check and the commit cannot slip a message in.
    * Message insert and the activity bump commit together; a client-supplied
    * deterministic message id makes retries idempotent.
@@ -545,7 +544,7 @@ export class PostgresConversationRepository {
            and wm.workspace_id = ${locked.workspaceId}
            and wm.user_id = ${input.userId}
       `
-      if (!membership || membership.role === 'viewer') {
+      if (!membership) {
         throw authorizationDenied('当前空间身份没有权限在该会话中发言')
       }
       const [inserted] = await transaction<{ id: string }[]>`
@@ -942,10 +941,10 @@ export class PostgresConversationRepository {
              latest.id as "latestRunId", latest.status as "latestRunStatus",
              (w.status = 'active' and (w.workspace_type = 'personal' or exists (
                 select 1 from workspace_members m where m.tenant_id = w.tenant_id and m.workspace_id = w.id
-                  and m.user_id = ${input.actorUserId} and m.member_role <> 'viewer'))) as "canContinue",
+                  and m.user_id = ${input.actorUserId}))) as "canContinue",
              (w.status = 'active' and (w.workspace_type = 'personal' or exists (
                 select 1 from workspace_members rm where rm.tenant_id = w.tenant_id and rm.workspace_id = w.id
-                  and rm.user_id = ${input.actorUserId} and rm.member_role <> 'viewer'))
+                  and rm.user_id = ${input.actorUserId}))
               and not exists (select 1 from runs live where live.tenant_id = s.tenant_id
                and live.session_id = s.id and live.status in ('queued', 'running', 'waiting', 'cancel_requested'))) as "canRemove"
         from sessions s

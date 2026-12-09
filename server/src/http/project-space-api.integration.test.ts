@@ -73,11 +73,11 @@ interface TaskView {
 // 项目简报
 // ---------------------------------------------------------------------------
 
-test('项目简报：负责人与管理员保存新版本，成员与只读成员只读，归档后只读', async () => {
+test('项目简报：成员都能保存新版本，非成员拒绝，归档后只读', async () => {
   const ws = await seedSpace('brief')
   assert.equal((await api('GET', `${base}/workspaces/${ws.id}/brief`, { as: ws.viewer })).body.data, null)
 
-  const denied = await api('PUT', `${base}/workspaces/${ws.id}/brief`, { as: ws.member, body: { content: '成员不能改' } })
+  const denied = await api('PUT', `${base}/workspaces/${ws.id}/brief`, { as: ws.outsider, body: { content: '非成员不能改' } })
   assert.equal(denied.status, 403)
   assert.equal((await api('PUT', `${base}/workspaces/${ws.id}/brief`, { as: ws.owner, body: { content: '  ' } })).status, 422)
   assert.equal((await api('PUT', `${base}/workspaces/${ws.id}/brief`, { as: ws.owner, body: { content: '目标', dueDate: '2026/12/31' } })).status, 422)
@@ -103,13 +103,13 @@ test('项目简报：负责人与管理员保存新版本，成员与只读成�
 // 员工任务
 // ---------------------------------------------------------------------------
 
-test('员工任务：成员创建并指派，承接人推进到完成，只读成员与越权操作被拒', async () => {
+test('员工任务：成员创建并指派，承接人推进到完成，非成员被拒', async () => {
   const ws = await seedSpace('employee')
   assert.equal((await api('POST', `${base}/workspaces/${ws.id}/project-tasks`, {
-    as: ws.viewer, body: { title: '只读成员不能建', assignee: { type: 'employee', id: ws.member } },
+    as: ws.outsider, body: { title: '非成员不能建', assignee: { type: 'employee', id: ws.member } },
   })).status, 403)
   assert.equal((await api('POST', `${base}/workspaces/${ws.id}/project-tasks`, {
-    as: ws.member, body: { title: '指派给只读成员', assignee: { type: 'employee', id: ws.viewer } },
+    as: ws.member, body: { title: '指派给非成员', assignee: { type: 'employee', id: ws.outsider } },
   })).status, 422)
   assert.equal((await api('POST', `${base}/workspaces/${ws.id}/project-tasks`, {
     as: ws.member, body: { title: '员工任务不能带输入文件', assignee: { type: 'employee', id: ws.admin }, inputFileIds: ['file-x'] },
@@ -127,23 +127,23 @@ test('员工任务：成员创建并指派，承接人推进到完成，只读�
   const conversation = await api('GET', `${base}/sessions/${task.sessionId}`, { as: ws.viewer })
   assert.deepEqual((conversation.body.data as { messages: Array<{ content: string }> }).messages.map(message => message.content), ['整理供应商名单\n\n按区域分组'])
 
+  // 成员权限相同：其他成员看到的可选动作与创建者一致。
   const viewerList = await api('GET', `${base}/workspaces/${ws.id}/project-tasks`, { as: ws.viewer })
-  assert.deepEqual((viewerList.body.data as { items: TaskView[] }).items.map(item => item.allowedActions), [[]])
+  assert.deepEqual((viewerList.body.data as { items: TaskView[] }).items.map(item => item.allowedActions), [task.allowedActions])
 
-  // 任务详情：现任成员（含只读）可读，动作按本人角色裁剪；非成员拒绝，不存在返回 404。
+  // 任务详情：现任成员可读；非成员拒绝，不存在返回 404。
   const viewerDetail = await api('GET', `${base}/workspaces/${ws.id}/project-tasks/${task.id}`, { as: ws.viewer })
   assert.equal(viewerDetail.status, 200)
   assert.equal((viewerDetail.body.data as TaskView).id, task.id)
-  assert.deepEqual((viewerDetail.body.data as TaskView).allowedActions, [])
   assert.equal((await api('GET', `${base}/workspaces/${ws.id}/project-tasks/${task.id}`, { as: ws.outsider })).status, 403)
   assert.equal((await api('GET', `${base}/workspaces/${ws.id}/project-tasks/missing-task`, { as: ws.member })).status, 404)
 
-  // 与任务无关的普通成员不能推进状态、不能编辑他人任务。
+  // 非成员不能推进状态、不能编辑任务。
   assert.equal((await api('POST', `${base}/workspaces/${ws.id}/project-tasks/${task.id}/status`, {
-    as: ws.other, body: { status: 'in_progress' },
+    as: ws.outsider, body: { status: 'in_progress' },
   })).status, 403)
   assert.equal((await api('PATCH', `${base}/workspaces/${ws.id}/project-tasks/${task.id}`, {
-    as: ws.other, body: { title: '改名' },
+    as: ws.outsider, body: { title: '改名' },
   })).status, 403)
 
   assert.equal((await api('POST', `${base}/workspaces/${ws.id}/project-tasks/${task.id}/status`, {
@@ -165,8 +165,8 @@ test('员工任务：成员创建并指派，承接人推进到完成，只读�
   assert.equal((await api('GET', `${base}/workspaces/${ws.id}/project-tasks/${task.id}/events`, { as: ws.outsider })).status, 403)
   assert.deepEqual((await activityKinds(ws.id)).sort(), ['project_task_completed', 'project_task_created'])
 
-  // 创建人移除；移除后不再出现在列表。
-  assert.equal((await api('DELETE', `${base}/workspaces/${ws.id}/project-tasks/${task.id}`, { as: ws.other })).status, 403)
+  // 成员移除；移除后不再出现在列表。
+  assert.equal((await api('DELETE', `${base}/workspaces/${ws.id}/project-tasks/${task.id}`, { as: ws.outsider })).status, 403)
   assert.equal((await api('DELETE', `${base}/workspaces/${ws.id}/project-tasks/${task.id}`, { as: ws.member })).status, 200)
   assert.equal(((await api('GET', `${base}/workspaces/${ws.id}/project-tasks`, { as: ws.member })).body.data as { items: unknown[] }).items.length, 0)
   assert.equal((await api('GET', `${base}/workspaces/${ws.id}/project-tasks/${task.id}`, { as: ws.member })).status, 404)
@@ -304,8 +304,8 @@ test('任务线程：停止执行后标注由谁停止', async () => {
   const before = await api('GET', `${base}/runs/${running.latestRunId}`, { as: ws.viewer })
   assert.equal((before.body.data as { stoppedBy?: string | null }).stoppedBy, null, '未停止时不标注')
 
-  // 只读成员不能停止；另一位成员停止后，Run 详情与线程执行记录都标注停止人。
-  assert.equal((await api('POST', `${base}/runs/${running.latestRunId}/cancel`, { as: ws.viewer })).status, 403)
+  // 非成员不能停止；另一位成员停止后，Run 详情与线程执行记录都标注停止人。
+  assert.equal((await api('POST', `${base}/runs/${running.latestRunId}/cancel`, { as: ws.outsider })).status, 403)
   assert.equal((await api('POST', `${base}/runs/${running.latestRunId}/cancel`, { as: ws.other })).status, 202)
   await waitForRun(running.latestRunId!)
   const detail = await api('GET', `${base}/runs/${running.latestRunId}`, { as: ws.viewer })
@@ -464,10 +464,9 @@ test('S3 员工任务对话：承接人首次发言自动进行中，不能交�
   const autoEvents = (await api('GET', `${base}/workspaces/${ws.id}/project-tasks/${task.id}/events`, { as: ws.member })).body.data as Array<{ kind: string; metadata: Record<string, unknown> }>
   assert.deepEqual(autoEvents.map(event => [event.kind, event.metadata['auto']]), [['status_changed', true]])
 
-  // 当前进展：负责人更新；只读成员与无关成员被拒；30 分钟内的多次更新在最近动态里只记一条。
+  // 当前进展：成员都能更新，非成员被拒；30 分钟内的多次更新在最近动态里只记一条。
   const progressPath = `${base}/workspaces/${ws.id}/project-tasks/${task.id}/progress`
-  assert.equal((await api('PUT', progressPath, { as: ws.viewer, body: { progress: '只读' } })).status, 403)
-  assert.equal((await api('PUT', progressPath, { as: ws.other, body: { progress: '越权' } })).status, 403)
+  assert.equal((await api('PUT', progressPath, { as: ws.outsider, body: { progress: '越权' } })).status, 403)
   assert.equal((await api('PUT', progressPath, { as: ws.member, body: { progress: '   ' } })).status, 422)
   assert.equal((await api('PUT', progressPath, { as: ws.member, body: { progress: '长'.repeat(201) } })).status, 422)
   const firstProgress = await api('PUT', progressPath, { as: ws.member, body: { progress: '  已核对前 20 个\n SKU ' } })
@@ -482,7 +481,7 @@ test('S3 员工任务对话：承接人首次发言自动进行中，不能交�
     .filter(event => event.kind === 'progress_updated')
   assert.deepEqual(progressEvents.map(event => event.metadata['progress']), ['已核对前 20 个 SKU', '等财务权限，预计明天核完'], '相同内容不重复记录')
   assert.equal((await activityKinds(ws.id)).filter(kind => kind === 'project_task_progress_updated').length, 1)
-  assert.ok(!(await taskById(ws, task.id, ws.other)).allowedActions.includes('update_progress'))
+  assert.ok((await taskById(ws, task.id, ws.other)).allowedActions.includes('update_progress'), '成员权限相同')
 
   // 员工任务的对话不能 @Agent 发起执行。
   assert.equal((await api('POST', `${base}/sessions/${sessionId}/runs`, {
@@ -568,7 +567,7 @@ test('S4 执行规则：默认手动、保存并立即执行、由人标记完�
   assert.equal(setter?.setBy, ws.admin)
 
   // Agent 任务由人标记完成：停止定时、不能再立即执行或在对话中交给 Agent；档案已下线，不再登记成果。
-  assert.equal((await api('POST', `${tasksPath}/${task.id}/status`, { as: ws.other, body: { status: 'done' } })).status, 403)
+  assert.equal((await api('POST', `${tasksPath}/${task.id}/status`, { as: ws.outsider, body: { status: 'done' } })).status, 403)
   const done = await api('POST', `${tasksPath}/${task.id}/status`, { as: ws.member, body: { status: 'done', completionNote: '本月汇总完毕' } })
   assert.equal(done.status, 200, JSON.stringify(done.body))
   const doneTask = done.body.data as TaskView
@@ -646,18 +645,18 @@ test('S4 定时执行：到点以 Agent 身份执行、执行中跳过、停机�
   assert.equal(missed.length, 1)
   assert.ok(Number(missed[0]!.metadata.count) >= 2)
 
-  // 规则设置人降为只读：暂停，由其他成员恢复后接管。
-  await database`update workspace_members set member_role = 'viewer' where tenant_id = ${tenantId} and workspace_id = ${ws.id} and user_id = ${ws.member}`
+  // 规则设置人离开空间：暂停，由其他成员恢复后接管。
+  await database`delete from workspace_members where tenant_id = ${tenantId} and workspace_id = ${ws.id} and user_id = ${ws.member}`
   const slot = new Date(Math.floor((Date.now() - 60_000) / 60_000) * 60_000)
   await database`
     update project_tasks set schedule = ${database.json({ kind: 'daily', timezone, timeOfDay: wallClock(slot, timezone) })}, next_slot_utc = ${slot}
      where tenant_id = ${tenantId} and id = ${task.id}
   `
   await projects.processDueSchedules(new Date())
-  const paused = await taskById(ws, task.id)
+  const paused = await taskById(ws, task.id, ws.owner)
   assert.equal(paused.scheduleState, 'paused')
   assert.equal(paused.scheduleReason, 'setter_ineligible')
-  assert.equal((await api('POST', `${tasksPath}/${task.id}/schedule/resume`, { as: ws.viewer })).status, 403)
+  assert.equal((await api('POST', `${tasksPath}/${task.id}/schedule/resume`, { as: ws.outsider })).status, 403)
   const resumed = await api('POST', `${tasksPath}/${task.id}/schedule/resume`, { as: ws.owner })
   assert.equal(resumed.status, 200, JSON.stringify(resumed.body))
   assert.equal((resumed.body.data as TaskView).scheduleState, 'active')
@@ -665,7 +664,7 @@ test('S4 定时执行：到点以 Agent 身份执行、执行中跳过、停机�
   // 过了截止日期：停止定时，任务保持进行中。
   await database`update project_tasks set due_date = current_date - 2, next_slot_utc = now() - interval '1 minute' where tenant_id = ${tenantId} and id = ${task.id}`
   await projects.processDueSchedules(new Date())
-  const overdue = await taskById(ws, task.id)
+  const overdue = await taskById(ws, task.id, ws.owner)
   assert.equal(overdue.scheduleState, 'stopped')
   assert.equal(overdue.scheduleReason, 'due_passed')
   assert.equal(overdue.status, 'in_progress')
@@ -825,7 +824,7 @@ test('项目档案已下线：接口不存在，任务完成不登记、不触�
   assert.equal(archiveRuns?.count, 0)
 })
 
-test('任务对话：带回本页各次执行登记的成果（按 runId），只读成员可读，非成员拒绝（D37）', async () => {
+test('任务对话：带回本页各次执行登记的成果（按 runId），其他成员可读，非成员拒绝（D37）', async () => {
   await drainRuntime()
   const ws = await seedSpace('thread-artifacts')
   const agentMemberId = await joinAgent(ws, 'thread-artifacts')
@@ -864,7 +863,7 @@ test('任务对话：带回本页各次执行登记的成果（按 runId），�
   // 不是任务对话的会话不查成果：讨论线程恒为空数组。
   const discussionThread = await api('GET', `${base}/sessions/${discussionId}`, { as: ws.other })
   assert.deepEqual((discussionThread.body.data as { artifacts: unknown[] }).artifacts, [])
-  // 任务对话展开执行步骤时读取 Run 详情：只读成员同样可读。
+  // 任务对话展开执行步骤时读取 Run 详情：其他成员同样可读。
   assert.equal((await api('GET', `${base}/runs/${running.latestRunId}`, { as: ws.viewer })).status, 200)
 })
 
@@ -942,7 +941,7 @@ async function seedSpace(label: string) {
     insert into workspaces (id, tenant_id, name, description, workspace_type, created_by, status)
     values (${id}, ${tenantId}, '项目空间测试', '', 'team', ${users.owner}, 'active')
   `
-  for (const [userId, role] of [[users.owner, 'owner'], [users.admin, 'admin'], [users.member, 'member'], [users.other, 'member'], [users.viewer, 'viewer']]) {
+  for (const [userId, role] of [[users.owner, 'owner'], [users.admin, 'member'], [users.member, 'member'], [users.other, 'member'], [users.viewer, 'member']]) {
     await database`
       insert into workspace_members (tenant_id, workspace_id, user_id, member_role, added_by)
       values (${tenantId}, ${id}, ${userId}, ${role}, ${users.owner})
