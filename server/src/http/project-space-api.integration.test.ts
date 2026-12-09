@@ -482,7 +482,7 @@ test('S3 员工任务对话：承接人首次发言自动进行中，不能交�
   }).items.filter(item => item.kind === 'project_task_reassigned')
   assert.equal(reassignedFeed.length, 2)
   assert.deepEqual(reassignedFeed.map(item => item.safeMetadata['assigneeType']), ['agent', 'employee'])
-  assert.ok(reassignedFeed.every(item => item.taskTitle === task.title && item.safeMetadata['assigneeName']))
+  assert.ok(reassignedFeed.every(item => item.taskTitle === '核对交付差异' && item.safeMetadata['assigneeName']))
   // 从员工改派给 Agent 时同样默认手动。
   assert.equal((toAgent.body.data as TaskView).schedule?.kind, 'manual')
   const fresh = await api('GET', `${base}/sessions/${agentSessionId}`, { as: ws.member })
