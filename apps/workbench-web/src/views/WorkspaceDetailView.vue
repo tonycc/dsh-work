@@ -17,6 +17,7 @@ import {
 import { useContentStore } from '@/stores/content'
 import { workbenchApi } from '@/api/client'
 import type {
+  ProjectTask,
   TeamMemberRole,
   Workspace,
   WorkspaceFile,
@@ -25,6 +26,7 @@ import ConversationStarter from '@/components/ConversationStarter.vue'
 import ProjectBriefCard from '@/components/ProjectBriefCard.vue'
 import ProjectArchivePanel from '@/components/ProjectArchivePanel.vue'
 import ProjectTaskPanel from '@/components/ProjectTaskPanel.vue'
+import ProjectTaskEditorDialog from '@/components/ProjectTaskEditorDialog.vue'
 import WorkspaceFilesTab from '@/components/WorkspaceFilesTab.vue'
 import WorkspaceArtifactsTab from '@/components/WorkspaceArtifactsTab.vue'
 import WorkspaceAgentMemberDialog from '@/components/WorkspaceAgentMemberDialog.vue'
@@ -65,8 +67,10 @@ const props = withDefaults(
     /** collab：每次递增打开“管理成员”（宿主头部的“＋”）。 */
     /** collab：群组头部“＋”每次加一，打开“添加成员”（与新建群组同一个成员选择器）。 */
     addMembersRequest?: number
+    /** collab：标题行“新建任务”每次加一，在当前页签打开新建任务弹窗。 */
+    createTaskRequest?: number
   }>(),
-  { currentUserRole: undefined, layout: 'page', infoOpen: false, addMembersRequest: 0 },
+  { currentUserRole: undefined, layout: 'page', infoOpen: false, addMembersRequest: 0, createTaskRequest: 0 },
 )
 const emit = defineEmits<{
   'update:infoOpen': [value: boolean]
@@ -428,6 +432,20 @@ function onWorkspaceStatusChanged() {
  * 任务或档案写入被拒绝：页面不实时推送空间状态，可能是空间已在别处归档或本人角色已变化。
  * 刷新空间与成员名册，只读态与写入口随服务端状态收敛（人工验收 7.2）。
  */
+/** collab：标题行“新建任务”在任何页签下都可用；保存后刷新任务列表，“保存并立即执行”时打开该任务。 */
+const taskEditor = ref<InstanceType<typeof ProjectTaskEditorDialog> | null>(null)
+const taskPanel = ref<InstanceType<typeof ProjectTaskPanel> | null>(null)
+watch(() => props.createTaskRequest, (request, previous) => {
+  if (collab.value && request > (previous ?? 0) && canWriteTeamContent.value) taskEditor.value?.openCreate()
+})
+function onHeaderTaskSaved(created: ProjectTask | null, startNow: boolean) {
+  if (created && startNow && workspace.value) {
+    void router.push(spaceRoutes.task(workspace.value.id, created.id))
+    return
+  }
+  void taskPanel.value?.reload()
+}
+
 function onProjectContentStale() {
   void contentStore.refresh()
   void loadWorkspaceMembers()
@@ -503,6 +521,7 @@ const headerScope = computed(() => ({
     .map(tab => ({ id: tab.id === 'conversation' ? 'chat' : tab.id, label: tab.id === 'files' ? '文件' : tab.label, count: tab.count })),
   activeTab: activeTab.value === 'conversation' ? 'chat' : activeTab.value,
   canManageMembers: isTeam.value && !isArchived.value && (currentUserRole.value === 'owner' || currentUserRole.value === 'admin'),
+  canCreateTask: canWriteTeamContent.value,
 }))
 /** collab 对话插槽：群聊输入区的写权限与可 @ 的 Agent 与 A 的讨论同一口径。 */
 const chatScope = computed(() => ({
@@ -631,6 +650,7 @@ const chatScope = computed(() => ({
       <div class="workspace-context-page__content">
         <ProjectTaskPanel
           v-if="isTeam && activeTab === 'tasks'"
+          ref="taskPanel"
           :workspace-id="workspace.id"
           :workspace-name="workspace.name"
           :can-write="canWriteTeamContent"
@@ -974,6 +994,18 @@ const chatScope = computed(() => ({
         :members="workspaceMembers"
         :archived="isArchived"
         @refresh="refreshTeamMembers"
+      />
+
+      <ProjectTaskEditorDialog
+        v-if="collab && isTeam"
+        ref="taskEditor"
+        :workspace-id="workspace.id"
+        :workspace-name="workspace.name"
+        :members="workspaceMembers"
+        :agent-members="agentMembers"
+        :files="workspace.files"
+        @saved="onHeaderTaskSaved"
+        @write-failed="onProjectContentStale"
       />
 
       <AddGroupMembersDialog

@@ -23,6 +23,7 @@ provideSpaceRoutes(collabSpaceRoutes)
 
 const infoOpen = computed(() => route.query.info === '1')
 const addMembersRequest = ref(0)
+const createTaskRequest = ref(0)
 const pendingFile = ref<WorkspaceFile | null>(null)
 const focusSessionId = computed(() => typeof route.query.session === 'string' ? route.query.session : undefined)
 
@@ -62,6 +63,7 @@ function useFile(file: WorkspaceFile) {
       layout="collab"
       :info-open="infoOpen"
       :add-members-request="addMembersRequest"
+      :create-task-request="createTaskRequest"
       @update:info-open="setInfoOpen"
       @use-file="useFile"
     >
@@ -71,6 +73,7 @@ function useFile(file: WorkspaceFile) {
           :info-open="infoOpen"
           @select-tab="selectTab"
           @add-member="addMembersRequest += 1"
+          @create-task="createTaskRequest += 1"
           @toggle-info="setInfoOpen(!infoOpen)"
           @back="emit('back')"
         />

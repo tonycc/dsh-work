@@ -21,6 +21,7 @@ function uniqueTitle(label: string) {
 }
 
 type Page = import('@playwright/test').Page
+type Locator = import('@playwright/test').Locator
 
 /** 以指定测试身份打开一个独立的 browser context（多角色旅程不共享页面状态）。 */
 async function openAs(
@@ -31,6 +32,17 @@ async function openAs(
 }
 
 /** 团队会话 ID：对话视图地址可能是会话本身，也可能是其中一次执行。 */
+/** 页面上可见的对话输入框（任务详情里，“对话”页签的输入框隐藏但仍在页面里）。 */
+function composerInput(scope: Page | Locator) {
+  return scope.getByLabel('对话输入').filter({ visible: true })
+}
+
+/** 在输入框里 @ 一个 Agent 或同事。 */
+async function mention(page: Page, name: string, scope: Page | Locator = page) {
+  await composerInput(scope).pressSequentially('@')
+  await page.getByRole('listbox', { name: /^提及 Agent/ }).getByRole('option', { name: new RegExp(`^${name}`) }).click()
+}
+
 async function sessionIdFromUrl(page: Page): Promise<string> {
   const target = page.url().match(/conversations\/([^/?#]+)/)?.[1] ?? ''
   if (target.startsWith('session-')) return target
@@ -77,12 +89,12 @@ test.describe('PS-E2E-03 Agent 任务执行、线程续接与成果', () => {
     await expect(row).toHaveCount(1)
     await row.getByRole('button', { name: '立即执行' }).click()
 
-    // 启动后停留在任务详情的任务对话（S3：页签行隐藏，面包屑到任务名）；无须 @ 承接 Agent。
+    // 启动后停留在任务详情的任务对话（S3：页签行隐藏，面包屑到任务名）；@ 任务的 Agent 才执行。
     await expect(page).toHaveURL(new RegExp(`/workspaces/${seed.workspaceId}/tasks/[^/]+/thread/session-`))
     await expect(page.getByTestId('workspace-crumb-task')).toHaveText(title)
     await expect(page.getByTestId('project-task-detail')).toContainText(title)
-    await expect(page.getByTestId('task-send-agent')).toContainText('项目空间助手')
     await expect(page.getByText(/受控测试运行已完成/).first()).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByPlaceholder('发消息，@项目空间助手 执行')).toBeVisible()
 
     const listResponse = await page.request.get(`/api/workbench/v1/workspaces/${seed.workspaceId}/project-tasks`)
     expect(listResponse.ok()).toBeTruthy()
@@ -90,8 +102,9 @@ test.describe('PS-E2E-03 Agent 任务执行、线程续接与成果', () => {
     const startedTask = tasks.find(item => item.title === title)
     expect(startedTask?.sessionId).toBeTruthy()
 
-    // 续接：回复默认交给承接 Agent，产生同一线程的第二次运行。
-    await page.getByPlaceholder('继续交代，交给 项目空间助手 处理…').fill('继续整理进展')
+    // 续接：@ 承接 Agent 的回复产生同一线程的第二次运行。
+    await mention(page, '项目空间助手')
+    await composerInput(page).pressSequentially('继续整理进展')
     await page.getByRole('button', { name: '发送消息', exact: true }).click()
     await expect(page.getByText('继续整理进展')).toBeVisible()
     await expect.poll(async () => {
@@ -140,11 +153,12 @@ test.describe('PS-E2E-03 引用文件、成果标注与他人续接', () => {
 
     const owner = await openAs(browser, baseURL, 'U00001')
     try {
-      // 第 3 步：负责人在自己的会话中打开同一任务对话，直接回复即交给同一 Agent。
+      // 第 3 步：负责人在自己的会话中打开同一任务对话，@ 同一 Agent 继续执行。
       await owner.page.goto(taskUrl)
       await expect(owner.page.getByTestId('workspace-crumb-task')).toHaveText(title)
       // 回复也带 `P1-成果达成`：合成 Runtime 只为带该标记的输入登记成果。
-      await owner.page.getByPlaceholder('继续交代，交给 项目空间助手 处理…').fill('补充华南区域的数据 P1-成果达成')
+      await mention(owner.page, '项目空间助手')
+      await composerInput(owner.page).pressSequentially('补充华南区域的数据 P1-成果达成')
       await owner.page.getByRole('button', { name: '发送消息', exact: true }).click()
       await expect(owner.page.getByTestId('task-conversation-run').filter({ hasText: '林岚 交给 项目空间助手 执行 · 执行完成' }))
         .toHaveCount(1, { timeout: 20_000 })
@@ -289,25 +303,25 @@ test.describe('PS-E2E-07 任务对话（项目空间 S3）', () => {
     expect(await runCount(page, seed.workspaceId, title)).toBe(0)
   })
 
-  test('Agent 任务先评论不执行，再交给 Agent 开始，执行详情只能返回任务对话', async ({ page }) => {
+  test('Agent 任务不 @ 只是评论，@ Agent 才开始执行，执行详情只能返回任务对话', async ({ page }) => {
     const seed = await loadSeed(page)
     const title = uniqueTitle('PS-E2E-07 Agent 任务')
     await createTask(page, seed.workspaceId, title, /项目空间助手/)
 
     await expect(page.getByTestId('task-conversation-start')).toBeVisible()
 
-    // 仅评论：标注“评论”，不产生 Run，任务仍未开始。
-    await page.getByTestId('task-send-comment').click()
-    await page.getByPlaceholder('写评论…').fill('先看下简报再开始')
+    // 不 @：标注“评论”，不产生 Run，任务仍未开始。
+    await expect(page.getByTestId('task-send-agent')).toHaveCount(0)
+    await page.getByPlaceholder('发消息，@项目空间助手 执行').fill('先看下简报再开始')
     await page.getByRole('button', { name: '发送消息', exact: true }).click()
     await expect(page.getByTestId('task-conversation-message').filter({ hasText: '先看下简报再开始' })
       .getByTestId('task-conversation-tag')).toHaveText('评论')
     await expect(page.getByTestId('task-conversation-start')).toBeVisible()
     expect(await runCount(page, seed.workspaceId, title)).toBe(0)
 
-    // 交给 Agent：未执行过时带补充要求开始执行，执行记录出现在对话中。
-    await page.getByTestId('task-send-agent').click()
-    await page.getByPlaceholder('补充要求，交给 项目空间助手 开始执行…').fill('重点关注交付风险')
+    // @ Agent：未执行过时带补充要求开始执行，执行记录出现在对话中。
+    await mention(page, '项目空间助手')
+    await composerInput(page).pressSequentially('重点关注交付风险')
     await page.getByRole('button', { name: '发送消息', exact: true }).click()
     await expect(page.getByTestId('task-conversation-message').filter({ hasText: '重点关注交付风险' }).first()).toBeVisible()
     const runRecord = page.getByTestId('task-conversation-run').filter({ hasText: '周衡 交给 项目空间助手 执行 · 执行完成' })
@@ -333,7 +347,7 @@ test.describe('PS-E2E-07 任务对话（项目空间 S3）', () => {
     await completion.getByRole('button', { name: '确认完成' }).click()
     await expect(completion).toBeHidden()
     await expect(page.getByTestId('project-task-detail-status')).toHaveText('已完成')
-    await expect(page.getByTestId('task-send-agent')).toBeDisabled()
+    await expect(page.getByPlaceholder('发消息', { exact: true })).toBeVisible()
   })
 })
 
@@ -468,7 +482,7 @@ test.describe('MODE-E2E-16 协作模式群组任务详情（D37）', () => {
     await page.request.put('/api/workbench/v1/me/preferences', { data: { uiMode: 'work' } })
   })
 
-  test('任务对话与任务信息并列；回复下有成果与执行步骤，继续修改带着引用交给 Agent', async ({ page }) => {
+  test('任务对话与任务信息并列；回复下有成果与执行步骤，继续修改的引用随 @ Agent 的消息执行', async ({ page }) => {
     const seed = await loadSeed(page)
     // 标题带 `P1-成果达成`：合成 Runtime 为这次执行登记一个成果（测试夹具，非真实 DSH 产出）。
     const title = uniqueTitle('MODE-16 P1-成果达成')
@@ -513,13 +527,14 @@ test.describe('MODE-E2E-16 协作模式群组任务详情（D37）', () => {
     await steps.click()
     await expect(steps).toHaveText(/已完成 \d+ 个步骤|这次执行没有记录步骤/)
 
-    // 继续修改：成果作为引用随下一条交给 Agent 的消息发送。
+    // 继续修改：成果作为引用随下一条 @ Agent 的消息发送。
     await reply.getByRole('button', { name: '继续修改' }).click()
     await expect(page.getByTestId('referenced-artifacts')).toContainText('P1-任务成果-')
     const runRequest = page.waitForRequest(request => request.method() === 'POST' && /\/sessions\/[^/]+\/runs$/.test(request.url()))
     // “对话”页签的群聊输入框隐藏但仍在页面里：限定在任务详情的任务对话内。
     const taskThread = page.locator('.project-task-detail__thread')
-    await taskThread.getByLabel('对话输入').fill('MODE-16 补充华南')
+    await mention(page, '项目空间助手', taskThread)
+    await taskThread.getByLabel('对话输入').pressSequentially('MODE-16 补充华南')
     await taskThread.getByRole('button', { name: '发送消息', exact: true }).click()
     expect(((await runRequest).postDataJSON() as { fileIds: string[] }).fileIds).toHaveLength(1)
     await expect(page.getByTestId('referenced-artifacts')).toHaveCount(0)
@@ -753,11 +768,6 @@ test.describe('MODE-E2E-17 @ 同事站内提醒（P1）', () => {
   test.afterEach(async ({ page }) => {
     await page.request.put('/api/workbench/v1/me/preferences', { data: { uiMode: 'work' } })
   })
-
-  async function mention(page: Page, name: string) {
-    await page.getByLabel('对话输入').pressSequentially('@')
-    await page.getByRole('listbox', { name: '提及 Agent 或同事' }).getByRole('option', { name: new RegExp(`^${name}`) }).click()
-  }
 
   test('他人 @ 产生提醒，两种模式都显示并在打开后清除；同时 @Agent 与同事；移出后不再显示', async ({ page, browser, baseURL }) => {
     const seed = await loadSeed(page)

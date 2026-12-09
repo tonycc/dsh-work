@@ -433,6 +433,37 @@ test('MODE-E2E-09/10: a group shows its chat timeline, the shared tabs and the g
   await expect(page).toHaveURL(/\/workspaces\/ws-supply\?tab=files$/)
 })
 
+test('MODE-E2E-20: the group title row holds the tabs and 新建任务; narrow screens put the tabs on their own row', async ({ page }) => {
+  await switchToCollab(page)
+  await page.goto('/c/chats/group/ws-supply')
+  const heading = page.getByRole('heading', { name: '供应链经营分析', level: 1 })
+  const tabs = page.getByRole('tablist', { name: '群组内容' })
+  await expect(heading).toBeVisible()
+  // 默认对话页签，群信息栏收起。
+  await expect(tabs.getByRole('tab', { name: '对话' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page).not.toHaveURL(/info=1/)
+  const headingBox = (await heading.boundingBox())!
+  const tabsBox = (await tabs.boundingBox())!
+  expect(tabsBox.y).toBeLessThan(headingBox.y + headingBox.height)
+  expect(tabsBox.x).toBeGreaterThan(headingBox.x + headingBox.width)
+
+  const create = page.getByRole('button', { name: '新建任务', exact: true })
+  await expect(create).toHaveCount(1)
+  await create.click()
+  const dialog = page.getByRole('dialog', { name: '新建任务' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await expect(dialog).toBeHidden()
+  // 任务页签不再重复提供新建入口。
+  await tabs.getByRole('tab', { name: /^任务/ }).click()
+  await expect(page.getByTestId('project-task-create')).toHaveCount(0)
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  const narrowHeading = (await heading.boundingBox())!
+  const narrowTabs = (await tabs.boundingBox())!
+  expect(narrowTabs.y).toBeGreaterThanOrEqual(narrowHeading.y + narrowHeading.height)
+})
+
 test('MODE-E2E-15: the group header adds members with the same picker as creating a group', async ({ page }) => {
   await switchToCollab(page)
   await page.goto('/c/chats/group/ws-supply')

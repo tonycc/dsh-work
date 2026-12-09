@@ -385,16 +385,22 @@ const threadHasActiveRun = computed(() =>
   (sessionThread.value?.runs ?? []).some(run => ACTIVE_RUN_STATUSES.includes(run.status)))
 /** 尚未执行过的 Agent 任务：“交给 Agent”经任务启动（带上任务引用的文件）。 */
 const taskNotStarted = computed(() => isAgentTaskConversation.value && !(sessionThread.value?.runs.length ?? 0))
-/** Agent 任务对话的发送方式：默认交给 Agent，可选“仅评论”；执行中只能评论。 */
-const sendMode = ref<'agent' | 'comment'>('agent')
+/**
+ * Agent 任务对话与群聊同一规则（2026-12 改进第 3 步）：@ 负责该任务的 Agent 才执行，其余发言都是评论。
+ * 输入框只提供这一个 Agent 作 @ 候选。
+ */
+const taskMentionOptions = computed<MentionOption[]>(() => {
+  const task = conversationTask.value
+  return isAgentTaskConversation.value && task?.assignee.type === 'agent'
+    ? [{ id: task.assignee.agentMemberId, name: task.assignee.name, kind: 'agent' as const }]
+    : []
+})
 /** 员工任务对话：这条发言同时设为任务的当前进展。 */
 const asProgress = ref(false)
 const canSetProgressFromConversation = computed(() =>
   isEmployeeTaskConversation.value && Boolean(taskDetail?.can('update_progress')))
 /** S4：已完成的 Agent 任务不再执行，改回进行中后才能交给 Agent。 */
 const agentTaskDone = computed(() => isAgentTaskConversation.value && conversationTask.value?.status === 'done')
-const effectiveSendMode = computed<'agent' | 'comment'>(() =>
-  !isAgentTaskConversation.value || threadHasActiveRun.value || agentTaskDone.value ? 'comment' : sendMode.value)
 /** S4：两类任务都可在对话中“标记完成”；协作模式改由任务详情的操作菜单提供（D37）。 */
 const canCompleteFromConversation = computed(() =>
   inTaskConversation.value && !taskDetail?.completeInMenu && conversationTask.value?.status !== 'done'
@@ -403,10 +409,8 @@ const canStartFromConversation = computed(() => taskNotStarted.value && Boolean(
 const taskComposerPlaceholder = computed(() => {
   if (!inTaskConversation.value) return ''
   if (isEmployeeTaskConversation.value) return '更新进度或写评论…'
-  if (threadHasActiveRun.value) return `写评论…（${taskAgentLabel.value} 执行中，暂不能交给 Agent）`
-  if (agentTaskDone.value) return '写评论…（任务已完成，改回进行中后才能交给 Agent）'
-  if (effectiveSendMode.value === 'comment') return '写评论…'
-  return taskNotStarted.value ? `补充要求，交给 ${taskAgentLabel.value} 开始执行…` : `继续交代，交给 ${taskAgentLabel.value} 处理…`
+  if (threadHasActiveRun.value || agentTaskDone.value) return '发消息'
+  return `发消息，@${taskAgentLabel.value} 执行`
 })
 
 /** S4：定时执行发起的 Run（由 scheduled_run 事件登记）。 */
@@ -469,7 +473,6 @@ const canContinueEditingInThread = computed(() =>
 
 function continueEditingInThread(artifact: Artifact) {
   continueEditing(artifact)
-  sendMode.value = 'agent'
 }
 
 /**
@@ -517,14 +520,24 @@ async function startTaskFromConversation() {
   if (await taskDetail.start()) await refreshTaskConversation()
 }
 
-/** 任务对话的发送：按发送方式交给 Agent 或发表评论，停留在任务对话中。 */
+/** 任务对话的发送：@ 负责的 Agent 时交给它执行，否则发表评论，停留在任务对话中。 */
 async function submitTaskConversation(
   sessionId: string,
-  payload: { prompt: string; files: File[]; confirm?: () => void },
+  payload: { prompt: string; files: File[]; mentions?: string[]; confirm?: () => void },
 ) {
   const title = conversationTask.value?.title ?? sessionThread.value?.title ?? ''
+  const toAgent = Boolean(taskThreadAgentId.value)
+    && splitMentions(payload.mentions).agentMemberIds.includes(taskThreadAgentId.value!)
+  if (toAgent && threadHasActiveRun.value) {
+    ElMessage.warning(`${taskAgentLabel.value} 正在执行，请等待完成或先停止`)
+    return
+  }
+  if (toAgent && agentTaskDone.value) {
+    ElMessage.warning('任务已完成，重新打开后才能交给 Agent 执行')
+    return
+  }
   try {
-    if (effectiveSendMode.value === 'agent') {
+    if (toAgent) {
       if (taskNotStarted.value && taskDetail) {
         if (payload.files.length) {
           ElMessage.warning('开始执行时会带上任务引用的共享文件；附件请在开始执行后随回复发送。')
@@ -543,7 +556,7 @@ async function submitTaskConversation(
       }
     } else {
       if (referencedArtifacts.value.length) {
-        ElMessage.warning('引用的成果需要交给 Agent 处理；只评论时请先移除引用。')
+        ElMessage.warning(`引用的成果需要 @${taskAgentLabel.value} 处理；只评论时请先移除引用。`)
         return
       }
       const setProgress = asProgress.value && canSetProgressFromConversation.value
@@ -553,7 +566,7 @@ async function submitTaskConversation(
       }
       if (payload.files.length) {
         ElMessage.warning(isAgentTaskConversation.value
-          ? '评论不支持附件；需要 Agent 处理文件时请选择“交给 Agent”。'
+          ? `评论不支持附件；需要 Agent 处理文件时请 @${taskAgentLabel.value}。`
           : '任务对话中的发言暂不支持附件，请上传到共享文件后在发言中说明。')
         return
       }
@@ -1087,30 +1100,7 @@ watch(
             任务信息读取失败：{{ projectTaskError }}
             <el-button link type="primary" @click="reloadProjectTask">重试</el-button>
           </p>
-          <div v-if="canWriteSession && inTaskConversation" class="task-conversation-modes" data-testid="task-conversation-modes">
-            <div v-if="isAgentTaskConversation" class="task-conversation-modes__switch" role="radiogroup" aria-label="发送方式">
-              <button
-                type="button"
-                role="radio"
-                data-testid="task-send-agent"
-                :aria-checked="effectiveSendMode === 'agent'"
-                :disabled="threadHasActiveRun || agentTaskDone"
-                :class="{ 'is-active': effectiveSendMode === 'agent' }"
-                @click="sendMode = 'agent'"
-              >
-                交给 {{ taskAgentLabel }}
-              </button>
-              <button
-                type="button"
-                role="radio"
-                data-testid="task-send-comment"
-                :aria-checked="effectiveSendMode === 'comment'"
-                :class="{ 'is-active': effectiveSendMode === 'comment' }"
-                @click="sendMode = 'comment'"
-              >
-                仅评论
-              </button>
-            </div>
+          <div v-if="canWriteSession && inTaskConversation && (isEmployeeTaskConversation || canCompleteFromConversation)" class="task-conversation-modes" data-testid="task-conversation-modes">
             <el-checkbox
               v-if="canSetProgressFromConversation"
               v-model="asProgress"
@@ -1119,12 +1109,8 @@ watch(
             >
               设为当前进展
             </el-checkbox>
-            <span v-else class="task-conversation-modes__hint" data-testid="task-send-hint">
-              <template v-if="isEmployeeTaskConversation">发言对空间成员可见，不会触发 Agent</template>
-              <template v-else-if="threadHasActiveRun">{{ taskAgentLabel }} 执行中，暂时只能评论</template>
-              <template v-else-if="agentTaskDone">任务已完成，暂时只能评论</template>
-              <template v-else-if="effectiveSendMode === 'agent'">{{ taskNotStarted ? '发送即开始执行' : '发送后交给 Agent 继续处理' }}</template>
-              <template v-else>评论对空间成员可见，不会触发 Agent</template>
+            <span v-else-if="isEmployeeTaskConversation" class="task-conversation-modes__hint" data-testid="task-send-hint">
+              发言对空间成员可见，不会触发 Agent
             </span>
             <el-button
               v-if="canCompleteFromConversation"
@@ -1141,7 +1127,7 @@ watch(
           <RunComposer
             v-if="canWriteSession"
             :referenced-artifacts="inTaskConversation ? referencedArtifacts : []"
-            :mention-options="isTeamSession && !inTaskConversation ? mentionOptions : []"
+            :mention-options="inTaskConversation ? taskMentionOptions : isTeamSession ? mentionOptions : []"
             :files-require-mention="isTeamSession && !taskThreadAgentId && !inTaskConversation"
             :placeholder="taskComposerPlaceholder"
             @remove-reference="removeReferencedArtifact"
@@ -1639,41 +1625,10 @@ watch(
   margin-bottom: 8px;
 }
 
-.task-conversation-modes__switch {
-  display: inline-flex;
-  padding: 3px;
-  border-radius: 9px;
-  background: #f2f3f4;
-}
 
-.task-conversation-modes__switch button {
-  height: 26px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 7px;
-  color: #6b6f6c;
-  background: transparent;
-  cursor: pointer;
-  font: inherit;
-  font-size: var(--dsh-font-size-micro);
-}
 
-.task-conversation-modes__switch button.is-active {
-  color: #1d201e;
-  background: #fff;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
-  font-weight: 600;
-}
 
-.task-conversation-modes__switch button:disabled {
-  color: #a6a9ad;
-  cursor: not-allowed;
-}
 
-.task-conversation-modes__switch button:focus-visible {
-  outline: 2px solid #7bb8a6;
-  outline-offset: 1px;
-}
 
 .task-conversation-modes__hint {
   color: #8a8e8b;

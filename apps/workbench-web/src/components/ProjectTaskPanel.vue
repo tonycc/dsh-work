@@ -471,7 +471,8 @@ defineExpose({ reload: load })
   >
     <template v-if="!detailTaskId">
     <!-- 列表为空时由空状态提供“新建任务”，工具栏只在有任务时出现，不重复创建入口。 -->
-    <header v-if="canWrite && tasks.length" class="project-tasks__toolbar">
+    <!-- 协作模式的“新建任务”固定在群组标题行，这里不重复。 -->
+    <header v-if="canWrite && tasks.length && !collab" class="project-tasks__toolbar">
       <el-button data-testid="project-task-create" :icon="Plus" @click="openCreate">
         新建任务
       </el-button>
@@ -609,7 +610,7 @@ defineExpose({ reload: load })
       </el-button>
     </template>
     <el-empty v-else description="还没有任务">
-      <template v-if="canWrite">
+      <template v-if="canWrite && !collab">
         <p class="project-tasks__muted">从简报出发拆出第一项任务，交给同事或 Agent。</p>
         <el-button data-testid="project-task-create" type="primary" :icon="Plus" @click="openCreate">新建任务</el-button>
       </template>
