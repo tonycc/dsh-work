@@ -19,7 +19,6 @@ import {
 
 import { AppLogo } from '@dsh-work/ui-core'
 import DingTalkFlashBanner from '@/components/DingTalkFlashBanner.vue'
-import ModeSwitchMenu from '@/components/ModeSwitchMenu.vue'
 import NotificationCenter from '@/components/NotificationCenter.vue'
 import { useMediaQuery } from '@/composables/useMediaQuery'
 import { useWorkbenchBootstrap } from '@/composables/useWorkbenchBootstrap'
@@ -144,9 +143,7 @@ onMounted(() => {
   <div class="collab-shell" :class="{ 'collab-shell--app': authStore.inAndroidApp, 'collab-shell--immersive': immersive, 'collab-shell--host-nav': hostNavBar, 'collab-shell--keep-back': hostNavBar && chatPage && !hasInAppBack }">
     <aside v-if="!authStore.inAndroidApp" class="collab-rail">
       <div class="collab-rail__logo">
-        <ModeSwitchMenu placement="right-start">
-          <AppLogo compact />
-        </ModeSwitchMenu>
+        <AppLogo compact />
       </div>
 
       <nav class="collab-rail__nav" aria-label="协作模式主导航">
@@ -223,7 +220,7 @@ onMounted(() => {
 .collab-shell {
   --collab-rail-width: 56px;
   --collab-tabbar-height: 60px;
-  /* 与工作模式侧栏（EmployeeShell）同一组中性色；协作模式各页面的选中、悬停与筛选也取这里。 */
+  /* 侧栏中性色；协作模式各页面的选中、悬停与筛选也取这里。 */
   --collab-nav-bg: #f4f4f2;
   --collab-nav-border: #e7e7e5;
   --collab-nav-text: #464744;

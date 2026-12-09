@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 
 /**
- * 员工端双模式 S5a（e2e/TEST-CATALOG.md MODE-E2E-01～04，P0 浏览器冒烟）。
- * 冒烟服务的偏好存放在内存里，每个用例前重置，测试身份从缺省的工作模式开始。
+ * 员工端协作模式（e2e/catalog/collab-mode.md，P0 浏览器冒烟）。2026-12 工作模式（A）下线，
+ * 员工端只有协作模式，A 的地址只保留为跳转。
  */
 
 test.beforeEach(async ({ page }) => {
@@ -15,77 +15,24 @@ async function enableSkillCreator(page: Page) {
   expect(enabled.ok()).toBeTruthy()
 }
 
-async function chooseMode(page: Page, label: '工作模式' | '协作模式') {
-  await page.getByRole('button', { name: '切换模式' }).click()
-  await page.getByRole('menuitem', { name: new RegExp(label) }).click()
-}
-
 async function switchToCollab(page: Page) {
-  await page.goto('/workbench')
-  await chooseMode(page, '协作模式')
-  await expect(page).toHaveURL(/\/c\/chats$/)
+  await page.goto('/c/chats')
+  await expect(page.getByRole('navigation', { name: '协作模式主导航' })).toBeVisible()
 }
 
-/** 浏览器窄屏（≤820px）与钉钉窄屏相同：固定协作模式，不需要也不能切换。 */
+/** 浏览器窄屏（≤820px）与钉钉窄屏使用同一套布局与导航。 */
 async function openNarrow(page: Page, width = 375, height = 760) {
   await page.setViewportSize({ width, height })
-  await page.goto('/workbench')
+  await page.goto('/c/chats')
   await expect(page).toHaveURL(/\/c\/chats$/)
 }
 
-test('MODE-E2E-01: never-switched employees land in work mode and see the logo mode menu', async ({ page }) => {
-  await page.goto('/workbench')
-  const navigation = page.getByRole('navigation', { name: '员工工作台主导航' })
-  await expect(navigation.getByRole('button')).toHaveText(['新对话', 'Skill 广场', 'AI 同事', '项目空间', '知识库', '定时任务'])
-
-  await page.getByRole('button', { name: '切换模式' }).click()
-  await expect(page.getByRole('menuitem', { name: /工作模式.*当前模式/ })).toBeVisible()
-  await expect(page.getByRole('menuitem', { name: /协作模式/ })).not.toContainText('当前模式')
-  await expect(page.getByText('按账号记住选择；两种模式数据相同')).toBeVisible()
-
-  // 点击菜单外关闭（键盘打开时焦点在菜单内，Esc 同样关闭）。
-  await page.getByRole('heading', { level: 1 }).first().click()
-  await expect(page.getByRole('menuitem', { name: /协作模式/ })).toBeHidden()
-  await expect(page).toHaveURL(/\/workbench$/)
-})
-
-test('MODE-E2E-02: switching to collaboration mode is remembered per account', async ({ page, browser }) => {
-  await switchToCollab(page)
-  await expect(page.getByRole('navigation', { name: '协作模式主导航' })).toBeVisible()
-  await expect(page.getByRole('navigation', { name: '员工工作台主导航' })).toHaveCount(0)
-
-  await page.reload()
+test('MODE-E2E-01: employees land in the collaboration shell and there is no mode switch', async ({ page }) => {
+  await page.goto('/')
   await expect(page).toHaveURL(/\/c\/chats$/)
   await expect(page.getByRole('navigation', { name: '协作模式主导航' })).toBeVisible()
-
-  // 另一台设备：没有本地缓存，以服务端偏好为准。
-  const otherDevice = await browser.newContext()
-  try {
-    const otherPage = await otherDevice.newPage()
-    await otherPage.goto('/workbench')
-    await expect(otherPage).toHaveURL(/\/c\/chats$/)
-    await expect(otherPage.getByRole('navigation', { name: '协作模式主导航' })).toBeVisible()
-  } finally {
-    await otherDevice.close()
-  }
-
-  await chooseMode(page, '工作模式')
-  await expect(page).toHaveURL(/\/workbench$/)
-  await expect(page.getByRole('navigation', { name: '员工工作台主导航' })).toBeVisible()
-  await page.reload()
-  await expect(page.getByRole('navigation', { name: '员工工作台主导航' })).toBeVisible()
-})
-
-test('MODE-E2E-02: a failed save keeps the current mode', async ({ page }) => {
-  await page.route('**/api/workbench/v1/me/preferences', route =>
-    route.request().method() === 'PUT'
-      ? route.fulfill({ status: 503, json: { error: { code: 'dependency_unavailable', message: '偏好服务暂不可用' } } })
-      : route.fallback())
-  await page.goto('/workbench')
-  await chooseMode(page, '协作模式')
-  await expect(page.getByText(/切换模式失败|偏好服务暂不可用/).first()).toBeVisible()
-  await expect(page).toHaveURL(/\/workbench$/)
-  await expect(page.getByRole('navigation', { name: '员工工作台主导航' })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: '员工工作台主导航' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '切换模式' })).toHaveCount(0)
 })
 
 test('MODE-E2E-03: collaboration shell has five entries and an avatar menu for shared pages', async ({ page }) => {
@@ -144,7 +91,7 @@ test('NC-03: the rail bell above the avatar opens notifications and a mention op
   await expect(page).toHaveURL(/\/c\/chats\/group\/ws-supply$/)
   await expect(page.getByRole('button', { name: '通知，1 条未读' })).toBeVisible()
 
-  // 被加入项目进入群组；任务通知打开群组内的任务详情（A 地址经路由守卫映射）。
+  // 被加入项目进入群组；任务通知打开群组内的任务详情。
   await page.getByRole('button', { name: '通知，1 条未读' }).click()
   await panel.getByRole('button', { name: /把你加入了项目/ }).click()
   await expect(page).toHaveURL(/\/c\/chats\/group\/ws-supply$/)
@@ -193,7 +140,7 @@ test('MODE-E2E-18: in collaboration mode the Skill plaza starts a new conversati
   await expect(page.getByRole('status').filter({ hasText: '已选用 Skill“订单分析”，发送后将开始新的对话。' })).toBeVisible()
   await expect(page.getByLabel('对话输入')).toHaveValue('分析本月订单交付风险。')
 
-  // 发送：经与工作模式“新对话”相同的创建会话入口开启新会话并选用该 Skill，不指定 AI 同事，由服务端选择
+  // 发送：经创建会话入口开启新会话并选用该 Skill，不指定 AI 同事，由服务端选择
   // （冒烟服务不创建会话，只核对请求；发送成功后的落地由组件单测覆盖）。
   const isCreate = (request: { method(): string; url(): string }) => request.method() === 'POST' && /\/api\/workbench\/v1\/sessions$/.test(request.url())
   const created = page.waitForRequest(isCreate)
@@ -214,8 +161,7 @@ test('MODE-E2E-18: in collaboration mode the Skill plaza starts a new conversati
   expect(withoutSkill).not.toHaveProperty('skillId')
 })
 
-test('MODE-E2E-03: on narrow screens the browser uses the same tab bar as DingTalk, locked to collaboration mode', async ({ page }) => {
-  // 冒烟身份从缺省的工作模式开始：窄屏直接进入协作模式，不显示网页顶栏与模式菜单。
+test('MODE-E2E-03: on narrow screens the browser uses the same tab bar as DingTalk', async ({ page }) => {
   await openNarrow(page)
   const navigation = page.getByRole('navigation', { name: '协作模式主导航' })
   await expect(navigation.getByRole('button')).toHaveText(['对话', '通讯录', '知识库', /我的/])
@@ -247,14 +193,11 @@ test('MODE-E2E-03: on narrow screens the browser uses the same tab bar as DingTa
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
   expect(overflow).toBeLessThanOrEqual(0)
 
-  // 窄屏不改偏好：窗口变宽后回到工作模式（共用页地址不变，只换壳层）。
   await page.setViewportSize({ width: 1280, height: 800 })
-  await expect(page.getByRole('navigation', { name: '员工工作台主导航' })).toBeVisible()
-  await page.goto('/c/chats')
-  await expect(page).toHaveURL(/\/workbench/)
+  await expect(navigation.getByRole('button')).toHaveCount(5)
 })
 
-test('MODE-E2E-04: work-mode links, bookmarks and notifications land on the collaboration counterpart', async ({ page }) => {
+test('MODE-E2E-04: work-mode links and bookmarks land on the collaboration counterpart', async ({ page }) => {
   await switchToCollab(page)
   for (const [from, to] of [
     ['/workbench', /\/c\/chats$/],
@@ -274,27 +217,6 @@ test('MODE-E2E-04: work-mode links, bookmarks and notifications land on the coll
     await expect(page).toHaveURL(to)
   }
   await expect(page.getByRole('navigation', { name: '协作模式主导航' })).toBeVisible()
-})
-
-test('MODE-E2E-04: collaboration links map back in work mode and switching keeps the place', async ({ page }) => {
-  for (const [from, to] of [
-    ['/c/chats', /\/workbench$/],
-    ['/c/groups', /\/workspaces$/],
-    ['/c/agents/agent-ops', /\/agents$/],
-    ['/c/chats/group/ws-supply?tab=files', /\/workspaces\/ws-supply\?tab=files$/],
-    ['/c/unknown', /\/workbench$/],
-  ] as const) {
-    await page.goto(from)
-    await expect(page).toHaveURL(to)
-  }
-
-  await page.goto('/workspaces/ws-supply?tab=files')
-  await expect(page.getByRole('tab', { name: /共享文件/ })).toHaveAttribute('aria-selected', 'true')
-  await chooseMode(page, '协作模式')
-  await expect(page).toHaveURL(/\/c\/chats\/group\/ws-supply\?tab=files$/)
-  await chooseMode(page, '工作模式')
-  await expect(page).toHaveURL(/\/workspaces\/ws-supply\?tab=files$/)
-  await expect(page.getByRole('tab', { name: /共享文件/ })).toHaveAttribute('aria-selected', 'true')
 })
 
 test('MODE-E2E-06: the chat list groups personal conversations by AI colleague and lists groups', async ({ page }) => {
@@ -371,12 +293,6 @@ test('MODE-E2E-08: conversation links land on the owning chat, missing ones expl
   await expect(page).toHaveURL(/\/c\/chats\/agent\/dsh-work-assistant\?session=session-0991$/)
   await expect(page.getByRole('region', { name: '查询委外加工发料制度 · ', exact: false })).toBeVisible()
 
-  await chooseMode(page, '工作模式')
-  await expect(page).toHaveURL(/\/conversations\/session-0991$/)
-
-  await chooseMode(page, '协作模式')
-  // 等切换完成再跳转，否则链接仍按工作模式解析。
-  await expect(page).toHaveURL(/\/c\//)
   await page.goto('/conversations/run-does-not-exist')
   await expect(page).toHaveURL(/\/c\/chats$/)
   await expect(page.getByText('对话不存在或你没有访问权限')).toBeVisible()
@@ -420,17 +336,12 @@ test('MODE-E2E-09/10: a group shows its chat timeline, the shared tabs and the g
 
   await page.getByRole('tab', { name: /^文件/ }).click()
   await expect(page).toHaveURL(/\/c\/chats\/group\/ws-supply\?tab=files$/)
-  // 文件页签就是工作模式的“共享文件”页签内容（同一组件）。
   await expect(page.locator('#workspace-panel-files').getByText('八月生产计划_v3.xlsx', { exact: true })).toBeVisible()
 
   await page.getByRole('button', { name: '群信息', exact: true }).click()
   await expect(page).toHaveURL(/info=1/)
   await expect(page.getByText('群信息', { exact: true }).last()).toBeVisible()
   await expect(page.getByText('项目简报').first()).toBeVisible()
-
-  // 切回工作模式：所在页签映射回项目空间的同一页签。
-  await chooseMode(page, '工作模式')
-  await expect(page).toHaveURL(/\/workspaces\/ws-supply\?tab=files$/)
 })
 
 test('MODE-E2E-20: the group title row holds the tabs and 新建任务; narrow screens put the tabs on their own row', async ({ page }) => {
@@ -489,7 +400,7 @@ test('MODE-E2E-15: the group header adds members with the same picker as creatin
   await expect(dialog).toBeHidden()
 })
 
-test('MODE-E2E-10: task details open inside the group and map to work mode', async ({ page }) => {
+test('MODE-E2E-10: task details open inside the group and old task links land there', async ({ page }) => {
   const created = await page.request.post('/api/workbench/v1/workspaces/ws-supply/project-tasks', {
     data: { title: 'MODE-10 冒烟任务', assignee: { type: 'employee', id: 'U00001' } },
   })
@@ -599,7 +510,7 @@ test('MODE-E2E-11: AI colleague and group directories open the matching chats', 
   await expect(page).toHaveURL(/\/c\/chats\/group\/ws-supply\?info=1$/)
 })
 
-test('MODE-E2E-12: creating a group or project space requires choosing an AI colleague', async ({ page }) => {
+test('MODE-E2E-12: creating a group requires choosing an AI colleague', async ({ page }) => {
   await switchToCollab(page)
   await page.goto('/c/groups')
   await page.getByRole('button', { name: '新建群组' }).click()
@@ -617,14 +528,6 @@ test('MODE-E2E-12: creating a group or project space requires choosing an AI col
   await expect(submit).toBeDisabled()
   await dialog.getByRole('button', { name: '取消' }).click()
   await expect(dialog).toBeHidden()
-
-  await chooseMode(page, '工作模式')
-  // 偏好保存成功后才切换并离开协作模式地址；先等切换完成，否则随后的跳转仍按协作模式重定向。
-  await expect(page).not.toHaveURL(/\/c\//)
-  await page.goto('/workspaces')
-  await page.getByRole('button', { name: '创建项目空间' }).click()
-  const workDialog = page.getByRole('dialog', { name: '创建项目空间' })
-  await expect(workDialog.getByRole('region', { name: 'AI 同事' })).toBeVisible()
 })
 
 test('MODE-E2E-14: the new-group picker selects AI colleagues and colleagues together', async ({ page }) => {
@@ -681,12 +584,8 @@ test('MODE-E2E-13: unread counts show in the chat list and clear when the conver
   await expect(list.getByRole('button', { name: /供应链经营分析/ }).first().getByTestId('conversation-unread')).toHaveCount(0)
 })
 
-test('MODE-E2E-17: an @ mention shows in both modes and clears when the group is opened', async ({ page }) => {
+test('MODE-E2E-17: an @ mention shows in the chat list and clears when the group is opened', async ({ page }) => {
   // 冒烟夹具预置一条 @ 测试身份的未读提醒（ws-supply）；登记与成员校验由 MODE-API-04 集成测试覆盖。
-  await page.goto('/workspaces')
-  await expect(page.getByRole('button', { name: /供应链经营分析/ }).getByTestId('workspace-card-mention')).toHaveText('有人@我')
-  await expect(page.getByRole('button', { name: /月度经营复盘/ }).getByTestId('workspace-card-mention')).toHaveCount(0)
-
   await switchToCollab(page)
   const navigation = page.getByRole('navigation', { name: '协作模式主导航' })
   await expect(navigation.getByRole('button', { name: '对话，有人@我' })).toBeVisible()
@@ -740,7 +639,7 @@ test('MODE-E2E-19: inside the Android App the WebView is locked to collaboration
 })
 
 test('MODE-E2E-03: inside DingTalk on a phone, chats fill the screen and inputs do not trigger iOS focus zoom', async ({ browser, baseURL }) => {
-  // 钉钉 iOS 容器：UA 含 DingTalk（锁定协作模式），触屏设备（命中 touch.css 的触屏规则）。
+  // 钉钉 iOS 容器：UA 含 DingTalk，触屏设备（命中 touch.css 的触屏规则）。
   const context = await browser.newContext({
     baseURL,
     viewport: { width: 375, height: 760 },

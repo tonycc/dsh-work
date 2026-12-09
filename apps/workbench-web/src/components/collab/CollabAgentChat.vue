@@ -192,13 +192,19 @@ function segmentLabel(segment: AgentConversationSegment) {
  */
 const RUN_FETCH_CONCURRENCY = 4
 
-/** 读取分段最近一次执行；已缓存的终态执行不重复请求。 */
+/**
+ * 本页已按详情读过的执行。启动时的最近执行列表也会写入同一缓存，但列表不带推荐、Skill 草稿、
+ * 提问与计划卡片，所以只有按详情读过的终态执行才不再重复请求。
+ */
+const detailedRuns = new Set<string>()
+
+/** 读取分段最近一次执行；本页已按详情读过的终态执行不重复请求。 */
 async function ensureRuns(list: AgentConversationSegment[]) {
   const pending = list.filter((segment) => {
     const runId = segment.latestRun?.id
     if (!runId) return false
     const cached = taskStore.getTask(runId)
-    return !(cached && ['succeeded', 'failed', 'cancelled'].includes(cached.status))
+    return !(detailedRuns.has(runId) && cached && ['succeeded', 'failed', 'cancelled'].includes(cached.status))
   })
   let next = 0
   const worker = async () => {
@@ -210,7 +216,7 @@ async function ensureRuns(list: AgentConversationSegment[]) {
 async function ensureRun(segment: AgentConversationSegment) {
   const runId = segment.latestRun!.id
   try {
-    await taskStore.refreshRun(runId)
+    if (await taskStore.refreshRun(runId)) detailedRuns.add(runId)
     delete segmentErrors.value[segment.sessionId]
   } catch (cause) {
     if (!taskStore.getTask(runId)) {

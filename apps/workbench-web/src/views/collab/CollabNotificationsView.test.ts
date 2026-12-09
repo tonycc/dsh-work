@@ -5,7 +5,6 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { describe, expect, it, vi } from 'vitest'
 
 import { workbenchApi } from '@/api/client'
-import { useUiModeStore } from '@/stores/ui-mode'
 import type { UserNotification } from '@/types/domain'
 import CollabNotificationsView from './CollabNotificationsView.vue'
 
@@ -37,7 +36,6 @@ function mention(overrides: Partial<UserNotification> = {}): UserNotification {
 
 async function mountView() {
   setActivePinia(createPinia())
-  useUiModeStore().mode = 'collab'
   const page = { template: '<div />' }
   const router = createRouter({
     history: createMemoryHistory(),

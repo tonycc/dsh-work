@@ -30,7 +30,7 @@
 **spec：** `e2e/personal-integration/skill-creator.spec.ts`、`apps/workbench-web/src/components/conversation/conversation-components.test.ts`
 
 1. 员工向 dsh-work 助手说想把常用做法做成 Skill，回复下出现推荐 Skill 创建专家的卡片；点“去聊天”进入与专家的新对话，问题已预填、未发送。（合成 Runtime 以 `P1-推荐同事-Skill创建` 经推荐服务登记推荐；真实 DSH 中助手是否据专家的说明与示例问题推荐，在 `SKC-P2` 验收。推荐机制本身由 `REC-01` 覆盖。）
-2. 发送后回复下方出现草稿卡片：名称、说明、文件清单（脚本单独标注）、包校验结论、可展开的 SKILL.md 预览与“提交审核”；不声称平台验证过试跑。A 工作模式与 B 单聊一致。
+2. 发送后回复下方出现草稿卡片：名称、说明、文件清单（脚本单独标注）、包校验结论、可展开的 SKILL.md 预览与“提交审核”；不声称平台验证过试跑。
 3. 点“提交审核”：卡片变为“待审核”，出现“撤回提交”；刷新后状态不变。
 4. 点“撤回提交”：卡片回到草稿状态，可再次提交。
 5. 从 Skill 广场点“创建 Skill”，进入与 Skill 创建专家的新对话，没有预填。（由 `SKC-04` 覆盖。）
@@ -42,14 +42,13 @@
 
 **优先级：** P0 · **角色：** 员工 · **运行层级：** P0 冒烟服务（测试身份、内存数据）<br>
 **前置数据：** 冒烟数据中一个开启“可创建 Skill”、员工角色可见的 Skill 创建专家；默认停用（不改变其他用例“只有一位 AI 同事”的前提），用例先经管理端接口启用<br>
-**spec：** `e2e/personal-workbench.spec.ts`、`e2e/collab-mode.spec.ts`、`apps/workbench-web/src/views/catalog-views.test.ts`；`canCreateSkills` 取值见 `server/src/infrastructure/postgres/skill-submission.integration.test.ts`
+**spec：** `e2e/collab-mode.spec.ts`、`apps/workbench-web/src/views/catalog-views.test.ts`；`canCreateSkills` 取值见 `server/src/infrastructure/postgres/skill-submission.integration.test.ts`
 
-1. A 工作模式打开 Skill 广场，分类筛选旁有“创建 Skill”。
-2. 点击后进入新对话，已选中 Skill 创建专家，显示其欢迎语，输入框为空。
-3. B 协作模式从头像菜单打开 Skill 广场，点“创建 Skill”进入与 Skill 创建专家的单聊，输入框为空。
-4. 员工可用的 AI 同事中没有开启“可创建 Skill”的，或 AI 同事读取失败时，不显示入口，Skill 列表照常（组件单测）。
+1. 从头像菜单打开 Skill 广场，分类筛选旁有“创建 Skill”。
+2. 点“创建 Skill”进入与 Skill 创建专家的单聊，输入框为空。
+3. 员工可用的 AI 同事中没有开启“可创建 Skill”的，或 AI 同事读取失败时，不显示入口，Skill 列表照常（组件单测）。
 
-**验收：** 入口按“可创建 Skill”开关找到 Agent，不写死标识；两种模式各进入对应的新对话；不预填问题。
+**验收：** 入口按“可创建 Skill”开关找到 Agent，不写死标识；进入与它的单聊；不预填问题。
 
 ### SKC-02 管理员审核员工提交：看内容与试运行证据，通过时选择可见范围或填写原因拒绝
 
