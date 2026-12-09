@@ -53,20 +53,9 @@
 
 **验收：** 旧链接都落到对应页面，不出现 404 或空白页。
 
-### MODE-API-01 用户偏好接口（S5a）
+### MODE-API-01 （已移除）用户偏好接口（S5a）
 
-**优先级：** P1
-**角色：** 员工 A、员工 B（受控测试身份）
-**运行层级：** 专用可丢弃 PostgreSQL（服务端集成测试，经 HTTP 路由）
-**前置数据：** 迁移后的空库
-**spec：** `server/src/http/user-preferences-api.integration.test.ts`（`pnpm test:integration src/http/user-preferences-api.integration.test.ts`）
-
-1. 从未保存过偏好的员工 `GET /api/workbench/v1/me/preferences`：返回 `uiMode = work`。
-2. `PUT` `{ "uiMode": "collab" }` 后再 `GET`：返回 `collab` 与更新时间；重复 `PUT` 同值幂等。
-3. `PUT` 非法值（缺失、`dark`、非字符串、多余字段）返回 422，偏好不变。
-4. 员工 A 的偏好不影响员工 B；未登录请求被拒绝。
-
-**验收：** 偏好按账号保存在服务端；缺省为工作模式；接口与 OpenAPI 一致。2026-12 工作模式下线后网页不再读取或写入这一偏好，接口保留待清理。
+2026-12 工作模式下线后界面模式偏好不再使用，接口与 `user_preferences` 表已删除（设计方案 14.8，迁移 0174）。
 
 ### MODE-E2E-05 （已退役）组件拆分后工作模式不变（S5b）
 

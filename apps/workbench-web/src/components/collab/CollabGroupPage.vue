@@ -4,7 +4,6 @@ import { useRoute, useRouter } from 'vue-router'
 
 import CollabGroupHeader from './CollabGroupHeader.vue'
 import CollabGroupTimeline from './CollabGroupTimeline.vue'
-import { collabSpaceRoutes, provideSpaceRoutes } from '@/composables/space-routes'
 import type { WorkspaceFile } from '@/types/domain'
 import WorkspaceEntryView from '@/views/WorkspaceEntryView.vue'
 
@@ -17,9 +16,6 @@ const props = defineProps<{ workspaceId: string }>()
 const emit = defineEmits<{ back: [] }>()
 const route = useRoute()
 const router = useRouter()
-
-// 任务详情、任务对话与执行详情中的链接都留在群组内（/c/chats/group/:id/...）。
-provideSpaceRoutes(collabSpaceRoutes)
 
 const infoOpen = computed(() => route.query.info === '1')
 const addMembersRequest = ref(0)
@@ -71,7 +67,6 @@ function useFile(file: WorkspaceFile) {
   <div class="collab-group-page">
     <WorkspaceEntryView
       :key="workspaceId"
-      layout="collab"
       :info-open="infoOpen"
       :add-members-request="addMembersRequest"
       :create-task-request="createTaskRequest"

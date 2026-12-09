@@ -24,9 +24,7 @@ import { registerWorkbenchAgentRoutes } from '../../http/workbench/agent-routes.
 import { registerConversationTargetRoutes } from '../../http/workbench/conversation-target-routes.ts'
 import { registerWorkspaceTimelineRoutes } from '../../http/workbench/workspace-timeline-routes.ts'
 import { PostgresWorkspaceTimelineService } from '../../modules/workbench/application/postgres-workspace-timeline-service.ts'
-import { registerUserPreferenceRoutes } from '../../http/workbench/preference-routes.ts'
 import { PostgresConversationTargetService } from '../../modules/workbench/application/postgres-conversation-target-service.ts'
-import { PostgresUserPreferenceService } from '../../modules/workbench/application/postgres-user-preference-service.ts'
 import { Router, envelope, requireRequestIdentity } from '../../http/router.ts'
 import { AgentRecommendationService } from '../../modules/agent/agent-recommendation-service.ts'
 import { registerConversationRoutes } from '../../http/workbench/conversation-routes.ts'
@@ -158,7 +156,6 @@ export async function personalWorkbenchFixture(prefix: string, options: {
     registerWorkbenchAgentRoutes(router, agents, auth)
     registerAutomationRoutes(router, automationService)
     // 员工端双模式（S5）：浏览器旅程需要与生产同一组偏好与对话对象接口。
-    registerUserPreferenceRoutes(router, new PostgresUserPreferenceService(db.client))
     registerConversationTargetRoutes(router, new PostgresConversationTargetService(db.client, agents), auth)
     router.get('/api/workbench/v1/session', (_request, context) => {
       const identity = requireRequestIdentity(context, 'workbench')

@@ -29,7 +29,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   'update:open': [boolean]
-  /** 引用某个版本到新对话；宿主负责把该版本的不可变对象 id 交给 ConversationStarter。 */
+  /** 引用某个版本到新对话；宿主负责把该版本的不可变对象 id 交给群聊输入区。 */
   reference: [WorkspaceFileVersion]
 }>()
 

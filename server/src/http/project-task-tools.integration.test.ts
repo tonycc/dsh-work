@@ -368,7 +368,7 @@ test('截止日期早于今天（按运行时区）时拒绝写入并报告未�
 
 test('系统运行 purpose 拒绝装配路径上的调用', async () => {
   await assert.rejects(
-    () => tools.list({}, { ...manifest(space.member), purpose: 'project-archive' }, signal),
+    () => tools.list({}, { ...manifest(space.member), purpose: 'session-summary' }, signal),
     /系统或管理运行/,
   )
 })

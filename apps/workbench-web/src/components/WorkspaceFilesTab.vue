@@ -107,7 +107,7 @@ watch(versionDialogOpen, (open) => {
 })
 
 /**
- * 按版本引用到新对话：`ConversationStarter.useWorkspaceFile(file)` 用传入对象的
+ * 按版本引用到群聊：宿主用传入对象的
  * `id` 作为引用的不可变对象 id，因此这里必须传该版本的 `fileId`
  * （`toVersionFileReference`），历史 Run 才能追溯实际输入版本。
  */

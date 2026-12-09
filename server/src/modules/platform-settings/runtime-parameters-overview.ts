@@ -141,7 +141,7 @@ export function buildRuntimeParametersOverview(input: RuntimeParametersOverviewI
     ['fixed.sizes', '大小上限', `产物 ${formatMegabytes(ARTIFACT_LIMITS.maxFileBytes)} / 合计 ${formatMegabytes(ARTIFACT_LIMITS.maxTotalBytes)} / ${ARTIFACT_LIMITS.maxFiles} 个 · 知识库文档 ${formatMegabytes(maxKnowledgeUploadBytes)} · Skill 包 ${formatMegabytes(MAX_SKILL_UPLOAD_BYTES)}`, 'builtin', '—', '不可修改（前后端共用）'],
     ['fixed.model_retry', '模型请求重试', `最多 ${MODEL_ROUTE_RETRY_POLICY.maxRetries} 次`, 'builtin', '—', '不可修改（与 DSH 耦合）'],
     ['fixed.tool_timeouts', '平台工具超时', `${Math.min(...toolTimeouts)}～${Math.max(...toolTimeouts)} 秒`, 'builtin', '—', '不可修改（工具契约）'],
-    ['fixed.background_lanes', '后台车道并发', `发布试运行 ${backgroundLaneMaxConcurrent['agent-release-trial']} · 项目档案员 ${backgroundLaneMaxConcurrent['project-archive']} · 会话摘要 ${backgroundLaneMaxConcurrent['session-summary']}`, 'builtin', '—', '不可修改'],
+    ['fixed.background_lanes', '后台车道并发', `发布试运行 ${backgroundLaneMaxConcurrent['agent-release-trial']} · 会话摘要 ${backgroundLaneMaxConcurrent['session-summary']}`, 'builtin', '—', '不可修改'],
     ['fixed.automation_pending', '自动任务待执行上限', `每人 ${defaultAutomationConfig.userPendingLimit} · 全局 ${defaultAutomationConfig.globalPendingLimit}`, 'builtin', '—', '不可修改'],
     ['fixed.database_pool', '数据库连接池', String(DATABASE_POOL_SIZE), 'builtin', '—', '不可修改'],
     ['fixed.password_hash', '密码计算并发', '默认 min(4, CPU 核数)，至少 2', 'env', '重启后', '改环境变量后重启'],
