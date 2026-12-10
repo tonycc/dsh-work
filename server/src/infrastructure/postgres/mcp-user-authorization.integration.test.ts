@@ -310,7 +310,12 @@ test('UA-S1 作废：删除 Connector 与员工停用时删除个人授权与凭
          + (select count(*)::int from credential_secrets where tenant_id = ${tenantId} and credential_ref_id = any(${ids})) as count
   `)[0]?.count
 
-  await service.deleteMcpConnector({ connectorId: github.id, actor: adminId })
+  const audits: string[] = []
+  const audited = new PostgresMcpConnectorService(throwaway.client, undefined, {
+    appendAudit: async (_actor, action, _object, _result, _trace, detail) => { if (action === 'connector.mcp.delete') audits.push(detail) },
+  }, credentialSecrets)
+  await audited.deleteMcpConnector({ connectorId: github.id, actor: adminId })
+  assert.deepEqual(audits, ['删除 MCP Connector；所有 Agent 后续运行均停止使用；已删除 2 名员工的个人授权'])
   assert.equal(await credentialCount([erinGithub, frankGithub]), 0)
   assert.equal(await authorizationOf(github.id, erin), undefined)
   assert.equal(await authorizationOf(github.id, frank), undefined)

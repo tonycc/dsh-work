@@ -460,11 +460,13 @@ export class PostgresErrorRecordsService implements ErrorRecordsQueryPort {
 
   /** 上下文回执：当前 Attempt 的 Manifest 投影，加上本 Attempt 已激活的 Skill。 */
   private async contextReceipt(runId: string): Promise<ContextReceipt | null> {
-    const [attempt] = await this.database<{ id: string; manifest: unknown; manifestSha256: string | null; activated: string[]; egress: Array<{ host: string; ports: number[] }> | null }[]>`
+    const [attempt] = await this.database<{ id: string; manifest: unknown; manifestSha256: string | null; activated: string[]; egress: Array<{ host: string; ports: number[] }> | null; mcpSkips: Record<string, string> }[]>`
       select a.id, a.manifest, a.manifest_sha256 as "manifestSha256",
              coalesce(array(select s.skill_id || '@' || s.skill_version from skill_runtime_activations s
                              where s.tenant_id = a.tenant_id and s.attempt_id = a.id), '{}') as activated,
-             (select e.allowlist from attempt_egress_sessions e where e.tenant_id = a.tenant_id and e.attempt_id = a.id) as egress
+             (select e.allowlist from attempt_egress_sessions e where e.tenant_id = a.tenant_id and e.attempt_id = a.id) as egress,
+             coalesce((select jsonb_object_agg(k.connector_id, k.reason) from mcp_attempt_skips k
+                        where k.tenant_id = a.tenant_id and k.attempt_id = a.id), '{}'::jsonb) as "mcpSkips"
         from runs r
         join run_attempts a on a.tenant_id = r.tenant_id and a.id = r.current_attempt_id
        where r.tenant_id = ${tenantId} and r.id = ${runId}`
@@ -473,6 +475,7 @@ export class PostgresErrorRecordsService implements ErrorRecordsQueryPort {
       attemptId: attempt.id, manifest: attempt.manifest, manifestSha256: attempt.manifestSha256,
       activatedSkills: new Set(attempt.activated),
       ...(attempt.egress ? { egressAllowlist: attempt.egress } : {}),
+      skippedMcpConnectors: new Map(Object.entries(attempt.mcpSkips)),
     })
   }
 

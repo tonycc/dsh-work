@@ -149,7 +149,7 @@ flowchart LR
 | `tool_audit_logs` | 内置与平台工具调用审计 | 直接记录工具名称（`tool_name`） |
 | `connectors`、`connector_health_checks` | 连接器与健康检查 | 健康状态与配置分离 |
 | `mcp_connector_profiles` | MCP 连接器的发现清单与生效清单 | 只支持 Streamable HTTP；新增或输入 Schema 变化的 Tool 须确认后进入生效清单；员工个人 Token 的 Connector（`connectors.auth_type = 'user_token'`）没有清单，`token_instructions` 为员工获取 Token 的方法（迁移 0177，UA10） |
-| `mcp_user_authorizations` | 员工对个人 Token 的 Connector 的授权（迁移 0177，[MCP 员工个人授权方案](mcp-user-authorization-plan.md) 5.2） | 每个 Connector 每名员工一条；Token 存为该员工独占的凭据引用（`credential_ref_id` 唯一，删除凭据引用级联删除授权）；状态为有效或需要重新授权（启动前检查认证无效时标记，只改本次检查所用的凭据）；运行加载后记最近使用时间；删除 Connector 或停用员工时删除授权与密文 |
+| `mcp_user_authorizations` | 员工对个人 Token 的 Connector 的授权（迁移 0177，[MCP 员工个人授权方案](mcp-user-authorization-plan.md) 5.2） | 每个 Connector 每名员工一条；Token 存为该员工独占的凭据引用（`credential_ref_id` 唯一，删除凭据引用级联删除授权）；状态为有效或需要重新授权（启动前检查认证无效时标记，只改本次检查所用的凭据）；启动前检查通过时记最近使用时间；删除 Connector 或停用员工时删除授权与密文 |
 | `mcp_attempt_skips` | 运行时跳过的个人授权 Connector（迁移 0177） | 按 Attempt + Connector 唯一；原因为未授权、需要重新授权或连不上；Worker 启动时写入，同一 Attempt 再次启动时按本次结果覆盖，加载成功的删除；随 Attempt 删除 |
 | `credential_refs`、`credential_secrets` | 凭据引用与加密密文 | 密文为 AES-256-GCM；接口不回显、不导出密钥正文 |
 

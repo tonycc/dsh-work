@@ -898,6 +898,7 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
               executionToolchain: remoteExecution?.toolchain,
               ...(remoteExecution ? { executionWorkspace: workspaceDirectory } : {}),
               ...(egressGrant ? { egress: egressGrant } : {}),
+              mcpServers: (mcpConnections ?? []).map(connection => connection.snapshot.server_name),
             }),
             DSH_ALLOWED_TOOLS_JSON: JSON.stringify(record.manifest.tools.map(tool => tool.id)),
             DSH_MAX_TOOL_CALLS: String(record.manifest.limits.max_tool_calls),

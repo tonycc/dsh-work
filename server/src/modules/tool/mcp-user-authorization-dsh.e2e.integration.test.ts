@@ -2,7 +2,7 @@
  * MCP 员工个人授权方案 UA-S1（S1a）P1：受控真实 DSH 下，员工个人 Token 的 Connector 经各真实入口
  * 按发起人加载或跳过。一次性 PostgreSQL + 平台真实服务与 Run/Attempt 链路 + 执行容器中的真实 DSH，
  * 模型用经平台模型网关转发的本地假上游（按脚本调用工具，不连接真实厂商）；MCP 用本文件中的两个假服务：
- * 个人授权的服务按员工 Token 返回各自的数据，共享凭据的服务登记后新增一个未确认的工具。
+ * 个人授权的服务是有状态服务（按会话号），按员工 Token 返回各自的数据；共享凭据的服务登记后新增一个未确认的工具。
  *
  * Opt-in，不进 CI：`pnpm --filter @dsh-work/server test:ua:e2e`（设置 DSH_WORK_UA_P1_E2E=1）。
  * 需要 `.env` 的 DSH_RUNTIME_HOME（锁定版本的 DSH）、DSH_WORK_EXECUTION_IMAGE（已按摘要拉取的执行镜像）
@@ -67,7 +67,7 @@ const SHARED_LIST = 'public_notice_list'
 const SHARED_EXTRA = 'public_notice_delete'
 
 /** 假服务收到的一个请求：哪个 Token、哪种 JSON-RPC 方法、调用了哪个工具、HTTP 状态。 */
-interface ObservedRequest { token: string; method: string; tool?: string; status: number }
+interface ObservedRequest { token: string; method: string; tool?: string; status: number; session?: boolean }
 
 /** 读完请求体并解析 JSON-RPC 方法（批量请求取第一条）。 */
 async function readJsonRpc(request: IncomingMessage): Promise<{ body: unknown; method: string; tool?: string }> {
@@ -80,12 +80,13 @@ async function readJsonRpc(request: IncomingMessage): Promise<{ body: unknown; m
 }
 
 /**
- * 个人授权的假服务：有状态服务的写法，对不带会话号的认证探测（ping）返回 400；
- * 按 Token 识别员工并只返回该员工的数据。`initFail` 中的 Token 通过认证探测，但建立会话时被拒（401），
- * 模拟检查通过后在启动瞬间失效。其余 Token 一律 401。
+ * 个人授权的假服务：有状态的 MCP 服务（与 GitHub 等真实服务一样，`initialize` 时发会话号，之后的请求必须带上），
+ * 不带会话号的其他请求（包括认证探测的 ping）返回 400。按 Token 识别员工并只返回该员工的数据；会话只认建立它的 Token。
+ * `initFail` 中的 Token 通过认证探测，但建立会话时被拒（401），模拟检查通过后在启动瞬间失效。其余 Token 一律 401。
  */
 async function startPersonalService(owners: Map<string, string>, initFail: Set<string>) {
   const requests: ObservedRequest[] = []
+  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; token: string }>()
   const handle = async (request: IncomingMessage, response: ServerResponse) => {
     const token = (request.headers.authorization ?? '').replace(/^Bearer /, '')
     const { body, method, tool } = await readJsonRpc(request)
@@ -95,7 +96,16 @@ async function startPersonalService(owners: Map<string, string>, initFail: Set<s
     }
     const known = owners.has(token)
     if (!known && !initFail.has(token)) return reply(401, 'unauthorized')
-    if (method === 'ping' && !request.headers['mcp-session-id']) {
+    const sessionId = request.headers['mcp-session-id']
+    if (typeof sessionId === 'string') {
+      const session = sessions.get(sessionId)
+      if (!session) return reply(404, JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Session not found' } }))
+      if (session.token !== token) return reply(401, 'session belongs to another token')
+      requests.push({ token, method, tool, status: 200, session: true })
+      await session.transport.handleRequest(request, response, body)
+      return
+    }
+    if (method !== 'initialize') {
       return reply(400, JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Bad Request: No valid session ID provided' } }))
     }
     if (!known) return reply(401, 'token revoked')
@@ -108,12 +118,29 @@ async function startPersonalService(owners: Map<string, string>, initFail: Set<s
     mcp.registerTool(PERSONAL_EXTRA, { description: 'Archive one of the current user\'s items.', inputSchema: {} }, async () => (
       { content: [{ type: 'text', text: `archived by ${owner}` }] }
     ))
-    const transport = new StreamableHTTPServerTransport({})
-    response.on('close', () => { void transport.close(); void mcp.close() })
+    const transport: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: () => randomUUID(),
+      onsessioninitialized: id => { sessions.set(id, { transport, token }) },
+    })
+    // McpServer.close 会关闭 transport 并再次触发 onclose：只处理一次，避免互相递归。
+    let closed = false
+    transport.onclose = () => {
+      if (closed) return
+      closed = true
+      if (transport.sessionId) sessions.delete(transport.sessionId)
+      void mcp.close()
+    }
     await mcp.connect(transport)
     await transport.handleRequest(request, response, body)
   }
-  return listen(handle, requests)
+  const service = await listen(handle, requests)
+  return {
+    ...service,
+    close: async () => {
+      await Promise.all([...sessions.values()].map(session => session.transport.close().catch(() => undefined)))
+      await service.close()
+    },
+  }
 }
 
 /** 共享凭据的假服务：只认一个 Bearer；`expose()` 之后多出一个登记时没有的工具。 */
@@ -161,8 +188,8 @@ async function listen(handle: (request: IncomingMessage, response: ServerRespons
   }
 }
 
-/** 假上游每次收到的模型请求：提供给模型的 MCP 工具名与已返回的工具结果文本。 */
-interface ObservedModelRequest { tools: string[]; toolResults: string[] }
+/** 假上游每次收到的模型请求：提供给模型的 MCP 工具名、已返回的工具结果文本与系统提示中“MCP Server：”一行。 */
+interface ObservedModelRequest { tools: string[]; toolResults: string[]; mcpServerLine: string }
 
 /** OpenAI 兼容假上游：第一轮调用工具清单中所有查询工具（名字以 _list 结尾），拿到工具结果后作答。 */
 function startFakeModel(observed: ObservedModelRequest[]) {
@@ -172,7 +199,12 @@ function startFakeModel(observed: ObservedModelRequest[]) {
     const parsed = JSON.parse(body) as { model: string; tools?: Array<{ function?: { name?: string } }>; messages?: Array<{ role: string; content?: unknown }> }
     const tools = parsed.tools?.map(tool => tool.function?.name ?? '').filter(name => name.startsWith('mcp__')) ?? []
     const toolMessages = (parsed.messages ?? []).filter(message => message.role === 'tool')
-    observed.push({ tools, toolResults: toolMessages.map(message => typeof message.content === 'string' ? message.content : JSON.stringify(message.content)) })
+    observed.push({
+      tools,
+      toolResults: toolMessages.map(message => typeof message.content === 'string' ? message.content : JSON.stringify(message.content)),
+      // 直接在请求原文中找：不依赖系统提示放在哪个角色、内容是字符串还是分段（换行在 JSON 中转义为 \n）。
+      mcpServerLine: /MCP Server：[^"\\]*/.exec(body)?.[0] ?? '',
+    })
     const listing = tools.filter(name => name.endsWith('_list'))
     const calling = listing.length > 0 && toolMessages.length === 0
     const delta = calling
@@ -419,6 +451,9 @@ describe('UA-S1 P1：受控真实 DSH 按发起人加载员工个人 Token 的 C
       personalRequests: personalService.requests.slice(since.personal),
       sharedRequests: sharedService.requests.slice(since.shared),
       offered: (server: string, tool: string) => offered.has(`mcp__${server}__${tool}`),
+      /** 每次模型请求中系统提示列出的 MCP Server（去重后的各种列法）。 */
+      mcpServerLists: [...new Set(seen.map(request => request.mcpServerLine))]
+        .map(line => line.replace(/^MCP Server：/, '').split('、')),
       toolResults: seen.flatMap(request => request.toolResults).join('\n'),
       skips: Object.fromEntries(skips.map(row => [row.connectorId, row.reason])),
     }
@@ -448,6 +483,8 @@ describe('UA-S1 P1：受控真实 DSH 按发起人加载员工个人 Token 的 C
       assert.doesNotMatch(result.toolResults, new RegExp(`${other}-item`))
       const calls = result.personalRequests.filter(request => request.method === 'tools/call')
       assert.ok(calls.length >= 1 && calls.every(request => request.token === tokens[name]), 'every personal call carries this employee\'s own token')
+      assert.ok(calls.every(request => request.session), 'DSH works with the stateful service through its session id')
+      assert.deepEqual(result.mcpServerLists, [[personalConnector.serverName, sharedServerName].sort()])
       assert.ok(result.personalRequests.some(request => request.method === 'ping' && request.status === 400), 'the start check pings once (a stateful 400 passes)')
       assert.deepEqual(result.skips, {})
       assert.ok(!result.serialized.includes(tokens[name]), 'the token is never persisted in the Manifest')
@@ -471,6 +508,8 @@ describe('UA-S1 P1：受控真实 DSH 按发起人加载员工个人 Token 的 C
       const since = mark()
       const result = await finish(await conversation(userId, await personalWorkspaceOf(userId), agent, `skipped-${item.name}`), since)
       assert.equal(result.offered(personalConnector.serverName, PERSONAL_LIST), false, `${item.name} gets no personal tools`)
+      // 跳过的服务不出现在系统提示的能力边界里；检查通过、DSH 启动时才被拒的，平台不知道，仍会列出。
+      assert.deepEqual(result.mcpServerLists, [item.skip ? [sharedServerName] : [personalConnector.serverName, sharedServerName].sort()])
       assert.ok(result.offered(sharedServerName, SHARED_LIST), 'the shared server still loads')
       assert.match(result.toolResults, /notice-public-1/)
       assert.deepEqual(result.skips, item.skip ? { [personalConnector.id]: item.skip } : {})

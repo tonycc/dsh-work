@@ -314,9 +314,11 @@ export class PostgresMcpConnectorService implements McpScopePort {
   async deleteMcpConnector(input: { connectorId: string; actor: string }): Promise<McpConnectorDeletionResult> {
     const actor = await requireAdminModuleActor(this.database, input.actor, 'connector', 'write')
     let credentialDestroyed = false
+    let personal = false
+    let personalAuthorizations = 0
     await this.database.begin(async transaction => {
-      const [connector] = await transaction<{ credentialRefId: string | null }[]>`
-        select credential_ref_id as "credentialRefId" from connectors
+      const [connector] = await transaction<{ credentialRefId: string | null; authType: McpAuthType }[]>`
+        select credential_ref_id as "credentialRefId", auth_type as "authType" from connectors
          where tenant_id = ${tenantId} and id = ${input.connectorId} and protocol = 'mcp' and deleted_at is null
          for update
       `
@@ -327,13 +329,15 @@ export class PostgresMcpConnectorService implements McpScopePort {
                deleted_at = now(), deleted_by = ${actor.id}, updated_at = now()
          where tenant_id = ${tenantId} and id = ${input.connectorId}
       `
+      personal = isPersonalMcpAuthType(connector.authType)
       // 5.2 作废：删除 Connector 时删除所有员工对它的个人授权（凭据引用级联删除密文与授权）。
-      await transaction`
+      personalAuthorizations = (await transaction<{ id: string }[]>`
         delete from credential_refs cr
          using mcp_user_authorizations a
          where a.tenant_id = cr.tenant_id and a.credential_ref_id = cr.id
            and a.tenant_id = ${tenantId} and a.connector_id = ${input.connectorId}
-      `
+        returning cr.id
+      `).length
       if (connector.credentialRefId) {
         const deleted = await transaction<{ id: string }[]>`
           delete from credential_refs cr
@@ -347,7 +351,9 @@ export class PostgresMcpConnectorService implements McpScopePort {
       }
     })
     await this.audit(actor.id, 'connector.mcp.delete', input.connectorId, 'success',
-      `删除 MCP Connector；所有 Agent 后续运行均停止使用；${credentialDestroyed ? '已销毁独占凭据' : '未删除共享或空凭据'}`)
+      `删除 MCP Connector；所有 Agent 后续运行均停止使用；${personal
+        ? `已删除 ${personalAuthorizations} 名员工的个人授权`
+        : credentialDestroyed ? '已销毁独占凭据' : '未删除共享或空凭据'}`)
     return { connectorId: input.connectorId, credentialDestroyed }
   }
 

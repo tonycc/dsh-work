@@ -468,6 +468,19 @@ describe('Runtime Manifest compiler', () => {
     assert.match(renderSystemPrompt(input), /MCP Server：无/)
   })
 
+  it('lists only the MCP servers actually loaded: a skipped personal-authorization server is not offered (UA-S1 5.4)', () => {
+    const input = manifest('run-capability-skipped', 'attempt-1')
+    input.permission_policy.network_policy = 'allowlist'
+    input.mcp_connections = [
+      { connector_id: 'connector-crm', server_name: 'crm', transport: 'streamable-http', endpoint: 'https://crm.example.test/mcp', auth_type: 'bearer', capability_digest: 'a'.repeat(64) },
+      { connector_id: 'connector-github', server_name: 'github', transport: 'streamable-http', endpoint: 'https://github.example.test/mcp', auth_type: 'user_token', capability_digest: '0'.repeat(64) },
+    ]
+    const compiled = compileRuntimeManifest(input).manifest
+    assert.match(renderSystemPrompt(compiled, { mcpServers: ['crm'] }), /MCP Server：crm\n/)
+    assert.match(renderSystemPrompt(compiled, { mcpServers: [] }), /MCP Server：无/)
+    assert.match(renderSystemPrompt(compiled), /MCP Server：crm、github/)
+  })
+
   it('renders governed memory as non-authoritative guidance', () => {
     const input = manifest('run-memory', 'attempt-1')
     input.memory_context = [{
