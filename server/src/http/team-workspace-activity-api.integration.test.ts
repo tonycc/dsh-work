@@ -164,6 +164,9 @@ test('成员添加写入一条 member_added 动态，重复添加不再产生（
   assert.equal(rows[0]?.objectType, 'member')
   assert.equal(rows[0]?.objectId, target)
   assert.deepEqual(rows[0]?.metadata, { userId: target, role: 'member' })
+  const feed = await api('GET', `/api/workbench/v1/workspaces/${ws}/activity`, { as: owner })
+  const [item] = (feed.body.data as { items: Array<{ subjectDisplayName: string | null }> }).items
+  assert.equal(item?.subjectDisplayName, '被添加成员', 'SM2：带出被添加成员的名称')
 
   // 重复提交同一业务动作：业务幂等，动态也必须保持一条。
   const replay = await api('POST', `/api/workbench/v1/workspaces/${ws}/members`, {
@@ -227,6 +230,13 @@ test('创建人转交与主动退出各写入对应动态（AC-15）', async () 
   assert.deepEqual(rows[0]?.metadata, { fromUserId: owner, toUserId: memberB })
   assert.equal(rows[0]?.objectId, memberB)
   assert.deepEqual(rows[1]?.metadata, { userId: memberA })
+
+  // SM2：读取接口带出对象名称；主动退出的对象就是操作人，不另返回。
+  const feed = await api('GET', `/api/workbench/v1/workspaces/${ws}/activity`, { as: memberB })
+  assert.equal(feed.status, 200)
+  const items = (feed.body.data as { items: Array<{ kind: string; subjectDisplayName: string | null }> }).items
+  assert.equal(items.find(item => item.kind === 'owner_transferred')?.subjectDisplayName, '动态种类乙')
+  assert.equal(items.find(item => item.kind === 'member_exit')?.subjectDisplayName, null)
 })
 
 test('被拒绝的成员变更不产生动态（业务成功才写动态）', async () => {
@@ -282,6 +292,20 @@ test('Agent 加入与移出各写入一条动态', async () => {
   assert.deepEqual(rows[0]?.metadata, { agentMemberId: memberId, agentId })
   assert.equal(rows[0]?.objectType, 'agent_member')
   assert.equal(rows[0]?.objectId, memberId)
+
+  // SM2：Agent 成员移出后仍能取到名称（成员所用版本的名称，取不到时用 Agent 名称）。
+  const [names] = await database<{ specName: string | null; agentName: string }[]>`
+    select v.agent_spec #>> '{metadata,name}' as "specName", a.name as "agentName"
+      from agents a join agent_versions v on v.tenant_id = a.tenant_id and v.agent_id = a.id
+     where a.tenant_id = ${tenantId} and a.id = ${agentId}
+     limit 1
+  `
+  const feed = await api('GET', `/api/workbench/v1/workspaces/${ws}/activity`, { as: owner })
+  const items = (feed.body.data as { items: Array<{ kind: string; subjectDisplayName: string | null }> }).items
+  for (const kind of ['agent_member_added', 'agent_member_removed']) {
+    const name = items.find(item => item.kind === kind)?.subjectDisplayName
+    assert.ok(name && [names?.specName, names?.agentName].includes(name), `${kind} 应带 Agent 名称，实际 ${name}`)
+  }
 })
 
 // ---------------------------------------------------------------------------
