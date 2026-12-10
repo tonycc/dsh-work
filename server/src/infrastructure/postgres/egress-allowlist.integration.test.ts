@@ -74,6 +74,8 @@ test('平台管理员维护条目并写审计；平台配置管理员只能查�
   const listed = await service.list(configReader)
   assert.deepEqual(listed.map(entry => [entry.host, entry.updatedByName]), [['ferry.corp.example', '出站白名单测试']])
   await assert.rejects(service.list(outsider), /平台配置/)
+  assert.equal(await service.canEdit(platformAdmin), true)
+  assert.equal(await service.canEdit(configWriter), false)
 
   const updated = await service.update(created.id, { ports: '443' }, platformAdmin, 'trace-6')
   assert.deepEqual({ ports: updated.ports, note: updated.note }, { ports: [443], note: 'Ferry 发布' })
@@ -109,4 +111,7 @@ test('Attempt 快照与连接记录：按行 id 去重，没有会话的 Attempt
   assert.equal(session.connections.length, 3)
   assert.ok(session.connections.some(connection => connection.result === 'denied' && connection.reason === 'not_in_allowlist'))
   assert.equal(await service.attemptSession('attempt-without-egress'), null)
+  const [attempt] = await service.runEgress(runId)
+  assert.deepEqual({ id: attempt!.attemptId, no: attempt!.attemptNo, connections: attempt!.egress?.connections.length }, { id: attemptId, no: 1, connections: 3 })
+  assert.deepEqual(await service.runEgress('run-missing'), [])
 })

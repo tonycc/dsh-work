@@ -11,7 +11,7 @@ const props = defineProps<{ receipt: ContextReceipt }>()
 const kindLabels: Record<ContextReceiptItem['kind'], string> = {
   system_prompt: '系统提示', message: '本次消息', history: '对话历史', summary: '对话摘要', file: '附件',
   knowledge: '企业知识', memory: '记忆与经验', project_brief: '项目简报', project_archive: '项目档案',
-  skill: 'Skill', mcp: '企业系统连接', resume: '审批恢复检查点',
+  skill: 'Skill', mcp: '企业系统连接', egress: '出站白名单', resume: '审批恢复检查点',
 }
 const deliveryLabels: Record<ContextReceiptItem['delivery'], string> = {
   prompt: '写入提示词', file: '挂载为文件', on_demand: '按需激活', tool: '工具连接',

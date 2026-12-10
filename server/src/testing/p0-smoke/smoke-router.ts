@@ -39,6 +39,8 @@ import { registerClientErrorRoutes } from '../../http/client-error-routes.ts'
 import { registerUsageAnalyticsRoutes } from '../../http/admin/usage-analytics-routes.ts'
 import { registerPlatformConfigRoutes } from '../../http/admin/platform-config-routes.ts'
 import { SmokePlatformConfigService } from './platform-config-service.ts'
+import { registerEgressAllowlistRoutes } from '../../http/admin/egress-allowlist-routes.ts'
+import { SmokeEgressAllowlistService } from './egress-allowlist-service.ts'
 import { SmokeUsageAnalyticsService } from './usage-analytics-service.ts'
 import { registerUnavailableWorkbenchCommandRoutes } from './unavailable-routes.ts'
 import { WorkbenchQueryService } from './workbench-query-service.ts'
@@ -90,6 +92,10 @@ export function createSmokeRouter() {
   registerPlatformConfigRoutes(router, runtimeParameters, {
     diskStatus: () => runtimeParameters.diskStatus(),
     adapter: 'prototype-memory',
+  })
+  // 出站白名单（EG-S2 冒烟）：冒烟环境没有执行容器，出站显示为不可用。
+  registerEgressAllowlistRoutes(router, new SmokeEgressAllowlistService(), {
+    availability: () => ({ available: false, reason: '冒烟环境没有执行容器，运行不会出站' }),
   })
   registerDataProtectionRoutes(router, new SmokeDataProtectionService(), 'prototype-memory')
   registerModelGovernanceRoutes(router, new ModelGovernanceService(new MemoryModelGovernanceRepository()))

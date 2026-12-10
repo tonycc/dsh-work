@@ -1401,7 +1401,7 @@ export interface RunProblemDetail extends RunProblem {
 /** 上下文回执（与服务端 domain/context-receipt.ts 同构）：只有元数据，不含正文。 */
 export interface ContextReceiptItem {
   kind: 'system_prompt' | 'message' | 'history' | 'summary' | 'file' | 'knowledge' | 'memory'
-    | 'project_brief' | 'project_archive' | 'skill' | 'mcp' | 'resume'
+    | 'project_brief' | 'project_archive' | 'skill' | 'mcp' | 'egress' | 'resume'
   label: string | null
   detail: string | null
   size: number | null
@@ -1570,4 +1570,46 @@ export interface PlatformConfig {
   /** 数据卷当前剩余空间；读取失败时为 null。 */
   disk: { freeBytes: number; totalBytes: number } | null
   overview: { entries: RuntimeParameterEntry[]; timeoutChains: TimeoutChain[] }
+}
+
+/** 出站白名单条目（执行容器出站白名单方案 5.4）。 */
+export interface EgressAllowlistEntry {
+  id: string
+  host: string
+  ports: number[]
+  note: string
+  updatedBy: string
+  updatedByName: string
+  updatedAt: string
+}
+
+export interface EgressAllowlistPage {
+  entries: EgressAllowlistEntry[]
+  /** 只有平台管理员能修改（EG1）。 */
+  canEdit: boolean
+  /** 执行容器当前能否出站（启动时的隔离检查与代理容器）。 */
+  availability: { available: boolean; reason: string | null }
+}
+
+export interface EgressConnection {
+  host: string | null
+  port: number | null
+  ip: string | null
+  bytesUp: number
+  bytesDown: number
+  result: 'allowed' | 'denied' | 'closed'
+  reason: string | null
+  startedAt: string
+  endedAt: string
+}
+
+export interface RunEgressAttempt {
+  attemptId: string
+  attemptNo: number
+  egress: {
+    allowlist: Array<{ host: string; ports: number[] }>
+    uploadLimitBytes: number
+    uploadedBytes: number
+    connections: EgressConnection[]
+  } | null
 }
