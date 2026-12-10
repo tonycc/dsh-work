@@ -22,6 +22,7 @@
     "test:model-gateway:e2e": "DSH_WORK_MODEL_GATEWAY_E2E=1 node --env-file-if-exists=../.env --experimental-strip-types --test src/modules/runtime/model-gateway-dsh.e2e.test.ts",
     "test:model-usage:e2e": "DSH_WORK_MODEL_USAGE_E2E=1 node --env-file-if-exists=../.env --experimental-strip-types --test --test-concurrency=1 src/modules/model-gateway/model-usage-dsh.e2e.integration.test.ts",
     "test:web-fetch:e2e": "DSH_WORK_WEB_FETCH_E2E=1 node --env-file-if-exists=../.env --experimental-strip-types --test --test-concurrency=1 src/modules/runtime/web-fetch-dsh.e2e.integration.test.ts",
+    "test:egress:e2e": "node --env-file-if-exists=../.env --experimental-strip-types --test --test-concurrency=1 src/modules/runtime/execution-egress.e2e.test.ts",
     "test:execution-container:e2e": "node --env-file-if-exists=../.env --experimental-strip-types --test src/modules/runtime/execution-container.e2e.test.ts src/infrastructure/postgres/execution-container-startup.integration.test.ts"
   },
   "devDependencies": {
