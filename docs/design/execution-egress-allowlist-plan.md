@@ -2,7 +2,7 @@
 
 **状态：** 第 3 节 EG1～EG7 全部已确认（2026-12-09），管理端原型已确认（2026-12-10）；未实施。<br>
 **更新日期：** 2026-12-10（原型确认：清单改称“出站白名单”；一个主机一个条目、可有多个端口，可编辑端口与备注；非平台管理员只读查看；运行详情的出站连接区块）；2026-12-09（按 PR #278 评审修改：执行镜像加 `curl`；EG6 改为新增只对之后启动的 Attempt 生效；令牌绑定 Attempt 网络；补宿主机访问、DNS 外带、放行判断与代理细节；EG3 写明项目空间可出站）；2026-12-09 首版<br>
-**依据：** 执行容器的启动参数（`server/src/modules/runtime/docker-execution-backend.ts` 的 `buildExecutionContainerArguments`，现为 `--network none`）、执行镜像（`deploy/execution-image/Dockerfile`）、读取网页的服务端复核（`web-fetch-check.ts`）、[外部业务应用接入方案](external-app-integration-plan.md)的“发送员工身份”。<br>
+**依据：** 执行容器的启动参数（`server/src/modules/runtime/docker-execution-backend.ts` 的 `buildExecutionContainerArguments`，现为 `--network none`）、执行镜像（`deploy/execution-image/Dockerfile`）、读取网页的服务端复核（`web-fetch-check.ts`）、[外部业务应用接入方案](external-app-integration-plan.md)的“发送员工身份”（已由 MCP 员工个人授权方案 UA9 取消）。<br>
 **关联：** [功能规则第 1 节](../development/feature-rules.md)“工作区容量与保留”“成果登记”、[架构总览第 9 节](../development/overview.md#9-身份安全与数据边界)。
 
 ## 1. 背景与目标
@@ -98,11 +98,11 @@
 
 dsh-work 侧除通用能力（含执行镜像加 `curl`）外只需配置：
 
-1. 管理员添加 Ferry 的 MCP Connector（Bearer 认证、凭据独占），开启“发送员工身份”；
+1. 管理员按员工个人授权方式添加 Ferry 的 MCP Connector（[MCP 员工个人授权方案](mcp-user-authorization-plan.md)，UA-S1 或 UA-S2 上线后；原“发送员工身份”已由 UA9 取消）；
 2. 在出站白名单中加入 Ferry 的上传地址主机（Ferry 的 `AGENT_URL` 或 `PUBLIC_URL`）与端口；
 3. 需要发布应用的 Agent 选上该 Connector。
 
-Ferry 侧（在 Ferry 仓库完成，不属本方案）：受信调用方模式——凭集成凭据与 `X-DSH-Work-Viewer-*` 请求头识别员工（按手机号，其次钉钉 userid），请求头中没有员工时拒绝发布等写操作；把使用说明的要点写进工具描述（DSH 0.1.2-rc.1 不把 MCP 服务的 `instructions` 交给模型）。
+Ferry 侧（在 Ferry 仓库完成，不属本方案）：给员工签发个人 Token 或支持 OAuth，按员工自己的凭据识别员工并判断发布等写操作；在此之前 Ferry 无法识别员工、不能发布；把使用说明的要点写进工具描述（DSH 0.1.2-rc.1 不把 MCP 服务的 `instructions` 交给模型）。
 
 ## 7. 与其他文档的关系
 

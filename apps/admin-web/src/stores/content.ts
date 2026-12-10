@@ -354,12 +354,6 @@ export const useContentStore = defineStore('admin-content', () => {
     return connector
   }
 
-  async function setMcpEmployeeIdentity(connectorId: string, enabled: boolean) {
-    const connector = await adminApi.setMcpEmployeeIdentity({ connectorId, enabled })
-    replaceById(connectors.value, connector)
-    return connector
-  }
-
   function getMcpInvocationAudits(connectorId: string) {
     return adminApi.getMcpInvocationAudits(connectorId)
   }
@@ -427,7 +421,6 @@ export const useContentStore = defineStore('admin-content', () => {
     deleteMcpConnector,
     rotateMcpCredential,
     setMcpConnectorStatus,
-    setMcpEmployeeIdentity,
     approveMcpCapabilities,
     getMcpInvocationAudits,
     checkRuntime,

@@ -503,15 +503,10 @@ Agent 是独立 AI 员工，由管理员在 Agent 配置页的“谁能用”与
 - **管理助手：** 任一模块管理员可进入、发消息、取消与重试自己的助手 Run，取消自己的任务提案与操作计划；状态查询只返回操作人可查看的模块，其余注明“无权查看”；确认任务提案按目标专用 Run 检查所属模块修改权限（Skill 安装 → Skill，Agent 管理 → Agent，平台运维 → 工具与连接），生成与确认操作计划按计划类型检查；专用 Run 的执行前复核使用同一判定。平台运维计划只修改 Runtime 的调度状态与停用工具；容量与单次执行超时需在“平台配置”页修改，助手不能修改（RP-S2）。
 
 
-## 14. 外部业务应用接入（EA-S1）
+## 14. 外部业务应用接入
 
-方案见[外部业务应用接入方案](../design/external-app-integration-plan.md)。业务规则、业务状态与写入授权由外部业务应用承担并经 MCP 提供，dsh-work 不保存外部业务事实。
+外部业务应用经 MCP 接入：业务规则、业务状态与写入授权由外部业务应用承担，dsh-work 不保存外部业务事实。
 
-- **“发送员工身份”开关：** 管理端“MCP 连接器”的 Connector 详情中，默认关闭；只能为 Bearer 认证且凭据为本 Connector 独占的 Connector 开启（无认证的 Connector 任何人都能伪造请求头；凭据共用时另一 MCP 服务也能冒充员工），开启前二次确认，开关变化写审计，只影响此后新启动的 Attempt。只读管理员只能查看。列表在开启的 Connector 名称旁标出“发送员工身份”。
-- **调用上下文：** 开启后，平台在每个 Attempt 启动时为该 Connector 计算明文请求头，与 Bearer 凭据同样经环境变量注入 DSH 的 MCP 配置（不写入 patch 正文，模型看不到也改不了）：`X-DSH-Work-Visibility`、`X-DSH-Work-Run-Id`、`X-DSH-Work-Attempt-Id`、`X-DSH-Work-Agent-Id`；`personal` 时另带 `X-DSH-Work-Viewer-User-Id`、`-Mobile`（去掉 `+86` 的 11 位号码）、`-Email`（登录账号为邮箱时）、`-Dingtalk-Userid`（有效钉钉绑定）。非 ASCII 的标识在计算时略去。
-- **可见类型：** Agent 主动任务（含放在项目空间的）为 `personal`，员工为接收人；其余按工作空间类型：项目空间（讨论与任务对话、项目任务定时执行、结果归属空间为项目空间的定时任务、Task 执行接口）为 `shared`，不带员工标识；个人空间（员工本人的对话与定时任务）为 `personal`，员工为披露用户。发布验证与管理端运行不发送。
-- **运行时复查：** 每次运行启动时再次检查开启条件，不满足（如凭据变为共用）时本次不发送员工身份，管理端提示当前不满足条件。
-- **审计：** 每个 Attempt 实际下发的可见类型记入 `mcp_attempt_call_contexts`，`mcp_invocation_audits.call_context` 记录每次调用带的 `personal`/`shared`（未发送为空），不另存员工标识；连接器详情的“最近调用”显示。
-- **数据权限与写入：** 以外部应用自己的权限为准，dsh-work 不传数据范围；写入只由外部应用按调用上下文授权（方案第 6 节接入约定）。
-
-P1 受控 DSH 用户旅程（真实 DSH 经平台模型网关与假外部应用，核对线路上实际收到的请求头）已补：`pnpm --filter @dsh-work/server test:ea:e2e`。发布验证的 MCP 工具调用由 DSH 策略返回 `trial_only`、不执行（第 9 节），只有列出工具等请求到达外部应用，且不带调用上下文。未完成：首个真实外部应用的 P2 验收（PF-MCP-P2），完成前不得宣称已真实验收。
+- **员工身份：** 平台不替员工声明身份，共享凭据的 Connector 调用不附带任何员工标识。原“发送员工身份”（EA-S1，明文 `X-DSH-Work-*` 请求头）已由 [MCP 员工个人授权方案](../design/mcp-user-authorization-plan.md) UA9 取消（UA-S0，迁移 `0176_drop_mcp_employee_identity`）：提供方无法验证这些请求头，凭据泄露即可冒充任意员工。
+- **写入授权：** 需要按员工权限判断写入的应用改用员工个人授权（UA-S1、UA-S2，未实施），由提供方按员工自己的凭据判断；共享凭据的 Connector 写入以该凭据的权限为准，平台不另设写入审批。
+- **历史记录：** `mcp_invocation_audits.call_context` 保留取消前的记录，连接器详情的“最近调用”照旧显示；此后写入为空。
