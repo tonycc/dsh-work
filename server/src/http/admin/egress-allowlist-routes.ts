@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto'
 
 import type { EgressAllowlistEntry } from '../../domain/execution-egress.ts'
+import type { EgressAttemptSession } from '../../modules/egress/postgres-egress-allowlist-service.ts'
 import { envelope, httpResult, readJsonBody, requireRequestIdentity, type RouteContext, type Router } from '../router.ts'
 
 export interface EgressAllowlistPort {
   list(actorId: string): Promise<EgressAllowlistEntry[]>
+  canEdit(actorId: string): Promise<boolean>
+  runEgress(runId: string): Promise<Array<{ attemptId: string; attemptNo: number; egress: EgressAttemptSession | null }>>
   create(input: { host: unknown; ports: unknown; note?: unknown }, actorId: string, traceId: string): Promise<EgressAllowlistEntry>
   update(id: string, input: { ports: unknown; note?: unknown }, actorId: string, traceId: string): Promise<EgressAllowlistEntry>
   remove(id: string, actorId: string, traceId: string): Promise<void>
@@ -26,8 +29,14 @@ export function registerEgressAllowlistRoutes(router: Router, service: EgressAll
 }) {
   router.get(root, async (_request, context) => envelope('admin', {
     entries: await service.list(actor(context)),
+    canEdit: await service.canEdit(actor(context)),
     availability: options.availability(),
   }, 'postgres'))
+  // 运行详情的出站连接（方案 5.4）：错误记录与 Session 列表共用，归运维模块（路由对照表 `error-records`）。
+  router.get('/api/admin/v1/error-records/runs/:runId/egress', async (_request, context) => {
+    actor(context)
+    return envelope('admin', { attempts: await service.runEgress(context.params.runId ?? '') }, 'postgres')
+  })
   router.post(root, async (request, context) => {
     const body = await readJsonBody<{ host?: unknown; ports?: unknown; note?: unknown }>(request) ?? {}
     return httpResult(201, envelope('admin', await service.create(

@@ -235,6 +235,12 @@ const router = createRouter({
       component: () => import('@/views/ErrorRecordsView.vue'),
       meta: { title: '错误记录', subtitle: '员工端、管理端与服务端的每次失败逐条列出，可按链路编号或运行编号查找', requiresAdmin: true, module: 'ops' },
     },
+    {
+      path: '/egress-allowlist',
+      name: 'egress-allowlist',
+      component: () => import('@/views/EgressAllowlistView.vue'),
+      meta: { title: '出站白名单', requiresAdmin: true, module: 'config' },
+    },
     { path: '/runtime-parameters', redirect: '/platform-config' },
     {
       path: '/platform-config',

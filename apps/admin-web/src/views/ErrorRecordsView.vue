@@ -21,6 +21,7 @@ import type {
 } from '@/types/domain'
 import ErrorExplanationPanel from '@/components/ErrorExplanationPanel.vue'
 import ContextReceiptPanel from '@/components/ContextReceiptPanel.vue'
+import EgressConnectionsPanel from '@/components/EgressConnectionsPanel.vue'
 
 /**
  * 错误记录（错误记录方案 6.5；逐条展示见错误记录定位优化方案 6.4）：“错误”标签逐条列出每次失败，
@@ -604,6 +605,7 @@ watch(() => [route.query.view, route.query.range, route.query.q, route.query.off
             <p v-if="runDetail.ruleExplanation" class="run-diagnostic__advice"><strong>{{ runDetail.ruleExplanation.name }}：</strong>{{ runDetail.ruleExplanation.cause }}{{ runDetail.ruleExplanation.advice }}</p>
           </section>
           <ContextReceiptPanel v-if="runDetail.contextReceipt" :receipt="runDetail.contextReceipt" />
+          <EgressConnectionsPanel :run-id="runDetail.runId" />
           <el-button v-if="runDetail.errorCount" class="error-run-errors" @click="openRunErrors">查看该运行的错误记录（{{ runDetail.errorCount }} 条）</el-button>
           <section class="error-same" aria-label="同类记录">
             <span>同类记录 {{ runDetail.sameCodeCount }} 条（{{ rangeLabel }}{{ runDetail.rule ? `，诊断“${runDetail.rule.label}”` : '' }}）</span>

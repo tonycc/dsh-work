@@ -69,6 +69,27 @@ export class PostgresEgressAllowlistService {
     return this.entries(this.database)
   }
 
+  /** 当前管理员能否修改（只用于页面显示按钮；修改时服务层仍复核）。 */
+  async canEdit(actorId: string): Promise<boolean> {
+    return requirePlatformAdminOnly(this.database, actorId).then(() => true, error => {
+      if (isAuthorizationDenial(error)) return false
+      throw error
+    })
+  }
+
+  /**
+   * 运行详情的出站连接（方案 5.4）：该运行的各 Attempt（按序号），每个附带出站会话；没有出站网络的为 null。
+   * 调用方（错误记录路由）已按运维模块判定权限。
+   */
+  async runEgress(runId: string): Promise<Array<{ attemptId: string; attemptNo: number; egress: EgressAttemptSession | null }>> {
+    const attempts = await this.database<{ id: string; attempt_no: number }[]>`
+      select id, attempt_no from run_attempts where tenant_id = ${tenantId} and run_id = ${runId} order by attempt_no
+    `
+    return Promise.all(attempts.map(async attempt => ({
+      attemptId: attempt.id, attemptNo: attempt.attempt_no, egress: await this.attemptSession(attempt.id),
+    })))
+  }
+
   /** 执行侧读取当前白名单（Attempt 快照、代理文件），不经权限判定。 */
   async currentTargets(): Promise<EgressTarget[]> {
     return egressTargets(await this.entries(this.database))

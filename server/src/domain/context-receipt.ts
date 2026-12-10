@@ -9,7 +9,7 @@
 
 export type ContextReceiptKind =
   | 'system_prompt' | 'message' | 'history' | 'summary' | 'file' | 'knowledge' | 'memory'
-  | 'project_brief' | 'project_archive' | 'skill' | 'mcp' | 'resume'
+  | 'project_brief' | 'project_archive' | 'skill' | 'mcp' | 'egress' | 'resume'
 
 /** 投递方式：写入提示词、挂载为文件、模型按需激活、作为工具连接。 */
 export type ContextDelivery = 'prompt' | 'file' | 'on_demand' | 'tool'
@@ -55,6 +55,8 @@ export function buildContextReceipt(input: {
   manifest: unknown
   manifestSha256: string | null
   activatedSkills: ReadonlySet<string>
+  /** 出站白名单方案 5.4：本 Attempt 接入出站网络时固定的白名单快照；没有出站网络时不传。 */
+  egressAllowlist?: ReadonlyArray<{ host: string; ports: readonly number[] }>
 }): ContextReceipt {
   const manifest = isObject(input.manifest) ? input.manifest : {}
   const items: ContextReceiptItem[] = []
@@ -144,6 +146,12 @@ export function buildContextReceipt(input: {
     push({
       kind: 'mcp', delivery: 'tool', label: text(connection['server_name']) ?? text(connection['connector_id']),
       hash: short(connection['capability_digest']),
+    })
+  }
+  if (input.egressAllowlist?.length) {
+    push({
+      kind: 'egress', delivery: 'tool', label: '出站白名单',
+      detail: input.egressAllowlist.map(target => `${target.host}:${target.ports.join('/')}`).join('、'),
     })
   }
   if (isObject(manifest['resume'])) {

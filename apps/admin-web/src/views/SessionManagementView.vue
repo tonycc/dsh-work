@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EgressConnectionsPanel from '@/components/EgressConnectionsPanel.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { Search, View } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -222,6 +223,7 @@ watch(() => [route.query.runId, route.query.sessionId], async ([runId, sessionId
           <el-button type="primary" data-action="view-session-audit" @click="openAudit(selectedSession)">查看审计链路</el-button>
           <el-button v-if="runErrorCount" @click="openRunErrors">查看该运行的错误记录（{{ runErrorCount }}{{ runErrorMore ? '+' : '' }} 条）</el-button>
         </div>
+        <EgressConnectionsPanel v-if="detailRunId && detailRunId !== '—'" class="session-egress" :run-id="detailRunId" />
       </template>
     </el-drawer>
   </div>
@@ -250,5 +252,6 @@ watch(() => [route.query.runId, route.query.sessionId], async ([runId, sessionId
 .session-detail__rows dt { color: var(--color-text-muted); font-size: var(--font-size-badge); }
 .session-detail__rows dd { margin: 5px 0 0; color: var(--color-text-primary); font-size: var(--font-size-caption); line-height: 1.55; overflow-wrap: anywhere; }
 .session-detail__actions { display: flex; justify-content: flex-end; margin-top: 22px; }
+.session-egress { margin-top: 16px; }
 @media (max-width: 760px) { .filter-bar, .filter-bar .el-input, .filter-bar .el-select { width: 100%; } }
 </style>

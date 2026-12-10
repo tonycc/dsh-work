@@ -76,3 +76,13 @@ test('上下文回执：历史或损坏的 Manifest 不抛错，读不出的项�
   assert.deepEqual(receipt.items, [])
   assert.equal(receipt.manifestHash, null)
 })
+
+test('上下文回执：有出站网络的 Attempt 列出启动时的出站白名单', () => {
+  const base = { attemptId: 'attempt-1', manifest: {}, manifestSha256: null, activatedSkills: new Set<string>() }
+  assert.equal(buildContextReceipt(base).items.some(item => item.kind === 'egress'), false)
+  const receipt = buildContextReceipt({ ...base, egressAllowlist: [{ host: 'ferry.corp.example', ports: [443, 8443] }, { host: 'git.corp.example', ports: [443] }] })
+  assert.deepEqual(receipt.items.find(item => item.kind === 'egress'), {
+    kind: 'egress', delivery: 'tool', label: '出站白名单', detail: 'ferry.corp.example:443/8443、git.corp.example:443',
+    size: null, hash: null, loaded: null,
+  })
+})

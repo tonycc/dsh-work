@@ -9,6 +9,9 @@ import type { AdminConversation, SkillInstallation } from '../types/assistant'
 import type {
   AdminSession,
   AdminTaskSummary,
+  EgressAllowlistEntry,
+  EgressAllowlistPage,
+  RunEgressAttempt,
   AgentCapabilityDescriptor,
   AgentDefinition,
   AgentLimits,
@@ -438,6 +441,15 @@ export const adminApi = {
   getModelUsageExecutions: (filter: ModelUsageFilter, page: number, pageSize: number) =>
     request<ListPage<ModelUsageExecution>>(`/model-usage/executions${listQuery({ ...filter, page, pageSize })}`),
   getPlatformConfig: () => request<PlatformConfig>('/platform-config'),
+  getEgressAllowlist: () => request<EgressAllowlistPage>('/platform-config/egress-allowlist'),
+  createEgressEntry: (input: { host: string; ports: string; note: string }) =>
+    request<EgressAllowlistEntry>('/platform-config/egress-allowlist', { method: 'POST', body: JSON.stringify(input) }),
+  updateEgressEntry: (id: string, input: { ports: string; note: string }) =>
+    request<EgressAllowlistEntry>(`/platform-config/egress-allowlist/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(input) }),
+  deleteEgressEntry: (id: string) =>
+    request<{ deleted: true }>(`/platform-config/egress-allowlist/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  getRunEgress: (runId: string) =>
+    request<{ attempts: RunEgressAttempt[] }>(`/error-records/runs/${encodeURIComponent(runId)}/egress`),
   /** 接受调度的 Runtime 的单次执行超时；Agent 权限按只读选择器访问。 */
   getRuntimeLimits: () => request<RuntimeLimit[]>('/platform-config/runtime-limits'),
   savePlatformSettings: (changes: Array<{ key: string; value: number; revision: number }>) =>
