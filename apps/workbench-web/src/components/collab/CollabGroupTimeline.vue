@@ -123,7 +123,8 @@ function displayItem(item: WorkspaceTimelineItem, divider?: string, segmentStart
 
 /**
  * 会话标题默认由首条消息推导：去首尾空白后取前 40 字，超出加“…”（与服务端 `truncateTitle` 一致）。
- * 标题正是这样推导出来的时候，段首分隔只是把下面的消息再说一遍，不插入（SM5）；改过名的标题照常显示。
+ * 已加载范围里第一段话题的标题正是这样推导出来的时候，段首分隔只是把下面的消息再说一遍，不插入（SM5）；
+ * 从别的话题换过来时照常插入，否则看不出换了话题；改过名的标题也照常显示。
  */
 function titleRepeatsMessage(title: string, content: string) {
   const text = content.trim()
@@ -137,11 +138,13 @@ const displayItems = computed<DisplayItem[]>(() => {
   const list = [...items.value].reverse().filter(item => item.kind !== 'run' || !repliedRunIds.value.has(item.runId)).map(item => {
     if (item.kind !== 'message' && item.kind !== 'run') return displayItem(item)
     if (item.sessionId === session) return displayItem(item)
+    const firstTopic = session === undefined
     session = item.sessionId
-    if (item.kind === 'message' && titleRepeatsMessage(item.sessionTitle, item.content)) return displayItem(item, undefined, true)
+    if (firstTopic && item.kind === 'message' && titleRepeatsMessage(item.sessionTitle, item.content)) return displayItem(item, undefined, true)
     return displayItem(item, `${item.sessionTitle} · ${formatTime(item.at)}`, true)
   })
-  return groupCreatedTasks(groupSystemRecords(list))
+  // 先收拢同一执行新建的任务：原本只隔着这些任务卡片的系统消息随之相邻，再按 SM8 合并。
+  return groupSystemRecords(groupCreatedTasks(list))
 })
 
 /** 系统消息统一显示为一组；紧挨着的、满足 SM8 的并入同一组（SM1、SM7）。 */
@@ -224,13 +227,22 @@ function systemText(item: SystemTimelineItem) {
   })
 }
 
-/** 已展开的合并系统消息（只在本页内存中）。 */
-const expandedSystem = ref<Set<string>>(new Set())
-function toggleSystem(id: string) {
-  const next = new Set(expandedSystem.value)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
-  expandedSystem.value = next
+/**
+ * 已展开的合并系统消息，按组内各条记录（只在本页内存中）：加载更早的消息后组首换成更早的一条、
+ * 或实时刷新在组尾并入新的一条，展开状态都不丢。
+ */
+const expandedEntries = ref<Set<string>>(new Set())
+function isSystemExpanded(group: SystemGroupItem) {
+  return group.entries.some(entry => expandedEntries.value.has(entry.id))
+}
+function toggleSystem(group: SystemGroupItem) {
+  const open = isSystemExpanded(group)
+  const next = new Set(expandedEntries.value)
+  for (const entry of group.entries) {
+    if (open) next.delete(entry.id)
+    else next.add(entry.id)
+  }
+  expandedEntries.value = next
 }
 
 const taskStatusLabels: Record<string, string> = { todo: '待办', in_progress: '进行中', done: '已完成' }
@@ -637,16 +649,16 @@ onBeforeUnmount(() => {
                 v-if="item.entries.length > 1"
                 type="button"
                 class="collab-group-timeline__system-toggle"
-                :aria-expanded="expandedSystem.has(item.id)"
+                :aria-expanded="isSystemExpanded(item)"
                 :aria-controls="`${item.id}-entries`"
-                @click="toggleSystem(item.id)"
+                @click="toggleSystem(item)"
               >
                 <span>{{ systemGroupSummary(item.entries) }} · {{ formatTime(item.at) }}</span>
-                <el-icon class="collab-group-timeline__system-chevron" :class="{ 'is-open': expandedSystem.has(item.id) }"><ArrowDown /></el-icon>
+                <el-icon class="collab-group-timeline__system-chevron" :class="{ 'is-open': isSystemExpanded(item) }"><ArrowDown /></el-icon>
               </button>
               <p v-else class="collab-group-timeline__system-text">{{ systemText(item.entries[0]!) }} · {{ formatTime(item.at) }}</p>
               <ul
-                v-if="item.entries.length > 1 && expandedSystem.has(item.id)"
+                v-if="item.entries.length > 1 && isSystemExpanded(item)"
                 :id="`${item.id}-entries`"
                 class="collab-group-timeline__system-entries"
               >
