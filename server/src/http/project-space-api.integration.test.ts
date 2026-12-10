@@ -946,7 +946,11 @@ test('执行结束同步与移除任务锁顺序一致：先空间后任务，�
     await transaction`select id from workspaces where tenant_id = ${tenantId} and id = ${ws.id} for update`
     sync = projects.noteTaskRunTerminal(started.sessionId!, 'succeeded', { id: `run-lock-${task.id}`, requestedBy: ws.member })
     await waitForCondition(async () => {
-      const blocked = await database<{ pid: number }[]>`select pid from pg_stat_activity where ${pid}::integer = any(pg_blocking_pids(pid))`
+      // 只认同步对空间行的 KEY SHARE 等待，避免其他后台事务先被挡住而提前放行。
+      const blocked = await database<{ pid: number }[]>`
+        select pid from pg_stat_activity
+         where ${pid}::integer = any(pg_blocking_pids(pid)) and query ilike '%from workspaces%for key share%'
+      `
       return blocked.length > 0
     })
     const locked = await transaction`

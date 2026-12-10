@@ -1168,6 +1168,15 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
   private async processScheduledSlot(taskId: string, now: Date): Promise<void> {
     if (!this.runs) throw new Error('项目任务执行未接线')
     const plan = await this.database.begin(async (transaction) => {
+      // 锁顺序与移除/编辑任务一致：先空间行、后任务行（停止时发通知，外键检查要对空间行加 KEY SHARE）。
+      const [owner] = await transaction<{ workspaceId: string }[]>`
+        select workspace_id as "workspaceId" from project_tasks
+         where tenant_id = ${tenantId} and id = ${taskId} and removed_at is null and assignee_type = 'agent'
+      `
+      if (!owner) return null
+      await transaction`
+        select id from workspaces where tenant_id = ${tenantId} and id = ${owner.workspaceId} for key share
+      `
       const [task] = await transaction<{
         id: string; workspaceId: string; sessionId: string | null; agentMemberId: string | null
         schedule: ProjectTaskSchedule | null; scheduleState: ProjectTaskScheduleState | null
@@ -1181,7 +1190,8 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
           from project_tasks t
           join workspaces w on w.tenant_id = t.tenant_id and w.id = t.workspace_id
           left join workspace_agent_members wam on wam.tenant_id = t.tenant_id and wam.id = t.assignee_agent_member_id
-         where t.tenant_id = ${tenantId} and t.id = ${taskId} and t.removed_at is null and t.assignee_type = 'agent'
+         where t.tenant_id = ${tenantId} and t.id = ${taskId} and t.workspace_id = ${owner.workspaceId}
+           and t.removed_at is null and t.assignee_type = 'agent'
          for update of t
       `
       if (!task?.schedule || !task.setBy || task.scheduleState !== 'active' || !task.nextSlot || task.nextSlot > now) return null
@@ -1235,6 +1245,10 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
     const record = async (kind: ProjectTaskEvent['kind'], metadata: Record<string, unknown>, pause = false) => {
       await this.database.begin(async (transaction) => {
         if (pause) {
+          // 同上：先空间行、后任务行。
+          await transaction`
+            select id from workspaces where tenant_id = ${tenantId} and id = ${plan.workspaceId} for key share
+          `
           const paused = await transaction`
             update project_tasks set schedule_state = 'paused', schedule_reason = ${String(metadata.reason)}, next_slot_utc = null
              where tenant_id = ${tenantId} and id = ${taskId} and schedule_state = 'active'
