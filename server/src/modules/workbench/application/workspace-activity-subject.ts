@@ -22,7 +22,8 @@ export function activitySubjectNameSql(sql: DatabaseClient, alias: string) {
     when ${e}.kind in ('agent_member_added', 'agent_member_removed') then coalesce(
       (select sv.agent_spec #>> '{metadata,name}' from workspace_agent_members sm
          join agent_versions sv on sv.tenant_id = sm.tenant_id and sv.id = sm.agent_version_id
-        where sm.tenant_id = ${e}.tenant_id and sm.id = ${e}.safe_metadata ->> 'agentMemberId'),
+        where sm.tenant_id = ${e}.tenant_id and sm.workspace_id = ${e}.workspace_id
+          and sm.id = ${e}.safe_metadata ->> 'agentMemberId'),
       (select sa.name from agents sa
         where sa.tenant_id = ${e}.tenant_id and sa.id = ${e}.safe_metadata ->> 'agentId'))
   end`

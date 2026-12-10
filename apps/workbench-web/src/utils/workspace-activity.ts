@@ -12,6 +12,9 @@ export interface WorkspaceActivityDisplayItem {
   id: string
   kind: WorkspaceActivityKind
   actorDisplayName: string
+  actorUserId?: string
+  /** 服务端解析的对象名称（SM2）；取不到时为 null 或省略。 */
+  subjectDisplayName?: string | null
   safeMetadata: Record<string, unknown>
   /** 解析出的文件名；解析不到时省略。 */
   fileName?: string
@@ -49,6 +52,8 @@ export function buildActivityDisplayItems(
       id: item.id,
       kind: item.kind,
       actorDisplayName: item.actorDisplayName,
+      actorUserId: item.actorUserId,
+      subjectDisplayName: item.subjectDisplayName ?? null,
       safeMetadata: item.safeMetadata ?? {},
       ...(fileName ? { fileName } : {}),
       ...(typeof item.taskTitle === 'string' && item.taskTitle ? { taskTitle: item.taskTitle } : {}),

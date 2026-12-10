@@ -2,9 +2,10 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Close, Document } from '@element-plus/icons-vue'
+import { ArrowDown, Close, Document } from '@element-plus/icons-vue'
 import TaskComposer from '@/components/TaskComposer.vue'
 import { describeWorkspaceActivity } from '@/utils/workspace-activity-copy'
+import { joinsSystemGroup, systemGroupSummary, type SystemTimelineItem } from '@/utils/group-system-records'
 
 import ConversationMessageItem from '@/components/conversation/ConversationMessageItem.vue'
 import CollabGroupRunEntry from './CollabGroupRunEntry.vue'
@@ -20,8 +21,9 @@ import { scheduleLabel } from '@/utils/project-task-schedule'
 import '@/styles/conversation-thread.css'
 
 /**
- * 群聊（S5d，D26～D28）：一个群组的讨论话题连续显示（段首“话题 · 时间”），任务以卡片出现，
- * 夹有系统记录。执行记录并入 Agent 回复：已有回复的执行只由回复（“由某人发起”“查看执行详情”）
+ * 群聊（S5d，D26～D28）：一个群组的讨论话题连续显示（段首“话题 · 时间”，话题名就是首条消息时
+ * 不再重复），任务以卡片出现，夹有系统记录；连续的建群、添加成员与 Agent 合为一行，点开看逐条
+ * （群组对话系统消息优化方案 SM1～SM8）。执行记录并入 Agent 回复：已有回复的执行只由回复（“由某人发起”“查看执行详情”）
  * 表示，还没有回复的执行以 Agent 条目显示进度或结果。发言规则与 A 的共享讨论一致（3.4）：不 @ 是讨论，@ Agent 才执行，
  * 只有一个可发起的 Agent 时预选它且可取消；发送续写最近一段讨论，没有讨论时开启第一段。
  * @ 同事只登记站内提醒、不执行（D38），可与 @Agent 同时出现；只 @ 同事时不交给预选的 Agent；
@@ -87,7 +89,14 @@ type MessageItem = Extract<WorkspaceTimelineItem, { kind: 'message' }>
 type TaskItem = Extract<WorkspaceTimelineItem, { kind: 'task' }>
 /** 同一次 Agent 执行新建的多个任务（规划助手拆解项目）合为一张汇总卡片（方案 14.4）。 */
 interface TaskBatchItem { kind: 'task-batch'; id: string; at: string; actorName: string | null; viaAgentName: string | null; tasks: TaskItem[] }
-type DisplayItem = (Exclude<WorkspaceTimelineItem, { kind: 'message' }> | (MessageItem & { createdAt: string }) | TaskBatchItem) & { divider?: string }
+/** 系统消息：一条或按 SM8 合并的连续几条（SM1）。 */
+interface SystemGroupItem { kind: 'system-group'; id: string; at: string; entries: SystemTimelineItem[] }
+/**
+ * `divider` 是段首的“话题 · 时间”；`segmentStart` 标出换到另一段会话的第一条，不插入分隔时
+ * 跳转锚点（`data-session-id`）挂在这一条上（SM5）。
+ */
+type DisplayItem = (Exclude<WorkspaceTimelineItem, { kind: 'message' }> | (MessageItem & { createdAt: string }) | TaskBatchItem | SystemGroupItem)
+  & { divider?: string; segmentStart?: boolean }
 type RunItem = Extract<WorkspaceTimelineItem, { kind: 'run' }>
 
 /** 已加载范围内有 Agent 回复的执行：执行记录由回复代表，不再单独显示。 */
@@ -100,27 +109,56 @@ const runsById = computed(() => new Map(items.value.flatMap(item => item.kind ==
  * 时间线里任一执行状态变化时历史消息不跟着重渲染（模板里不再内联构造新对象）。
  */
 const displayCache = new WeakMap<WorkspaceTimelineItem, DisplayItem>()
-function displayItem(item: WorkspaceTimelineItem, divider: string | undefined): DisplayItem {
+function displayItem(item: WorkspaceTimelineItem, divider?: string, segmentStart = false): DisplayItem {
   const cached = displayCache.get(item)
-  if (cached && cached.divider === divider) return cached
+  if (cached && cached.divider === divider && Boolean(cached.segmentStart) === segmentStart) return cached
   const next: DisplayItem = item.kind === 'message'
-    ? { ...item, divider, createdAt: formatTime(item.at) }
-    : divider ? { ...item, divider } : item
+    ? { ...item, divider, segmentStart, createdAt: formatTime(item.at) }
+    : divider || segmentStart ? { ...item, divider, segmentStart } : item
   displayCache.set(item, next)
   return next
+}
+
+/**
+ * 会话标题默认由首条消息推导：去首尾空白后取前 40 字，超出加“…”（与服务端 `truncateTitle` 一致）。
+ * 标题正是这样推导出来的时候，段首分隔只是把下面的消息再说一遍，不插入（SM5）；改过名的标题照常显示。
+ */
+function titleRepeatsMessage(title: string, content: string) {
+  const text = content.trim()
+  if (!text) return false
+  return title.trim() === (text.length > 40 ? `${text.slice(0, 40)}…` : text)
 }
 
 /** 旧到新显示；讨论消息与执行换到另一段会话时插入“话题 · 时间”分隔。 */
 const displayItems = computed<DisplayItem[]>(() => {
   let session: string | undefined
   const list = [...items.value].reverse().filter(item => item.kind !== 'run' || !repliedRunIds.value.has(item.runId)).map(item => {
-    if (item.kind !== 'message' && item.kind !== 'run') return displayItem(item, undefined)
-    if (item.sessionId === session) return displayItem(item, undefined)
+    if (item.kind !== 'message' && item.kind !== 'run') return displayItem(item)
+    if (item.sessionId === session) return displayItem(item)
     session = item.sessionId
-    return displayItem(item, `${item.sessionTitle} · ${formatTime(item.at)}`)
+    if (item.kind === 'message' && titleRepeatsMessage(item.sessionTitle, item.content)) return displayItem(item, undefined, true)
+    return displayItem(item, `${item.sessionTitle} · ${formatTime(item.at)}`, true)
   })
-  return groupCreatedTasks(list)
+  return groupCreatedTasks(groupSystemRecords(list))
 })
+
+/** 系统消息统一显示为一组；紧挨着的、满足 SM8 的并入同一组（SM1、SM7）。 */
+function groupSystemRecords(list: DisplayItem[]): DisplayItem[] {
+  const result: DisplayItem[] = []
+  for (const item of list) {
+    if (item.kind !== 'system') {
+      result.push(item)
+      continue
+    }
+    const previous = result.at(-1)
+    if (previous?.kind === 'system-group' && joinsSystemGroup(previous.entries[0]!, item)) {
+      previous.entries.push(item)
+      continue
+    }
+    result.push({ kind: 'system-group', id: `sg:${item.id}`, at: item.at, entries: [item] })
+  }
+  return result
+}
 
 function batchRunId(item: DisplayItem) {
   return item.kind === 'task' && item.event === 'created' && item.viaRunId ? item.viaRunId : null
@@ -165,13 +203,32 @@ function formatTime(value: string) {
     : date.toLocaleString('zh-CN', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
-function systemText(item: Extract<WorkspaceTimelineItem, { kind: 'system' }>) {
+/** 展开后的逐条时间：同一组都在 5 分钟内，只写时分。 */
+function formatClock(value: string) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })
+}
+
+function systemText(item: SystemTimelineItem) {
   if (item.activityKind === 'workspace_created') return `${item.actorName} 创建了群组`
   return describeWorkspaceActivity({
     kind: item.activityKind as Parameters<typeof describeWorkspaceActivity>[0]['kind'],
     actorDisplayName: item.actorName,
+    actorUserId: item.actorId,
+    subjectDisplayName: item.subjectName,
     safeMetadata: item.safeMetadata as Parameters<typeof describeWorkspaceActivity>[0]['safeMetadata'],
   })
+}
+
+/** 已展开的合并系统消息（只在本页内存中）。 */
+const expandedSystem = ref<Set<string>>(new Set())
+function toggleSystem(id: string) {
+  const next = new Set(expandedSystem.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  expandedSystem.value = next
 }
 
 const taskStatusLabels: Record<string, string> = { todo: '待办', in_progress: '进行中', done: '已完成' }
@@ -455,7 +512,11 @@ onBeforeUnmount(() => {
               <span aria-hidden="true"></span>
             </p>
 
-            <div v-if="item.kind === 'message'" class="collab-group-timeline__message">
+            <div
+              v-if="item.kind === 'message'"
+              class="collab-group-timeline__message"
+              :data-session-id="item.segmentStart && !item.divider ? item.sessionId : undefined"
+            >
               <ConversationMessageItem :message="item" :own="isOwnMessage(item)" :tag="messageTag(item)">
                 <button
                   v-if="item.runId"
@@ -468,6 +529,7 @@ onBeforeUnmount(() => {
 
             <CollabGroupRunEntry
               v-else-if="item.kind === 'run'"
+              :data-session-id="item.segmentStart && !item.divider ? item.sessionId : undefined"
               :status="item.status"
               :agent-name="item.agentName"
               :requester-name="item.requesterName"
@@ -538,11 +600,27 @@ onBeforeUnmount(() => {
               </template>
             </article>
 
-            <p v-else class="collab-group-timeline__record collab-group-timeline__record--system" data-testid="group-system-record">
-              <span aria-hidden="true"></span>
-              <span>{{ formatTime(item.at) }} · {{ systemText(item) }}</span>
-              <span aria-hidden="true"></span>
-            </p>
+            <div v-else-if="item.kind === 'system-group'" class="collab-group-timeline__system" data-testid="group-system-record">
+              <button
+                v-if="item.entries.length > 1"
+                type="button"
+                class="collab-group-timeline__system-toggle"
+                :aria-expanded="expandedSystem.has(item.id)"
+                :aria-controls="`${item.id}-entries`"
+                @click="toggleSystem(item.id)"
+              >
+                <span>{{ systemGroupSummary(item.entries) }} · {{ formatTime(item.at) }}</span>
+                <el-icon class="collab-group-timeline__system-chevron" :class="{ 'is-open': expandedSystem.has(item.id) }"><ArrowDown /></el-icon>
+              </button>
+              <p v-else class="collab-group-timeline__system-text">{{ systemText(item.entries[0]!) }} · {{ formatTime(item.at) }}</p>
+              <ul
+                v-if="item.entries.length > 1 && expandedSystem.has(item.id)"
+                :id="`${item.id}-entries`"
+                class="collab-group-timeline__system-entries"
+              >
+                <li v-for="entry in item.entries" :key="entry.id">{{ formatClock(entry.at) }} {{ systemText(entry) }}</li>
+              </ul>
+            </div>
           </template>
         </template>
       </div>
@@ -626,8 +704,7 @@ onBeforeUnmount(() => {
   margin: 0 auto;
 }
 
-.collab-group-timeline__divider,
-.collab-group-timeline__record--system {
+.collab-group-timeline__divider {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -636,11 +713,53 @@ onBeforeUnmount(() => {
   font-size: var(--dsh-font-size-badge);
 }
 
-.collab-group-timeline__divider span[aria-hidden],
-.collab-group-timeline__record--system span[aria-hidden] {
+.collab-group-timeline__divider span[aria-hidden] {
   height: 1px;
   flex: 1;
   background: var(--dsh-color-border);
+}
+
+/* 系统消息（SM4）：居中的次要色小字，不画通栏线；合并行可点开看逐条。 */
+.collab-group-timeline__system {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  margin: 6px 0 0;
+  color: var(--dsh-color-muted);
+  font-size: var(--dsh-font-size-badge);
+  line-height: 1.6;
+  text-align: center;
+}
+
+.collab-group-timeline__system-text { margin: 0; }
+
+.collab-group-timeline__system-toggle {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--dsh-radius-sm);
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  text-align: center;
+}
+
+.collab-group-timeline__system-toggle:hover { color: var(--dsh-color-text); }
+.collab-group-timeline__system-chevron { flex: 0 0 auto; transition: transform 0.15s ease; }
+.collab-group-timeline__system-chevron.is-open { transform: rotate(180deg); }
+
+.collab-group-timeline__system-entries {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .collab-group-timeline__run-link {

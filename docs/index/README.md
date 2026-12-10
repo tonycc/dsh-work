@@ -17,7 +17,7 @@
 | 已取消（由 UA9 取代，UA-S0 已删除）：外部业务应用的“发送员工身份”与调用上下文请求头 | [外部业务应用接入方案](../design/external-app-integration-plan.md) |
 | 已实现（EG-S1、EG-S2），待真实 DSH 验收：执行容器经平台出站代理访问出站白名单中的企业内部服务 | [执行容器出站白名单方案](../design/execution-egress-allowlist-plan.md) |
 | UA1～UA13 已确认，UA-S0 已实施（取消“发送员工身份”），UA-S1 原型已确认，UA-S1、UA-S2 未实施：MCP Connector 改为员工各自授权（个人 Token、OAuth） | [MCP 员工个人授权方案](../design/mcp-user-authorization-plan.md) |
-| 原型与 SM1～SM8 已确认，SM-S1 已实现、SM-S2 未实施：群组对话系统消息合并为一行、写明对象、修正顺序与重复分隔 | [群组对话系统消息优化方案](../design/group-timeline-system-messages-plan.md) |
+| 原型与 SM1～SM8 已确认，SM-S1、SM-S2 均已实现：群组对话系统消息合并为一行、写明对象、修正顺序与重复分隔 | [群组对话系统消息优化方案](../design/group-timeline-system-messages-plan.md) |
 | 平台基线真实验收（PF-07） | [PF-07 验收手册](../development/pf07-platform-acceptance.md) |
 | 进行中：执行观测、上下文延续与性能 | [Runtime 执行架构渐进优化方案](../design/runtime-execution-optimization-plan.md) |
 | 项目空间产品决策与切片背景（S0～S6 已实现；现行规则以功能规则为准，P2 与部分 P1 旅程仍开放） | [项目空间方案](../design/project-space-plan.md) |

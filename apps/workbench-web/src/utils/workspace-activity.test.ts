@@ -101,6 +101,29 @@ describe('团队动态文案（design §2.9 / TW-08）', () => {
     expect(changed).not.toContain('user-secret')
   })
 
+  it('SM2：成员与 Agent 动态写出对象名称，取不到时用兜底文案', () => {
+    const memberAdded = { kind: 'member_added' as const, actorDisplayName: '林岚', actorUserId: 'U1', safeMetadata: { userId: 'U2', role: 'member' } }
+    expect(describeWorkspaceActivity({ ...memberAdded, subjectDisplayName: '周航' })).toBe('林岚 添加了 周航')
+    expect(describeWorkspaceActivity(memberAdded)).toBe('林岚 添加了成员')
+    expect(describeWorkspaceActivity({ ...memberAdded, safeMetadata: { userId: 'U2', role: 'admin' }, subjectDisplayName: '周航' }))
+      .toBe('林岚 添加了 周航（协管人）')
+    expect(describeWorkspaceActivity({ ...memberAdded, safeMetadata: { userId: 'U1', role: 'member' }, subjectDisplayName: '林岚' }))
+      .toBe('林岚 加入了空间')
+    expect(describeWorkspaceActivity({ kind: 'member_removed', actorDisplayName: '林岚', subjectDisplayName: '周航' })).toBe('林岚 移除了 周航')
+    expect(describeWorkspaceActivity({ kind: 'owner_transferred', actorDisplayName: '林岚', subjectDisplayName: '周航' })).toBe('林岚 将创建人转交给 周航')
+    expect(describeWorkspaceActivity({ kind: 'agent_member_added', actorDisplayName: '林岚', subjectDisplayName: '规划助手' })).toBe('林岚 添加了 Agent 规划助手')
+    expect(describeWorkspaceActivity({ kind: 'agent_member_removed', actorDisplayName: '林岚', subjectDisplayName: '规划助手' })).toBe('林岚 移除了 Agent 规划助手')
+    expect(describeWorkspaceActivity({ kind: 'agent_member_added', actorDisplayName: '林岚', subjectDisplayName: '  ' })).toBe('林岚 添加了 Agent 成员')
+    expect(describeWorkspaceActivity({ kind: 'member_removed', actorDisplayName: '林岚', subjectDisplayName: '名'.repeat(50) })).toBe(`林岚 移除了 ${'名'.repeat(40)}…`)
+  })
+
+  it('展示项带上对象名称与操作人 id', () => {
+    const [row] = buildActivityDisplayItems([item({ kind: 'member_added', objectType: 'member', subjectDisplayName: '周航' })], files)
+    expect(row?.subjectDisplayName).toBe('周航')
+    expect(row?.actorUserId).toBe('user/a')
+    expect(describeWorkspaceActivity(row!)).toBe('林岚 添加了 周航')
+  })
+
   it('缺少演员名称时使用中性称谓而不是 id', () => {
     const text = describeWorkspaceActivity({ kind: 'member_removed', actorDisplayName: '' })
 

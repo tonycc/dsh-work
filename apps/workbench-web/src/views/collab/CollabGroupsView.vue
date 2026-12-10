@@ -94,6 +94,8 @@ function describe(item: WorkspaceActivityItem) {
   return describeWorkspaceActivity({
     kind: item.kind,
     actorDisplayName: item.actorDisplayName,
+    actorUserId: item.actorUserId,
+    subjectDisplayName: item.subjectDisplayName,
     safeMetadata: item.safeMetadata,
     taskTitle: item.taskTitle,
   })

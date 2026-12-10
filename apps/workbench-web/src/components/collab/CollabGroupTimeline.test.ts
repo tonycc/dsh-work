@@ -100,6 +100,75 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     expect(cards[2]!.text()).toContain('执行规则 · 手动')
   })
 
+  it('SM1：连续的建群、添加成员与 Agent 合为一行，点开看逐条；其他系统消息各占一行', async () => {
+    const at = (minute: number) => new Date(Date.UTC(2026, 11, 10, 8, 11 + minute)).toISOString()
+    const system = (id: string, activityKind: string, subjectName: string | null, minute: number): WorkspaceTimelineItem => ({
+      kind: 'system', id, at: at(minute), activityKind, actorId: 'U1', actorName: '林岚', subjectName, safeMetadata: {},
+    })
+    // 接口新到旧。
+    api.getWorkspaceTimeline.mockResolvedValue({ workspaceId: 'ws-1', nextCursor: null, items: [
+      system('a:removed', 'member_removed', '林夕', 20),
+      system('a:agent-2', 'agent_member_added', '风险分析助手', 1),
+      system('a:agent-1', 'agent_member_added', '规划助手', 1),
+      system('a:member-2', 'member_added', '林夕', 0),
+      system('a:member-1', 'member_added', '周航', 0),
+      system('w:ws', 'workspace_created', null, 0),
+    ] })
+    const wrapper = await mountTimeline()
+
+    const records = wrapper.findAll('[data-testid="group-system-record"]')
+    expect(records).toHaveLength(2)
+    const toggle = records[0]!.get('button')
+    expect(toggle.text()).toContain('林岚 创建了群组，添加了 周航、林夕 和 规划助手 等 2 个 Agent ·')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(records[0]!.find('li').exists()).toBe(false)
+
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    const entries = records[0]!.findAll('li').map(item => item.text())
+    expect(entries).toHaveLength(5)
+    expect(entries[0]).toContain('林岚 创建了群组')
+    expect(entries[1]).toContain('林岚 添加了 周航')
+    expect(entries[3]).toContain('林岚 添加了 Agent 规划助手')
+    expect(records[0]!.get('ul').attributes('id')).toBe(toggle.attributes('aria-controls'))
+
+    await toggle.trigger('click')
+    expect(records[0]!.find('li').exists()).toBe(false)
+
+    expect(records[1]!.find('button').exists()).toBe(false)
+    expect(records[1]!.text()).toContain('林岚 移除了 林夕')
+  })
+
+  it('SM5：话题名就是首条消息时不插入分隔，跳转锚点挂在这条消息上；改过名的话题照常分隔', async () => {
+    const long = '请把华东区本月所有延期订单按风险高低排好，给出每一单的跟进负责人和预计交付时间，并在周五前同步给大家。'
+    expect(long.length).toBeGreaterThan(40)
+    const message = (id: string, sessionId: string, sessionTitle: string, content: string, at: string): WorkspaceTimelineItem => ({
+      kind: 'message', id, at, sessionId, sessionTitle, role: 'user', content, senderId: 'U2', senderName: '周航',
+      agentName: null, runId: null, runRequesterName: null, mentionedUserIds: [],
+    })
+    api.getWorkspaceTimeline.mockResolvedValue({ workspaceId: 'ws-1', nextCursor: null, items: [
+      message('m:3', 's-c', '改名后的话题', '你好', '2026-10-03T00:00:00Z'),
+      message('m:2', 's-b', `${long.slice(0, 40)}…`, long, '2026-10-02T00:00:00Z'),
+      message('m:1', 's-a', '大家看看', '  大家看看\n', '2026-10-01T00:00:00Z'),
+    ] })
+    const scrolled: Element[] = []
+    Element.prototype.scrollIntoView = function scrollIntoView(this: Element) { scrolled.push(this) }
+    const wrapper = mount(CollabGroupTimeline, {
+      props: { ...props, focusSessionId: 's-b' },
+      global: { plugins: [ElementPlus] },
+      attachTo: document.body,
+    })
+    await flushPromises()
+
+    const dividers = wrapper.findAll('.collab-group-timeline__divider')
+    expect(dividers).toHaveLength(1)
+    expect(dividers[0]!.text()).toContain('改名后的话题 ·')
+    expect(dividers[0]!.attributes('data-session-id')).toBe('s-c')
+    const anchors = wrapper.findAll('.collab-group-timeline__message[data-session-id]').map(item => item.attributes('data-session-id'))
+    expect(anchors).toEqual(['s-a', 's-b'])
+    expect(scrolled.at(-1)?.getAttribute('data-session-id')).toBe('s-b')
+  })
+
   it('refreshes only on its own group activity and keeps unchanged messages as the same props', async () => {
     const wrapper = await mountTimeline()
     const store = useTaskStore()

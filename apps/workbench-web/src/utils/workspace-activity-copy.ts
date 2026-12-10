@@ -1,11 +1,12 @@
 /**
  * 团队动态（TW-08 / design §2.9）的展示文案。
  *
- * 服务端 `GET /workspaces/:id/activity` 只返回 `kind` + `actorDisplayName` +
- * `safeMetadata`（id／角色／版本号白名单），**从不返回名称**。因此这里只根据
- * kind 与白名单字段生成文案，绝不把 `objectId` 当名称渲染；文件类动态的名称
- * 由宿主从「成员本来就能读」的文件列表解析后以 `fileName` 传入，解析不到时
- * 使用「一个文件」这类中性占位。
+ * 服务端 `GET /workspaces/:id/activity` 返回 `kind` + `actorDisplayName` +
+ * `safeMetadata`（id／角色／版本号白名单），成员与 Agent 类动态另带服务端解析的
+ * 对象名称 `subjectDisplayName`（群组对话系统消息优化方案 SM2）。这里只根据
+ * kind、白名单字段与这些名称生成文案，绝不把 `objectId` 当名称渲染；取不到对象
+ * 名称时用“添加了成员”这类兜底文案。文件类动态的名称由宿主从「成员本来就能读」
+ * 的文件列表解析后以 `fileName` 传入，解析不到时使用「一个文件」这类中性占位。
  */
 
 import type { WorkspaceActivityKind } from '@/types/domain'
@@ -21,6 +22,10 @@ export interface WorkspaceActivityDescriptor {
   fileName?: string
   /** 服务端按当前任务解析出的任务标题；任务已移除或非任务动态时为空。 */
   taskTitle?: string | null
+  /** 服务端解析的对象名称（被添加 / 移除的成员、新创建人、Agent）；取不到时为空。 */
+  subjectDisplayName?: string | null
+  /** 操作人 id：与 `safeMetadata.userId` 相同时，成员添加写作“某人 加入了空间”。 */
+  actorUserId?: string | null
 }
 
 /** admin / viewer 只出现在空间身份精简（迁移 0173）之前的历史动态里。 */
@@ -58,8 +63,8 @@ function versionLabel(value: unknown): string | null {
   return `V${numeric}`
 }
 
-/** 元数据里的名称（Agent 名、创建人名）：只接受非空字符串，过长截断。 */
-function nameValue(value: unknown): string | null {
+/** 元数据里的名称（Agent 名、创建人名）与对象名称：只接受非空字符串，过长截断。 */
+export function nameValue(value: unknown): string | null {
   if (typeof value !== 'string' || !value.trim()) return null
   const trimmed = value.trim()
   return trimmed.length > 40 ? `${trimmed.slice(0, 40)}…` : trimmed
@@ -80,14 +85,19 @@ export function describeWorkspaceActivity(input: WorkspaceActivityDescriptor): s
   const actor = actorName(input.actorDisplayName)
   const metadata = input.safeMetadata ?? {}
   const task = taskLabel(input.taskTitle)
+  const subject = nameValue(input.subjectDisplayName)
 
   switch (input.kind) {
     case 'member_added': {
+      // 历史动态里还有协管人等身份；精简后（迁移 0173）新加的都是成员，不再标注。
       const role = roleLabel(metadata['role'])
-      return role ? `${actor} 以${role}身份加入了空间` : `${actor} 加入了空间`
+      const roleSuffix = role && metadata['role'] !== 'member' ? `（${role}）` : ''
+      const self = typeof input.actorUserId === 'string' && input.actorUserId === metadata['userId']
+      if (self) return `${actor} 加入了空间${roleSuffix}`
+      return subject ? `${actor} 添加了 ${subject}${roleSuffix}` : `${actor} 添加了成员${roleSuffix}`
     }
     case 'member_removed':
-      return `${actor} 移除了成员`
+      return subject ? `${actor} 移除了 ${subject}` : `${actor} 移除了成员`
     case 'member_exit':
       return `${actor} 退出了空间`
     case 'role_changed': {
@@ -98,11 +108,11 @@ export function describeWorkspaceActivity(input: WorkspaceActivityDescriptor): s
         : `${actor} 调整了空间身份`
     }
     case 'owner_transferred':
-      return `${actor} 转交了创建人`
+      return subject ? `${actor} 将创建人转交给 ${subject}` : `${actor} 转交了创建人`
     case 'agent_member_added':
-      return `${actor} 添加了 Agent 成员`
+      return subject ? `${actor} 添加了 Agent ${subject}` : `${actor} 添加了 Agent 成员`
     case 'agent_member_removed':
-      return `${actor} 移除了 Agent 成员`
+      return subject ? `${actor} 移除了 Agent ${subject}` : `${actor} 移除了 Agent 成员`
     case 'file_uploaded':
       return `${actor} 上传了${fileLabel(input.fileName)}`
     case 'file_removed':

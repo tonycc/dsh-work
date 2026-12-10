@@ -293,19 +293,25 @@ test('Agent 加入与移出各写入一条动态', async () => {
   assert.equal(rows[0]?.objectType, 'agent_member')
   assert.equal(rows[0]?.objectId, memberId)
 
-  // SM2：Agent 成员移出后仍能取到名称（成员所用版本的名称，取不到时用 Agent 名称）。
-  const [names] = await database<{ specName: string | null; agentName: string }[]>`
-    select v.agent_spec #>> '{metadata,name}' as "specName", a.name as "agentName"
-      from agents a join agent_versions v on v.tenant_id = a.tenant_id and v.agent_id = a.id
-     where a.tenant_id = ${tenantId} and a.id = ${agentId}
-     limit 1
+  // SM2：Agent 名称取成员所用版本的名称，移出后与 Agent 改名后都不变；没有成员记录的旧动态用 Agent 当前名称。
+  await database`update agents set name = '动态测试 Agent（已改名）' where tenant_id = ${tenantId} and id = ${agentId}`
+  const legacyId = `wact-agent-legacy-${ws}`
+  await database`
+    insert into workspace_activity_events (
+      id, tenant_id, workspace_id, kind, actor_user_id, object_type, object_id,
+      safe_metadata, dedupe_key, occurred_at
+    ) values (
+      ${legacyId}, ${tenantId}, ${ws}, 'agent_member_added', ${owner}, 'agent_member', 'wam-legacy',
+      ${database.json({ agentId })}, ${`agent_member_added:legacy:${ws}`}, now() - interval '1 day'
+    )
   `
   const feed = await api('GET', `/api/workbench/v1/workspaces/${ws}/activity`, { as: owner })
-  const items = (feed.body.data as { items: Array<{ kind: string; subjectDisplayName: string | null }> }).items
+  const items = (feed.body.data as { items: Array<{ id: string; kind: string; subjectDisplayName: string | null }> }).items
   for (const kind of ['agent_member_added', 'agent_member_removed']) {
-    const name = items.find(item => item.kind === kind)?.subjectDisplayName
-    assert.ok(name && [names?.specName, names?.agentName].includes(name), `${kind} 应带 Agent 名称，实际 ${name}`)
+    const item = items.find(entry => entry.kind === kind && entry.id !== legacyId)
+    assert.equal(item?.subjectDisplayName, '动态测试 Agent', `${kind} 应带成员所用版本的名称`)
   }
+  assert.equal(items.find(entry => entry.id === legacyId)?.subjectDisplayName, '动态测试 Agent（已改名）')
 })
 
 // ---------------------------------------------------------------------------

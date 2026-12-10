@@ -42,6 +42,8 @@ interface WorkspaceActivityInfo {
   id: string
   kind: WorkspaceActivityKind
   actorDisplayName: string
+  actorUserId?: string
+  subjectDisplayName?: string | null
   safeMetadata: Record<string, unknown>
   fileName?: string
   taskTitle?: string
@@ -207,6 +209,8 @@ function activityDescription(item: WorkspaceActivityInfo) {
   return describeWorkspaceActivity({
     kind: item.kind,
     actorDisplayName: item.actorDisplayName,
+    actorUserId: item.actorUserId,
+    subjectDisplayName: item.subjectDisplayName,
     safeMetadata: item.safeMetadata,
     fileName: item.fileName,
     taskTitle: item.taskTitle,
