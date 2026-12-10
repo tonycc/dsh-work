@@ -59,6 +59,7 @@ test('上下文回执：按来源投影类型、大小、短摘要与投递方�
   assert.equal(skillB?.loaded, false)
   assert.equal(skillB?.label, 'skill-b')
   assert.equal(byKind('mcp')[0]?.label, 'ERP')
+  assert.equal(byKind('mcp')[0]?.loaded, null)
   // 回执中没有任何正文、文件名或连接地址。
   const serialized = JSON.stringify(receipt)
   for (const secret of ['机密问题正文', '员工私人文件', '我的偏好', 'internal.example', '一二三', '简报']) {
@@ -85,4 +86,22 @@ test('上下文回执：有出站网络的 Attempt 列出启动时的出站白�
     kind: 'egress', delivery: 'tool', label: '出站白名单', detail: 'ferry.corp.example:443/8443、git.corp.example:443',
     size: null, hash: null, loaded: null,
   })
+})
+
+test('上下文回执：启动时跳过的个人授权 MCP 标为未加载并写明原因（UA-S1 5.4）', () => {
+  const hex = (char: string) => char.repeat(64)
+  const receipt = buildContextReceipt({
+    attemptId: 'attempt-ua', manifestSha256: null, activatedSkills: new Set(),
+    skippedMcpConnectors: new Map([['c-github', 'needs_reauth'], ['c-jira', 'not_authorized']]),
+    manifest: {
+      mcp_connections: [
+        { connector_id: 'c-crm', server_name: 'crm', capability_digest: hex('4') },
+        { connector_id: 'c-github', server_name: 'github', capability_digest: hex('0') },
+        { connector_id: 'c-jira', server_name: 'jira', capability_digest: hex('0') },
+      ],
+    },
+  })
+  assert.deepEqual(receipt.items.map(item => [item.label, item.detail, item.loaded]), [
+    ['crm', null, null], ['github', '需要重新授权', false], ['jira', '未授权', false],
+  ])
 })

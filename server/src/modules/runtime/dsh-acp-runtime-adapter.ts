@@ -898,6 +898,7 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
               executionToolchain: remoteExecution?.toolchain,
               ...(remoteExecution ? { executionWorkspace: workspaceDirectory } : {}),
               ...(egressGrant ? { egress: egressGrant } : {}),
+              mcpServers: (mcpConnections ?? []).map(connection => connection.snapshot.server_name),
             }),
             DSH_ALLOWED_TOOLS_JSON: JSON.stringify(record.manifest.tools.map(tool => tool.id)),
             DSH_MAX_TOOL_CALLS: String(record.manifest.limits.max_tool_calls),
@@ -2229,6 +2230,7 @@ function catalogProbeEnvironment(
   if (mode === 'management') {
     blocked.add('DSH_ALLOWED_MCP_SERVERS_JSON')
     blocked.add('DSH_APPROVED_MCP_CAPABILITIES_JSON')
+    blocked.add('DSH_UNRESTRICTED_MCP_SERVERS_JSON')
   }
   const baseline = Object.fromEntries(Object.entries(environment ?? {}).filter(([name]) => (
     !blocked.has(name) && (mode === 'mcp' || !name.startsWith('DSH_MCP_VALUE_'))
@@ -2266,8 +2268,10 @@ type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<
 
 /**
  * DSH/ACP can collapse an MCP transport 401/403 into JSON-RPC "Internal error".
- * Recover only the authentication classification with a side-effect-free ping;
- * capability discovery and all successful MCP traffic remain DSH-owned.
+ * Recover only the authentication classification with a side-effect-free ping.
+ * The platform only sends authentication probes and never opens an MCP session
+ * (the personal-authorization start check in `mcp-authentication-probe.ts` is the other one);
+ * capability discovery and every MCP session remain DSH-owned.
  */
 export async function diagnoseMcpAuthenticationFailure(
   connection: McpRuntimeConnection,

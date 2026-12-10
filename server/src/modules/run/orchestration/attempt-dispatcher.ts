@@ -89,7 +89,10 @@ export class AttemptDispatcher {
     const runtimePolicy = await this.deps.operations?.getRuntimePolicy(runtimeId)
     const disabledTools = new Set(runtimePolicy?.disabledTools ?? [])
     const agent = this.deps.agents
-      ? await this.deps.agents.getRuntimeSnapshot(input.agentVersionId, input.additionalSkillReferences)
+      ? await this.deps.agents.getRuntimeSnapshot(input.agentVersionId, input.additionalSkillReferences, {
+          purpose: input.purpose,
+          workspaceId: input.workspaceId,
+        })
       : {
           versionId: input.agentVersionId,
           modelRequirements: [],

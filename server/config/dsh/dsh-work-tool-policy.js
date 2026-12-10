@@ -35,6 +35,8 @@ export function apply(ctx) {
   const allowedTools = parseAllowedTools(process.env.DSH_ALLOWED_TOOLS_JSON)
   const allowedMcpServers = parseAllowedMcpServers(process.env.DSH_ALLOWED_MCP_SERVERS_JSON)
   const approvedMcpCapabilities = parseApprovedMcpCapabilities(process.env.DSH_APPROVED_MCP_CAPABILITIES_JSON)
+  // 员工个人授权的服务（MCP 员工个人授权方案 UA5）：全部工具放行；格式错误时只拒绝这些服务。
+  const unrestrictedMcpServers = parseUnrestrictedMcpServers(process.env.DSH_UNRESTRICTED_MCP_SERVERS_JSON, allowedMcpServers)
   const workspaceRoot = parseWorkspaceRoot(process.env.DSH_WORKSPACE_ROOT)
   const approvalMode = parseApprovalMode(process.env.DSH_TOOL_APPROVAL_MODE)
   const approvalLog = parseApprovalLog(process.env.DSH_TOOL_APPROVAL_LOG)
@@ -48,10 +50,10 @@ export function apply(ctx) {
   let calls = 0
   // MCP 逐工具校验每次都读取 DSH 当前加载的 Schema，远端在运行中改变工具清单时同样生效。
   const denialReason = execution =>
-    validateExecution(execution, allowedTools, allowedMcpServers, approvedMcpCapabilities, () => ctx.tools.schemas(), workspaceRoot)
+    validateExecution(execution, allowedTools, allowedMcpServers, approvedMcpCapabilities, () => ctx.tools.schemas(), workspaceRoot, unrestrictedMcpServers)
   // 模型只看到本次 Manifest 放行的工具；目录探测需要完整目录，不做裁剪。
   if (!process.env.DSH_WORK_TOOL_CATALOG_MODE) {
-    restrictModelVisibleTools(ctx, name => isToolNameAllowed(name, allowedTools, allowedMcpServers, approvedMcpCapabilities))
+    restrictModelVisibleTools(ctx, name => isToolNameAllowed(name, allowedTools, allowedMcpServers, approvedMcpCapabilities, unrestrictedMcpServers))
   }
 
   ctx.on('tools/pre-execute', async (execution, next) => {
@@ -223,6 +225,14 @@ function parseAllowedMcpServers(value) {
   }
 }
 
+/**
+ * 全部放行的 MCP 服务（员工个人授权，没有生效清单）。只认本次加载的服务（`DSH_ALLOWED_MCP_SERVERS_JSON` 的子集）；
+ * 格式错误时为空：这些服务的工具全部被拒，共享凭据的服务不受影响。
+ */
+export function parseUnrestrictedMcpServers(value, allowedMcpServers) {
+  return new Set([...parseAllowedMcpServers(value)].filter(server => allowedMcpServers.has(server)))
+}
+
 /** 生效清单：serverName → (Tool 名称 → 输入 Schema 摘要)。格式错误时整体为空（fail closed）。 */
 function parseApprovedMcpCapabilities(value) {
   const approved = new Map()
@@ -311,11 +321,12 @@ function approvalDataVersion(parameters) {
   return 'unspecified'
 }
 
-function validateExecution(execution, allowedTools, allowedMcpServers, approvedMcpCapabilities, loadSchemas, workspaceRoot) {
+function validateExecution(execution, allowedTools, allowedMcpServers, approvedMcpCapabilities, loadSchemas, workspaceRoot, unrestrictedMcpServers = new Set()) {
   const mcpServer = matchConfiguredMcpServer(execution.name, allowedMcpServers)
   if (!allowedTools.has(execution.name) && !(mcpServer && allowedMcpServers.has(mcpServer))) {
     return `dsh-work Runtime Manifest 未授权工具：${execution.name}`
   }
+  if (mcpServer && unrestrictedMcpServers.has(mcpServer)) return undefined
   if (mcpServer) return validateMcpExecution(execution.name, mcpServer, approvedMcpCapabilities, loadSchemas())
 
   const webDenial = validateWebExecution(execution)
@@ -389,10 +400,14 @@ function validateWebExecution(execution) {
   return undefined
 }
 
-/** 名称级放行：Manifest 中的工具，或已选 MCP Server 生效清单中的 Tool。参数与 Schema 仍在调用时校验。 */
-export function isToolNameAllowed(name, allowedTools, allowedMcpServers, approvedMcpCapabilities) {
+/**
+ * 名称级放行：Manifest 中的工具、已选 MCP Server 生效清单中的 Tool，或全部放行的服务（员工个人授权）的任意 Tool。
+ * 参数与 Schema 仍在调用时校验。
+ */
+export function isToolNameAllowed(name, allowedTools, allowedMcpServers, approvedMcpCapabilities, unrestrictedMcpServers = new Set()) {
   if (allowedTools.has(name)) return true
   const server = matchConfiguredMcpServer(name, allowedMcpServers)
+  if (server !== undefined && unrestrictedMcpServers.has(server)) return true
   return server !== undefined && approvedMcpCapabilities.get(server)?.has(name.slice(`mcp__${server}__`.length)) === true
 }
 

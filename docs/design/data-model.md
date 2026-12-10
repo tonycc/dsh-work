@@ -148,7 +148,9 @@ flowchart LR
 | （无表） | 内置工具 | 随代码发布，见 [内置工具注册表](../../server/src/modules/runtime/builtin-tools.ts)；迁移 `0096` 删除了原工具治理表 |
 | `tool_audit_logs` | 内置与平台工具调用审计 | 直接记录工具名称（`tool_name`） |
 | `connectors`、`connector_health_checks` | 连接器与健康检查 | 健康状态与配置分离 |
-| `mcp_connector_profiles` | MCP 连接器的发现清单与生效清单 | 只支持 Streamable HTTP；新增或输入 Schema 变化的 Tool 须确认后进入生效清单 |
+| `mcp_connector_profiles` | MCP 连接器的发现清单与生效清单 | 只支持 Streamable HTTP；新增或输入 Schema 变化的 Tool 须确认后进入生效清单；员工个人 Token 的 Connector（`connectors.auth_type = 'user_token'`）没有清单，`token_instructions` 为员工获取 Token 的方法（迁移 0177，UA10） |
+| `mcp_user_authorizations` | 员工对个人 Token 的 Connector 的授权（迁移 0177，[MCP 员工个人授权方案](mcp-user-authorization-plan.md) 5.2） | 每个 Connector 每名员工一条；Token 存为该员工独占的凭据引用（`credential_ref_id` 唯一，删除凭据引用级联删除授权）；状态为有效或需要重新授权（启动前检查认证无效时标记，只改本次检查所用的凭据）；启动前检查通过时记最近使用时间；删除 Connector 或停用员工时删除授权与密文 |
+| `mcp_attempt_skips` | 运行时跳过的个人授权 Connector（迁移 0177） | 按 Attempt + Connector 唯一；原因为未授权、需要重新授权或连不上；Worker 启动时写入，同一 Attempt 再次启动时按本次结果覆盖，加载成功的删除；随 Attempt 删除 |
 | `credential_refs`、`credential_secrets` | 凭据引用与加密密文 | 密文为 AES-256-GCM；接口不回显、不导出密钥正文 |
 
 ## 8. 模型与 Runtime
@@ -211,7 +213,7 @@ flowchart LR
 | --- | --- | --- |
 | `audit_events` | 管理与执行审计 | 可按用户、空间、Session、Run、Attempt 追踪；不含提示词、业务正文或密钥 |
 | `tool_audit_logs` | 工具调用审计 | 只记录参数摘要 |
-| `mcp_invocation_audits` | MCP 调用审计 | 按 Attempt + 调用 ID 唯一；参数只存摘要；结果未知需管理员核对登记；登记未生效才解除重试拦截，登记已生效继续拦截；`call_context` 只保留迁移 0176 前“发送员工身份”留下的历史记录，此后为空 |
+| `mcp_invocation_audits` | MCP 调用审计 | 按 Attempt + 调用 ID 唯一；参数只存摘要；结果未知需管理员核对登记；登记未生效才解除重试拦截，登记已生效继续拦截；`call_context` 只保留迁移 0176 前“发送员工身份”留下的历史记录，此后为空；`auth_type` 记本次所用的认证方式（迁移 0177 起，此前为空），个人授权时 `actor_user_id` 即凭据所属员工 |
 | `model_usage_events` | 模型用量 | 每个 Attempt 对话一行、联网搜索另一行（迁移 0122，按 `(attempt, endpoint)` 唯一）。有网关记录时 `measurement = gateway`：实际模型取厂商成功返回的请求，记录请求次数（含重试）、失败次数与缓存读写 token（厂商未返回为空，不记为 0）；没有网关记录时为 `session-log`（DSH 会话日志）或 `estimated`（按文本长度估算），`estimated` 与之一致。取消的运行有网关记录时也记录。按执行计数的聚合用 `count(distinct attempt_id)` |
 | `error_groups` | 错误记录：按指纹归并的问题（OBS-S1，迁移 0133） | 来源为员工端、管理端、服务端、服务进程或运行失败（`runtime`，类型 `run`，迁移 0151，来源与类型改为具名约束）；按 `(tenant, fingerprint)` 唯一，即“同类”的判定依据；`endpoint` 为接口模板（迁移 0150，只存服务端路由表匹配出的模板，匹配不到为“未登记接口”）；消息在服务端脱敏后保存（失败提示只存错误码与动作名）；浏览器上报每个租户每个来源每小时新增超过 200 个时并入该来源的汇总组（按租户与来源加锁计数），服务端与进程异常不受此限 |
 | `error_occurrences` | 错误记录样本 | 每行是一次失败的一端，管理端列表按链路编号把浏览器与服务端样本合并为一条（查询时合并，不改存储）；`source`、`kind` 从问题组冗余，`failure`（接口返回错误/网络失败/超时/设备离线）、`background`、`elapsed_ms` 记接口失败的情形（迁移 0150）；浏览器样本时间取上报的发生时间、裁剪到收到前 10 分钟以内；同一员工同一问题 1 分钟内（以样本时间为中心）的重复只累加 `repeat_count`；不存请求体、对话正文、查询参数、接口原始路径与完整 User-Agent，浏览器堆栈只留帧位置，服务端未预期异常的堆栈为相对服务端根目录的路径；`run_id` 只来自路由参数、浏览器上报或运行失败；运行失败样本（`source = runtime`，EL-S3）由 Runtime Adapter 在 Attempt 失败后写入，`diagnostic`（jsonb，≤2 KB，迁移 0151）只存 JSON-RPC 错误码、DSH 错误分类、退出码与信号和诊断白名单规则命中（规则名与文件名、端口号或模块名），不存诊断原文与失败消息，不带链路编号、不做 1 分钟去重，不在“错误”标签与编号查询中出现，只在“运行问题”详情按运行编号读取；接口链路编号经 `run_id` 关联运行；保留 90 天，专用任务每天分批清理 |
@@ -267,6 +269,7 @@ Run 和 Attempt 的普通状态转换不能从终态回退。只有失败或取�
 - [补写 Skill 安装名称](../../server/migrations/0130_backfill_skill_installation_key.sql)：为经已删除的文本接口写入的 Skill 与种子 Skill 补写 `installation_key`（规则同 0035，审核中的员工提交、已被占用的名称除外，同名只补一行），使安装同名包生成其下一版本（功能规则 5.3）。
 - [MCP 发送员工身份](../../server/migrations/0131_mcp_employee_identity.sql)：Connector 的“发送员工身份”开关、每个 Attempt 下发的调用上下文与调用审计的 `call_context`（外部业务应用接入方案 EA-S1）；开关列与调用上下文表已由 0176 删除。
 - [取消发送员工身份](../../server/migrations/0176_drop_mcp_employee_identity.sql)（UA-S0）：删除 `mcp_connector_profiles.employee_identity_enabled` 与 `mcp_attempt_call_contexts`，不可回滚；`mcp_invocation_audits.call_context` 保留为历史记录（MCP 员工个人授权方案 5.0）。
+- [MCP 员工个人授权](../../server/migrations/0177_mcp_user_authorizations.sql)（UA-S1a）：新增 `mcp_user_authorizations`、`mcp_attempt_skips`、`mcp_connector_profiles.token_instructions` 与 `mcp_invocation_audits.auth_type`；只加表与列，可与上一版本同时运行；回退到上一版本前不能存在个人 Token 的 Connector（上一版本不认识该认证方式）。
 - [读取网页开关](../../server/migrations/0132_agent_web_fetch.sql)：`agent_versions.web_fetch_enabled`（默认关闭；迁移 `0154` 起改为 `agent_spec.capabilities.webFetch`），见读取网页方案。
 
 新增变更使用新的顺序迁移，保留已应用迁移；迁移运行器以咨询锁串行执行并校验已执行迁移的 SHA-256，修改已执行迁移会拒绝启动。应用回滚不会自动降低 Schema，至少保持上一版本兼容；破坏性清理需独立安排。操作流程见 [部署手册](../release/mac-mini-deployment-runbook.md)。

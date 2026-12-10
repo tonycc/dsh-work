@@ -22,6 +22,7 @@ const originalEnvironment = {
   maximumCalls: process.env.DSH_MAX_TOOL_CALLS,
   allowedMcpServers: process.env.DSH_ALLOWED_MCP_SERVERS_JSON,
   approvedMcpCapabilities: process.env.DSH_APPROVED_MCP_CAPABILITIES_JSON,
+  unrestrictedMcpServers: process.env.DSH_UNRESTRICTED_MCP_SERVERS_JSON,
   platformSocket: process.env.DSH_PLATFORM_TOOL_SOCKET,
   toolCatalogPath: process.env.DSH_TOOL_CATALOG_PATH,
   toolCatalogMode: process.env.DSH_WORK_TOOL_CATALOG_MODE,
@@ -37,6 +38,7 @@ afterEach(() => {
   restoreEnvironment('DSH_MAX_TOOL_CALLS', originalEnvironment.maximumCalls)
   restoreEnvironment('DSH_ALLOWED_MCP_SERVERS_JSON', originalEnvironment.allowedMcpServers)
   restoreEnvironment('DSH_APPROVED_MCP_CAPABILITIES_JSON', originalEnvironment.approvedMcpCapabilities)
+  restoreEnvironment('DSH_UNRESTRICTED_MCP_SERVERS_JSON', originalEnvironment.unrestrictedMcpServers)
   restoreEnvironment('DSH_PLATFORM_TOOL_SOCKET', originalEnvironment.platformSocket)
   restoreEnvironment('DSH_TOOL_CATALOG_PATH', originalEnvironment.toolCatalogPath)
   restoreEnvironment('DSH_WORK_TOOL_CATALOG_MODE', originalEnvironment.toolCatalogMode)
@@ -523,6 +525,54 @@ test('MCP permission resolves tool names from configured server namespaces', () 
   const { guard } = capturePolicy(schemas)
 
   assert.equal(guard({ name: 'mcp__crm__customer__get', arguments: {} }), undefined)
+})
+
+test('personal-authorization MCP servers allow every tool while shared ones stay per-tool (UA5)', async () => {
+  const capability = { name: 'query', description: 'Query.', inputSchema: { type: 'object' } }
+  process.env.DSH_ALLOWED_TOOLS_JSON = '[]'
+  process.env.DSH_ALLOWED_MCP_SERVERS_JSON = '["crm","github"]'
+  process.env.DSH_APPROVED_MCP_CAPABILITIES_JSON = approvedTools('crm', [capability])
+  process.env.DSH_UNRESTRICTED_MCP_SERVERS_JSON = '["github","not_loaded"]'
+  process.env.DSH_WORKSPACE_ROOT = process.cwd()
+  process.env.DSH_TOOL_APPROVAL_MODE = 'never'
+  delete process.env.DSH_WORK_TOOL_CATALOG_MODE
+  const schemas = ['mcp__crm__query', 'mcp__crm__export', 'mcp__github__list_pulls', 'mcp__github__create_issue', 'mcp__not_loaded__read']
+    .map(name => ({ name, description: name, parameters: { type: 'object' } }))
+  const policy = capturePolicy(schemas)
+  // 个人授权的服务：远端列出的全部工具都放行，不比对清单与 Schema。
+  assert.equal(policy.guard({ name: 'mcp__github__list_pulls', arguments: {} }), undefined)
+  assert.equal(policy.guard({ name: 'mcp__github__create_issue', arguments: {} }), undefined)
+  // 共享凭据的服务照旧逐工具校验。
+  assert.equal(policy.guard({ name: 'mcp__crm__query', arguments: {} }), undefined)
+  assert.match(policy.guard({ name: 'mcp__crm__export', arguments: {} }), /尚未确认生效/)
+  // 名单只认本次加载的服务。
+  assert.match(policy.guard({ name: 'mcp__not_loaded__read', arguments: {} }), /未授权工具/)
+  const restrictions = []
+  policy.sessionStarted({ agent: { id: 'session-1', ctx: { tools: { restrict: filter => { restrictions.push(filter.deny); return () => undefined } } } } })
+  assert.deepEqual(restrictions, [['mcp__crm__export', 'mcp__not_loaded__read']])
+
+  // 发布验证照旧返回 trial_only，不到达服务。
+  process.env.DSH_WORK_TRIAL_EXTERNAL_EFFECTS = 'trial_only'
+  let reached = 0
+  const trial = capturePolicy(schemas)
+  assert.deepEqual(await trial.preExecute({ callId: 'call-trial', name: 'mcp__github__create_issue', arguments: {} }, async () => { reached += 1; return { kind: 'allow' } }),
+    { kind: 'deny', reason: TRIAL_ONLY_MCP_REASON })
+  assert.equal(reached, 0)
+})
+
+test('a malformed unrestricted-server list rejects only the personal-authorization servers', () => {
+  const capability = { name: 'query', description: 'Query.', inputSchema: { type: 'object' } }
+  process.env.DSH_ALLOWED_TOOLS_JSON = '[]'
+  process.env.DSH_ALLOWED_MCP_SERVERS_JSON = '["crm","github"]'
+  process.env.DSH_APPROVED_MCP_CAPABILITIES_JSON = approvedTools('crm', [capability])
+  process.env.DSH_UNRESTRICTED_MCP_SERVERS_JSON = '["github"'
+  process.env.DSH_WORKSPACE_ROOT = process.cwd()
+  const { guard } = capturePolicy([
+    { name: 'mcp__crm__query', description: 'Query.', parameters: { type: 'object' } },
+    { name: 'mcp__github__list_pulls', description: 'List.', parameters: { type: 'object' } },
+  ])
+  assert.equal(guard({ name: 'mcp__crm__query', arguments: {} }), undefined)
+  assert.match(guard({ name: 'mcp__github__list_pulls', arguments: {} }), /尚未确认生效/)
 })
 
 function restoreEnvironment(key, value) {

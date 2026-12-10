@@ -24,8 +24,9 @@ function sizeText(size: number | null, kind: ContextReceiptItem['kind']) {
   return kind === 'file' ? `${size.toLocaleString()} 字节` : `${size.toLocaleString()} 字`
 }
 
-function loadedText(loaded: boolean | null) {
+function loadedText(loaded: boolean | null, kind: ContextReceiptItem['kind']) {
   if (loaded === null) return '随运行交付'
+  if (kind !== 'skill') return loaded ? '已加载' : '未加载'
   return loaded ? '已激活' : '未激活'
 }
 </script>
@@ -49,7 +50,7 @@ function loadedText(loaded: boolean | null) {
           <td>{{ sizeText(row.size, row.kind) }}</td>
           <td class="mono">{{ row.hash ?? '—' }}</td>
           <td>{{ deliveryLabels[row.delivery] ?? row.delivery }}</td>
-          <td :class="{ 'is-muted': row.loaded === false }">{{ loadedText(row.loaded) }}</td>
+          <td :class="{ 'is-muted': row.loaded === false }">{{ loadedText(row.loaded, row.kind) }}</td>
         </tr>
       </tbody>
     </table>

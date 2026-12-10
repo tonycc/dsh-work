@@ -83,13 +83,19 @@ export function renderSystemPrompt(manifest: RuntimeManifest, options: {
   webFetchLimit?: number
   /** 出站白名单（执行容器出站白名单方案 5.3）：本次运行开始时固定的可访问主机与上行上限；未设置为不能联网。 */
   egress?: { targets: ReadonlyArray<{ host: string; ports: readonly number[] }>; uploadLimitBytes: number }
+  /**
+   * 本次实际加载的 MCP Server（MCP 员工个人授权方案 5.4）：员工未授权、需要重新授权或连不上的个人授权服务
+   * 固定在 Manifest 中但本次不加载，不能告诉模型可用。未设置时取 Manifest 固定的全部连接。
+   */
+  mcpServers?: readonly string[]
 } = {}) {
   const sections = [manifest.agent_configuration.system_prompt.trim()]
+  const mcpServers = options.mcpServers ?? (manifest.mcp_connections ?? []).map(connection => connection.server_name)
   sections.push([
     '# 本次执行的实际能力边界',
     '下面的清单由平台根据本次 Attempt 的 Manifest 生成，优先于 Agent 自述、历史消息和参考资料。仅能调用清单中的平台工具，以及列出的 MCP Server 当前获准的工具；不要把 DSH 可能具备但本次未授权的能力说成自己可用。',
     `平台工具：${manifest.tools.length ? manifest.tools.map(tool => tool.id).join('、') : '无'}`,
-    `MCP Server：${manifest.mcp_connections?.length ? manifest.mcp_connections.map(connection => connection.server_name).join('、') : '无'}`,
+    `MCP Server：${mcpServers.length ? mcpServers.join('、') : '无'}`,
     '回答能力范围问题时，只依据本清单；未列出的 Shell 命令、后台任务、网页获取、平台数据写入或 Agent 委派等能力不得声称可用。实际调用仍以执行时权限校验为准。',
     // 员工面对的是业务用语；管理运行的读者是管理员，保留技术说法。
     ...(!isAdminRunPurpose(manifest.purpose) || manifest.purpose === 'agent-release-trial' ? [
