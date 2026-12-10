@@ -83,8 +83,22 @@ const activeTab = ref<WorkspaceTab>(
     ? (requestedTab as WorkspaceTab)
     : 'conversation',
 )
-/** 项目任务数（页签计数），由任务面板加载后回传。 */
+/** 项目任务数（页签计数）：进入团队空间先取一次总数，任务面板加载后回传最新值。 */
 const projectTaskCount = ref(0)
+let taskCountSeq = 0
+async function loadProjectTaskCount(id: string) {
+  const seq = ++taskCountSeq
+  try {
+    const page = await workbenchApi.listProjectTasks(id, { limit: 1 })
+    if (seq === taskCountSeq) projectTaskCount.value = page.total
+  } catch {
+    // 计数只是页签提示，失败时保持现值，任务面板会再取。
+  }
+}
+function setProjectTaskCount(count: number) {
+  taskCountSeq += 1
+  projectTaskCount.value = count
+}
 /** 空间内对话视图：子路由 …/conversations/:target 命中时，对话页签正文切换为内嵌线程（router-view）。 */
 const isConversationThreadRoute = computed(() => spaceView(route) === 'conversation')
 /** 项目任务详情（含其任务线程子路由）：始终停留在“任务”页签。 */
@@ -270,6 +284,7 @@ function onHeaderTaskSaved(created: ProjectTask | null, startNow: boolean) {
 
 function onProjectContentStale() {
   void contentStore.refresh()
+  if (isTeam.value && workspace.value && activeTab.value !== 'tasks') void loadProjectTaskCount(workspace.value.id)
   void loadWorkspaceMembers()
 }
 
@@ -300,7 +315,9 @@ watch(workspace, (value) => {
   memberDialogOpen.value = false
   agentDialogOpen.value = false
   settingsDialogOpen.value = false
+  setProjectTaskCount(0)
   if (value?.type === 'team') {
+    void loadProjectTaskCount(value.id)
     void loadAgentMembers(value.id)
     void loadWorkspaceMembers(value.id)
     // 团队动态与通知只在团队分支加载；个人空间零请求（AC-23）。
@@ -419,7 +436,7 @@ const chatScope = computed(() => ({
           :task-info-target="taskInfoTarget"
           :can-open-info="wideLayout"
           @open-info="openTaskInfo"
-          @count="projectTaskCount = $event"
+          @count="setProjectTaskCount"
           @stale="onProjectContentStale"
         />
 

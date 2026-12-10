@@ -6,7 +6,7 @@ import type { Workspace } from '@/types/domain'
 
 /**
  * 群组头部（S5d，12.3；2026-12 改进第 3 步）：一行内依次是群组名称与成员数、“＋”添加成员（空间成员）、
- * “对话 / 任务 / 文件”页签，右侧固定“拆解项目”“新建任务”与“⋯”群信息。窄屏时页签单独占一行，
+ * 右侧依次是“对话 / 任务 / 文件”页签、“拆解项目”“新建任务”与“⋯”群信息。窄屏时页签单独占一行，
  * 两个按钮只留图标，标题行优先给群名。
  * 数据来自项目空间详情的同一份状态。
  */
@@ -53,6 +53,7 @@ useContainerPageTitle(() => props.workspace.name)
           <el-icon><Plus /></el-icon>
         </button>
       </div>
+      <span class="collab-group-header__spacer" aria-hidden="true"></span>
       <nav class="collab-group-header__tabs" role="tablist" aria-label="群组内容">
         <button
           v-for="tab in tabs"
@@ -67,7 +68,6 @@ useContainerPageTitle(() => props.workspace.name)
           {{ tab.label }}<span v-if="tab.id !== 'chat' && tab.count !== '' && tab.count !== 0" class="collab-group-header__count">{{ tab.count }}</span>
         </button>
       </nav>
-      <span class="collab-group-header__spacer" aria-hidden="true"></span>
       <el-button
         v-if="canCreateTask && plannerName"
         class="collab-group-header__plan"
@@ -207,7 +207,7 @@ useContainerPageTitle(() => props.workspace.name)
   display: flex;
   align-self: stretch;
   gap: 20px;
-  margin-left: 20px;
+  margin-right: 16px;
   overflow-x: auto;
 }
 
@@ -259,7 +259,7 @@ useContainerPageTitle(() => props.workspace.name)
   .collab-group-header__plan :deep(.el-icon + span),
   .collab-group-header__create :deep(.el-icon + span) { display: none; }
   .collab-group-header__spacer { display: none; }
-  .collab-group-header__tabs { order: 1; flex: 1 0 100%; gap: 16px; margin-left: 0; }
+  .collab-group-header__tabs { order: 1; flex: 1 0 100%; gap: 16px; margin-right: 0; }
   .collab-group-header__tab { padding: 6px 2px 8px; }
 }
 </style>
