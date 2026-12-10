@@ -6,7 +6,7 @@ import type { EgressConnection, RunEgressAttempt } from '@/types/domain'
 
 /**
  * 运行详情的出站连接（执行容器出站白名单方案 5.4，原型 2026-12-10 确认）：错误记录与 Session 列表共用。
- * 多个 Attempt 时可切换，默认最后一个；所选 Attempt 没有出站网络时不显示区块。
+ * 默认显示运行的最后一个 Attempt（与上下文回执一致），它没有出站网络时不显示区块；有出站网络的 Attempt 不止一个时可切换。
  */
 const props = defineProps<{ runId: string }>()
 
@@ -64,7 +64,7 @@ watch(() => props.runId, async runId => {
     const result = await adminApi.getRunEgress(runId)
     if (mine !== request) return
     attempts.value = result.attempts
-    selected.value = result.attempts.filter(attempt => attempt.egress).at(-1)?.attemptId
+    selected.value = result.attempts.at(-1)?.attemptId
   } catch {
     // 出站连接只是补充信息：读取失败不影响运行详情的其他部分。
   }

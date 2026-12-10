@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 
 import { adminApi } from '@/api/client'
@@ -63,9 +63,22 @@ async function submit() {
   saving.value = true
   formError.value = ''
   try {
-    if (editing.value) await adminApi.updateEgressEntry(editing.value.id, { ports: form.ports, note: form.note })
-    else await adminApi.createEgressEntry({ host: form.host, ports: form.ports, note: form.note })
+    let notice: string
+    if (editing.value) {
+      const before = editing.value.ports
+      const saved = await adminApi.updateEgressEntry(editing.value.id, { ports: form.ports, note: form.note })
+      const removed = before.filter(port => !saved.ports.includes(port))
+      const added = saved.ports.filter(port => !before.includes(port))
+      notice = [
+        removed.length ? `端口 ${removed.join('、')} 立即停用，相关连接已断开` : '',
+        added.length ? `端口 ${added.join('、')} 对之后启动的运行生效` : '',
+      ].filter(Boolean).join('；') || '已保存'
+    } else {
+      const saved = await adminApi.createEgressEntry({ host: form.host, ports: form.ports, note: form.note })
+      notice = `${saved.host} 已添加，之后启动的运行可以访问`
+    }
     dialogOpen.value = false
+    ElMessage.success(notice)
     await load()
   } catch (cause) {
     formError.value = message(cause, '保存失败')
@@ -102,7 +115,7 @@ onMounted(load)
       <div v-if="canEdit" class="filter-bar egress-toolbar">
         <el-button type="primary" :icon="Plus" @click="openAdd">添加</el-button>
       </div>
-      <el-table class="data-table" :data="entries" row-key="id" empty-text="执行容器不能访问任何主机">
+      <el-table class="data-table" :data="entries" row-key="id" :empty-text="data ? '执行容器不能访问任何主机' : ' '">
         <el-table-column label="主机" min-width="220">
           <template #default="{ row }"><span class="mono">{{ row.host }}</span></template>
         </el-table-column>

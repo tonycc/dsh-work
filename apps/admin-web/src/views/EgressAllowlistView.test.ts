@@ -37,7 +37,7 @@ async function mountView() {
 describe('出站白名单页', () => {
   it('平台管理员看到条目与端口，可以添加、编辑主机的端口', async () => {
     vi.spyOn(adminApi, 'getEgressAllowlist').mockResolvedValue(page())
-    const update = vi.spyOn(adminApi, 'updateEgressEntry').mockResolvedValue(page().entries[0]!)
+    const update = vi.spyOn(adminApi, 'updateEgressEntry').mockResolvedValue({ ...page().entries[0]!, ports: [443] })
     const wrapper = await mountView()
     expect(wrapper.text()).toContain('ferry.corp.example')
     expect(wrapper.text()).toContain('8443')
@@ -56,6 +56,7 @@ describe('出站白名单页', () => {
     save.click()
     await flushPromises()
     expect(update).toHaveBeenCalledWith('egress-1', { ports: '443', note: 'Ferry 应用发布' })
+    expect(document.body.textContent).toContain('端口 8443 立即停用，相关连接已断开')
   })
 
   it('只有查看权限时没有修改按钮；空清单与出站不可用有提示', async () => {
@@ -96,7 +97,6 @@ describe('运行详情的出站连接', () => {
       { attemptId: 'a2', attemptNo: 2, egress: { allowlist: [], uploadLimitBytes: 100 * 1024 ** 2, uploadedBytes: 1024, connections: [
         connection({}), connection({ host: 'registry.npmjs.org', result: 'denied', reason: 'not_in_allowlist', bytesUp: 0, bytesDown: 0 }),
       ] } },
-      { attemptId: 'a3', attemptNo: 3, egress: null },
     ] })
     const wrapper = mount(EgressConnectionsPanel, { props: { runId: 'run-1' }, global: { plugins: [ElementPlus] } })
     wrappers.push(wrapper)
@@ -107,6 +107,17 @@ describe('运行详情的出站连接', () => {
     expect(wrapper.text()).toContain('上行 1 KB / 100.0 MB')
     await wrapper.findAll('.el-radio-button')[1]!.find('input').setValue(true)
     expect(wrapper.findAll('li')).toHaveLength(1)
+  })
+
+  it('最后一个 Attempt 没有出站网络时不显示区块（与上下文回执一致）', async () => {
+    vi.spyOn(adminApi, 'getRunEgress').mockResolvedValue({ attempts: [
+      { attemptId: 'a1', attemptNo: 1, egress: { allowlist: [], uploadLimitBytes: 1024, uploadedBytes: 0, connections: [connection({})] } },
+      { attemptId: 'a2', attemptNo: 2, egress: null },
+    ] })
+    const wrapper = mount(EgressConnectionsPanel, { props: { runId: 'run-3' }, global: { plugins: [ElementPlus] } })
+    wrappers.push(wrapper)
+    await flushPromises()
+    expect(wrapper.find('section').exists()).toBe(false)
   })
 
   it('没有出站网络的运行不显示区块', async () => {
