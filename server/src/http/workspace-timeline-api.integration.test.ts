@@ -109,6 +109,56 @@ test('时间线按时间倒序合并讨论、执行记录、任务卡片与系�
   assert.equal(items.at(-1)!.activityKind, 'workspace_created')
 })
 
+test('SM2、SM3：系统记录带操作人 id 与对象名称；同一时间“创建了群组”排在其他系统记录之前', async () => {
+  const team = 'sm-team'
+  const at = '2026-11-01T00:00:00Z'
+  await database`
+    insert into workspaces (id, tenant_id, name, description, workspace_type, created_by, status, created_at)
+    values (${team}, ${tenantId}, '新群组', '', 'team', ${owner}, 'active', ${at})
+  `
+  await database`insert into workspace_members (tenant_id, workspace_id, user_id, member_role, added_by, joined_at)
+    values (${tenantId}, ${team}, ${owner}, 'owner', ${owner}, ${at}), (${tenantId}, ${team}, ${member}, 'member', ${owner}, ${at})`
+  await database`
+    insert into workspace_agent_members (id, tenant_id, workspace_id, agent_id, agent_version_id, status, added_by)
+    values ('sm-wam', ${tenantId}, ${team}, 's5d-agent', 's5d-agent-v1', 'available', ${owner})
+  `
+  const events: Array<[string, string, string, string, Record<string, string>]> = [
+    ['sm-a-member', 'member_added', 'member', member, { userId: member, role: 'member' }],
+    ['sm-a-agent', 'agent_member_added', 'agent_member', 'sm-wam', { agentMemberId: 'sm-wam', agentId: 's5d-agent' }],
+    ['sm-a-owner', 'owner_transferred', 'member', member, { fromUserId: owner, toUserId: member }],
+    ['sm-a-legacy', 'member_added', 'member', member, {}],
+  ]
+  for (const [id, kind, objectType, objectId, metadata] of events) {
+    await database`
+      insert into workspace_activity_events (id, tenant_id, workspace_id, kind, actor_user_id, object_type, object_id, safe_metadata, dedupe_key, occurred_at)
+      values (${id}, ${tenantId}, ${team}, ${kind}, ${owner}, ${objectType}, ${objectId}, ${database.json(metadata)}, ${id}, ${at})
+    `
+  }
+
+  const result = await get(member, `/workspaces/${team}/timeline`)
+  assert.equal(result.status, 200)
+  const items = result.body.data.items as Array<Record<string, any>>
+  assert.equal(items.length, 5)
+  assert.equal(items.at(-1)!.id, `w:${team}`, '倒序中“创建了群组”最旧，即显示在最前')
+  const byId = new Map(items.map(item => [item.id, item]))
+  assert.equal(byId.get('a:sm-a-member')!.subjectName, '周航')
+  assert.equal(byId.get('a:sm-a-agent')!.subjectName, '库存助手')
+  assert.equal(byId.get('a:sm-a-owner')!.subjectName, '周航')
+  assert.equal(byId.get('a:sm-a-legacy')!.subjectName, null, '旧记录缺对象 id 时为 null')
+  for (const item of items) assert.equal(item.actorId, owner)
+  assert.equal(byId.get(`w:${team}`)!.subjectName, null)
+
+  // 游标翻页不受 1 微秒提前影响：逐条翻页拿到同样 5 条、不重复。
+  const seen: string[] = []
+  let before: string | null = null
+  do {
+    const page = await get(member, `/workspaces/${team}/timeline?limit=1${before ? `&before=${encodeURIComponent(before)}` : ''}`)
+    seen.push(...(page.body.data.items as Array<{ id: string }>).map(item => item.id))
+    before = page.body.data.nextCursor
+  } while (before)
+  assert.deepEqual(seen, items.map(item => item.id))
+})
+
 test('S6：群聊只显示经 Agent 的编辑、改派与状态推进；人直接修改与执行自动推进不进入群聊', async () => {
   const via = { agentMemberId: 'wam-s6-timeline', agentName: '库存助手', runId: 's5d-run-d1' }
   await database`

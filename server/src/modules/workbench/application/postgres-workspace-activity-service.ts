@@ -3,6 +3,7 @@ import type { DatabaseClient } from '../../../infrastructure/postgres/database.t
 import { authorizationDenied, requestInvalid } from '../../../domain/authorization-errors.ts'
 import type { PostgresWorkspaceService } from './postgres-workspace-service.ts'
 import type { WorkspaceActivityKind, WorkspaceActivityObjectType } from './workspace-activity-writer.ts'
+import { activitySubjectNameSql } from './workspace-activity-subject.ts'
 
 
 export interface WorkspaceActivityItem {
@@ -10,6 +11,8 @@ export interface WorkspaceActivityItem {
   kind: WorkspaceActivityKind
   actorUserId: string
   actorDisplayName: string
+  /** 动态指向的成员或 Agent 的当前名称（群组对话系统消息优化方案 SM2）；其他种类或取不到时为 null。 */
+  subjectDisplayName: string | null
   objectType: WorkspaceActivityObjectType
   objectId: string
   /** Minimal member-visible extras copied from the `safe_metadata` column. */
@@ -49,6 +52,7 @@ interface ActivityRow {
   kind: WorkspaceActivityKind
   actorUserId: string
   actorDisplayName: string
+  subjectDisplayName: string | null
   objectType: WorkspaceActivityObjectType
   objectId: string
   metadata: Record<string, unknown> | null
@@ -123,6 +127,7 @@ export class PostgresWorkspaceActivityService {
     const workspaceId = await this.assertReadableTeamWorkspace(input.workspaceId, input.actorUserId)
     const [row] = await this.database<ActivityRow[]>`
       select e.id, e.kind, e.actor_user_id as "actorUserId", u.display_name as "actorDisplayName",
+             ${activitySubjectNameSql(this.database, 'e')} as "subjectDisplayName",
              e.object_type as "objectType", e.object_id as "objectId",
              e.safe_metadata as metadata, t.title as "taskTitle", e.occurred_at as "occurredAt",
              e.occurred_at::text as "occurredAtToken"
@@ -260,6 +265,7 @@ export class PostgresWorkspaceActivityService {
   }): Promise<ActivityRow[]> {
     return this.runCursorQuery(() => this.database<ActivityRow[]>`
       select e.id, e.kind, e.actor_user_id as "actorUserId", u.display_name as "actorDisplayName",
+             ${activitySubjectNameSql(this.database, 'e')} as "subjectDisplayName",
              e.object_type as "objectType", e.object_id as "objectId",
              e.safe_metadata as metadata, t.title as "taskTitle", e.occurred_at as "occurredAt",
              e.occurred_at::text as "occurredAtToken"
@@ -356,6 +362,7 @@ function toItem(row: ActivityRow): WorkspaceActivityItem {
     kind: row.kind,
     actorUserId: row.actorUserId,
     actorDisplayName: row.actorDisplayName,
+    subjectDisplayName: row.subjectDisplayName ?? null,
     objectType: row.objectType,
     objectId: row.objectId,
     // safe_metadata is written by our own emitters; never spread an unknown row

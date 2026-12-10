@@ -3,6 +3,7 @@ import type { DatabaseClient } from '../../../infrastructure/postgres/database.t
 import { requestInvalid } from '../../../domain/authorization-errors.ts'
 import { decodeTargetCursor, encodeTargetCursor, previewText } from './conversation-targets.ts'
 import type { PostgresWorkspaceService } from './postgres-workspace-service.ts'
+import { activitySubjectNameSql } from './workspace-activity-subject.ts'
 
 
 /**
@@ -80,7 +81,11 @@ export type WorkspaceTimelineItem =
       id: string
       at: string
       activityKind: string
+      /** 操作人 id：前端按它合并连续的系统消息（SM8），重名的两个人不会被合并。 */
+      actorId: string | null
       actorName: string
+      /** 动态指向的成员或 Agent 的名称（SM2）；其他种类或取不到时为 null。 */
+      subjectName: string | null
       safeMetadata: Record<string, unknown>
     }
 
@@ -192,7 +197,8 @@ export class PostgresWorkspaceTimelineService {
          where ae.tenant_id = ${tenantId} and ae.workspace_id = ${workspaceId}
            and ae.kind in ${sql([...timelineSystemKinds])}
         union all
-        select 'system', 'w', 'w:' || w.id, w.created_at, w.id, null
+        -- 建群与添加成员在同一事务内写入、时间相同：“创建了群组”提前 1 微秒，排在同一时间的动态之前（SM3）。
+        select 'system', 'w', 'w:' || w.id, w.created_at - interval '1 microsecond', w.id, null
           from workspaces w
          where w.tenant_id = ${tenantId} and w.id = ${workspaceId}
       ),
@@ -304,7 +310,9 @@ export class PostgresWorkspaceTimelineService {
          where p.source = 'td'
         union all
         select p.kind, p.id, p.at,
-               jsonb_build_object('activityKind', ae.kind, 'actorName', coalesce(au.display_name, '成员'),
+               jsonb_build_object('activityKind', ae.kind, 'actorId', ae.actor_user_id,
+                 'actorName', coalesce(au.display_name, '成员'),
+                 'subjectName', ${activitySubjectNameSql(sql, 'ae')},
                  'safeMetadata', ae.safe_metadata)
           from page p
           join workspace_activity_events ae on ae.tenant_id = ${tenantId} and ae.id = p.ref_id
@@ -312,7 +320,8 @@ export class PostgresWorkspaceTimelineService {
          where p.source = 'a'
         union all
         select p.kind, p.id, p.at,
-               jsonb_build_object('activityKind', 'workspace_created', 'actorName', coalesce(wu.display_name, '成员'),
+               jsonb_build_object('activityKind', 'workspace_created', 'actorId', w.created_by,
+                 'actorName', coalesce(wu.display_name, '成员'), 'subjectName', null,
                  'safeMetadata', '{}'::jsonb)
           from page p
           join workspaces w on w.tenant_id = ${tenantId} and w.id = p.ref_id
