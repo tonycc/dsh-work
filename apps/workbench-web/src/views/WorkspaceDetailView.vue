@@ -279,7 +279,8 @@ function onHeaderTaskSaved(created: ProjectTask | null, startNow: boolean) {
     void router.push(spaceRoutes.task(workspace.value.id, created.id))
     return
   }
-  void taskPanel.value?.reload()
+  if (taskPanel.value) void taskPanel.value.reload()
+  else if (workspace.value) void loadProjectTaskCount(workspace.value.id)
 }
 
 function onProjectContentStale() {
