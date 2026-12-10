@@ -659,6 +659,8 @@ export interface WorkspaceActivityItem {
   kind: WorkspaceActivityKind
   actorUserId: string
   actorDisplayName: string
+  /** 动态指向的成员或 Agent 的名称（服务端解析，SM2）；其他种类或取不到时为 null。 */
+  subjectDisplayName?: string | null
   objectType: WorkspaceActivityObjectType
   objectId: string
   /** safeMetadata：仅含 id／角色／版本号白名单，不含名称与正文。 */
@@ -955,7 +957,15 @@ export type WorkspaceTimelineItem =
       /** 经 Agent 的修改内容（S6）：edited 为新值与 previous，reassigned / status_changed 为 from / to。 */
       changes?: TimelineTaskChanges | null
     }
-  | { kind: 'system'; id: string; at: string; activityKind: string; actorName: string; safeMetadata: Record<string, unknown> }
+  | {
+      kind: 'system'; id: string; at: string; activityKind: string
+      /** 操作人 id（SM8 按它合并连续系统消息）。 */
+      actorId?: string | null
+      actorName: string
+      /** 动态指向的成员或 Agent 的名称（SM2）；取不到时为 null。 */
+      subjectName?: string | null
+      safeMetadata: Record<string, unknown>
+    }
 
 export interface TimelineTaskChanges {
   title?: string
