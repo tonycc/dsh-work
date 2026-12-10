@@ -1,7 +1,7 @@
 # 群组对话系统消息优化方案
 
-**状态：** 原型已确认（2026-12-10），SM1～SM8 全部已确认；SM-S1 已实现，SM-S2 未实施。<br>
-**更新日期：** 2026-12-10（按 PR #286 评审修改：SM5 保留跳转锚点、按截断标题比较；SM8 按操作人 id 合并；Agent 名称取成员所用版本；更正 `objectId` 与名称可见范围的说法）；2026-12-10 首版<br>
+**状态：** 原型已确认（2026-12-10），SM1～SM8 全部已确认；SM-S1（#288）与 SM-S2 均已实现。<br>
+**更新日期：** 2026-12-10（SM-S2：SM5 改为与 `truncateTitle` 生成的标题完全相同才不插入分隔；Agent 成员名称限定本空间）；2026-12-10（按 PR #286 评审修改：SM5 保留跳转锚点、按截断标题比较；SM8 按操作人 id 合并；Agent 名称取成员所用版本；更正 `objectId` 与名称可见范围的说法）；2026-12-10 首版<br>
 **依据：** 群组时间线（`server/src/modules/workbench/application/postgres-workspace-timeline-service.ts`、`apps/workbench-web/src/components/collab/CollabGroupTimeline.vue`）、空间动态文案（`apps/workbench-web/src/utils/workspace-activity-copy.ts`）、动态写入点（`team-workspace-rows.ts`、`postgres-workspace-member-service.ts`、`postgres-workspace-agent-member-service.ts`）。<br>
 **原型：** [群组对话系统消息优化原型](https://claude.ai/artifact/Jtv58q2Mtod2KhqgdCoL1g)（“优化后”可点击，“现状”为对照）。<br>
 **关联：** [项目空间方案](project-space-plan.md)、[功能规则](../development/feature-rules.md)。
@@ -43,7 +43,7 @@
 | SM2 | 文案是否写对象 | **已确认（原型）：** 写对象名称，如“管理员 添加了 张三”“管理员 添加了 Agent 规划助手”。对象名称由服务端解析后返回；取不到（旧记录缺对象 id、用户或 Agent 已删除）时用兜底文案“管理员 添加了成员”“管理员 添加了 Agent 成员” |
 | SM3 | 同一时间的创建与添加如何排序 | **已确认（原型）：** “创建了群组”始终在同一时间的其他系统消息之前 |
 | SM4 | 系统消息样式 | **已确认（原型）：** 去掉通栏分隔线，12px 次要色居中文字；合并行是可聚焦的 `<button>`，带 `aria-expanded` |
-| SM5 | 会话分隔是否保留 | **已确认（原型）：** 会话标题与该段第一条消息内容相同时不插入分隔；其他情况（话题改名、换到另一段会话）保留。会话标题由首条消息去首尾空白后截取前 40 字、超出加“…”（`truncateTitle`），比较时去掉标题末尾的“…”，再看它是不是消息内容（去首尾空白）的前缀 |
+| SM5 | 会话分隔是否保留 | **已确认（原型）：** 会话标题与该段第一条消息内容相同时不插入分隔；其他情况（话题改名、换到另一段会话）保留。比较时按 `truncateTitle` 由第一条消息生成标题（去首尾空白，超过 40 字取前 40 字加“…”），与会话标题完全相同才不插入；改名成消息开头几个字的话题仍保留分隔 |
 | SM6 | 动态面板等其他位置 | **已确认：** 群信息、空间信息面板与动态摘要共用同一份文案（`describeWorkspaceActivity`），对象名称一起生效；这些位置不做合并 |
 | SM7 | 哪些系统消息参与合并 | **已确认（2026-12-10）：** 只合并“创建了群组”“添加了成员”“添加了 Agent 成员”三种；移除、改身份、转交、归档、文件等仍各占一行（少见，合并后反而不易看清） |
 | SM8 | 合并条件 | **已确认（2026-12-10）：** 中间没有讨论消息、执行或任务卡片的连续系统消息，操作人相同（按时间线返回的操作人 id 判断，重名的两个人不合并），且与该组第一条相隔不超过 5 分钟。合并只在已加载的条目内进行：一组恰好跨分页边界时可能显示为两行，向上加载后自动合并 |
@@ -59,7 +59,7 @@
   - `member_added`、`member_removed`：`safe_metadata ->> 'userId'` 关联 `users.display_name`；
   - `owner_transferred`：`safe_metadata ->> 'toUserId'`；
   - `role_changed`：目前没有找到以该种类写入空间动态的位置（`role_changed` 只见于撤权事件），实施时确认；有写入则按其对象字段解析，没有则保留兜底文案；
-  - `agent_member_added`、`agent_member_removed`：先取 `safe_metadata ->> 'agentMemberId'` 对应 Agent 成员所用版本的名称（`agent_spec.metadata.name`，与时间线其他位置的 Agent 名称一致），取不到再取 `safe_metadata ->> 'agentId'` 对应的 `agents.name`。
+  - `agent_member_added`、`agent_member_removed`：先取 `safe_metadata ->> 'agentMemberId'` 对应本空间 Agent 成员所用版本的名称（`agent_spec.metadata.name`，与时间线其他位置的 Agent 名称一致），取不到再取 `safe_metadata ->> 'agentId'` 对应的 `agents.name`。
 - 实施时逐个核对写入点的 `metadata`，缺对象 id 的补上（只影响新记录，旧记录走兜底文案）。
 - 对象名称只返回给能读取该空间动态的成员。已移出成员的名称也会显示，与动态里操作人名称（`actorDisplayName`）的现有口径相同。动态接口已有的 `objectId` 照旧；时间线系统条目不返回它。
 - 时间线系统条目另返回操作人 id `actorId`（创建群组取 `workspaces.created_by`），供 SM8 判断。
