@@ -14,9 +14,9 @@
 | DT-S1 账号绑定与钉钉内免登已实施到代码级，真实钉钉验收（P2）未做；DT-S2 工作通知与群组提醒未实施 | [钉钉接入方案](../design/dingtalk-integration-plan.md) |
 | M0、v0.1、内部分发已合并，待部署内测：Android App 混合架构（Compose 高频页 + WebView 员工端）、当前进度、里程碑与待确认事项 | [移动端方案（Android 优先）](../design/android-app-plan.md) |
 | 已实施（android-v0.1.0 已发布），正式服务器未部署：Android 固定签名发布、员工端下载页、App 内更新 | [Android 内部分发](../design/android-distribution.md) |
-| EA-S1 已实施（发送员工身份、调用上下文请求头），未真实验收：外部业务应用经 MCP 接入所需的调用上下文 | [外部业务应用接入方案](../design/external-app-integration-plan.md) |
+| 已取消（由 UA9 取代，UA-S0 已删除）：外部业务应用的“发送员工身份”与调用上下文请求头 | [外部业务应用接入方案](../design/external-app-integration-plan.md) |
 | 已实现（EG-S1、EG-S2），待真实 DSH 验收：执行容器经平台出站代理访问出站白名单中的企业内部服务 | [执行容器出站白名单方案](../design/execution-egress-allowlist-plan.md) |
-| UA1～UA9 已确认，未实施：MCP Connector 改为员工各自授权（个人 Token、OAuth），取消“发送员工身份” | [MCP 员工个人授权方案](../design/mcp-user-authorization-plan.md) |
+| UA1～UA9 已确认，UA-S0 已实施（取消“发送员工身份”），UA-S1、UA-S2 未实施：MCP Connector 改为员工各自授权（个人 Token、OAuth） | [MCP 员工个人授权方案](../design/mcp-user-authorization-plan.md) |
 | 原型与 SM1～SM8 已确认，SM-S1 已实现、SM-S2 未实施：群组对话系统消息合并为一行、写明对象、修正顺序与重复分隔 | [群组对话系统消息优化方案](../design/group-timeline-system-messages-plan.md) |
 | 平台基线真实验收（PF-07） | [PF-07 验收手册](../development/pf07-platform-acceptance.md) |
 | 进行中：执行观测、上下文延续与性能 | [Runtime 执行架构渐进优化方案](../design/runtime-execution-optimization-plan.md) |
