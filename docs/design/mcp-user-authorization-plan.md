@@ -1,8 +1,8 @@
 # MCP 员工个人授权方案
 
-**状态：** 第 3 节 UA1～UA9 全部已确认（2026-12-10）；未实施。<br>
-**更新日期：** 2026-12-10（按 PR #284 评审修改：个人授权连接启动失败不让 Attempt 失败、快照按发起人解析、UA-S0 删除清单补全、共享凭据写入授权的新口径、迁移不可回滚、全部放行改用单独变量）；2026-12-10（确认 UA5～UA9：个人授权的 Connector 不确认能力清单、全部放行；取消“发送员工身份”）；2026-12-10 首版<br>
-**依据：** MCP 连接器服务（`server/src/modules/tool/postgres-mcp-connector-service.ts`）、加密凭据存储（`postgres-encrypted-credential-store.ts`）、Attempt patch 生成（`server/src/modules/runtime/dsh-attempt-patch.ts`）、调用上下文（`server/src/domain/mcp-call-context.ts`）。<br>
+**状态：** 第 3 节 UA1～UA9 全部已确认（2026-12-10）；UA-S0 已实施（2026-12-10，迁移 `0176_drop_mcp_employee_identity`）；UA-S1、UA-S2 未实施。<br>
+**更新日期：** 2026-12-10（实施 UA-S0：删除“发送员工身份”与调用上下文，迁移 0176）；2026-12-10（按 PR #284 评审修改：个人授权连接启动失败不让 Attempt 失败、快照按发起人解析、UA-S0 删除清单补全、共享凭据写入授权的新口径、迁移不可回滚、全部放行改用单独变量）；2026-12-10（确认 UA5～UA9：个人授权的 Connector 不确认能力清单、全部放行；取消“发送员工身份”）；2026-12-10 首版<br>
+**依据：** MCP 连接器服务（`server/src/modules/tool/postgres-mcp-connector-service.ts`）、加密凭据存储（`postgres-encrypted-credential-store.ts`）、Attempt patch 生成（`server/src/modules/runtime/dsh-attempt-patch.ts`）、调用上下文（`server/src/domain/mcp-call-context.ts`，已由 UA-S0 删除）。<br>
 **关联：** [外部业务应用接入方案](external-app-integration-plan.md)（“发送员工身份”，由 UA9 取消）、[执行容器出站白名单方案](execution-egress-allowlist-plan.md)第 6 节（Ferry）、[功能规则](../development/feature-rules.md)第 13 节“能力授权”。
 
 ## 1. 背景与目标
