@@ -166,7 +166,7 @@ async function mountView(
     },
     slots: {
       // 宿主（群组页）经插槽提供头部与群聊：这里把作用域原样渲染出来供断言。
-      header: `<template #header="scope"><div data-testid="header-scope" :data-active="scope.activeTab">{{ scope.tabs.map(tab => tab.label).join('/') }}</div></template>`,
+      header: `<template #header="scope"><div data-testid="header-scope" :data-active="scope.activeTab" :data-member-count="scope.workspace.memberCount">{{ scope.tabs.map(tab => tab.label).join('/') }}</div></template>`,
       chat: `<template #chat="scope"><div data-testid="chat-slot" :data-can-write="String(scope.canWrite)" :data-refresh-request="String(scope.refreshRequest)">{{ scope.mentionOptions.map(option => option.id).join(',') }}</div></template>`,
     },
   })
@@ -355,6 +355,40 @@ describe('WorkspaceDetailView 团队分支与个人空间红线', () => {
     expect(refreshRequest()).toBe('5')
   })
 
+  it('添加或移除成员之后，头部人数随重取的名册更新，不全量刷新空间列表', async () => {
+    const directory = (...names: string[]) => ({
+      items: names.map((displayName, index) => ({
+        userId: `u-${index + 1}`,
+        displayName,
+        role: index === 0 ? 'owner' as const : 'member' as const,
+        joinedAt: '2026-09-01T00:00:00.000Z',
+      })),
+      currentUserRole: 'member' as const,
+    })
+    vi.mocked(workbenchApi.listWorkspaceMembers).mockResolvedValue(directory('林岚', '周航'))
+    const { wrapper, contentStore } = await mountView(workspace())
+    const memberCount = () => wrapper.get('[data-testid="header-scope"]').attributes('data-member-count')
+    const fullRefreshes = vi.mocked(contentStore.refresh).mock.calls.length
+    expect(memberCount()).toBe('2')
+
+    vi.mocked(workbenchApi.listWorkspaceMembers).mockResolvedValue(directory('林岚', '周航', '王越'))
+    wrapper.findComponent(AddGroupMembersDialog).vm.$emit('added')
+    await flushPromises()
+    expect(memberCount()).toBe('3')
+
+    vi.mocked(workbenchApi.listWorkspaceMembers).mockResolvedValue(directory('林岚', '王越'))
+    wrapper.findComponent(WorkspaceMemberDialog).vm.$emit('refresh')
+    await flushPromises()
+    expect(memberCount()).toBe('2')
+
+    // 头部只数员工：加入 Agent 不改变人数。
+    vi.mocked(workbenchApi.listWorkspaceAgentMembers).mockResolvedValue([agentMember()])
+    wrapper.findComponent(WorkspaceAgentMemberDialog).vm.$emit('refresh')
+    await flushPromises()
+    expect(memberCount()).toBe('2')
+    expect(contentStore.refresh).toHaveBeenCalledTimes(fullRefreshes)
+  })
+
   it('renders no team UI and issues no member query for a personal space (AC-23)', async () => {
     route.params = { id: 'ws-personal' }
     const { wrapper } = await mountView(workspace({
@@ -525,6 +559,7 @@ describe('WorkspaceDetailView 归档只读态（design §2.7 / AC-14 / AC-23）'
     })
     vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
     const { wrapper } = await mountView(archivedWorkspace(), { ownerName: '周航' })
+    const activityLoads = vi.mocked(workbenchApi.listWorkspaceActivity).mock.calls.length
 
     const button = wrapper.find('[data-testid="workspace-restore"]')
     expect(button.exists()).toBe(true)
@@ -534,6 +569,7 @@ describe('WorkspaceDetailView 归档只读态（design §2.7 / AC-14 / AC-23）'
     expect(ElMessageBox.confirm).toHaveBeenCalled()
     expect(restore).toHaveBeenCalledWith('ws-team')
     expect(wrapper.get('[data-testid="chat-slot"]').attributes('data-refresh-request')).toBe('1')
+    expect(workbenchApi.listWorkspaceActivity).toHaveBeenCalledTimes(activityLoads + 1)
   })
 
   it('keeps the read-only alert but hides 恢复空间 from a non-owner member', async () => {
@@ -599,6 +635,57 @@ describe('WorkspaceDetailView 群信息最近动态（TW-08 / 3-T8）', () => {
     expect(workbenchApi.listWorkspaceActivity).toHaveBeenCalledWith('ws-team', { limit: 3 })
     expect(wrapper.findAll('[data-testid="group-info-activity"]')).toHaveLength(3)
     expect(workbenchApi.getWorkspaceNotifications).not.toHaveBeenCalled()
+  })
+
+  const memberAdded = () => activityItem({
+    id: 'a-2',
+    kind: 'member_added',
+    objectType: 'member',
+    objectId: 'u-3',
+    subjectDisplayName: '王越',
+    safeMetadata: { role: 'member', userId: 'u-3' },
+    occurredAt: '2026-09-10T09:00:00.000Z',
+  })
+
+  it('成员、Agent、创建人与归档状态变动之后重取最近动态', async () => {
+    vi.mocked(workbenchApi.listWorkspaceActivity).mockResolvedValue(activityPage([activityItem({ id: 'a-1' })]))
+    const { wrapper } = await mountView(workspace())
+    const activityLoads = () => vi.mocked(workbenchApi.listWorkspaceActivity).mock.calls.length
+    const shown = () => wrapper.findAll('[data-testid="group-info-activity"]').map(node => node.text())
+    expect(shown()).toHaveLength(1)
+    const loaded = activityLoads()
+
+    vi.mocked(workbenchApi.listWorkspaceActivity).mockResolvedValue(activityPage([memberAdded(), activityItem({ id: 'a-1' })]))
+    wrapper.findComponent(AddGroupMembersDialog).vm.$emit('added')
+    await flushPromises()
+    expect(activityLoads()).toBe(loaded + 1)
+    expect(workbenchApi.listWorkspaceActivity).toHaveBeenLastCalledWith('ws-team', { limit: 3 })
+    expect(shown()).toHaveLength(2)
+    expect(shown()[0]).toContain('添加了 王越')
+
+    wrapper.findComponent(WorkspaceMemberDialog).vm.$emit('refresh')
+    wrapper.findComponent(WorkspaceAgentMemberDialog).vm.$emit('refresh')
+    wrapper.findComponent(WorkspaceSettingsDialog).vm.$emit('transferred')
+    wrapper.findComponent(WorkspaceSettingsDialog).vm.$emit('archive-changed')
+    await flushPromises()
+    expect(activityLoads()).toBe(loaded + 5)
+  })
+
+  it('变动之后的重取先返回时，进入页面时较早发出的请求不会覆盖它', async () => {
+    let answerFirst!: (page: WorkspaceActivityPage) => void
+    vi.mocked(workbenchApi.listWorkspaceActivity)
+      .mockReturnValueOnce(new Promise(resolve => { answerFirst = resolve }))
+      .mockResolvedValueOnce(activityPage([memberAdded(), activityItem({ id: 'a-1' })]))
+    const { wrapper } = await mountView(workspace())
+    expect(wrapper.find('[data-testid="group-info-activity"]').exists()).toBe(false)
+
+    wrapper.findComponent(AddGroupMembersDialog).vm.$emit('added')
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="group-info-activity"]')).toHaveLength(2)
+
+    answerFirst(activityPage([activityItem({ id: 'a-1' })]))
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="group-info-activity"]')).toHaveLength(2)
   })
 
   it('个人空间不发出任何动态／通知请求（AC-23）', async () => {

@@ -1,9 +1,10 @@
+import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { effectScope, ref } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useContentStore } from '@/stores/content'
-import type { TeamMemberRole, Workspace, WorkspaceAgentMember } from '@/types/domain'
+import type { TeamMemberRole, Workspace, WorkspaceAgentMember, WorkspaceMember } from '@/types/domain'
 import { useProjectSpace } from './useProjectSpace'
 
 const api = vi.hoisted(() => ({
@@ -34,6 +35,10 @@ function space(overrides: Partial<Workspace> = {}): Workspace {
 
 function agent(id: string, overrides: Partial<WorkspaceAgentMember> = {}) {
   return { id, name: `Agent ${id}`, status: 'available', allowedActions: ['start_conversation'], ...overrides } as WorkspaceAgentMember
+}
+
+function member(userId: string): WorkspaceMember {
+  return { userId, displayName: `成员 ${userId}`, role: 'member', joinedAt: '2026-10-23T00:00:00.000Z' }
 }
 
 function deferred<T>() {
@@ -119,5 +124,30 @@ describe('useProjectSpace (shared by A project space and B group)', () => {
     late.resolve({ items: [], currentUserRole: 'owner' })
     await loading
     expect(state.currentUserRole.value).toBeNull()
+  })
+
+  it('writes the reloaded roster size back to the space after a membership change, not on a plain load', async () => {
+    api.listWorkspaceAgentMembers.mockResolvedValue([])
+    api.listWorkspaceMembers.mockResolvedValue({ items: [member('u-1'), member('u-2'), member('u-3')], currentUserRole: 'member' })
+    const { state } = setup([space({ memberCount: 2 })])
+    await state.loadWorkspaceMembers()
+    expect(useContentStore().workspaces[0]?.memberCount).toBe(2)
+
+    state.refreshTeamMembers()
+    await flushPromises()
+    expect(useContentStore().workspaces[0]?.memberCount).toBe(3)
+  })
+
+  it('does not write a late roster size into either space after switching', async () => {
+    const late = deferred<{ items: WorkspaceMember[]; currentUserRole: TeamMemberRole }>()
+    api.listWorkspaceAgentMembers.mockResolvedValue([])
+    api.listWorkspaceMembers.mockReturnValueOnce(late.promise)
+    const { state, workspaceId } = setup([space(), space({ id: 'ws-b', name: '项目 B', memberCount: 4 })])
+    state.refreshTeamMembers()
+    workspaceId.value = 'ws-b'
+    state.resetMembers()
+    late.resolve({ items: [member('u-1')], currentUserRole: 'owner' })
+    await flushPromises()
+    expect(useContentStore().workspaces.map(item => item.memberCount)).toEqual([2, 4])
   })
 })

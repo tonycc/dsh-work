@@ -96,8 +96,11 @@ export function useProjectSpace(options: {
     }
   }
 
-  /** 员工名册与服务端判定的调用者角色。团队成员均可读取；个人空间不请求（AC-23）。 */
-  async function loadWorkspaceMembers(workspaceId = currentId()) {
+  /**
+   * 员工名册与服务端判定的调用者角色。团队成员均可读取；个人空间不请求（AC-23）。
+   * `syncMemberCount` 把名册人数写回这一空间的摘要，见 refreshTeamMembers。
+   */
+  async function loadWorkspaceMembers(workspaceId = currentId(), options: { syncMemberCount?: boolean } = {}) {
     if (!workspaceId || !isTeam.value) return
     const seq = ++memberRequestSeq
     try {
@@ -105,6 +108,7 @@ export function useProjectSpace(options: {
       if (seq !== memberRequestSeq || workspaceId !== currentId()) return
       workspaceMembers.value = directory.items
       serverUserRole.value = directory.currentUserRole
+      if (options.syncMemberCount && workspace.value) workspace.value.memberCount = directory.items.length
     } catch (error) {
       if (seq !== memberRequestSeq || workspaceId !== currentId()) return
       workspaceMembers.value = []
@@ -113,9 +117,14 @@ export function useProjectSpace(options: {
     }
   }
 
+  /**
+   * 添加或移除成员与 Agent、转交创建人之后重取名册与 Agent 成员。空间摘要的人数（群组头部
+   * “N 位成员”）与名册同出 workspace_members：名册取回后写回这一个空间，不为此全量刷新空间列表。
+   * 进入页面时摘要刚由空间列表取回，以它为准，不写回。
+   */
   function refreshTeamMembers() {
     void loadAgentMembers()
-    void loadWorkspaceMembers()
+    void loadWorkspaceMembers(currentId(), { syncMemberCount: true })
   }
 
   /** 空间切换：作废在途成员请求并清空名册与角色（评审 M7）。 */
