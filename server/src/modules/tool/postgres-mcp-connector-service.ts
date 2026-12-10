@@ -6,7 +6,8 @@ import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/p
 import type { AuditTrail } from '../../domain/audit-trail.ts'
 import { authorizationDenied } from '../../domain/authorization-errors.ts'
 import { RequestError, invalidRequest, notFound, stateConflict } from '../../domain/request-errors.ts'
-import type { AgentRuntimePort, McpConnectionSnapshot, McpRuntimeConnection, RuntimeManifest } from '../runtime/runtime-types.ts'
+import { isPersonalMcpAuthType, type AgentRuntimePort, type McpAuthType, type McpConnectionSnapshot, type McpRuntimeConnection, type RuntimeManifest } from '../runtime/runtime-types.ts'
+import { probeMcpAuthentication, type McpProbeFetch } from './mcp-authentication-probe.ts'
 import { normalizeAgentMcpScope } from './agent-mcp-scope.ts'
 import { mcpCapabilityDigest, mergeMcpCapabilities, normalizeMcpCapabilities, pendingMcpCapabilities, type McpCapability } from './mcp-capabilities.ts'
 import { normalizeBearerToken, type PostgresEncryptedCredentialStore } from './postgres-encrypted-credential-store.ts'
@@ -17,7 +18,11 @@ import { requireAdminModuleActor } from '../authorization/admin-actor.ts'
 export interface McpScopePort {
   /** 传入事务时在该事务内以 `for share` 锁住选定连接器，防止并发删除与调用方的写入交错。 */
   validateSelection(connectorIds: readonly string[], transaction?: DatabaseTransaction): Promise<void>
-  resolveConnections(scope: AgentMcpScope | null | undefined): Promise<McpConnectionSnapshot[]>
+  /**
+   * `personal`（MCP 员工个人授权方案 5.4）：本次运行是否加载员工个人授权的 Connector。为 false 时略过它们；
+   * 为 true 时只要求已启用并固定进快照，是否加载由 Worker 启动时按员工的授权决定。缺省（发布检查）同 true。
+   */
+  resolveConnections(scope: AgentMcpScope | null | undefined, options?: { personal: boolean }): Promise<McpConnectionSnapshot[]>
   assertPinnedConnections(pins: readonly McpConnectionSnapshot[]): Promise<void>
 }
 
@@ -57,7 +62,7 @@ interface RuntimeConnectionRow {
   connectorId: string
   serverName: string
   endpoint: string
-  authType: 'none' | 'bearer'
+  authType: McpAuthType
   approvedDigest: string | null
   approvedSnapshot: McpCapability[]
   connectorStatus: ConnectorDefinition['status']
@@ -67,22 +72,34 @@ interface RuntimeConnectionRow {
   credentialVersion: number | null
 }
 
+interface PersonalAuthorizationRow {
+  connectorId: string
+  status: 'active' | 'needs_reauth'
+  credentialRefId: string
+}
+
+type McpSkipReason = 'not_authorized' | 'needs_reauth' | 'unavailable'
+
 export class PostgresMcpConnectorService implements McpScopePort {
   private readonly database: DatabaseClient
   private readonly runtime?: AgentRuntimePort
   private readonly operations?: AuditTrail
   private readonly credentialSecrets?: PostgresEncryptedCredentialStore
+  private readonly probeOptions: { fetch?: McpProbeFetch; timeoutMs?: number }
 
   constructor(
     database: DatabaseClient,
     runtime?: AgentRuntimePort,
     operations?: AuditTrail,
     credentialSecrets?: PostgresEncryptedCredentialStore,
+    /** 认证判定（5.4）的请求实现与超时；只有测试替换。 */
+    probeOptions: { fetch?: McpProbeFetch; timeoutMs?: number } = {},
   ) {
     this.database = database
     this.runtime = runtime
     this.operations = operations
     this.credentialSecrets = credentialSecrets
+    this.probeOptions = probeOptions
   }
 
   /* ---------- 管理端 ---------- */
@@ -310,6 +327,13 @@ export class PostgresMcpConnectorService implements McpScopePort {
                deleted_at = now(), deleted_by = ${actor.id}, updated_at = now()
          where tenant_id = ${tenantId} and id = ${input.connectorId}
       `
+      // 5.2 作废：删除 Connector 时删除所有员工对它的个人授权（凭据引用级联删除密文与授权）。
+      await transaction`
+        delete from credential_refs cr
+         using mcp_user_authorizations a
+         where a.tenant_id = cr.tenant_id and a.credential_ref_id = cr.id
+           and a.tenant_id = ${tenantId} and a.connector_id = ${input.connectorId}
+      `
       if (connector.credentialRefId) {
         const deleted = await transaction<{ id: string }[]>`
           delete from credential_refs cr
@@ -516,15 +540,23 @@ export class PostgresMcpConnectorService implements McpScopePort {
     }
   }
 
-  /** 新 Attempt：解析 Agent Version 选定的连接器；任一不可用即拒绝，不回退。 */
-  async resolveConnections(value: AgentMcpScope | null | undefined): Promise<McpConnectionSnapshot[]> {
+  /**
+   * 新 Attempt：解析 Agent Version 选定的连接器；任一不可用即拒绝，不回退。
+   * 员工个人授权的 Connector 在不适用的运行中略过（项目空间、主动任务、管理与系统运行，5.4），
+   * 适用时只要求已启用：员工是否已授权在 Worker 启动时判断，未授权只跳过，不拒绝。
+   */
+  async resolveConnections(value: AgentMcpScope | null | undefined, options?: { personal: boolean }): Promise<McpConnectionSnapshot[]> {
     const scope = normalizeAgentMcpScope(value)
     if (scope.mode === 'none') return []
     const rows = await this.loadRuntimeRows(scope.connectorIds)
-    const usable = rows.filter(isUsable)
-    if (usable.length !== scope.connectorIds.length) {
+    const omitted = new Set(options?.personal === false
+      ? rows.filter(row => isPersonalMcpAuthType(row.authType)).map(row => row.connectorId)
+      : [])
+    const required = scope.connectorIds.filter(id => !omitted.has(id))
+    const usable = rows.filter(row => !omitted.has(row.connectorId) && isUsable(row))
+    if (usable.length !== required.length) {
       const available = new Set(usable.map(row => row.connectorId))
-      throw authorizationDenied(`已选 MCP Connector 不可用：${scope.connectorIds.filter(id => !available.has(id)).join('、')}`)
+      throw authorizationDenied(`已选 MCP Connector 不可用：${required.filter(id => !available.has(id)).join('、')}`)
     }
     return usable.map(row => {
       assertRuntimeCredential(row)
@@ -545,12 +577,19 @@ export class PostgresMcpConnectorService implements McpScopePort {
     }
   }
 
-  /** Adapter 启动 Worker：复核固定连接并解析凭据与生效清单。 */
+  /**
+   * Adapter 启动 Worker：复核固定连接并解析凭据与生效清单。员工个人授权的连接按 Manifest 的员工解析：
+   * 未授权、需要重新授权或认证判定不通过的本次不加载，原因记入 `mcp_attempt_skips`（5.4），不让 Attempt 失败。
+   */
   async resolveRuntimeConnections(manifest: RuntimeManifest): Promise<McpRuntimeConnection[]> {
     const pins = manifest.mcp_connections ?? []
     if (!pins.length) return []
     await this.assertPinnedConnections(pins)
-    return Promise.all(pins.map(pin => this.resolveRuntimeConnection(pin.connector_id, pin)))
+    const personal = await this.resolvePersonalConnections(manifest, pins.filter(pin => isPersonalMcpAuthType(pin.auth_type)))
+    const resolved = await Promise.all(pins.map(pin => isPersonalMcpAuthType(pin.auth_type)
+      ? personal.get(pin.connector_id)
+      : this.resolveRuntimeConnection(pin.connector_id, pin)))
+    return resolved.filter((connection): connection is McpRuntimeConnection => connection !== undefined)
   }
 
   async recordMcpInvocation(manifest: RuntimeManifest, input: {
@@ -565,7 +604,7 @@ export class PostgresMcpConnectorService implements McpScopePort {
     await this.database`
       insert into mcp_invocation_audits (
         id, tenant_id, run_id, attempt_id, connector_id, actor_user_id, executor_principal_id,
-        call_id, capability_name, parameter_digest, result
+        call_id, capability_name, parameter_digest, result, auth_type
       ) values (
         ${`mcp-audit-${randomUUID()}`}, ${tenantId}, ${manifest.run_id}, ${manifest.attempt_id},
         ${pin.connector_id}, ${manifest.user_context.user_id},
@@ -573,7 +612,7 @@ export class PostgresMcpConnectorService implements McpScopePort {
            on t.tenant_id = r.tenant_id and t.id = r.task_id
           where r.tenant_id = ${tenantId} and r.id = ${manifest.run_id}),
         ${input.callId}, ${input.capabilityName},
-        ${input.parameterDigest}, ${input.result}
+        ${input.parameterDigest}, ${input.result}, ${pin.auth_type}
       )
       on conflict (tenant_id, attempt_id, call_id) do update
         set result = excluded.result, occurred_at = now()
@@ -591,6 +630,70 @@ export class PostgresMcpConnectorService implements McpScopePort {
   }
 
   /* ---------- 内部 ---------- */
+
+  /** 5.4 启动前检查：按 Manifest 的员工读授权，用其凭据做认证判定；返回本次加载的连接，跳过的写入跳过记录。 */
+  private async resolvePersonalConnections(
+    manifest: RuntimeManifest,
+    pins: readonly McpConnectionSnapshot[],
+  ): Promise<Map<string, McpRuntimeConnection>> {
+    const loaded = new Map<string, McpRuntimeConnection>()
+    if (!pins.length) return loaded
+    const userId = manifest.user_context.user_id
+    const authorizations = new Map((await this.database<PersonalAuthorizationRow[]>`
+      select a.connector_id as "connectorId", a.status, a.credential_ref_id as "credentialRefId"
+        from mcp_user_authorizations a
+       where a.tenant_id = ${tenantId} and a.user_id = ${userId}
+         and a.connector_id = any(${pins.map(pin => pin.connector_id)})
+    `).map(row => [row.connectorId, row]))
+    const skips = new Map<string, McpSkipReason>()
+    await Promise.all(pins.map(async pin => {
+      const authorization = authorizations.get(pin.connector_id)
+      if (!authorization) return void skips.set(pin.connector_id, 'not_authorized')
+      if (authorization.status !== 'active') return void skips.set(pin.connector_id, 'needs_reauth')
+      if (!this.credentialSecrets) throw mcpCredentialStoreUnavailable()
+      let token: string
+      try {
+        token = await this.credentialSecrets.readBearerToken(tenantId, authorization.credentialRefId)
+      } catch {
+        // 凭据在读取前被断开或替换，或用当前主密钥解不开：本次跳过，员工重新授权即写入新凭据。
+        return void skips.set(pin.connector_id, 'needs_reauth')
+      }
+      const headers = { Authorization: `Bearer ${token}` }
+      const probe = await probeMcpAuthentication(pin.endpoint, headers, this.probeOptions)
+      if (probe === 'unreachable') return void skips.set(pin.connector_id, 'unavailable')
+      if (probe === 'invalid') {
+        // 只标记本次检查所用的那份凭据：员工在检查期间换了 Token 时保持新授权。
+        await this.database`
+          update mcp_user_authorizations set status = 'needs_reauth', updated_at = now()
+           where tenant_id = ${tenantId} and connector_id = ${pin.connector_id} and user_id = ${userId}
+             and credential_ref_id = ${authorization.credentialRefId}
+        `
+        return void skips.set(pin.connector_id, 'needs_reauth')
+      }
+      loaded.set(pin.connector_id, { snapshot: pin, headers })
+    }))
+    await this.database.begin(async transaction => {
+      if (loaded.size) {
+        await transaction`
+          update mcp_user_authorizations set last_used_at = now()
+           where tenant_id = ${tenantId} and user_id = ${userId} and connector_id = any(${[...loaded.keys()]})
+        `
+        // 同一 Attempt 恢复后重新启动时，此前的跳过不再成立。
+        await transaction`
+          delete from mcp_attempt_skips
+           where tenant_id = ${tenantId} and attempt_id = ${manifest.attempt_id} and connector_id = any(${[...loaded.keys()]})
+        `
+      }
+      for (const [connectorId, reason] of skips) {
+        await transaction`
+          insert into mcp_attempt_skips (tenant_id, attempt_id, connector_id, reason)
+          values (${tenantId}, ${manifest.attempt_id}, ${connectorId}, ${reason})
+          on conflict (tenant_id, attempt_id, connector_id) do update set reason = excluded.reason, created_at = now()
+        `
+      }
+    })
+    return loaded
+  }
 
   private async loadRuntimeRows(connectorIds: readonly string[]): Promise<RuntimeConnectionRow[]> {
     return this.database<RuntimeConnectionRow[]>`
@@ -705,6 +808,8 @@ export class PostgresMcpConnectorService implements McpScopePort {
 }
 
 function isUsable(row: RuntimeConnectionRow) {
+  // 员工个人授权的 Connector 没有能力清单（UA5），只要求已启用。
+  if (isPersonalMcpAuthType(row.authType)) return row.connectorStatus === 'healthy'
   return row.connectorStatus === 'healthy' && row.approvedDigest !== null && row.approvedSnapshot.length > 0
 }
 
@@ -733,7 +838,8 @@ function sameSnapshot(left: McpConnectionSnapshot, right: McpConnectionSnapshot)
     && left.transport === right.transport
     && left.endpoint === right.endpoint
     && left.auth_type === right.auth_type
-    && left.capability_digest === right.capability_digest
+    // 个人授权的快照没有能力清单（5.4），只比较服务地址与认证方式。
+    && (isPersonalMcpAuthType(left.auth_type) || left.capability_digest === right.capability_digest)
 }
 
 function sameCredentialRevision(left: CredentialRevision, right: CredentialRevision) {

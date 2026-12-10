@@ -621,6 +621,13 @@ export class LocalAuthService {
       if (status === 'disabled') {
         await invalidateUserBindings(transaction, userId, 'account_disabled')
         await revokeUserSessions(transaction, userId)
+        // MCP 员工个人授权方案 5.2 作废：员工停用时删除其个人授权的凭据（凭据引用级联删除密文与授权）。
+        await transaction`
+          delete from credential_refs cr
+           using mcp_user_authorizations a
+           where a.tenant_id = cr.tenant_id and a.credential_ref_id = cr.id
+             and a.tenant_id = ${tenantId} and a.user_id = ${userId}
+        `
       }
       await localAudit(transaction, actorId, 'identity.local.status', 'success', { userId, status })
     })

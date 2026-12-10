@@ -358,7 +358,7 @@ export function compileRuntimeManifest(input: RuntimeManifest): CompiledRuntimeM
     if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.hash || endpoint.search) {
       throw new TypeError('mcp_connections[].endpoint 无效')
     }
-    if (!['none', 'bearer'].includes(connection.auth_type)) throw new TypeError('mcp_connections[].auth_type 无效')
+    if (!['none', 'bearer', 'user_token'].includes(connection.auth_type)) throw new TypeError('mcp_connections[].auth_type 无效')
     if (!/^[a-f0-9]{64}$/.test(connection.capability_digest)) throw new TypeError('mcp_connections[].capability_digest 必须是 sha256 摘要')
     if (pinnedMcpConnectors.has(connection.connector_id) || pinnedMcpNames.has(connection.server_name)) {
       throw new TypeError('mcp_connections 不允许重复连接器或 server_name')
