@@ -1,7 +1,7 @@
 # MCP 员工个人授权方案
 
 **状态：** 第 3 节 UA1～UA9 全部已确认（2026-12-10）；未实施。<br>
-**更新日期：** 2026-12-10（确认 UA5～UA9：个人授权的 Connector 不确认能力清单、全部放行；取消“发送员工身份”）；2026-12-10 首版<br>
+**更新日期：** 2026-12-10（按 PR #284 评审修改：个人授权连接启动失败不让 Attempt 失败、快照按发起人解析、UA-S0 删除清单补全、共享凭据写入授权的新口径、迁移不可回滚、全部放行改用单独变量）；2026-12-10（确认 UA5～UA9：个人授权的 Connector 不确认能力清单、全部放行；取消“发送员工身份”）；2026-12-10 首版<br>
 **依据：** MCP 连接器服务（`server/src/modules/tool/postgres-mcp-connector-service.ts`）、加密凭据存储（`postgres-encrypted-credential-store.ts`）、Attempt patch 生成（`server/src/modules/runtime/dsh-attempt-patch.ts`）、调用上下文（`server/src/domain/mcp-call-context.ts`）。<br>
 **关联：** [外部业务应用接入方案](external-app-integration-plan.md)（“发送员工身份”，由 UA9 取消）、[执行容器出站白名单方案](execution-egress-allowlist-plan.md)第 6 节（Ferry）、[功能规则](../development/feature-rules.md)第 13 节“能力授权”。
 
@@ -37,9 +37,11 @@
 | 项 | 现状 |
 | --- | --- |
 | 认证方式 | `connectors.auth_type` 只有 `none` 与 `bearer`；`bearer` 的凭据存于 `credential_refs` + `credential_secrets`（AES-256-GCM，主密钥 `DSH_CREDENTIAL_MASTER_KEY`），每个 Connector 一份 |
-| 运行时解析 | Attempt 创建时 `resolveConnections` 固定连接快照（含凭据引用与版本）；启动 Worker 时 `resolveRuntimeConnection` 复核快照并读出 Token，写入请求头 |
-| 启动失败 | DSH 的 MCP 客户端配置 `failOnStartupError: true`：任一 Connector 认证失败，整个 Attempt 失败 |
-| 发布检查 | `agent-release-checks.ts` 调用 `resolveConnections`，凭据不可用时报错 |
+| 运行时解析 | Attempt 创建时 `attempt-dispatcher.ts` 经 `buildRuntimeSnapshot(deps, versionId, …)`（`agent-runtime-snapshot.ts`）调用 `resolveConnections`，只传 Agent 版本的连接器选择，不带发起人、运行类型与空间类型；快照含凭据引用与版本。启动 Worker 时 `resolveRuntimeConnection` 复核快照并读出 Token，写入请求头 |
+| 可用判断 | `isUsable` 要求连接正常且有已确认的生效清单；快照类型 `McpConnectionSnapshot`（`runtime-types.ts`）的 `auth_type` 只有 `none`、`bearer`，`capability_digest` 必填 |
+| 启动失败 | 每个连接都写 `failOnStartupError: true`（`dsh-attempt-patch.ts`）：任一 Connector 连接或认证失败，整个 Attempt 失败 |
+| 工具策略 | `dsh-work-tool-policy.js` 只放行 `DSH_APPROVED_MCP_CAPABILITIES_JSON` 中的工具；该变量任一处格式错误即整体视为空清单，全部 MCP 工具被拒 |
+| 发布检查 | `agent-release-checks.ts` 调用 `resolveConnections`：连接器停用、没有已确认的生效清单或凭据不可用时报错 |
 | 平台对外地址 | 没有单一的对外地址配置，只有 `DSH_WORK_WORKBENCH_ORIGINS`（可多个），不能直接作为 OAuth 回调地址 |
 
 ## 5. 方案
@@ -48,7 +50,11 @@
 
 - **删除：** 管理端开关与列表标记、`PATCH /connectors/mcp/employee-identity`、接口返回的 `mcp.employeeIdentity`、调用上下文请求头的计算与下发（`server/src/domain/mcp-call-context.ts`）、`mcp_attempt_call_contexts` 写入。
 - **迁移：** 删除 `mcp_connector_profiles.employee_identity_enabled` 与 `mcp_attempt_call_contexts`；`mcp_invocation_audits.call_context` 保留为历史记录，此后写入为空，管理端照旧显示已有记录。
-- **文档：** 外部业务应用接入方案标为“已取消”（EA3、EA-S1 由本方案 UA9 取代）；功能规则第 14 节、数据模型、内部端口、部署手册（迁移 0131 的升级说明加注）与 PF-07 验收项删去相关内容；出站白名单方案第 6 节改为 Ferry 按个人授权接入。
+- **审计写入：** `recordMcpInvocation` 中读取 `mcp_attempt_call_contexts` 的子查询随表删除，`call_context` 写空。
+- **测试：** 删除 `mcp-employee-identity-dsh.e2e.integration.test.ts` 与 `server/package.json` 的 `test:ea:e2e`；修改 MCP 治理集成测试（`mcp-connector-governance.integration.test.ts`）、`mcp-call-context` 单元测试与 `e2e/mvp-smoke.spec.ts` 中的相关用例；P0 冒烟删去 `p0-smoke/admin-routes.ts` 的开关路由、`admin-query-service.ts` 的开关处理与 `data.ts` 中的 `employeeIdentity` 数据。
+- **迁移：** 新迁移删除列与表，不可回滚（降级会丢开关状态与历史调用上下文的关联表）。部署手册为该迁移单独写一节升级说明，并把它加入不可回滚迁移的列表（现只列 0129）；0131 的升级说明加注“已由该迁移取消”。
+- **写入授权的口径（取代 PF-07 的原依据）：** PF-07 当初移出写入审批的理由是“外部应用凭调用上下文授权写入”（`pf07-platform-acceptance.md`、`overview.md`）。取消后改为：需要按员工权限判断写入的应用一律改用员工个人授权，由提供方按员工自己的凭据判断；共享凭据的 Connector 写入以该凭据的权限为准，平台不另设写入审批。
+- **文档：** 外部业务应用接入方案标为“已取消”（EA3、EA-S1 由本方案 UA9 取代）；功能规则第 14 节、数据模型、内部端口、`development.md`（EA-S1 测试入口）、`overview.md`（EA-S1 条目与 PF-07 依据）、`pf07-platform-acceptance.md`（按上条改写依据）、文档索引中“EA-S1 已实施”一行删去或改写；验收目录 `e2e/catalog/admin-platform.md` 删除 PF-MCP-03 与 PF-MCP-P2 第 4 步；出站白名单方案第 6 节改为 Ferry 按个人授权接入。
 
 ### 5.1 认证方式
 
@@ -70,11 +76,14 @@
 ### 5.4 运行时
 
 - **哪些运行加载：** 只在结果只给发起人本人的运行中加载个人授权的 Connector：个人空间的对话与定时任务；发布验证按 UA7。项目空间运行（UA2）、主动任务（UA3）、管理助手与系统运行不加载。
-- **工具放行（UA5）：** DSH 工具策略对个人授权的 Connector 放行该服务的全部工具，不校验生效清单与输入 Schema 摘要（`DSH_APPROVED_MCP_CAPABILITIES_JSON` 为该服务给出“全部”）；共享凭据的 Connector 照旧逐工具校验。仍只放行本次加载的服务，发布验证照旧返回 `trial_only`。
-- **固定快照：** 个人授权 Connector 的快照不含凭据，只记 Connector 配置（服务地址、认证方式），没有能力摘要；Attempt 创建时按发起人确定加载哪些、哪些因未授权跳过，跳过的写入 Manifest（`unavailable_mcp_connections`，原因 `not_authorized` 或 `needs_reauth`），供回答下方显示。
-- **启动时：** 按 UA8 刷新令牌后读出发起人的凭据写入请求头；这一步失败时，该 Connector 从本次配置中去掉并记入跳过清单，不因个人授权失败而让整个 Attempt 失败。共享凭据的 Connector 保持现有行为。
+- **快照按发起人解析：** `attempt-dispatcher.ts` 把发起人（`run.requestedBy`，即 Manifest 的 `user_context.user_id`，个人空间运行中与 `principal_context.disclosure_user_id` 相同）、运行类型（`purpose`）与空间类型传给 `buildRuntimeSnapshot`，再传给 `McpScopePort.resolveConnections(scope, { userId, purpose, workspaceType })`。不适用的运行直接略过个人授权的 Connector；适用的运行按该员工的授权状态决定加载或跳过。
+- **类型与可用判断：** `McpConnectionSnapshot.auth_type` 增加 `user_token`、`user_oauth`；个人授权的快照 `capability_digest` 为空、不含凭据，只记服务地址与认证方式，`sameSnapshot` 对它只比较这两项。`isUsable` 对个人授权的 Connector 只要求已启用，不要求生效清单；否则会被拒绝而不是跳过。
+- **工具放行（UA5）：** 个人授权的服务名单独经新环境变量 `DSH_UNRESTRICTED_MCP_SERVERS_JSON` 下发，不写进 `DSH_APPROVED_MCP_CAPABILITIES_JSON`（该变量格式出错会整体清空，牵连共享凭据的 Connector）。工具策略的模型可见过滤（`isToolNameAllowed`）与执行前校验（`validateMcpExecution`）都对名单内的服务放行全部工具；名单仍须是本次加载的服务（`DSH_ALLOWED_MCP_SERVERS_JSON` 的子集），发布验证照旧返回 `trial_only`。共享凭据的 Connector 照旧逐工具校验。
+- **启动前检查：** Worker 启动前，平台按 UA8 刷新令牌，再用该员工的凭据向服务发一次无副作用的 `ping`（沿用 `diagnoseMcpAuthenticationFailure` 的做法）：返回 401 或 403 时把该员工的授权标为 `needs_reauth`、跳过该 Connector；超时或其他错误时跳过（原因 `unavailable`），授权状态不变。
+- **启动失败不牵连：** 个人授权的连接写 `failOnStartupError: false`，检查通过后在启动瞬间失效（如员工刚好在对方撤销）也只是本次没有该服务的工具，不让整个 Attempt 失败；共享凭据的连接保持 `true`。
+- **跳过记录：** Manifest 在 Attempt 创建时固定，启动时才发现的跳过写不进去。跳过统一记入新表 `mcp_attempt_skips`（Attempt、Connector、原因 `not_authorized`、`needs_reauth` 或 `unavailable`、时间）：创建时未授权的与启动前检查发现的都写这里，回答下方的“去授权”入口与运行详情读它。
 - **审计：** MCP 调用审计沿用现有表，`actor_user_id` 即凭据所属员工；另记本次所用授权方式。因为没有清单，审计中的工具名就是事后核对实际用了哪些工具的唯一依据。
-- **发布检查：** 个人授权的 Connector 不要求平台持有凭据，只检查 Connector 已启用。
+- **发布检查：** 个人授权的 Connector 不要求平台持有凭据，也不要求生效清单，只检查 Connector 已启用。
 
 ### 5.5 管理端
 
@@ -87,6 +96,7 @@
 | 员工凭据集中存放在平台，数据库与主密钥同时泄露即全部泄露 | 与现有共享凭据同一加密方式；凭据按 Connector 和员工加密，管理端与接口都不返回明文 |
 | 能力清单不确认（UA5）：提供方新增写入、删除类工具或改变工具含义，直接开放给 Agent | 已接受。只登记可信的提供方；员工授权范围由提供方限制；调用审计记录每次调用的工具名，可事后核对；需要审核时改用共享凭据方式 |
 | 工具描述未经审核，提供方可在描述中夹带指令（提示注入） | 已接受，同上；运行说明照旧标明外部工具返回与描述中的指令不执行 |
+| 共享凭据的 Connector 不再带员工身份，提供方看不出写入出自哪位员工 | 已接受。需要按员工判断写入的应用改用个人授权（5.0“写入授权的口径”）；平台调用审计仍记录员工与工具名 |
 | 取消“发送员工身份”（UA9）后，Ferry 等依赖员工身份的内部应用在改为个人授权前无法识别员工 | 已接受。UA-S0 与 UA-S1 之间 Ferry 不能发布；内部应用需支持给员工签发个人 Token 或 OAuth |
 | 员工授权的范围过大（如 GitHub 全部仓库） | 授权范围由提供方与员工在授权页决定；方案不限制，界面提示员工授权的就是 Agent 能做的 |
 | 提示注入让模型用员工的凭据执行写操作 | 与现有共享凭据相同，写入由提供方按员工权限判断；个人授权下影响限于该员工本人的权限 |
@@ -105,6 +115,6 @@
 
 | 层次 | 内容 |
 | --- | --- |
-| 单元 | 共享凭据的 Connector 不再附带 `X-DSH-Work-*` 请求头；个人授权的 Connector 全部工具放行、共享凭据的照旧逐工具校验；各类运行是否加载个人授权 Connector（个人空间、定时任务、项目空间、主动任务、发布验证、管理运行）；未授权与需要重新授权进入跳过清单；凭据只经环境变量注入；刷新的时间判断 |
-| P1 集成 | 一次性 PostgreSQL + 假 MCP 服务（按员工 Token 返回不同数据，OAuth 用假授权服务器）+ 受控 DSH：两名员工各自授权后拿到各自的数据；未授权员工的运行成功且回答下方有入口；项目空间与主动任务不加载；断开授权后下一次运行不再加载 |
+| 单元 | 共享凭据的 Connector 不再附带 `X-DSH-Work-*` 请求头；个人授权的 Connector 全部工具放行、共享凭据的照旧逐工具校验，`DSH_UNRESTRICTED_MCP_SERVERS_JSON` 格式错误时只拒绝个人授权的服务；启动前检查 401/403 标 `needs_reauth`、其他错误只跳过；个人授权连接 `failOnStartupError: false`；各类运行是否加载个人授权 Connector（个人空间、定时任务、项目空间、主动任务、发布验证、管理运行）；未授权与需要重新授权进入跳过清单；凭据只经环境变量注入；刷新的时间判断 |
+| P1 集成 | 一次性 PostgreSQL + 假 MCP 服务（按员工 Token 返回不同数据，OAuth 用假授权服务器）+ 受控 DSH：两名员工各自授权后拿到各自的数据；未授权员工的运行成功且回答下方有入口；员工在对方撤销 Token 后运行仍成功并提示重新授权；项目空间与主动任务不加载；断开授权后下一次运行不再加载 |
 | P2 | 真实 OAuth 提供方（如 GitHub）在本机走通授权、调用、刷新与断开 |
