@@ -206,3 +206,16 @@ test('解析结果落在禁止地址段时拒绝', async () => {
   socket.destroy()
   await unlink(join(root, 'config.json'))
 })
+
+test('转发的 HTTP 请求头计入上行上限', async () => {
+  await setAllowlist([{ host: 'localhost', ports: [echoPort] }])
+  const { secret } = await issueToken('header', { upload_limit_bytes: 10 })
+  const socket = new Socket()
+  await new Promise<void>(done => socket.connect(proxyPort, '127.0.0.1', done))
+  const auth = Buffer.from(`egress:${secret}`).toString('base64')
+  socket.write(`GET http://localhost:${echoPort}/a-long-path HTTP/1.1\r\nHost: localhost\r\nProxy-Authorization: Basic ${auth}\r\n\r\n`)
+  socket.resume()
+  await closed(socket)
+  const [line] = await logLines('header')
+  assert.equal(line!.reason, 'upload_limit')
+})

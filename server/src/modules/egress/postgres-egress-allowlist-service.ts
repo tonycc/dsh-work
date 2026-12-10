@@ -56,9 +56,10 @@ const PLATFORM_ADMIN_ONLY = '出站白名单只有平台管理员可以修改'
  */
 export class PostgresEgressAllowlistService {
   private readonly database: DatabaseClient
-  private readonly onChanged: (targets: EgressTarget[]) => void
+  private readonly onChanged: (targets: EgressTarget[]) => void | Promise<void>
+  private notifying: Promise<void> = Promise.resolve()
 
-  constructor(database: DatabaseClient, options: { onChanged?: (targets: EgressTarget[]) => void } = {}) {
+  constructor(database: DatabaseClient, options: { onChanged?: (targets: EgressTarget[]) => void | Promise<void> } = {}) {
     this.database = database
     this.onChanged = options.onChanged ?? (() => undefined)
   }
@@ -199,8 +200,15 @@ export class PostgresEgressAllowlistService {
     return rows.map(toEntry)
   }
 
-  private async notify() {
-    this.onChanged(await this.currentTargets())
+  /**
+   * 修改提交后通知执行侧。通知排队依次执行，每次都在轮到时重新读取：并发修改时最后一次通知总是最新的白名单，
+   * 不会出现较早读到的清单后写入、把刚删除的条目恢复（EG6）。
+   */
+  private notify(): Promise<void> {
+    const next = this.notifying.then(async () => { await this.onChanged(await this.currentTargets()) })
+      .catch(error => console.warn(`egress allowlist notify failed: ${error instanceof Error ? error.message : String(error)}`))
+    this.notifying = next
+    return next
   }
 }
 

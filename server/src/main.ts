@@ -243,7 +243,7 @@ async function start() {
   // 出站模块在执行容器启动检查之后才创建（下方），之前保存的修改在它启动时从数据库读入。
   let executionEgress: ExecutionEgress | null = null
   const egressAllowlist = new PostgresEgressAllowlistService(database, {
-    onChanged: targets => { void executionEgress?.setTargets(targets) },
+    onChanged: targets => executionEgress?.setTargets(targets),
   })
   registerEgressAllowlistRoutes(router, egressAllowlist, {
     availability: () => executionEgress?.availability() ?? { available: false, reason: '执行容器不可用' },

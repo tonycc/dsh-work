@@ -168,7 +168,7 @@ class Connection:
                 pass
 
     def recheck(self):
-        if not os.path.exists(self.token_path):
+        if not os.path.exists(self.token_path) or float(self.token.get("expires_at", 0)) < time.time():
             return "attempt_ended"
         if not self.state.in_allowlist(self.state.allowlist, self.host, self.port):
             return "port_removed" if self.state.host_listed(self.host) else "removed_from_allowlist"
@@ -287,15 +287,18 @@ async def handle(state, client_reader, client_writer):
     started = time.time()
 
     async def deny(status, reason):
-        client_writer.write(deny_response(status, reason))
-        try:
-            await client_writer.drain()
-        finally:
-            client_writer.close()
+        # 先记录再答复：客户端提前断开时拒绝仍有记录。
         state.log(attempt_id, {
             "started_at": started, "ended_at": time.time(), "host": host, "port": port, "ip": ip,
             "bytes_up": 0, "bytes_down": 0, "result": "denied", "reason": reason,
         })
+        try:
+            client_writer.write(deny_response(status, reason))
+            await client_writer.drain()
+        except (ConnectionError, OSError):
+            pass
+        finally:
+            client_writer.close()
 
     try:
         head = await asyncio.wait_for(client_reader.readuntil(b"\r\n\r\n"), timeout=30)
@@ -367,7 +370,13 @@ async def handle(state, client_reader, client_writer):
             client_writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             await client_writer.drain()
         else:
+            # 转发的请求头同样计入上行上限。
             connection.bytes_up += len(forward_head)
+            used = state.upload_used.get(attempt_id, 0) + len(forward_head)
+            state.upload_used[attempt_id] = used
+            if limit is not None and used > limit:
+                connection.cut("upload_limit")
+                return
             upstream_writer.write(forward_head)
             await upstream_writer.drain()
         await asyncio.gather(

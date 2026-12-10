@@ -23,6 +23,8 @@ const TOKEN_TTL_SECONDS = 24 * 3600
 const LOG_SWEEP_INTERVAL_MS = 5 * 60_000
 const DOCKER_DESKTOP_HOST_RANGE = '192.168.65.0/24'
 const DOCKER_DESKTOP_HOST_IP = '192.168.65.254'
+/** 代理写的 `<attemptId>.jsonl`，或导入中改名的 `<attemptId>.jsonl.<hex>.importing`。 */
+const LOG_FILE = /^(.+?)\.jsonl(\.[0-9a-f]{8}\.importing)?$/
 
 /** 内部网络隔离检查（方案 5.1）：外部域名解析、外部地址与宿主机端口都必须不可达。 */
 const ISOLATION_PROBE = `
@@ -104,6 +106,7 @@ export class ExecutionEgress {
   private readonly pendingNetworks = new Set<string>()
   private dockerDesktop = false
   private sweepTimer: NodeJS.Timeout | undefined
+  private allowlistWrite: Promise<void> = Promise.resolve()
 
   constructor(options: ExecutionEgressOptions) {
     this.options = options
@@ -151,7 +154,11 @@ export class ExecutionEgress {
   /** 白名单修改后由白名单服务调用：重写代理读取的文件，删除与去掉的端口立即生效（EG6）。 */
   async setTargets(targets: EgressTarget[]) {
     this.targets = targets.map(target => ({ host: target.host, ports: [...target.ports] }))
-    await this.writeAllowlist().catch(error => console.warn(`egress allowlist write failed: ${error instanceof Error ? error.message : String(error)}`))
+    // 按调用顺序写文件：后一次写入总是反映最后一次设置的白名单。
+    const write = this.allowlistWrite.then(() => this.writeAllowlist())
+      .catch(error => console.warn(`egress allowlist write failed: ${error instanceof Error ? error.message : String(error)}`))
+    this.allowlistWrite = write
+    await write
   }
 
   /**
@@ -244,14 +251,28 @@ export class ExecutionEgress {
     const directory = join(this.options.directory, 'log')
     const names = await readdir(directory).catch(() => [] as string[])
     for (const name of names) {
-      const match = /^(.+)\.jsonl$/.exec(name)
+      const match = LOG_FILE.exec(name)
       if (!match || this.attempts.has(match[1]!)) continue
-      await this.importLog(match[1]!)
+      await this.importLog(match[1]!, match[2] ? name : undefined)
     }
   }
 
-  private async importLog(attemptId: string) {
-    const path = join(this.options.directory, 'log', `${attemptId}.jsonl`)
+  /**
+   * 先改名再读取：代理在令牌删除后最多一秒内仍可能补写“断开”行，改名后补写的行落到新文件，由下次清扫导入，不会丢。
+   * 导入失败时改名后的文件保留，下次清扫重试。
+   */
+  private async importLog(attemptId: string, claimed?: string) {
+    const directory = join(this.options.directory, 'log')
+    let name = claimed
+    if (!name) {
+      name = `${attemptId}.jsonl.${randomBytes(4).toString('hex')}.importing`
+      try {
+        await rename(join(directory, `${attemptId}.jsonl`), join(directory, name))
+      } catch {
+        return
+      }
+    }
+    const path = join(directory, name)
     const text = await readFile(path, 'utf8').catch(() => null)
     if (text === null) return
     await this.options.store.importConnections(attemptId, parseEgressLog(text))
@@ -324,9 +345,10 @@ export class ExecutionEgress {
   /** 代理拒绝连接的地址段（方案 5.2 第 3 步）：所有 Docker 网络的地址段，Docker Desktop 另加宿主机地址段。 */
   private async writeBlockedRanges() {
     const ids = (await this.docker(['network', 'ls', '-q'])).split('\n').map(line => line.trim()).filter(Boolean)
-    const subnets = ids.length
-      ? (await this.docker(['network', 'inspect', '-f', '{{range .IPAM.Config}}{{.Subnet}} {{end}}', ...ids])).split(/\s+/).filter(Boolean)
-      : []
+    // 逐个读取：列出与读取之间被删除的网络（例如别的 Attempt 结束）跳过，不让本次接入失败。
+    const inspected = await Promise.all(ids.map(id =>
+      runCommand(this.command, ['network', 'inspect', '-f', '{{range .IPAM.Config}}{{.Subnet}} {{end}}', id], DOCKER_TIMEOUT_MS).catch(() => null)))
+    const subnets = inspected.flatMap(result => result?.exitCode === 0 ? result.stdout.split(/\s+/).filter(Boolean) : [])
     const blocked = [...new Set([...subnets, ...(this.dockerDesktop ? [DOCKER_DESKTOP_HOST_RANGE] : [])])]
     await atomicWrite(join(this.options.directory, 'config.json'), JSON.stringify({ blocked_cidrs: blocked }))
   }
