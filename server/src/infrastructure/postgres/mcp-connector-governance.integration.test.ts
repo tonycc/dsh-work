@@ -637,7 +637,7 @@ test('PF-03 has no tenant-wide Connector cap; the per-Attempt limit applies to e
   assert.equal((await service.resolveConnections({ mode: 'selected', connectorIds: ids.slice(0, MAX_MCP_CONNECTIONS_PER_ATTEMPT) })).length, MAX_MCP_CONNECTIONS_PER_ATTEMPT)
 })
 
-test('UA-S0 Bearer Connectors carry only their credential, and new invocation audits have no call context', async () => {
+test('UA-S0 Bearer Connectors carry only their credential; new audits have no call context and earlier ones keep theirs', async () => {
   const suffix = randomUUID().slice(0, 8)
   discovered = [{ name: 'receivables_list', description: 'List receivables.', inputSchema: { type: 'object', properties: {} } }]
   const bearer = await service.registerMcpConnector({
@@ -677,8 +677,23 @@ test('UA-S0 Bearer Connectors carry only their credential, and new invocation au
   await service.recordMcpInvocation(manifest, {
     serverName: bearer.mcp!.serverName, callId: 'call-ua0-1', capabilityName: 'receivables_list', parameterDigest: 'd'.repeat(64), result: 'success',
   })
-  const [audit] = (await service.listMcpInvocationAudits(bearer.id)).filter(item => item.attemptId === attemptId)
-  assert.equal(audit?.callContext, null)
+  // 取消前留下的历史记录：照旧列出调用上下文；同一调用再次记录只更新结果，不清掉它。
+  await database`
+    insert into mcp_invocation_audits (
+      id, tenant_id, run_id, attempt_id, connector_id, actor_user_id, call_id, capability_name, parameter_digest, result, call_context
+    ) values (
+      ${`mcp-audit-legacy-${suffix}`}, 'tenant-dsh-work', ${runId}, ${attemptId}, ${bearer.id}, 'U00008',
+      'call-ua0-legacy', 'receivables_list', ${'e'.repeat(64)}, 'unknown', 'personal'
+    )
+  `
+  await service.recordMcpInvocation(manifest, {
+    serverName: bearer.mcp!.serverName, callId: 'call-ua0-legacy', capabilityName: 'receivables_list', parameterDigest: 'e'.repeat(64), result: 'success',
+  })
+  const audits = (await service.listMcpInvocationAudits(bearer.id)).filter(item => item.attemptId === attemptId)
+  assert.equal(audits.find(item => item.parameterDigest === 'd'.repeat(64))?.callContext, null)
+  const legacy = audits.find(item => item.parameterDigest === 'e'.repeat(64))
+  assert.equal(legacy?.callContext, 'personal')
+  assert.equal(legacy?.result, 'success')
 
   const [schema] = await database<{ column: number; contexts: number }[]>`
     select (select count(*)::int from information_schema.columns
