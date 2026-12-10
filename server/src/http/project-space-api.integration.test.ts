@@ -923,6 +923,43 @@ test('团队成果：标注所属项目任务、承接 Agent 版本与发起人�
   assert.equal((await content.listArtifacts(ws.viewer)).find(artifact => artifact.name === `${ws.id}-task.txt`)?.origin?.projectTask, null)
 })
 
+test('执行结束同步与移除任务锁顺序一致：先空间后任务，不再死锁', async () => {
+  await drainRuntime()
+  const ws = await seedSpace('terminal-lock')
+  const agentMemberId = await joinAgent(ws, 'terminal-lock')
+  const tasksPath = `${base}/workspaces/${ws.id}/project-tasks`
+  const task = (await api('POST', tasksPath, {
+    as: ws.member, body: { title: '锁顺序', assignee: { type: 'agent', id: agentMemberId } },
+  })).body.data as TaskView
+  const started = (await api('POST', `${tasksPath}/${task.id}/start`, {
+    as: ws.member, body: { idempotencyKey: `terminal-lock-${task.id}` },
+  })).body.data as TaskView
+  await waitForManifest(started.latestRunId!)
+  runtime.releaseAll()
+  await waitForRun(started.latestRunId!)
+  await waitForCondition(async () => (await activityKinds(ws.id)).includes('project_task_run_succeeded'))
+
+  // 模拟移除任务的第一步：持有空间行锁。同步应在空间行上等待，而不是先拿走任务行锁。
+  let sync: Promise<void> | undefined
+  await database.begin(async (transaction) => {
+    const [{ pid }] = await transaction<{ pid: number }[]>`select pg_backend_pid() as pid`
+    await transaction`select id from workspaces where tenant_id = ${tenantId} and id = ${ws.id} for update`
+    sync = projects.noteTaskRunTerminal(started.sessionId!, 'succeeded', { id: `run-lock-${task.id}`, requestedBy: ws.member })
+    await waitForCondition(async () => {
+      const blocked = await database<{ pid: number }[]>`select pid from pg_stat_activity where ${pid}::integer = any(pg_blocking_pids(pid))`
+      return blocked.length > 0
+    })
+    const locked = await transaction`
+      select id from project_tasks where tenant_id = ${tenantId} and id = ${task.id} and removed_at is null for update nowait
+    `
+    assert.equal(locked.length, 1)
+    await transaction`update project_tasks set removed_at = now(), removed_by = ${ws.member} where tenant_id = ${tenantId} and id = ${task.id}`
+  })
+  // 任务已在同步等待期间移除：同步不再写动态。
+  await sync
+  assert.equal((await activityKinds(ws.id)).filter(kind => kind === 'project_task_run_succeeded').length, 1)
+})
+
 // ---------------------------------------------------------------------------
 // fixtures
 // ---------------------------------------------------------------------------

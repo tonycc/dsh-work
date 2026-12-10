@@ -992,6 +992,16 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
   ): Promise<void> {
     try {
       await this.database.begin(async (transaction) => {
+        // 锁顺序与移除/编辑任务一致：先空间行、后任务行。动态写入的外键检查要对空间行加 KEY SHARE，
+        // 若先锁任务行，会与“先锁空间、再锁任务”的移除任务互相等待而死锁。
+        const [owner] = await transaction<{ workspaceId: string }[]>`
+          select workspace_id as "workspaceId" from project_tasks
+           where tenant_id = ${tenantId} and session_id = ${sessionId} and removed_at is null and assignee_type = 'agent'
+        `
+        if (!owner) return
+        await transaction`
+          select id from workspaces where tenant_id = ${tenantId} and id = ${owner.workspaceId} for key share
+        `
         const [task] = await transaction<{
           id: string; workspaceId: string; schedule: ProjectTaskSchedule | null; scheduleState: ProjectTaskScheduleState | null
           setBy: string | null; createdBy: string; failures: number; agentMemberId: string | null
