@@ -20,6 +20,10 @@ export async function probeMcpAuthentication(
   options: { fetch?: McpProbeFetch; timeoutMs?: number } = {},
 ): Promise<McpAuthenticationProbeResult> {
   const fetchImpl = options.fetch ?? fetch
+  // 自己计时而不用 AbortSignal.timeout：后者的计时器不占住事件循环，没有其他活动时超时永远不会触发。
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(new DOMException('MCP 认证探测超时', 'TimeoutError')),
+    options.timeoutMs ?? MCP_AUTHENTICATION_PROBE_TIMEOUT_MS)
   let response: Response
   try {
     response = await fetchImpl(endpoint, {
@@ -31,10 +35,12 @@ export async function probeMcpAuthentication(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ jsonrpc: '2.0', id: 'dsh-work-auth-probe', method: 'ping' }),
-      signal: AbortSignal.timeout(options.timeoutMs ?? MCP_AUTHENTICATION_PROBE_TIMEOUT_MS),
+      signal: controller.signal,
     })
   } catch {
     return 'unreachable'
+  } finally {
+    clearTimeout(timer)
   }
   await response.body?.cancel().catch(() => undefined)
   return classifyMcpProbeStatus(response.status)
