@@ -23,6 +23,9 @@ import type {
   WorkspaceUsage,
 } from '@/types/domain'
 import WorkspaceMemberDialog from '@/components/WorkspaceMemberDialog.vue'
+import WorkspaceAgentMemberDialog from '@/components/WorkspaceAgentMemberDialog.vue'
+import AddGroupMembersDialog from '@/components/AddGroupMembersDialog.vue'
+import WorkspaceSettingsDialog from '@/components/WorkspaceSettingsDialog.vue'
 import CollabGroupInfo from '@/components/collab/CollabGroupInfo.vue'
 import WorkspaceDetailView from './WorkspaceDetailView.vue'
 
@@ -164,7 +167,7 @@ async function mountView(
     slots: {
       // 宿主（群组页）经插槽提供头部与群聊：这里把作用域原样渲染出来供断言。
       header: `<template #header="scope"><div data-testid="header-scope" :data-active="scope.activeTab">{{ scope.tabs.map(tab => tab.label).join('/') }}</div></template>`,
-      chat: `<template #chat="scope"><div data-testid="chat-slot" :data-can-write="String(scope.canWrite)">{{ scope.mentionOptions.map(option => option.id).join(',') }}</div></template>`,
+      chat: `<template #chat="scope"><div data-testid="chat-slot" :data-can-write="String(scope.canWrite)" :data-refresh-request="String(scope.refreshRequest)">{{ scope.mentionOptions.map(option => option.id).join(',') }}</div></template>`,
     },
   })
   await flushPromises()
@@ -326,6 +329,30 @@ describe('WorkspaceDetailView 团队分支与个人空间红线', () => {
     wrapper.findComponent(WorkspaceMemberDialog).vm.$emit('refresh')
     await flushPromises()
     expect(wrapper.get('[data-testid="chat-slot"]').text()).toBe('wam-1,wam-2')
+  })
+
+  it('添加或移除成员与 Agent、转交创建人、归档与恢复之后，请群聊重取最新一页', async () => {
+    const { wrapper } = await mountView(workspace())
+    const refreshRequest = () => wrapper.get('[data-testid="chat-slot"]').attributes('data-refresh-request')
+    const rosterLoads = () => vi.mocked(workbenchApi.listWorkspaceMembers).mock.calls.length
+    expect(refreshRequest()).toBe('0')
+    const loaded = rosterLoads()
+
+    wrapper.findComponent(AddGroupMembersDialog).vm.$emit('added')
+    await flushPromises()
+    expect(refreshRequest()).toBe('1')
+    expect(rosterLoads()).toBe(loaded + 1)
+
+    wrapper.findComponent(WorkspaceMemberDialog).vm.$emit('refresh')
+    wrapper.findComponent(WorkspaceAgentMemberDialog).vm.$emit('refresh')
+    wrapper.findComponent(WorkspaceSettingsDialog).vm.$emit('transferred')
+    await flushPromises()
+    expect(refreshRequest()).toBe('4')
+    expect(rosterLoads()).toBe(loaded + 4)
+
+    wrapper.findComponent(WorkspaceSettingsDialog).vm.$emit('archive-changed')
+    await flushPromises()
+    expect(refreshRequest()).toBe('5')
   })
 
   it('renders no team UI and issues no member query for a personal space (AC-23)', async () => {
@@ -506,6 +533,7 @@ describe('WorkspaceDetailView 归档只读态（design §2.7 / AC-14 / AC-23）'
 
     expect(ElMessageBox.confirm).toHaveBeenCalled()
     expect(restore).toHaveBeenCalledWith('ws-team')
+    expect(wrapper.get('[data-testid="chat-slot"]').attributes('data-refresh-request')).toBe('1')
   })
 
   it('keeps the read-only alert but hides 恢复空间 from a non-owner member', async () => {

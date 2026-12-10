@@ -75,6 +75,11 @@ const agentDialogOpen = ref(false)
 const addMembersDialogOpen = ref(false)
 const settingsDialogOpen = ref(false)
 const settingsDialog = ref<InstanceType<typeof WorkspaceSettingsDialog> | null>(null)
+/**
+ * 群聊重取最新一页的请求：成员、Agent、创建人与归档状态的变动在群聊里留下系统消息，
+ * 但不经会话活动流推送，本页每完成一次这类变动就加一。
+ */
+const chatRefreshRequest = ref(0)
 
 /** 群组默认进入“对话”页签（D30）；`?tab=` 深链由下方 watch 按空间类型校正。 */
 const requestedTab = fromQueryTab(route.query.tab)
@@ -242,6 +247,7 @@ async function restoreWorkspace() {
   }
   try {
     await workbenchApi.restoreWorkspace(current.id)
+    chatRefreshRequest.value += 1
     await contentStore.refresh()
     ElMessage.success('已恢复该空间')
   } catch (error) {
@@ -259,9 +265,16 @@ function onWorkspaceSettingsSaved(updated: Workspace) {
   else contentStore.workspaces.push(updated)
 }
 
-/** 归档/恢复后刷新服务端状态（含 archivedAt 与当前创建人）。 */
+/** 归档/恢复后刷新服务端状态（含 archivedAt 与当前创建人），群聊随之显示对应的系统消息。 */
 function onWorkspaceStatusChanged() {
   void contentStore.refresh()
+  chatRefreshRequest.value += 1
+}
+
+/** 添加或移除成员与 Agent、转交创建人之后：刷新名册，群聊随之显示对应的系统消息。 */
+function onMembersChanged() {
+  refreshTeamMembers()
+  chatRefreshRequest.value += 1
 }
 
 /**
@@ -365,7 +378,7 @@ const headerScope = computed(() => ({
   canCreateTask: canWriteTeamContent.value,
   plannerName: canWriteTeamContent.value ? plannerMember.value?.name ?? null : null,
 }))
-/** 对话插槽：群聊输入区的写权限与可 @ 的 Agent。 */
+/** 对话插槽：群聊输入区的写权限与可 @ 的 Agent，以及重取最新一页的请求。 */
 const chatScope = computed(() => ({
   workspace: workspace.value,
   canWrite: canWriteTeamContent.value,
@@ -375,6 +388,7 @@ const chatScope = computed(() => ({
   colleagueOptions: canWriteTeamContent.value ? colleagueOptions.value : [],
   hasAgentMembers: agentMembers.value.length > 0,
   plannerMemberId: plannerMember.value?.id ?? null,
+  refreshRequest: chatRefreshRequest.value,
 }))
 </script>
 
@@ -613,7 +627,7 @@ const chatScope = computed(() => ({
         :current-user-role="currentUserRole"
         :members="workspaceMembers"
         :archived="isArchived"
-        @refresh="refreshTeamMembers"
+        @refresh="onMembersChanged"
       />
 
       <ProjectTaskEditorDialog
@@ -631,7 +645,7 @@ const chatScope = computed(() => ({
         v-model:open="addMembersDialogOpen"
         :workspace-id="workspace.id"
         :workspace-name="workspace.name"
-        @added="refreshTeamMembers"
+        @added="onMembersChanged"
       />
 
       <!-- 管理 Agent 独立入口（TW-10）：右栏 Agent 区块触发。 -->
@@ -643,7 +657,7 @@ const chatScope = computed(() => ({
         :agent-members="agentMembers"
         :load-agent-members="false"
         :archived="isArchived"
-        @refresh="refreshTeamMembers"
+        @refresh="onMembersChanged"
       />
 
       <WorkspaceSettingsDialog
@@ -657,7 +671,7 @@ const chatScope = computed(() => ({
         :members="workspaceMembers"
         @saved="onWorkspaceSettingsSaved"
         @archive-changed="onWorkspaceStatusChanged"
-        @transferred="refreshTeamMembers"
+        @transferred="onMembersChanged"
         @exited="router.push('/c/groups')"
       />
     </template>

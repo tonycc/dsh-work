@@ -98,6 +98,7 @@ function useFile(file: WorkspaceFile) {
           :focus-session-id="focusSessionId"
           :pending-file="pendingFile"
           :draft-request="draftRequest"
+          :refresh-request="scope.refreshRequest"
           @clear-file="pendingFile = null"
           @draft-applied="draftRequest = null"
           @open-info="setInfoOpen(true)"

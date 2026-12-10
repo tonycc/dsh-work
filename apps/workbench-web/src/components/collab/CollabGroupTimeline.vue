@@ -47,6 +47,8 @@ const props = defineProps<{
   plannerMemberId?: string | null
   /** 头部“拆解项目”：每次 seq 递增时把 text 填进输入框，由人发送。 */
   draftRequest?: { seq: number; text: string } | null
+  /** 宿主每次加一时重取最新一页：成员与群组状态变动的系统消息不经会话活动流推送。 */
+  refreshRequest?: number
 }>()
 const emit = defineEmits<{ 'clear-file': []; 'open-info': []; 'draft-applied': [] }>()
 
@@ -415,6 +417,12 @@ async function scrollToBottom(behavior: 'auto' | 'smooth' = 'smooth') {
   if (target) target.scrollTo({ top: target.scrollHeight, behavior })
 }
 
+/** 用户已上翻阅读历史（离底部超过 180px）时不自动贴底，与单聊页一致。 */
+function isNearBottom() {
+  const target = scroller.value
+  return !target || target.scrollHeight - target.scrollTop - target.clientHeight <= 180
+}
+
 async function submit(payload: { prompt: string; files: File[]; workspaceId: string; mentions: string[]; confirm: () => void }) {
   if (!props.canWrite || !props.hasAgentMembers) return
   const allowed = new Set(props.mentionOptions.map(option => option.id))
@@ -467,6 +475,30 @@ watch(() => [props.workspaceId, taskStore.workspaceActivity[props.workspaceId]] 
     void reloadNewest().catch(() => undefined)
     void conversations.refresh()
   }, 300)
+})
+
+// 添加或移除成员与 Agent、转交创建人、归档与恢复由宿主通知：重取最新一页，原本停在底部时贴底，
+// 新的系统消息随即可见。
+watch(() => props.refreshRequest, async () => {
+  const stick = isNearBottom()
+  try {
+    await reloadNewest()
+  } catch {
+    return
+  }
+  if (stick) await scrollToBottom()
+})
+
+// 输入区在滚动区之外：恢复群组、加入第一个 Agent 等让它在提示与输入框之间切换，高度随之改变。
+// 原本停在底部的在更新后再贴底，刚出现的系统消息不被挤到可见区下方（与上面的重取谁先完成都一样）。
+const dockLayout = computed(() => {
+  if (props.canWrite && props.hasAgentMembers) return singleAgent.value ? 'composer-preset' : 'composer'
+  if (props.archived) return 'archived'
+  return props.roleKnown && !props.hasAgentMembers ? 'no-agent' : 'none'
+})
+// 回调在更新 DOM 之前执行：按切换前的输入区判断是否停在底部。
+watch(dockLayout, () => {
+  if (isNearBottom()) void scrollToBottom('auto')
 })
 
 watch(() => props.workspaceId, (workspaceId, previous) => {
