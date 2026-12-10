@@ -489,6 +489,18 @@ watch(() => props.refreshRequest, async () => {
   if (stick) await scrollToBottom()
 })
 
+// 输入区在滚动区之外：恢复群组、加入第一个 Agent 等让它在提示与输入框之间切换，高度随之改变。
+// 原本停在底部的在更新后再贴底，刚出现的系统消息不被挤到可见区下方（与上面的重取谁先完成都一样）。
+const dockLayout = computed(() => {
+  if (props.canWrite && props.hasAgentMembers) return singleAgent.value ? 'composer-preset' : 'composer'
+  if (props.archived) return 'archived'
+  return props.roleKnown && !props.hasAgentMembers ? 'no-agent' : 'none'
+})
+// 回调在更新 DOM 之前执行：按切换前的输入区判断是否停在底部。
+watch(dockLayout, () => {
+  if (isNearBottom()) void scrollToBottom('auto')
+})
+
 watch(() => props.workspaceId, (workspaceId, previous) => {
   if (previous) taskStore.unsubscribeWorkspaceSessions(previous)
   taskStore.subscribeWorkspaceSessions(workspaceId, new Date().toISOString())

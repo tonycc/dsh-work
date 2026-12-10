@@ -218,6 +218,40 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     expect(scrollTo).not.toHaveBeenCalled()
   })
 
+  it('输入区在提示与输入框之间切换时，停在底部的再贴底，上翻阅读时不动', async () => {
+    const wrapper = await mountTimeline({ hasAgentMembers: false, mentionOptions: [] })
+    expect(wrapper.find('[data-testid="group-no-agent-notice"]').exists()).toBe(true)
+    const scroller = wrapper.get('.collab-group-timeline__scroll').element
+    const scrollTo = vi.mocked(Element.prototype.scrollTo)
+
+    // 加入第一个 Agent：提示换成输入框与预选行。
+    scrollTo.mockClear()
+    await wrapper.setProps({ hasAgentMembers: true, mentionOptions: [{ id: 'wam-1', name: '库存助手' }] })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="group-preset"]').exists()).toBe(true)
+    expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'auto' }))
+    expect(scrollTo.mock.contexts).toContain(scroller)
+
+    // 上翻阅读历史时归档：只换输入区，不把人拉回底部。
+    Object.defineProperties(scroller, {
+      scrollHeight: { configurable: true, value: 2000 },
+      clientHeight: { configurable: true, value: 600 },
+      scrollTop: { configurable: true, writable: true, value: 200 },
+    })
+    scrollTo.mockClear()
+    await wrapper.setProps({ archived: true, canWrite: false })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="group-archived-notice"]').exists()).toBe(true)
+    expect(scrollTo).not.toHaveBeenCalled()
+
+    // 停在底部时恢复群组：提示换回输入框后再贴底。
+    scroller.scrollTop = 1400
+    await wrapper.setProps({ archived: false, canWrite: true })
+    await flushPromises()
+    expect(wrapper.findComponent(TaskComposer).exists()).toBe(true)
+    expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'auto' }))
+  })
+
   it('S6：经 Agent 的改派与编辑卡片列出改动，不显示为完成说明', async () => {
     const via = 'dsh-work Assistant'
     const task = { id: 't-via', title: '核对供应商交期', status: 'in_progress' as const, assigneeType: 'employee' as const, assigneeName: 'roy', schedule: null, removed: false }
