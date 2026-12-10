@@ -281,6 +281,16 @@ export interface DshAcpRuntimeAdapterConfiguration {
     readonly toolchain?: readonly ExecutionTool[]
   }
   /**
+   * 出站白名单（执行容器出站白名单方案 EG3、EG6、EG7）：带 bash 的 Attempt 开始时固定白名单快照与上行上限，
+   * 写入 Runtime 说明；网络与令牌由执行容器在第一条命令前接入。未配置或无授权时执行容器不能联网。
+   */
+  egress?: {
+    grant(input: { attemptId: string; runId: string; purpose: string | undefined }): {
+      targets: Array<{ host: string; ports: number[] }>
+      uploadLimitBytes: number
+    } | null
+  }
+  /**
    * 平台模型网关（模型路由方案 4.4～4.7、数据防护方案 DLP-S1）：正式执行签发 Attempt 令牌、patch 指向网关，
    * 失败按网关记录细分模型错误。生产启动总是配置；未配置只用于不发出模型请求的 Worker 替身测试。
    * 配置后缺少 model_route 的 Manifest（升级前创建）以 MODEL_ROUTE_UNAVAILABLE 失败，不回退到 Profile 默认模型。
@@ -855,6 +865,12 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
       if (record.manifest.mcp_connections?.length && !mcpConnections) {
         throw new Error('MCP 连接解析服务未接入')
       }
+      // 出站白名单（EG3、EG6）：只有经执行容器运行 bash 的 Attempt 才可能出站，快照在此固定。
+      const egressGrant = remoteExecution && record.manifest.tools.some(tool => tool.id === 'bash')
+        ? this.configuration.egress?.grant({
+          attemptId: record.manifest.attempt_id, runId: record.manifest.run_id, purpose: record.manifest.purpose,
+        }) ?? null
+        : null
       const processConfiguration = await prepareAttemptProcess(
         {
           ...this.configuration.process,
@@ -881,6 +897,7 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
               webFetchLimit: record.webFetchLimit,
               executionToolchain: remoteExecution?.toolchain,
               ...(remoteExecution ? { executionWorkspace: workspaceDirectory } : {}),
+              ...(egressGrant ? { egress: egressGrant } : {}),
             }),
             DSH_ALLOWED_TOOLS_JSON: JSON.stringify(record.manifest.tools.map(tool => tool.id)),
             DSH_MAX_TOOL_CALLS: String(record.manifest.limits.max_tool_calls),

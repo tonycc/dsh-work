@@ -160,6 +160,9 @@ flowchart LR
 | `data_protection_terms`、`data_protection_allowlist` | 保密词表与白名单（迁移 0123，DLP-S2），保存即生效 |
 | `data_protection_input_blocks` | 输入预检拦截记录（迁移 0124）：入口与命中次数，不含原值；`messages.not_sent_to_model` 标记被拦截的消息，构建历史时排除 |
 | `data_protection_gateway_events` | 网关每个请求的数据防护审计：类别次数、处理方式、是否含图片；不保存原值、哈希或上下文（D8） |
+| `egress_allowlist` | 执行容器出站白名单（迁移 0175，[出站白名单方案](execution-egress-allowlist-plan.md) 5.5） | 全平台一份；主机规范化后唯一（小写、去末尾点、Punycode、IP 规范形式），端口列表 1～32 个；只有平台管理员能新增、编辑、删除（服务层 `requirePlatformAdminOnly`），每次修改写审计 `egress.allowlist.create/update/delete`；修改后立即重写出站代理读取的白名单文件 |
+| `attempt_egress_sessions` | 获得出站网络的 Attempt（迁移 0175） | 第一条命令前接入网络时写入：Attempt 开始时固定的白名单快照与上行上限（EG6、EG7）；没有出站网络的 Attempt 无记录；随 Attempt 删除 |
+| `attempt_egress_connections` | 出站代理记录的每个连接（迁移 0175，EG4） | 主机、端口、实际连接的 IP、上下行字节、结果（放行 / 拒绝 / 中途断开）与原因、起止时间；不含请求或响应内容；按代理逐行生成的 id 去重，Attempt 结束、定期清扫或服务启动时从代理日志导入 |
 | `runtimes`、`runtime_configurations` | Runtime 与其配置 | 健康与调度状态分离；配置追加版本，包含内置工具紧急停用清单 `disabled_tools`（只接受 DSH 工具）与内置 Skill 紧急停用清单 `disabled_builtin_skills`；Runtime 不等于每次执行的 Worker |
 
 ## 9. 文件与成果

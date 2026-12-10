@@ -12,6 +12,7 @@ export type PlatformSettingKey =
   | 'disk.min_free_percent'
   | 'workspace.failed_retention_days'
   | 'web_fetch.max_per_attempt'
+  | 'egress.max_upload_mb'
   | 'automation.max_concurrent'
   | 'notifications.retention_days'
   | 'error_records.retention_days'
@@ -100,6 +101,11 @@ export const PLATFORM_SETTING_DEFINITIONS: readonly PlatformSettingDefinition[] 
     key: 'web_fetch.max_per_attempt', storage: 'platform', savePermission: 'config', group: 'run',
     label: '每次运行最多读取网页次数', description: '超过后本次运行的读取网页请求被拒绝，Agent 基于已读内容作答。运行开始时固定，系统提示同步显示该值。',
     unit: '次', defaultValue: 10, min: 1, max: 50, timing: '之后新建的运行',
+  },
+  {
+    key: 'egress.max_upload_mb', storage: 'platform', savePermission: 'config', group: 'run',
+    label: '每次运行出站上行上限', description: '执行容器经出站白名单发送的数据合计超过后，连接断开并拒绝新连接。运行开始时固定。',
+    unit: 'MB', defaultValue: 100, min: 1, max: 2048, timing: '之后新建的运行',
   },
   {
     key: 'automation.max_concurrent', storage: 'platform', savePermission: 'config', group: 'run',

@@ -153,6 +153,9 @@ import { registerMobileAppRoutes } from './http/mobile-app-routes.ts'
 import { AndroidReleaseStore, AndroidReleaseSync } from './modules/mobile-app/android-releases.ts'
 import { registerErrorRecordsRoutes } from './http/admin/error-records-routes.ts'
 import { registerPlatformConfigRoutes } from './http/admin/platform-config-routes.ts'
+import { registerEgressAllowlistRoutes } from './http/admin/egress-allowlist-routes.ts'
+import { PostgresEgressAllowlistService } from './modules/egress/postgres-egress-allowlist-service.ts'
+import type { ExecutionEgress } from './modules/runtime/execution-egress-network.ts'
 import { PostgresPlatformSettingsService } from './modules/platform-settings/postgres-platform-settings-service.ts'
 import { diskThresholds } from './domain/platform-settings.ts'
 import { registerUsageAnalyticsRoutes } from './http/admin/usage-analytics-routes.ts'
@@ -236,6 +239,15 @@ async function start() {
     }),
   })
   registerUsageAnalyticsRoutes(router, usageAnalytics)
+  // 执行容器出站白名单（执行容器出站白名单方案）：修改后立即重写代理读取的白名单文件（EG6）；
+  // 出站模块在执行容器启动检查之后才创建（下方），之前保存的修改在它启动时从数据库读入。
+  let executionEgress: ExecutionEgress | null = null
+  const egressAllowlist = new PostgresEgressAllowlistService(database, {
+    onChanged: targets => { void executionEgress?.setTargets(targets) },
+  })
+  registerEgressAllowlistRoutes(router, egressAllowlist, {
+    availability: () => executionEgress?.availability() ?? { available: false, reason: '执行容器不可用' },
+  })
   registerPlatformConfigRoutes(router, platformSettings, {
     // 请求时才读取（启动完成后 dataRoot 已确定）。
     diskStatus: async () => {
@@ -335,12 +347,18 @@ async function start() {
     const baseInstallation = dsh.value
     const probed = await probeExecutionCapability('execution-container', () => startExecutionContainers(baseInstallation, {
       projectRoot, dataRoot, image: process.env.DSH_WORK_EXECUTION_IMAGE, diskThresholds: () => diskThresholds(platformSettings),
+      egress: {
+        store: egressAllowlist,
+        uploadLimitBytes: () => platformSettings.get('egress.max_upload_mb') * 1024 * 1024,
+        hostPorts: [port],
+      },
     }), error => {
       console.warn(`execution container unavailable; Agent runs are refused until it is fixed and the service restarts: ${redactSensitiveText(error instanceof Error ? error.message : String(error)).slice(0, 500)}`)
     })
     if (probed.value) {
       dshInstallation = probed.value.installation
       attemptContainers = probed.value.containers
+      executionEgress = probed.value.egress
       attemptContainers.startMaintenance()
       console.warn(`execution container toolchain: ${attemptContainers.toolchain.map(tool => tool.version ? `${tool.id} ${tool.version}` : tool.id).join(', ')}`)
     }
@@ -557,6 +575,7 @@ async function start() {
     ...(containerPythonRunner ? { executePython: (input, manifest, workspace, signal) => containerPythonRunner.execute(input, manifest, workspace, signal) } : {}),
     ...(attemptContainers ? {
       remoteExecution: attemptContainers,
+      ...(executionEgress ? { egress: executionEgress } : {}),
       recordContainerCommand: async (manifest, audit) => {
         await operations.appendAudit(
           'system',

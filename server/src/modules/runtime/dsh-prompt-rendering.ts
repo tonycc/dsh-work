@@ -77,7 +77,13 @@ function answersEmployee(purpose: RuntimeManifest['purpose']) {
  * `executionWorkspace`: the workspace's absolute path in execution container mode, where python_execute
  * runs inside the container (plan 4.8) and scripts need absolute file arguments.
  */
-export function renderSystemPrompt(manifest: RuntimeManifest, options: { executionToolchain?: readonly ExecutionTool[]; executionWorkspace?: string; webFetchLimit?: number } = {}) {
+export function renderSystemPrompt(manifest: RuntimeManifest, options: {
+  executionToolchain?: readonly ExecutionTool[]
+  executionWorkspace?: string
+  webFetchLimit?: number
+  /** 出站白名单（执行容器出站白名单方案 5.3）：本次运行开始时固定的可访问主机与上行上限；未设置为不能联网。 */
+  egress?: { targets: ReadonlyArray<{ host: string; ports: readonly number[] }>; uploadLimitBytes: number }
+} = {}) {
   const sections = [manifest.agent_configuration.system_prompt.trim()]
   sections.push([
     '# 本次执行的实际能力边界',
@@ -186,7 +192,9 @@ export function renderSystemPrompt(manifest: RuntimeManifest, options: { executi
   if (hasBash) {
     sections.push([
       '# 运行命令',
-      'bash 在本次运行专用的执行容器中执行：不能联网，只能使用镜像中已安装的程序与 Python 包，不能安装新依赖；每次一条前台命令，单条命令有时限，不支持后台运行；工作目录就是当前会话工作区，文件读写与工具看到的是同一份。',
+      options.egress
+        ? 'bash 在本次运行专用的执行容器中执行：只能访问下方“出站白名单”中的主机，其他网络都不可达；只能使用镜像中已安装的程序与 Python 包，不能安装新依赖；每次一条前台命令，单条命令有时限，不支持后台运行；工作目录就是当前会话工作区，文件读写与工具看到的是同一份。'
+        : 'bash 在本次运行专用的执行容器中执行：不能联网，只能使用镜像中已安装的程序与 Python 包，不能安装新依赖；每次一条前台命令，单条命令有时限，不支持后台运行；工作目录就是当前会话工作区，文件读写与工具看到的是同一份。',
       `工作区（输入、中间文件与成果合计）不能超过 ${formatBytes(WORKSPACE_LIMITS.maxBytes)}，超出时命令会被终止；不再需要的中间文件及时删除。本次运行结束后，未登记为成果的文件不会保留。`,
       '命令产生的中间文件放在工作区其他目录（例如 work/）或 /tmp，不要放进 output。output 只放要交付给用户的顶层文件：Markdown、纯文本、CSV、HTML，以及 xlsx、docx、pptx、pdf、png、jpg；单个不超过 20 MB、合计不超过 50 MB、最多 20 个。含宏、脚本或会访问外部内容的文件，以及其他格式、子目录和隐藏文件都不会登记为成果，回答下方会列出未登记的文件。',
       ...(options.executionToolchain?.length ? [
@@ -194,6 +202,7 @@ export function renderSystemPrompt(manifest: RuntimeManifest, options: { executi
         ...describeExecutionToolchain(options.executionToolchain),
       ] : []),
     ].join('\n'))
+    if (options.egress) sections.push(renderEgressSection(options.egress))
   }
   if (options.executionWorkspace && manifest.tools.some(tool => tool.id === 'python_execute')) {
     sections.push([
@@ -414,4 +423,19 @@ export function safeSegment(value: string): string {
   const readable = value.replaceAll(/[^A-Za-z0-9._-]/g, '_').slice(0, 80)
   const digest = createHash('sha256').update(value).digest('hex').slice(0, 12)
   return `${readable}-${digest}`
+}
+
+/**
+ * 出站白名单（执行容器出站白名单方案 5.3）：列出本次运行可访问的主机与端口、上行上限与如实告知的要求。
+ * 白名单之外的地址、对方服务的鉴权都不是平台能放开的，模型不要尝试绕过。
+ */
+function renderEgressSection(egress: { targets: ReadonlyArray<{ host: string; ports: readonly number[] }>; uploadLimitBytes: number }) {
+  return [
+    '# 出站白名单',
+    '执行容器中的命令可以经平台出站代理访问以下主机（只限所列端口，HTTP 与 HTTPS；代理已通过环境变量 HTTPS_PROXY、HTTP_PROXY 配置，curl、pip 与 Python urllib、requests 会自动使用，不要改写或清除这些变量，也不要在命令输出或回答中显示它们的值）：',
+    ...egress.targets.map(target => `- ${target.host}（端口 ${target.ports.join('、')}）`),
+    `本次运行经代理发送的数据合计不能超过 ${formatBytes(egress.uploadLimitBytes)}，超过后连接会被断开。`,
+    '访问其他地址会被代理拒绝（返回 403，响应头 X-Egress-Reason 给出原因），不要换地址、换协议或用其他方式重试。对方服务要求的登录、密钥与权限由对方系统决定；需要的凭据只能来自对话或已激活 Skill 的说明，不要猜测或编造。',
+    '访问失败或被拒绝时，如实告诉用户哪一步没有完成及原因（例如目标服务不在出站白名单中、需要平台管理员添加），不要说成已经完成。',
+  ].join('\n')
 }

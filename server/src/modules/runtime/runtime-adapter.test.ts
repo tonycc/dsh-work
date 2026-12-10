@@ -761,6 +761,16 @@ describe('DSH ACP Runtime Adapter', () => {
     assert.match(withBash, /不能联网/)
     assert.match(withBash, /不支持后台运行/)
     assert.match(withBash, /不能超过 2 GB，超出时命令会被终止/)
+    assert.doesNotMatch(withBash, /# 出站白名单/)
+
+    // 出站白名单方案 5.3：有授权时列出主机与端口、上行上限，不再说不能联网。
+    const withEgress = renderSystemPrompt(compileRuntimeManifest({ ...base, tools: [...base.tools, { id: 'bash', version: '1.0.0' }] }).manifest, {
+      egress: { targets: [{ host: 'ferry.corp.example', ports: [443, 8443] }], uploadLimitBytes: 100 * 1024 * 1024 },
+    })
+    assert.match(withEgress, /# 出站白名单/)
+    assert.match(withEgress, /- ferry\.corp\.example（端口 443、8443）/)
+    assert.match(withEgress, /不能超过 100 MB/)
+    assert.doesNotMatch(withEgress, /不能联网/)
 
     // 1b② (plan 4.8): with the execution container, python_execute runs there and needs absolute file arguments.
     const withPython = compileRuntimeManifest({ ...base, tools: [...base.tools, { id: 'python_execute', version: '1.0.0' }] }).manifest
