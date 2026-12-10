@@ -33,7 +33,7 @@ import {
   listWorkbenchAgentEntries, listWorkspaceAgentCandidates, toWorkbenchAgent,
   type WorkbenchAgentDefinition, type WorkspaceAgentCandidate,
 } from './agent-workbench-directory.ts'
-import { buildRuntimeSnapshot, type RuntimeAgentSnapshot } from './agent-runtime-snapshot.ts'
+import { buildRuntimeSnapshot, type RuntimeAgentSnapshot, type RuntimeSnapshotRunContext } from './agent-runtime-snapshot.ts'
 import { normalizeVisibility, replaceVisibility } from '../authorization/resource-visibility.ts'
 
 export { AGENT_APPROVAL_MODE, type RuntimeAgentSnapshot } from './agent-runtime-snapshot.ts'
@@ -505,11 +505,13 @@ export class PostgresAgentService {
   async getRuntimeSnapshot(
     versionId: string,
     additionalSkillReferences: string[] = [],
+    run?: RuntimeSnapshotRunContext,
   ): Promise<RuntimeAgentSnapshot> {
     return buildRuntimeSnapshot(
       { database: this.database, skillService: this.skillService, mcp: this.mcp },
       versionId,
       additionalSkillReferences,
+      run,
     )
   }
 

@@ -25,7 +25,7 @@ export interface ContextReceiptItem {
   /** SHA-256 前 12 位；Manifest 没有摘要时为 null。 */
   hash: string | null
   delivery: ContextDelivery
-  /** 是否确认被加载：按需激活的 Skill 看本次是否激活；其余随 Attempt 启动即交付，为 null。 */
+  /** 是否确认被加载：按需激活的 Skill 看本次是否激活；启动时跳过的个人授权 MCP 为 false；其余随 Attempt 启动即交付，为 null。 */
   loaded: boolean | null
 }
 
@@ -46,6 +46,7 @@ const short = (value: unknown): string | null => {
   return digest && /^[a-f0-9]{12,}$/i.test(digest) ? digest.slice(0, 12).toLowerCase() : null
 }
 const length = (value: unknown): number | null => (typeof value === 'string' ? value.length : null)
+const MCP_SKIP_REASONS: Record<string, string> = { not_authorized: '未授权', needs_reauth: '需要重新授权', unavailable: '连不上' }
 
 /**
  * `activatedSkills`：本 Attempt 已激活的 Skill（`skill_runtime_activations`，键为 `id@version`）。
@@ -57,6 +58,8 @@ export function buildContextReceipt(input: {
   activatedSkills: ReadonlySet<string>
   /** 出站白名单方案 5.4：本 Attempt 接入出站网络时固定的白名单快照；没有出站网络时不传。 */
   egressAllowlist?: ReadonlyArray<{ host: string; ports: readonly number[] }>
+  /** MCP 员工个人授权方案 5.4：本 Attempt 启动时跳过的个人授权 Connector（`mcp_attempt_skips`，Connector → 原因）。 */
+  skippedMcpConnectors?: ReadonlyMap<string, string>
 }): ContextReceipt {
   const manifest = isObject(input.manifest) ? input.manifest : {}
   const items: ContextReceiptItem[] = []
@@ -143,9 +146,11 @@ export function buildContextReceipt(input: {
     })
   }
   for (const connection of list(manifest['mcp_connections']).filter(isObject)) {
+    const skipped = input.skippedMcpConnectors?.get(text(connection['connector_id']) ?? '')
     push({
       kind: 'mcp', delivery: 'tool', label: text(connection['server_name']) ?? text(connection['connector_id']),
       hash: short(connection['capability_digest']),
+      ...(skipped ? { detail: MCP_SKIP_REASONS[skipped] ?? skipped, loaded: false } : {}),
     })
   }
   if (input.egressAllowlist?.length) {

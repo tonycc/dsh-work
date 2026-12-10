@@ -6,7 +6,7 @@ import type { PostgresSkillService, RuntimeSkillConfiguration } from '../skill/p
 import type { CoveringSkill } from '../skill/builtin-skills.ts'
 import type { McpScopePort } from '../tool/postgres-mcp-connector-service.ts'
 import { agentBuiltinToolNames, parseBuiltinToolReference } from '../runtime/builtin-tools.ts'
-import type { McpConnectionSnapshot } from '../runtime/runtime-types.ts'
+import type { McpConnectionSnapshot, RuntimeManifest } from '../runtime/runtime-types.ts'
 import { normalizeAgentMcpScope } from '../tool/agent-mcp-scope.ts'
 import { assembleAgentInstructions, type AgentSpec } from './agent-spec.ts'
 import { dependencyUnavailable, notFound } from '../../domain/request-errors.ts'
@@ -71,11 +71,18 @@ type SnapshotRow = Pick<VersionRow, 'name' | 'description' | 'welcomeMessage' | 
   modelRequirements: AgentSpec['model']['requirements']
 }
 
+/** 本次运行的场景，决定是否加载员工个人授权的 MCP Connector（MCP 员工个人授权方案 5.4）。 */
+export interface RuntimeSnapshotRunContext {
+  purpose?: RuntimeManifest['purpose']
+  workspaceId: string
+}
+
 /** 派发 Attempt 时的 Agent 运行快照：版本定义、Skill（含依赖）、内置工具与 MCP 连接。 */
 export async function buildRuntimeSnapshot(
   deps: { database: DatabaseClient; skillService?: PostgresSkillService; mcp?: McpScopePort },
   versionId: string,
   additionalSkillReferences: string[] = [],
+  run?: RuntimeSnapshotRunContext,
 ): Promise<RuntimeAgentSnapshot> {
   const { database, skillService, mcp } = deps
   const [found] = await database<Omit<SnapshotRow, AgentCapabilityField>[]>`
@@ -116,7 +123,7 @@ export async function buildRuntimeSnapshot(
   const skillExecutionTools = skillInstructions.flatMap(skill => skill.tools)
     .flatMap(reference => parseBuiltinToolReference(reference)?.name === 'python_execute' ? ['python_execute'] : [])
   const runtimeTools = unique([...agentBuiltinToolNames(row), ...skillExecutionTools])
-  const mcpConnections = await resolveMcpConnections(mcp, row.mcpScope)
+  const mcpConnections = await resolveMcpConnections(mcp, row.mcpScope, () => loadsPersonalMcp(database, run))
   const runtimeSkills = skillService
     ? skillInstructions.map(skill => `${skill.id}@${skill.version}`)
     : skills
@@ -137,8 +144,27 @@ export async function buildRuntimeSnapshot(
   }
 }
 
-async function resolveMcpConnections(mcp: McpScopePort | undefined, scope: VersionRow['mcpScope'] | undefined): Promise<McpConnectionSnapshot[]> {
+async function resolveMcpConnections(
+  mcp: McpScopePort | undefined,
+  scope: VersionRow['mcpScope'] | undefined,
+  personal: () => Promise<boolean>,
+): Promise<McpConnectionSnapshot[]> {
   if (normalizeAgentMcpScope(scope).mode === 'none') return []
   if (!mcp) throw dependencyUnavailable('MCP Connector 服务未接入')
-  return mcp.resolveConnections(scope)
+  return mcp.resolveConnections(scope, { personal: await personal() })
+}
+
+/**
+ * MCP 员工个人授权方案 5.4：只在结果只给发起人本人的运行中加载个人授权的 Connector——
+ * 个人空间的员工对话与定时任务，以及发布验证（UA7，用操作人自己的授权）。项目空间运行（UA2）、
+ * 主动任务（UA3）、管理助手与系统运行不加载。
+ */
+export async function loadsPersonalMcp(database: DatabaseClient, run: RuntimeSnapshotRunContext | undefined): Promise<boolean> {
+  if (!run) return false
+  if (run.purpose === 'agent-release-trial') return true
+  if (run.purpose !== undefined && run.purpose !== 'automation') return false
+  const [workspace] = await database<{ workspaceType: string }[]>`
+    select workspace_type as "workspaceType" from workspaces where tenant_id = ${tenantId} and id = ${run.workspaceId}
+  `
+  return workspace?.workspaceType === 'personal'
 }
