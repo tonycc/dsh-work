@@ -165,6 +165,7 @@ function projectTask(overrides: Partial<ProjectTask> = {}): ProjectTask {
     title: '分析缺货原因',
     description: '',
     createdBy: { userId: 'U00002', displayName: '周航' },
+    follower: { userId: 'U00002', displayName: '周航' },
     assignee: { type: 'agent', agentMemberId: 'wam-7', name: '缺货分析助手' },
     status: 'in_progress',
     sessionId: 'session-001',

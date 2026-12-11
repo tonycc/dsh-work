@@ -212,6 +212,7 @@ function summarizeTaskDetail(task: ProjectTask) {
   return {
     ...summarizeTask(task),
     description: task.description,
+    follower: task.follower ? { id: task.follower.userId, name: task.follower.displayName } : null,
     schedule: task.schedule,
     scheduleState: task.scheduleState,
     nextRunAt: task.nextRunAt,

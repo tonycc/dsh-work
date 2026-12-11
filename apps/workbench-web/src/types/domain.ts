@@ -562,6 +562,8 @@ export interface ProjectTask {
   title: string
   description: string
   createdBy: { userId: string; displayName: string }
+  /** TK-S2：跟进人（默认创建人，可更改）；退出或被移除后为 null，通知改发空间创建人。 */
+  follower: { userId: string; displayName: string } | null
   assignee:
     | { type: 'employee'; userId: string; displayName: string }
     | { type: 'agent'; agentMemberId: string; name: string }
@@ -602,7 +604,7 @@ export interface ProjectTaskEvent {
     | 'status_changed' | 'completed' | 'reassigned' | 'edited'
     | 'schedule_changed' | 'schedule_paused' | 'schedule_resumed' | 'schedule_stopped'
     | 'scheduled_run' | 'execution_skipped' | 'execution_missed'
-    | 'progress_updated'
+    | 'progress_updated' | 'follower_changed'
   sessionId: string | null
   /** 定时执行类事件的 actor 是规则设置人（仅归因），界面显示为“定时执行”。 */
   actor: { userId: string; displayName: string }
@@ -621,6 +623,8 @@ export interface ProjectTaskEvent {
     /** progress_updated：新的当前进展；auto 为 Agent 执行后自动写入。 */
     progress?: string
     agentName?: string
+    /** follower_changed：新的跟进人名称。 */
+    followerName?: string
     title?: string
     description?: string
     dueDate?: string | null

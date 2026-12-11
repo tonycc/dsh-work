@@ -10,6 +10,7 @@ interface SmokeTask {
   title: string
   description: string
   createdBy: { userId: string; displayName: string }
+  follower: { userId: string; displayName: string } | null
   assignee: { type: 'employee'; userId: string; displayName: string }
   status: 'todo' | 'in_progress' | 'done'
   completionNote: string | null
@@ -190,6 +191,7 @@ export function registerSmokeProjectRoutes(router: Router) {
       title: body.title.trim(),
       description: typeof body.description === 'string' ? body.description.trim() : '',
       createdBy: { userId: identity.userId, displayName: identity.profile.name },
+      follower: { userId: identity.userId, displayName: identity.profile.name },
       assignee: { type: 'employee', userId: assignee.userId, displayName: assignee.displayName },
       status: 'todo',
       completionNote: null,
@@ -235,6 +237,20 @@ export function registerSmokeProjectRoutes(router: Router) {
     task.progress = progress
     task.progressUpdatedAt = new Date().toISOString()
     task.updatedAt = task.progressUpdatedAt
+    return envelope('workbench', view(task))
+  })
+  // TK-S2：更改跟进人（只校验是否本空间成员）。
+  router.put(`${basePath}/workspaces/:workspaceId/project-tasks/:taskId/follower`, async (request, context) => {
+    requireRequestIdentity(context, 'workbench')
+    const invalid = requireSmokeSpace(context.params['workspaceId'])
+    if (invalid) return invalid
+    const task = tasks.find(item => item.id === context.params['taskId'])
+    if (!task) return httpResult(404, { error: { code: 'project_task_not_found', message: '任务不存在或已移除' } })
+    const body = await readJsonBody<{ userId?: unknown }>(request)
+    const member = members.find(item => item.userId === body.userId)
+    if (!member) return httpResult(422, { error: { code: 'invalid_request', message: '跟进人必须是本空间的成员' } })
+    task.follower = { userId: member.userId, displayName: member.displayName }
+    task.updatedAt = new Date().toISOString()
     return envelope('workbench', view(task))
   })
 }

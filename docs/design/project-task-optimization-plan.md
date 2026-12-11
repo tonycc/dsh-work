@@ -1,6 +1,6 @@
 # 项目任务优化方案
 
-**状态：** 原型与 TK1～TK10 已确认（2026-12-11）；TK-S1 已实现（列表、详情与自动进展），TK-S2、TK-S3 未实施。<br>
+**状态：** 原型与 TK1～TK10 已确认（2026-12-11）；TK-S1 已实现（列表、详情与自动进展），TK-S2 已实现（跟进人，迁移 0178），TK-S3 未实施。<br>
 **更新日期：** 2026-12-11（按 #297 评审：写明 Agent 完成的操作人与通知、收尾校验、交付文件，自动进展不写事件与动态、只取成功执行与有效消息，实时刷新取全）；2026-12-11（去掉“设为当前进展”，当前进展改为自动取负责人最新消息与执行摘要）；2026-12-11 首版<br>
 **依据：** 任务页签与任务详情（`apps/workbench-web/src/components/ProjectTaskPanel.vue`、`views/WorkspaceDetailView.vue`）、任务服务（`server/src/modules/workbench/application/postgres-project-service.ts`）、Agent 任务工具（`project-task-tools.ts`）、[功能规则](../development/feature-rules.md) 3.7、3.9。<br>
 **原型：** [任务列表重新设计原型](https://claude.ai/artifact/3tNedeTJHn4cvS9yf35Evb)（桌面、手机的列表与任务详情，都可点击操作）。<br>

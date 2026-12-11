@@ -18,6 +18,7 @@ function task(overrides: Partial<ProjectTask> = {}): ProjectTask {
     title: '任务',
     description: '',
     createdBy: { userId: 'u1', displayName: '林岚' },
+    follower: { userId: 'u1', displayName: '林岚' },
     assignee: { type: 'agent', agentMemberId: 'wam-1', name: '助手' },
     status: 'in_progress',
     sessionId: 's',

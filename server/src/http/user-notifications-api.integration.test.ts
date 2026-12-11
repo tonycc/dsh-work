@@ -128,7 +128,7 @@ test('NC-01 被加入项目、@ 我、任务指派与完成各产生一条通知
   })).status, 200)
   assert.equal((await notifications(ws.second)).find(item => item.kind === 'task_assigned')?.objectName, '整理竞品报价（第二版）')
 
-  // 4. 负责人以外的人完成任务：创建人收到；创建人自己完成不产生。
+  // 4. 负责人以外的人完成任务：跟进人（默认创建人）收到；跟进人自己完成不产生。
   assert.equal((await api('POST', `${base}/workspaces/${ws.id}/project-tasks/${taskId}/status`, {
     as: ws.second, body: { status: 'done' },
   })).status, 200)
@@ -251,7 +251,7 @@ test('NC-02 在通知中心读 @ 通知时，群组 @ 提醒一并已读', async
   assert.equal(await mentionsUnread(), 0, '全部已读同步全部 @')
 })
 
-test('NC-04 项目 Agent 任务的定时执行被暂停或停止时通知规则设置人', async () => {
+test('NC-04 项目 Agent 任务的定时执行被暂停或停止时通知跟进人（创建人即跟进人）', async () => {
   const ws = await seedSpace('schedule')
   const agentMemberId = await joinAgent(ws, 'schedule')
   const createTask = async (title: string) => {
@@ -307,7 +307,87 @@ test('NC-04 项目 Agent 任务的定时执行被暂停或停止时通知规则�
   await database`update workspaces set status = 'archived' where tenant_id = ${tenantId} and id = ${ws.id}`
   await projects.processDueSchedules(new Date())
   assert.deepEqual(await stoppedReason('每周复盘'), { state: 'stopped', reason: 'workspace_archived' })
-  assert.equal((await notifications(ws.first)).some(item => item.kind === 'task_schedule_stopped'), false, '只通知规则设置人')
+  assert.equal((await notifications(ws.first)).some(item => item.kind === 'task_schedule_stopped'), false, '只通知跟进人')
+})
+
+test('TK-S2 跟进人：完成与定时暂停通知发给跟进人；跟进人离开空间后改发空间创建人', async () => {
+  const ws = await seedSpace('follow')
+  await database`
+    insert into workspace_members (tenant_id, workspace_id, user_id, member_role, added_by)
+    values (${tenantId}, ${ws.id}, ${ws.second}, 'member', ${ws.owner})
+  `
+  const created = await api('POST', `${base}/workspaces/${ws.id}/project-tasks`, {
+    as: ws.first, body: { title: '核对返利口径', assignee: { type: 'employee', id: ws.owner } },
+  })
+  assert.equal(created.status, 201, JSON.stringify(created.body))
+  const task = created.body.data as { id: string; follower: { userId: string; displayName: string } | null }
+  assert.deepEqual(task.follower, { userId: ws.first, displayName: 'follow-成员甲' }, '默认跟进人是创建人')
+
+  // 更改跟进人：非成员、非本空间成员被拒；改成功后写任务事件，不写动态与通知。
+  const followerPath = `${base}/workspaces/${ws.id}/project-tasks/${task.id}/follower`
+  assert.equal((await api('PUT', followerPath, { as: ws.outsider, body: { userId: ws.second } })).status, 403)
+  assert.equal((await api('PUT', followerPath, { as: ws.first, body: { userId: ws.outsider } })).status, 422)
+  assert.equal((await api('PUT', followerPath, { as: ws.first, body: {} })).status, 422)
+  const activityBefore = await database<{ count: number }[]>`
+    select count(*)::int as count from workspace_activity_events where tenant_id = ${tenantId} and workspace_id = ${ws.id}`
+  const changed = await api('PUT', followerPath, { as: ws.first, body: { userId: ws.second } })
+  assert.equal(changed.status, 200, JSON.stringify(changed.body))
+  assert.deepEqual((changed.body.data as typeof task).follower, { userId: ws.second, displayName: 'follow-成员乙' })
+  assert.equal((await api('PUT', followerPath, { as: ws.first, body: { userId: ws.second } })).status, 200, '相同跟进人是空操作')
+  const events = (await api('GET', `${base}/workspaces/${ws.id}/project-tasks/${task.id}/events`, { as: ws.owner })).body.data as Array<{ kind: string; metadata: Record<string, unknown> }>
+  assert.deepEqual(events.filter(event => event.kind === 'follower_changed').map(event => event.metadata),
+    [{ from: ws.first, to: ws.second, followerName: 'follow-成员乙' }])
+  const activityAfter = await database<{ count: number }[]>`
+    select count(*)::int as count from workspace_activity_events where tenant_id = ${tenantId} and workspace_id = ${ws.id}`
+  assert.equal(activityAfter[0]!.count, activityBefore[0]!.count, '更改跟进人不写动态')
+  assert.equal((await notifications(ws.second)).length, 0, '更改跟进人不发通知')
+
+  // 完成：通知跟进人，不再通知创建人。
+  const statusPath = `${base}/workspaces/${ws.id}/project-tasks/${task.id}/status`
+  assert.equal((await api('POST', statusPath, { as: ws.owner, body: { status: 'done' } })).status, 200)
+  assert.equal((await notifications(ws.second)).filter(item => item.kind === 'task_completed').length, 1)
+  assert.equal((await notifications(ws.first)).filter(item => item.kind === 'task_completed').length, 0)
+
+  // 跟进人离开空间：跟进人置空，完成通知改发空间创建人。
+  await database`delete from workspace_members where tenant_id = ${tenantId} and workspace_id = ${ws.id} and user_id = ${ws.second}`
+  const orphaned = (await api('GET', `${base}/workspaces/${ws.id}/project-tasks/${task.id}`, { as: ws.first })).body.data as typeof task
+  assert.equal(orphaned.follower, null)
+  assert.equal((await api('POST', statusPath, { as: ws.first, body: { status: 'in_progress' } })).status, 200)
+  assert.equal((await api('POST', statusPath, { as: ws.first, body: { status: 'done' } })).status, 200)
+  assert.equal((await notifications(ws.owner)).filter(item => item.kind === 'task_completed').length, 1)
+
+  // 账号停用但未退出空间：不能设为跟进人（准确提示）；已是跟进人的按没有跟进人处理，通知改发空间创建人。
+  await database`
+    insert into workspace_members (tenant_id, workspace_id, user_id, member_role, added_by)
+    values (${tenantId}, ${ws.id}, ${ws.second}, 'member', ${ws.owner})
+  `
+  assert.equal((await api('PUT', followerPath, { as: ws.first, body: { userId: ws.second } })).status, 200)
+  await database`update users set status = 'disabled' where tenant_id = ${tenantId} and id = ${ws.second}`
+  const disabledView = (await api('GET', `${base}/workspaces/${ws.id}/project-tasks/${task.id}`, { as: ws.first })).body.data as typeof task
+  assert.equal(disabledView.follower, null, '停用的跟进人按没有跟进人显示')
+  const rejected = await api('PUT', followerPath, { as: ws.first, body: { userId: ws.second } })
+  assert.equal(rejected.status, 422)
+  assert.match(JSON.stringify(rejected.body), /账号已停用/)
+  const ownerCompletedBefore = (await notifications(ws.owner)).filter(item => item.kind === 'task_completed').length
+  assert.equal((await api('POST', statusPath, { as: ws.first, body: { status: 'in_progress' } })).status, 200)
+  assert.equal((await api('POST', statusPath, { as: ws.first, body: { status: 'done' } })).status, 200)
+  assert.equal((await notifications(ws.owner)).filter(item => item.kind === 'task_completed').length, ownerCompletedBefore + 1, '改发空间创建人')
+  const [disabledRows] = await database<{ count: number }[]>`
+    select count(*)::int as count from user_notifications where tenant_id = ${tenantId} and recipient_user_id = ${ws.second} and kind = 'task_completed'`
+  assert.equal(disabledRows!.count, 1, '停用后不再发给停用用户（之前的一条保留）')
+  await database`update users set status = 'active' where tenant_id = ${tenantId} and id = ${ws.second}`
+
+  // 定时执行连续失败暂停：通知跟进人，不再通知规则设置人。
+  const agentMemberId = await joinAgent(ws, 'follow')
+  const scheduled = await api('POST', `${base}/workspaces/${ws.id}/project-tasks`, {
+    as: ws.first, body: { title: '每日返利核对', assignee: { type: 'agent', id: agentMemberId }, schedule: { kind: 'daily', timeOfDay: '09:00', timezone: 'Asia/Shanghai' } },
+  })
+  assert.equal(scheduled.status, 201, JSON.stringify(scheduled.body))
+  const agentTask = scheduled.body.data as { id: string; sessionId: string }
+  assert.equal((await api('PUT', `${base}/workspaces/${ws.id}/project-tasks/${agentTask.id}/follower`, { as: ws.first, body: { userId: ws.owner } })).status, 200)
+  for (let index = 0; index < SCHEDULE_FAILURE_LIMIT; index++) await projects.noteTaskRunTerminal(agentTask.sessionId, 'failed')
+  assert.equal((await notifications(ws.owner)).filter(item => item.kind === 'task_schedule_stopped' && item.objectName === '每日返利核对').length, 1)
+  assert.equal((await notifications(ws.first)).some(item => item.kind === 'task_schedule_stopped'), false, '规则设置人不再收到')
 })
 
 test('NC-04 定时任务与 Skill 审核通知读取时解析名称；停用或不再归本人后不可见', async () => {
