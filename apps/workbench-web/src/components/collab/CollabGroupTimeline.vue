@@ -374,7 +374,8 @@ async function reloadNewest() {
   if (current !== generation) return
   const fresh = new Set(page.items.map(item => item.id))
   const oldestFresh = page.items.at(-1)
-  const older = oldestFresh ? items.value.filter(item => !fresh.has(item.id) && item.at < oldestFresh.at) : []
+  // 服务端按微秒时间与 id 排序，这里的时间只到毫秒：与这一页最后一条同一毫秒、却不在这一页里的条目排在它之后，也属于更早内容。
+  const older = oldestFresh ? items.value.filter(item => !fresh.has(item.id) && item.at <= oldestFresh.at) : []
   items.value = [...reuseUnchanged(page.items), ...older]
   if (!older.length) nextCursor.value = page.nextCursor
 }

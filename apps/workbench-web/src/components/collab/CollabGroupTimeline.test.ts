@@ -309,6 +309,28 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     expect(scrollTo).not.toHaveBeenCalled()
   })
 
+  it('刷新最新一页时，已加载的更早内容里与这一页最后一条同一毫秒的条目不丢', async () => {
+    const at = (minute: number) => new Date(Date.UTC(2026, 9, 1, 10, minute)).toISOString()
+    const message = (id: string, content: string, minute: number) => topicMessage(id, 's-a', '排产', content, at(minute))
+    api.getWorkspaceTimeline
+      .mockResolvedValueOnce({ workspaceId: 'ws-1', nextCursor: 'older', items: [message('m:n1', '第三条', 1), message('m:a', '第二条甲', 0)] })
+      .mockResolvedValueOnce({ workspaceId: 'ws-1', nextCursor: null, items: [message('m:b', '第二条乙', 0), message('m:c', '第一条', -1)] })
+    const wrapper = await mountTimeline()
+    await wrapper.get('.thread-earlier').trigger('click')
+    await flushPromises()
+    const contents = () => wrapper.findAllComponents(ConversationMessageItem).map(item => item.props('message').content)
+    expect(contents()).toEqual(['第一条', '第二条乙', '第二条甲', '第三条'])
+
+    api.getWorkspaceTimeline.mockResolvedValueOnce({ workspaceId: 'ws-1', nextCursor: 'newest-page-end', items: [
+      message('m:n2', '第四条', 2), message('m:n1', '第三条', 1), message('m:a', '第二条甲', 0),
+    ] })
+    await wrapper.setProps({ refreshRequest: 1 })
+    await flushPromises()
+    expect(contents()).toEqual(['第一条', '第二条乙', '第二条甲', '第三条', '第四条'])
+    // 更早内容都已在列表里：不出现“加载更早的消息”。
+    expect(wrapper.find('.thread-earlier').exists()).toBe(false)
+  })
+
   it('输入区在提示与输入框之间切换时，停在底部的再贴底，上翻阅读时不动', async () => {
     const wrapper = await mountTimeline({ hasAgentMembers: false, mentionOptions: [] })
     expect(wrapper.find('[data-testid="group-no-agent-notice"]').exists()).toBe(true)
