@@ -56,20 +56,22 @@ test('PS-E2E-02 员工任务创建与完成', async ({ page }) => {
   await editor.getByRole('button', { name: '保存' }).click()
   await expect(editor).toBeHidden()
 
-  const row = page.getByTestId('project-task-row').filter({ hasText: title })
-  await expect(row.getByTestId('project-task-status')).toHaveText('待办')
+  // TK-S1：新任务在“未开始”组；没有手动“开始处理”，点状态圈即标记完成。
+  const group = (status: string) => page.locator(`[data-testid="project-task-group"][data-status="${status}"]`)
+  const row = group('todo').getByTestId('project-task-row').filter({ hasText: title })
+  await expect(row).toHaveCount(1)
   await expect(row.getByTestId('project-task-assignee-cell')).toContainText('周衡')
+  await expect(page.getByRole('button', { name: '开始处理' })).toHaveCount(0)
 
-  await row.getByRole('button', { name: '开始处理' }).click()
-  await expect(row.getByTestId('project-task-status')).toHaveText('进行中')
-
-  await row.getByRole('button', { name: '完成' }).click()
+  await row.getByRole('button', { name: '标记完成' }).click()
   const completion = page.getByRole('dialog', { name: new RegExp(`完成任务“${title}”`) })
   await completion.getByLabel('完成说明').fill('已按华东、华南分组')
   await completion.getByRole('button', { name: '确认完成' }).click()
   await expect(completion).toBeHidden()
-  await expect(row.getByTestId('project-task-status')).toHaveText('已完成')
-  await expect(row.getByTestId('project-task-note')).toContainText('已按华东、华南分组')
+  // 已完成组默认收起，展开后看到完成说明。
+  await group('done').getByTestId('project-task-group-toggle').click()
+  const doneRow = group('done').getByTestId('project-task-row').filter({ hasText: title })
+  await expect(doneRow.getByTestId('project-task-secondary')).toContainText('已按华东、华南分组')
 })
 
 test('PS-E2E-01 群信息按原型：简报、成员头像，没有用量与提醒入口', async ({ page }) => {

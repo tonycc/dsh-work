@@ -243,7 +243,7 @@ function toggleSystem(group: SystemGroupItem) {
   expandedEntries.value = next
 }
 
-const taskStatusLabels: Record<string, string> = { todo: '待办', in_progress: '进行中', done: '已完成' }
+const taskStatusLabels: Record<string, string> = { todo: '未开始', in_progress: '进行中', done: '已完成' }
 
 /**
  * 任务卡片的标题行（与原型一致）：动作人是发起成员，“经 某 Agent”另以标签显示（S6）。

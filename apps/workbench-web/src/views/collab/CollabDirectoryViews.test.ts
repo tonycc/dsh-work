@@ -114,7 +114,7 @@ describe('CollabGroupsView', () => {
     expect(detail.text()).toContain('2 位员工 · 1 个 Agent')
     expect(detail.text()).toContain('本季度采购目标')
     expect(detail.get('dl').text()).toMatch(/状态\s*活动/)
-    expect(detail.get('dl').text()).toMatch(/任务\s*2 个进行中 · 1 个待办/)
+    expect(detail.get('dl').text()).toMatch(/任务\s*2 个进行中 · 1 个未开始/)
     expect(detail.get('dl').text()).toMatch(/最近活动\s*暂无活动/)
     const chips = detail.findAll('[aria-label="成员"] li').map(chip => chip.text())
     expect(chips).toEqual(['林岚（创建人）', '赵六', '库存助手'])

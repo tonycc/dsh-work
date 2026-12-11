@@ -258,14 +258,14 @@ test('Agent 任务：启动生成任务线程并带上当前简报，线程内�
   assert.equal(runItem?.taskTitle, '分析缺货原因')
   assert.equal(runItem?.safeMetadata['runId'], running.latestRunId)
   assert.ok(typeof runItem?.safeMetadata['agentName'] === 'string' && runItem.safeMetadata['agentName'])
-  // 执行成功后取最终回复首句写入当前进展，并在任务对话中记一条系统记录。
+  // 执行成功后取最终回复首句写入当前进展；TK-S1：自动进展不写任务事件（任务对话不多一条系统记录）。
   assert.equal(runItem?.safeMetadata['progressUpdated'], true)
   const progressed = await taskById(ws, task.id)
   assert.equal(progressed.progress, '项目空间测试回答')
   assert.ok(progressed.progressUpdatedAt)
   const autoProgress = ((await api('GET', `${base}/workspaces/${ws.id}/project-tasks/${task.id}/events`, { as: ws.member })).body.data as Array<{ kind: string; metadata: Record<string, unknown> }>)
     .filter(event => event.kind === 'progress_updated')
-  assert.deepEqual(autoProgress.map(event => [event.metadata['progress'], event.metadata['auto'], event.metadata['runId']]), [['项目空间测试回答', true, running.latestRunId]])
+  assert.deepEqual(autoProgress, [])
 
   // 简报更新后，线程内回复（不 @、不带成员关联）交给同一 Agent，并带上新版本简报。
   await api('PUT', `${base}/workspaces/${ws.id}/brief`, { as: ws.owner, body: { content: '目标：缺货率降到 2%' } })
@@ -457,12 +457,20 @@ test('S3 员工任务对话：承接人首次发言自动进行中，不能交�
     as: ws.other, body: { content: '需要周三前完成', idempotencyKey: `conv-other-${task.id}` },
   })).status, 201)
   assert.equal((await taskById(ws, task.id)).status, 'todo')
+  assert.equal((await taskById(ws, task.id)).progress, null, '其他成员的发言不写当前进展')
   assert.equal((await api('POST', `${base}/sessions/${sessionId}/messages`, {
-    as: ws.member, body: { content: '已核对前 20 个 SKU', idempotencyKey: `conv-assignee-${task.id}` },
+    as: ws.member, body: { content: '@同事 已核对前 10 个 SKU', idempotencyKey: `conv-assignee-${task.id}` },
   })).status, 201)
-  assert.equal((await taskById(ws, task.id)).status, 'in_progress')
+  const started = await taskById(ws, task.id)
+  assert.equal(started.status, 'in_progress')
+  assert.equal(started.progress, '已核对前 10 个 SKU', 'TK-S1：承接人发言去掉 @提及后写为当前进展')
   const autoEvents = (await api('GET', `${base}/workspaces/${ws.id}/project-tasks/${task.id}/events`, { as: ws.member })).body.data as Array<{ kind: string; metadata: Record<string, unknown> }>
-  assert.deepEqual(autoEvents.map(event => [event.kind, event.metadata['auto']]), [['status_changed', true]])
+  assert.deepEqual(autoEvents.map(event => [event.kind, event.metadata['auto']]), [['status_changed', true]], '自动进展不写任务事件')
+  assert.equal((await activityKinds(ws.id)).filter(kind => kind === 'project_task_progress_updated').length, 0, '自动进展不写动态')
+  assert.equal((await api('POST', `${base}/sessions/${sessionId}/messages`, {
+    as: ws.member, body: { content: '@同事', idempotencyKey: `conv-assignee-mention-${task.id}` },
+  })).status, 201)
+  assert.equal((await taskById(ws, task.id)).progress, '已核对前 10 个 SKU', '只有提及的发言不更新进展')
 
   // 当前进展：成员都能更新，非成员被拒；30 分钟内的多次更新在最近动态里只记一条。
   const progressPath = `${base}/workspaces/${ws.id}/project-tasks/${task.id}/progress`

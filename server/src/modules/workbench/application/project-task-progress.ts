@@ -15,3 +15,13 @@ export function progressFromReply(reply: string): string | null {
   if (!sentence) return null
   return sentence.length > AUTO_PROGRESS_MAX ? `${sentence.slice(0, AUTO_PROGRESS_MAX - 1)}…` : sentence
 }
+
+/**
+ * 员工任务负责人的发言作为当前进展（TK-S1，docs/design/project-task-optimization-plan.md 4.4）：
+ * 去掉 @提及、合并空白后取前 80 字；只剩提及或空白时返回 null（不更新）。
+ */
+export function progressFromMessage(content: string): string | null {
+  const text = content.replace(/(^|\s)@\S+/g, ' ').replace(/\s+/g, ' ').trim()
+  if (!text) return null
+  return text.length > AUTO_PROGRESS_MAX ? `${text.slice(0, AUTO_PROGRESS_MAX - 1)}…` : text
+}

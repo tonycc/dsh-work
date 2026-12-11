@@ -295,7 +295,7 @@ describe('WorkspaceDetailView 团队分支与个人空间红线', () => {
     const tasks = await mountView(workspace())
     expect(tasks.wrapper.get('[data-testid="header-scope"]').attributes('data-active')).toBe('tasks')
     expect(tasks.wrapper.find('#workspace-panel-tasks').exists()).toBe(true)
-    expect(workbenchApi.listProjectTasks).toHaveBeenCalledWith('ws-team')
+    expect(workbenchApi.listProjectTasks).toHaveBeenCalledWith('ws-team', { limit: 100 })
     tasks.wrapper.unmount()
 
     route.query = { tab: 'archive' }

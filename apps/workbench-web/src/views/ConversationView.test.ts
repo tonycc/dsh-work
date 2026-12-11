@@ -990,7 +990,6 @@ describe('ConversationView 空间内嵌套视图（TW-10 导航）', () => {
         events: ref(eventValues ?? []),
         can: () => true,
         start: vi.fn().mockResolvedValue(true),
-        setProgress: vi.fn().mockResolvedValue(true),
         refresh: vi.fn().mockResolvedValue(undefined),
         ...rest,
       }
@@ -1237,7 +1236,7 @@ describe('ConversationView 空间内嵌套视图（TW-10 导航）', () => {
       expect(wrapper.find('[data-testid="task-complete-from-conversation"]').exists()).toBe(false)
     })
 
-    it('员工任务：勾选“设为当前进展”后，发言同时更新任务的当前进展', async () => {
+    it('员工任务（TK-S1）：没有“设为当前进展”，发言只发送一次，当前进展由服务端写入', async () => {
       const employeeTask = projectTask({
         assignee: { type: 'employee', userId: 'U00002', displayName: '周航' },
         status: 'in_progress',
@@ -1255,18 +1254,12 @@ describe('ConversationView 空间内嵌套视图（TW-10 导航）', () => {
       const { wrapper } = await mountView({ item: null, bridge: detail })
       expect(wrapper.findAll('[data-testid="task-conversation-event"]').map(node => node.text()).join())
         .toContain('周航 将当前进展更新为“已核对前 20 个”')
-      expect(wrapper.find('[data-testid="task-send-hint"]').exists()).toBe(false)
-      await wrapper.get('[data-testid="task-send-as-progress"] input').setValue(true)
+      expect(wrapper.text()).not.toContain('设为当前进展')
       wrapper.getComponent(TaskComposer).vm.$emit('submit', { prompt: '等财务权限，预计明天核完', files: [], workspaceId: 'ws-team', mentions: [] })
       await flushPromises()
+      expect(api.postSessionMessage).toHaveBeenCalledTimes(1)
       expect(api.postSessionMessage).toHaveBeenCalledWith('session-001', '等财务权限，预计明天核完', expect.any(String), [])
-      expect(detail.setProgress).toHaveBeenCalledWith('等财务权限，预计明天核完')
-
-      // 不勾选时只发言。
-      vi.mocked(detail.setProgress).mockClear()
-      wrapper.getComponent(TaskComposer).vm.$emit('submit', { prompt: '补一句评论', files: [], workspaceId: 'ws-team', mentions: [] })
-      await flushPromises()
-      expect(detail.setProgress).not.toHaveBeenCalled()
+      expect(detail.refresh).toHaveBeenCalled()
     })
   })
 

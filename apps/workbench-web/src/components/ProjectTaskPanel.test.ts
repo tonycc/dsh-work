@@ -120,15 +120,17 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="project-task-create"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-testid="project-task-row"] button')).toHaveLength(0)
+    // 只读时状态圈只是标记，行仍可点开。
+    expect(wrapper.get('[data-testid="project-task-mark"]').element.tagName).toBe('SPAN')
+    expect(wrapper.find('[data-testid="project-task-open"]').exists()).toBe(true)
   })
 
   it('hides task write actions as soon as the space becomes read-only and reloads the list', async () => {
-    vi.mocked(workbenchApi.listProjectTasks).mockResolvedValue(page([task()]))
+    vi.mocked(workbenchApi.listProjectTasks).mockResolvedValue(page([task({ allowedActions: ['edit', 'remove', 'start', 'complete'] })]))
     const wrapper = mountPanel()
     await flushPromises()
-    expect(wrapper.findAll('[data-testid="project-task-row"] button').map(button => button.text())).toEqual(
-      expect.arrayContaining(['编辑', '移除']),
-    )
+    expect(wrapper.find('[data-testid="project-task-primary"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="project-task-row-more"]').exists()).toBe(true)
 
     // 归档后服务端不再给写动作；重新拉取前写入口也不能留在页面上。
     vi.mocked(workbenchApi.listProjectTasks).mockResolvedValue(page([task({ allowedActions: [] })]))
@@ -139,35 +141,74 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
     expect(wrapper.findAll('[data-testid="project-task-row"] button')).toHaveLength(0)
   })
 
-  it('lists tasks with status labels, assignee and the S4 execution column', async () => {
+  it('TK-S1：按 进行中 / 未开始 / 已完成 分组，已完成默认收起，组内需要处理的排在最前', async () => {
     vi.mocked(workbenchApi.listProjectTasks).mockResolvedValue(page([
-      task({ id: 't1', status: 'in_progress', sessionId: 's1', latestRunId: 'r1', latestRunStatus: 'succeeded', latestRunAt: '2026-09-10T01:00:00.000Z', allowedActions: [] }),
+      task({ id: 't1', title: '每日缺货汇总', status: 'in_progress', sessionId: 's1', latestRunId: 'r1', latestRunStatus: 'succeeded', latestRunAt: '2026-09-10T01:00:00.000Z', allowedActions: [] }),
       task({
-        id: 't2', status: 'in_progress', sessionId: 's2', latestRunId: 'r2', latestRunStatus: 'failed',
+        id: 't2', title: '每周竞品价格', status: 'in_progress', sessionId: 's2', latestRunId: 'r2', latestRunStatus: 'failed',
         schedule: { kind: 'weekly', timezone: 'Asia/Shanghai', timeOfDay: '09:00', weekdays: [1] },
         scheduleState: 'paused', scheduleReason: 'consecutive_failures', allowedActions: [],
       }),
+      task({ id: 't4', title: '确认预算模板', assignee: { type: 'employee', userId: 'u-member', displayName: '苏晚' }, schedule: null, scheduleState: null, dueDate: '2026-12-20', allowedActions: [] }),
       task({
-        id: 't3', title: '整理供应商名单', status: 'done', completionNote: '已分组',
+        id: 't3', title: '整理供应商名单', status: 'done', completionNote: '已分组', completedAt: '2026-12-09T08:00:00.000Z',
         assignee: { type: 'employee', userId: 'u-owner', displayName: '林岚' }, schedule: null, scheduleState: null, allowedActions: [],
       }),
     ]))
     const wrapper = mountPanel()
     await flushPromises()
-    const statuses = wrapper.findAll('[data-testid="project-task-status"]').map(node => node.text())
-    expect(statuses).toEqual(['进行中', '进行中', '已完成'])
-    const schedules = wrapper.findAll('[data-testid="project-task-schedule-cell"]').map(node => node.text().replace(/\s+/g, ' '))
-    expect(schedules[0]).toContain('每天 09:00')
-    expect(schedules[0]).toContain('上次成功')
-    expect(schedules[1]).toContain('已暂停')
-    expect(schedules[1]).toContain('每周一 09:00')
-    expect(schedules[1]).toContain('连续失败 3 次')
-    expect(schedules[2]).toBe('—')
-    expect(wrapper.text()).toContain('Agent · 缺货分析助手')
-    expect(wrapper.get('[data-testid="project-task-note"]').text()).toContain('已分组')
-    expect(wrapper.emitted('count')?.at(-1)).toEqual([3])
+    const groups = wrapper.findAll('[data-testid="project-task-group"]')
+    expect(groups.map(group => group.attributes('data-status'))).toEqual(['in_progress', 'todo', 'done'])
+    expect(groups.map(group => group.get('[data-testid="project-task-group-toggle"]').text().replace(/\s+/g, ' '))).toEqual(['进行中 2', '未开始 1', '已完成 1'])
+    // 定时暂停的排在组首，副信息说明原因；时间写成“每周一 09:00 执行”。
+    const inProgress = groups[0]!.findAll('[data-testid="project-task-row"]')
+    expect(inProgress.map(row => row.get('[data-testid="project-task-open"]').text())).toEqual(['每周竞品价格', '每日缺货汇总'])
+    expect(inProgress[0]!.get('[data-testid="project-task-secondary"]').text()).toBe('连续失败 3 次，定时已暂停')
+    expect(inProgress[0]!.get('[data-testid="project-task-time"]').text()).toBe('每周一 09:00 执行')
+    expect(inProgress[1]!.get('[data-testid="project-task-time"]').text()).toBe('每天 09:00 执行')
+    // 负责人不加“Agent ·”前缀，靠头像区分。
+    expect(wrapper.text()).not.toContain('Agent ·')
+    expect(groups[1]!.get('[data-testid="project-task-time"]').text()).toMatch(/12月20日 截止$/)
+    // 已完成组默认收起，展开后显示完成日期与完成说明。
+    expect(groups[2]!.findAll('[data-testid="project-task-row"]')).toHaveLength(0)
+    await groups[2]!.get('[data-testid="project-task-group-toggle"]').trigger('click')
+    const done = wrapper.findAll('[data-testid="project-task-group"]')[2]!
+    expect(done.get('[data-testid="project-task-time"]').text()).toMatch(/12月9日 完成$/)
+    expect(done.get('[data-testid="project-task-secondary"]').text()).toBe('已分组')
+    expect(wrapper.emitted('count')?.at(-1)).toEqual([4])
   })
 
+  it('TK-S1：“我负责的”只留本人负责的员工任务', async () => {
+    vi.mocked(workbenchApi.listProjectTasks).mockResolvedValue(page([
+      task({ id: 't1', title: 'Agent 任务' }),
+      task({ id: 't2', title: '我的任务', assignee: { type: 'employee', userId: 'u-owner', displayName: '林岚' }, schedule: null, scheduleState: null }),
+      task({ id: 't3', title: '同事的任务', assignee: { type: 'employee', userId: 'u-member', displayName: '苏晚' }, schedule: null, scheduleState: null }),
+    ]))
+    const wrapper = mountPanel({ currentUserId: 'u-owner' })
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="project-task-row"]')).toHaveLength(3)
+    await wrapper.get('[data-testid="project-task-filter-mine"]').trigger('click')
+    expect(wrapper.findAll('[data-testid="project-task-open"]').map(link => link.text())).toEqual(['我的任务'])
+    // 没有当前用户时不显示筛选。
+    const anonymous = mountPanel()
+    await flushPromises()
+    expect(anonymous.find('[data-testid="project-task-filter-mine"]').exists()).toBe(false)
+  })
+
+  it('TK-S1：行内只有一个情境主操作，没有“开始处理”；编辑、标记完成、移除收进 ⋯', async () => {
+    vi.mocked(workbenchApi.listProjectTasks).mockResolvedValue(page([
+      task({ id: 't1', status: 'in_progress', latestRunId: 'r1', latestRunStatus: 'failed', latestRunAt: '2026-09-10T01:00:00.000Z', allowedActions: ['edit', 'remove', 'start', 'complete'] }),
+      task({ id: 't2', assignee: { type: 'employee', userId: 'u-owner', displayName: '林岚' }, schedule: null, scheduleState: null, allowedActions: ['edit', 'remove', 'set_status', 'complete'] }),
+    ]))
+    const wrapper = mountPanel()
+    await flushPromises()
+    const rows = wrapper.findAll('[data-testid="project-task-row"]')
+    expect(rows[0]!.get('[data-testid="project-task-primary"]').text()).toBe('重试')
+    expect(rows[1]!.find('[data-testid="project-task-primary"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('开始处理')
+    const menu = rows[1]!.findComponent({ name: 'ElDropdown' })
+    expect(menu.findAllComponents({ name: 'ElDropdownItem' }).map(item => item.text())).toEqual(['编辑任务', '标记完成', '移除任务'])
+  })
   it('creates a task for a colleague and offers all employees and available Agents', async () => {
     const create = vi.spyOn(workbenchApi, 'createProjectTask').mockResolvedValue(task())
     const wrapper = mountEditor()
@@ -223,14 +264,17 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
     expect(wrapper.emitted('saved')?.at(-1)?.[1]).toBe(true)
   })
 
-  it('S4：暂停的定时执行可恢复', async () => {
+  it('S4：暂停的定时执行可恢复（行内常驻“恢复定时”）', async () => {
     vi.mocked(workbenchApi.listProjectTasks).mockResolvedValue(page([
       task({ scheduleState: 'paused', scheduleReason: 'consecutive_failures', allowedActions: ['resume'] }),
     ]))
     const resume = vi.spyOn(workbenchApi, 'resumeProjectTaskSchedule').mockResolvedValue(task())
     const wrapper = mountPanel()
     await flushPromises()
-    await wrapper.findAll('button').find(button => button.text() === '恢复')!.trigger('click')
+    const button = wrapper.get('[data-testid="project-task-primary"]')
+    expect(button.text()).toBe('恢复定时')
+    expect(button.classes()).toContain('is-sticky')
+    await button.trigger('click')
     await flushPromises()
     expect(resume).toHaveBeenCalledWith('ws-team', 'ptask-1')
   })
@@ -257,60 +301,58 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
     expect(wrapper.get('[data-testid="project-task-open"]').attributes('href')).toBe('/c/chats/group/ws-team/tasks/ptask-1')
   })
 
-  it('任务详情：两类任务都直接打开任务对话（会话），标题与任务信息分开展示', async () => {
+  it('任务详情：两类任务都直接打开任务对话；标题下是状态标签与任务说明，任务信息就地显示', async () => {
     route.name = 'collab-group-task'
     route.params = { id: 'ws-team', taskId: 'ptask-1' }
     const get = vi.spyOn(workbenchApi, 'getProjectTask')
-      .mockResolvedValue(task({ status: 'in_progress', sessionId: 'session-9', latestRunId: 'run-9' }))
+      .mockResolvedValue(task({ status: 'in_progress', sessionId: 'session-9', latestRunId: 'run-9', allowedActions: ['start', 'edit'] }))
     const wrapper = mountPanel({ detailTaskId: 'ptask-1' })
     await flushPromises()
     expect(get).toHaveBeenCalledWith('ws-team', 'ptask-1')
     expect(workbenchApi.listProjectTaskEvents).toHaveBeenCalledWith('ws-team', 'ptask-1')
     expect(wrapper.find('[data-testid="project-task-row"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="project-task-detail"]').text()).toContain('分析缺货原因')
-    // 右栏不可见（未传传送目标）时先显示一行摘要，展开后任务信息卡片就地显示。
-    await wrapper.get('[data-testid="project-task-summary-toggle"]').trigger('click')
-    expect(wrapper.get('[data-testid="project-task-info"]').text()).toContain('缺货分析助手')
+    const detail = wrapper.get('[data-testid="project-task-detail"]')
+    expect(detail.text()).toContain('分析缺货原因')
+    expect(wrapper.get('[data-testid="project-task-back"]').attributes('href')).toBe('/c/chats/group/ws-team?tab=tasks')
     expect(wrapper.get('[data-testid="project-task-detail-status"]').text()).toBe('进行中')
+    expect(wrapper.get('[data-testid="project-task-description"]').text()).toBe('列出前三个原因')
+    expect(wrapper.get('[data-testid="project-task-primary-start"]').text()).toBe('立即执行')
+    // 右栏不可见（未传传送目标）时任务信息就地显示，不再有摘要切换。
+    expect(wrapper.find('[data-testid="project-task-summary-toggle"]').exists()).toBe(false)
+    const info = wrapper.get('[data-testid="project-task-info"]')
+    expect(info.get('[data-testid="project-task-fact-assignee"]').text()).toBe('缺货分析助手 负责')
+    expect(info.get('[data-testid="project-task-fact-schedule"]').text().replace(/\s+/g, '')).toBe('每天09:00执行·修改')
+    expect(info.get('[data-testid="project-task-fact-created"]').text()).toMatch(/由 林岚 创建$/)
     expect(router.replace).toHaveBeenCalledWith('/c/chats/group/ws-team/tasks/ptask-1/thread/session-9')
 
     vi.mocked(workbenchApi.getProjectTask).mockResolvedValue(task({
-      id: 'ptask-2', assignee: { type: 'employee', userId: 'u-owner', displayName: '林岚' }, sessionId: 'session-2', allowedActions: [],
+      id: 'ptask-2', assignee: { type: 'employee', userId: 'u-owner', displayName: '林岚' }, schedule: null, scheduleState: null,
+      sessionId: 'session-2', allowedActions: ['complete', 'edit'], dueDate: '2000-01-01',
     }))
     await wrapper.setProps({ detailTaskId: 'ptask-2' })
     await flushPromises()
     expect(router.replace).toHaveBeenLastCalledWith('/c/chats/group/ws-team/tasks/ptask-2/thread/session-2')
-    // 换任务后摘要回到收起状态。
-    await wrapper.get('[data-testid="project-task-summary-toggle"]').trigger('click')
-    expect(wrapper.get('[data-testid="project-task-info"]').text()).toContain('交付文件')
+    // 员工任务的主操作是“标记完成”；逾期在截止信息里标红。
+    expect(wrapper.get('[data-testid="project-task-primary-complete"]').text()).toBe('标记完成')
+    expect(wrapper.get('[data-testid="project-task-fact-due"]').classes()).toContain('is-danger')
+    expect(wrapper.get('[data-testid="project-task-fact-due"]').text()).toMatch(/逾期 \d+ 天$/)
+    expect(wrapper.find('[data-testid="project-task-fact-schedule"]').exists()).toBe(false)
   })
 
-  it('当前进展：列表在标题下显示进展与更新时间，详情顶部可改写', async () => {
-    const updatedAt = new Date(Date.now() - 2 * 3600_000).toISOString()
-    const withProgress = task({ progress: '已汇总 3 个渠道', progressUpdatedAt: updatedAt, allowedActions: ['edit', 'update_progress'] })
-    vi.mocked(workbenchApi.listProjectTasks).mockResolvedValue(page([withProgress, task({ id: 'ptask-2' })]))
-    const list = mountPanel()
-    await flushPromises()
-    const progress = list.findAll('[data-testid="project-task-progress"]')
-    expect(progress).toHaveLength(1)
-    expect(progress[0]!.text()).toBe('已汇总 3 个渠道 · 2 小时前')
-    list.unmount()
-
+  it('TK-S1：详情不能单独改写当前进展，进展只作为状态旁的副信息', async () => {
     route.name = 'collab-group-task'
     route.params = { id: 'ws-team', taskId: 'ptask-1' }
-    vi.spyOn(workbenchApi, 'getProjectTask').mockResolvedValue(withProgress)
-    const save = vi.spyOn(workbenchApi, 'setProjectTaskProgress').mockResolvedValue(withProgress)
-    vi.spyOn(ElMessageBox, 'prompt').mockResolvedValue({ value: '  已汇总全部渠道 ', action: 'confirm' } as never)
+    vi.spyOn(workbenchApi, 'getProjectTask').mockResolvedValue(task({
+      status: 'in_progress', progress: '已汇总 3 个渠道', progressUpdatedAt: '2026-09-10T01:00:00.000Z', allowedActions: ['edit', 'update_progress'],
+    }))
     const wrapper = mountPanel({ detailTaskId: 'ptask-1' })
     await flushPromises()
-    const line = wrapper.get('[data-testid="project-task-detail-progress"]')
-    expect(line.text()).toContain('已汇总 3 个渠道')
-    await line.trigger('click')
-    await flushPromises()
-    expect(save).toHaveBeenCalledWith('ws-team', 'ptask-1', '已汇总全部渠道')
+    expect(wrapper.get('[data-testid="project-task-detail-secondary"]').text()).toBe('已汇总 3 个渠道')
+    expect(wrapper.find('[data-testid="project-task-detail-progress"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="project-task-detail-status"]').element.tagName).toBe('SPAN')
   })
 
-  it('任务详情：“最近执行”进入该次执行详情，执行中的 Agent 任务可停止（D37 去掉“执行详情”按钮）', async () => {
+  it('任务详情：执行中的 Agent 任务主操作为“停止”', async () => {
     route.name = 'collab-group-task-thread'
     route.params = { id: 'ws-team', taskId: 'ptask-1', conversationId: 'session-9' }
     vi.spyOn(workbenchApi, 'getProjectTask')
@@ -320,47 +362,30 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="router-view-stub"]').exists()).toBe(true)
     expect(router.replace).not.toHaveBeenCalled()
-    expect(wrapper.find('[data-testid="project-task-run-detail"]').exists()).toBe(false)
-    await wrapper.get('[data-testid="project-task-summary-toggle"]').trigger('click')
-    expect(wrapper.get('[data-testid="project-task-latest-run-link"]').attributes('href'))
-      .toBe('/c/chats/group/ws-team/tasks/ptask-1/thread/run-9')
-    await wrapper.get('[data-testid="project-task-stop"]').trigger('click')
+    expect(wrapper.get('[data-testid="project-task-detail-secondary"]').text()).toBe('正在执行')
+    await wrapper.get('[data-testid="project-task-primary-stop"]').trigger('click')
     await flushPromises()
     expect(cancel).toHaveBeenCalledWith('run-9')
   })
 
-  it('任务详情（D37）：没有右栏时显示一行摘要，可就地展开；写操作收进菜单，卡片不再有按钮', async () => {
+  it('任务详情：定时暂停时信息里标红并可恢复，菜单含编辑、标记完成、移除', async () => {
     route.name = 'collab-group-task-thread'
     route.params = { id: 'ws-team', taskId: 'ptask-1', conversationId: 'session-9' }
     vi.spyOn(workbenchApi, 'getProjectTask').mockResolvedValue(task({
-      status: 'in_progress', sessionId: 'session-9', latestRunId: 'run-9', latestRunStatus: 'succeeded',
-      latestRunAt: '2026-09-12T11:16:00.000Z', allowedActions: ['edit', 'remove', 'start', 'complete'],
+      status: 'in_progress', sessionId: 'session-9', scheduleState: 'paused', scheduleReason: 'consecutive_failures',
+      allowedActions: ['edit', 'remove', 'start', 'complete', 'resume'],
     }))
+    const resume = vi.spyOn(workbenchApi, 'resumeProjectTaskSchedule').mockResolvedValue(task())
     const wrapper = mountPanel({ detailTaskId: 'ptask-1' })
     await flushPromises()
-    const summary = wrapper.get('[data-testid="project-task-summary"]')
-    expect(summary.text()).toContain('进行中')
-    expect(summary.text()).toContain('缺货分析助手')
-    expect(summary.text()).toContain('每天 09:00')
-    expect(summary.get('a').attributes('href')).toBe('/c/chats/group/ws-team/tasks/ptask-1/thread/run-9')
-    expect(wrapper.find('[data-testid="project-task-info"]').exists()).toBe(false)
-
-    await wrapper.get('[data-testid="project-task-summary-toggle"]').trigger('click')
-    const info = wrapper.get('[data-testid="project-task-info"]')
-    expect(info.get('[data-testid="project-task-description"]').text()).toContain('列出前三个原因')
-    expect(info.find('.project-task-info__actions').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="project-task-more"]').exists()).toBe(true)
-  })
-
-  it('任务详情（D37）：宿主能打开信息栏时，摘要请宿主打开而不是就地展开', async () => {
-    route.name = 'collab-group-task-thread'
-    route.params = { id: 'ws-team', taskId: 'ptask-1', conversationId: 'session-9' }
-    vi.spyOn(workbenchApi, 'getProjectTask').mockResolvedValue(task({ status: 'in_progress', sessionId: 'session-9' }))
-    const wrapper = mountPanel({ detailTaskId: 'ptask-1', canOpenInfo: true })
+    expect(wrapper.get('[data-testid="project-task-primary-resume"]').text()).toBe('恢复定时')
+    const halted = wrapper.get('[data-testid="project-task-fact-halted"]')
+    expect(halted.text()).toContain('定时已暂停：连续失败 3 次')
+    expect(wrapper.findComponent({ name: 'ElDropdown' }).findAllComponents({ name: 'ElDropdownItem' }).map(item => item.text()))
+      .toEqual(['编辑任务', '标记完成', '移除任务'])
+    await wrapper.get('[data-testid="project-task-schedule-resume"]').trigger('click')
     await flushPromises()
-    await wrapper.get('[data-testid="project-task-summary-toggle"]').trigger('click')
-    expect(wrapper.emitted('open-info')).toHaveLength(1)
-    expect(wrapper.find('[data-testid="project-task-info"]').exists()).toBe(false)
+    expect(resume).toHaveBeenCalledWith('ws-team', 'ptask-1')
   })
 
   it('任务详情：没有任务对话的旧任务给出说明', async () => {
@@ -396,7 +421,7 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
     expect(router.push).toHaveBeenCalledWith('/c/chats/group/ws-team?tab=tasks')
   })
 
-  it('completes an employee task with a note', async () => {
+  it('点状态圈标记完成，填写完成说明', async () => {
     vi.mocked(workbenchApi.listProjectTasks).mockResolvedValue(page([task({
       assignee: { type: 'employee', userId: 'u-owner', displayName: '林岚' },
       status: 'in_progress',
@@ -405,7 +430,9 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
     const setStatus = vi.spyOn(workbenchApi, 'setProjectTaskStatus').mockResolvedValue(task({ status: 'done' }))
     const wrapper = mountPanel()
     await flushPromises()
-    await wrapper.findAll('button').find(button => button.text() === '完成')!.trigger('click')
+    const mark = wrapper.get('[data-testid="project-task-mark"]')
+    expect(mark.attributes('aria-label')).toBe('标记完成')
+    await mark.trigger('click')
     await flushPromises()
     await wrapper.get('textarea[data-testid="project-task-completion-note"]').setValue('已按区域分组')
     await wrapper.get('[data-testid="project-task-complete-confirm"]').trigger('click')
@@ -415,13 +442,26 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
     })
   })
 
+  it('已完成任务点状态圈重新打开（回到进行中）', async () => {
+    vi.mocked(workbenchApi.listProjectTasks).mockResolvedValue(page([task({ status: 'done', allowedActions: ['set_status'] })]))
+    const setStatus = vi.spyOn(workbenchApi, 'setProjectTaskStatus').mockResolvedValue(task({ status: 'in_progress' }))
+    const wrapper = mountPanel()
+    await flushPromises()
+    await wrapper.get('[data-testid="project-task-group-toggle"]').trigger('click')
+    const mark = wrapper.get('[data-testid="project-task-mark"]')
+    expect(mark.attributes('aria-label')).toBe('重新打开')
+    await mark.trigger('click')
+    await flushPromises()
+    expect(setStatus).toHaveBeenCalledWith('ws-team', 'ptask-1', { status: 'in_progress' })
+  })
+
   it('confirms before removing a task', async () => {
     vi.mocked(workbenchApi.listProjectTasks).mockResolvedValue(page([task()]))
     const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel')
     const remove = vi.spyOn(workbenchApi, 'removeProjectTask')
     const wrapper = mountPanel()
     await flushPromises()
-    await wrapper.findAll('button').find(button => button.text() === '移除')!.trigger('click')
+    wrapper.findComponent({ name: 'ElDropdown' }).vm.$emit('command', 'remove')
     await flushPromises()
     expect(confirm).toHaveBeenCalled()
     expect(remove).not.toHaveBeenCalled()
@@ -435,14 +475,14 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
     const wrapper = mountPanel()
     await flushPromises()
     vi.mocked(workbenchApi.listProjectTasks).mockResolvedValue(page([task({ allowedActions: [] })]))
-    await wrapper.findAll('button').find(button => button.text() === '移除')!.trigger('click')
+    wrapper.findComponent({ name: 'ElDropdown' }).vm.$emit('command', 'remove')
     await flushPromises()
     expect(wrapper.emitted('stale')).toHaveLength(1)
     expect(workbenchApi.listProjectTasks).toHaveBeenCalledTimes(2)
     expect(wrapper.findAll('[data-testid="project-task-row"] button')).toHaveLength(0)
   })
 
-  it('分页加载：首屏报告 total，按游标追加下一页（P2-15）', async () => {
+  it('TK4：按游标连续翻页取完全部任务，每页 100 条', async () => {
     vi.mocked(workbenchApi.listProjectTasks)
       .mockResolvedValueOnce({ items: [task()], nextCursor: 'cursor-2', total: 3 })
       .mockResolvedValueOnce({
@@ -452,31 +492,14 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
       })
     const wrapper = mountPanel()
     await flushPromises()
+    expect(workbenchApi.listProjectTasks).toHaveBeenNthCalledWith(1, 'ws-team', { limit: 100 })
+    expect(workbenchApi.listProjectTasks).toHaveBeenNthCalledWith(2, 'ws-team', { limit: 100, cursor: 'cursor-2' })
     expect(wrapper.emitted('count')?.at(-1)).toEqual([3])
-    expect(wrapper.findAll('[data-testid="project-task-row"]')).toHaveLength(1)
-    await wrapper.get('[data-testid="project-task-more"]').trigger('click')
-    await flushPromises()
-    expect(workbenchApi.listProjectTasks).toHaveBeenLastCalledWith('ws-team', { cursor: 'cursor-2' })
     expect(wrapper.findAll('[data-testid="project-task-row"]')).toHaveLength(3)
-    expect(wrapper.find('[data-testid="project-task-more"]').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('还没有任务')
+    expect(wrapper.text()).not.toContain('加载更多')
   })
 
-  it('有任务时不显示空状态，无论是否还有下一页（P2-15 回归）', async () => {
-    vi.mocked(workbenchApi.listProjectTasks).mockResolvedValue(page([task()]))
-    const lastPage = mountPanel()
-    await flushPromises()
-    expect(lastPage.findAll('[data-testid="project-task-row"]')).toHaveLength(1)
-    expect(lastPage.text()).not.toContain('还没有任务')
-
-    vi.mocked(workbenchApi.listProjectTasks).mockResolvedValue(page([task()], 'cursor-2'))
-    const firstPage = mountPanel()
-    await flushPromises()
-    expect(firstPage.find('[data-testid="project-task-more"]').exists()).toBe(true)
-    expect(firstPage.text()).not.toContain('还没有任务')
-  })
-
-  it('加载更多期间切换空间时丢弃旧空间的下一页', async () => {
+  it('翻页期间切换空间时丢弃旧空间的后续页', async () => {
     let resolveMore!: (value: ProjectTaskPage) => void
     vi.mocked(workbenchApi.listProjectTasks)
       .mockResolvedValueOnce(page([task()], 'cursor-2'))
@@ -484,12 +507,37 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
       .mockResolvedValueOnce(page([task({ id: 'other', title: '另一个空间的任务' })]))
     const wrapper = mountPanel()
     await flushPromises()
-    await wrapper.get('[data-testid="project-task-more"]').trigger('click')
     await wrapper.setProps({ workspaceId: 'ws-other' })
     await flushPromises()
     resolveMore(page([task({ id: 'stale', title: '旧空间第二页' })]))
     await flushPromises()
     expect(wrapper.text()).toContain('另一个空间的任务')
     expect(wrapper.text()).not.toContain('旧空间第二页')
+    expect(wrapper.text()).not.toContain('分析缺货原因')
   })
+
+  it('宿主触发的刷新合并 2 秒内的多次请求', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.mocked(workbenchApi.listProjectTasks).mockResolvedValue(page([task()]))
+      const wrapper = mountPanel()
+      await flushPromises()
+      expect(workbenchApi.listProjectTasks).toHaveBeenCalledTimes(1)
+      const panel = wrapper.vm as unknown as { reload: () => void }
+      panel.reload()
+      panel.reload()
+      panel.reload()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(workbenchApi.listProjectTasks).toHaveBeenCalledTimes(2)
+      panel.reload()
+      panel.reload()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(workbenchApi.listProjectTasks).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(workbenchApi.listProjectTasks).toHaveBeenCalledTimes(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
 })

@@ -433,15 +433,19 @@ test('MODE-E2E-16: group task details show the task info beside the task convers
   const info = page.getByTestId('task-info-pane').getByTestId('project-task-info')
   await expect(taskTab).toHaveAttribute('aria-selected', 'true')
   await expect(info).toBeVisible()
-  await expect(info.getByTestId('project-task-description')).toHaveText(/MODE-16 任务说明/)
+  // TK-S1：任务说明在标题下方，任务信息只放自述短语。
+  await expect(page.getByTestId('project-task-description')).toHaveText(/MODE-16 任务说明/)
+  await expect(info.getByTestId('project-task-fact-assignee')).toContainText('负责')
   await expect(info.getByRole('button', { name: '编辑' })).toHaveCount(0)
   await expect(page.getByTestId('project-task-run-detail')).toHaveCount(0)
 
-  // 写操作在“更多任务操作”菜单里；“标记完成”打开完成弹窗。
+  // 员工任务的主操作是“标记完成”（打开完成弹窗），编辑与移除在“更多任务操作”菜单里。
   await page.getByRole('button', { name: '更多任务操作' }).click()
   await expect(page.getByRole('menuitem', { name: '编辑任务' })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: '移除任务' })).toBeVisible()
-  await page.getByRole('menuitem', { name: '标记完成' }).click()
+  await expect(page.getByRole('menuitem', { name: '标记完成' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.getByTestId('project-task-primary-complete').click()
   const complete = page.getByRole('dialog', { name: /完成任务/ })
   await expect(complete).toBeVisible()
   await complete.getByRole('button', { name: '取消' }).click()
@@ -455,16 +459,14 @@ test('MODE-E2E-16: group task details show the task info beside the task convers
   await expect(taskTab).toHaveAttribute('aria-selected', 'true')
   await expect(info).toBeVisible()
 
-  // 收起右栏：任务对话上方出现一行摘要，“显示任务信息”重新展开。
+  // 收起右栏：任务信息就地显示在任务说明下方；状态标签写“未开始”。
   await page.getByRole('button', { name: '收起信息栏' }).click()
-  const summary = page.getByTestId('project-task-summary')
-  await expect(summary).toContainText('待办')
-  await summary.getByRole('button', { name: '显示任务信息' }).click()
-  await expect(info).toBeVisible()
-  await expect(summary).toHaveCount(0)
+  await expect(page.getByTestId('project-task-detail-status')).toHaveText('未开始')
+  await expect(page.getByTestId('project-task-info')).toBeVisible()
+  await expect(page.getByTestId('task-info-pane')).toHaveCount(0)
 })
 
-test('MODE-E2E-16: on narrow screens the task summary expands in place', async ({ page }) => {
+test('MODE-E2E-16: on narrow screens the task info shows in place', async ({ page }) => {
   const created = await page.request.post('/api/workbench/v1/workspaces/ws-supply/project-tasks', {
     data: { title: 'MODE-16 窄屏任务', assignee: { type: 'employee', id: 'U00001' } },
   })
@@ -473,13 +475,10 @@ test('MODE-E2E-16: on narrow screens the task summary expands in place', async (
   await switchToCollab(page)
   await page.setViewportSize({ width: 1000, height: 760 })
   await page.goto(`/c/chats/group/ws-supply/tasks/${taskId}`)
-  const summary = page.getByTestId('project-task-summary')
-  await expect(summary).toContainText('待办')
-  await expect(page.getByTestId('project-task-info')).toHaveCount(0)
-  await summary.getByRole('button', { name: '全部任务信息' }).click()
-  await expect(page.getByTestId('project-task-info')).toContainText('交付文件')
-  await summary.getByRole('button', { name: '收起任务信息' }).click()
-  await expect(page.getByTestId('project-task-info')).toHaveCount(0)
+  // 窄屏：没有右栏，任务信息以浅底块显示在标题与状态下方。
+  await expect(page.getByTestId('project-task-detail-status')).toHaveText('未开始')
+  await expect(page.getByTestId('project-task-info')).toContainText('负责')
+  await expect(page.getByTestId('project-task-summary')).toHaveCount(0)
 
   // 窄屏变宽：回到任务信息与任务对话并列的默认。
   await page.setViewportSize({ width: 1440, height: 900 })

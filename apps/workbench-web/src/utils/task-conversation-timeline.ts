@@ -15,7 +15,7 @@ const runStatusLabels: Record<string, string> = {
   failed: '执行失败',
   cancelled: '已停止',
 }
-const taskStatusLabels: Record<string, string> = { todo: '待办', in_progress: '进行中', done: '已完成' }
+const taskStatusLabels: Record<string, string> = { todo: '未开始', in_progress: '进行中', done: '已完成' }
 
 export type SessionRunRecord = SessionThread['runs'][number]
 export type TimelineItem =
