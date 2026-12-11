@@ -21,8 +21,8 @@ import { scheduleLabel } from '@/utils/project-task-schedule'
 import '@/styles/conversation-thread.css'
 
 /**
- * 群聊（S5d，D26～D28）：一个群组的讨论话题连续显示（段首“话题 · 时间”，话题名就是首条消息时
- * 不再重复），任务以卡片出现，夹有系统记录；连续的建群、添加成员与 Agent 合为一行，点开看逐条
+ * 群聊（S5d，D26～D28）：一个群组的讨论话题连续显示（段首“话题 · 时间”，已加载的第一段话题名就是
+ * 首条消息时不再重复），任务以卡片出现，夹有系统记录；连续的建群、添加成员与 Agent 合为一行，点开看逐条
  * （群组对话系统消息优化方案 SM1～SM8）。执行记录并入 Agent 回复：已有回复的执行只由回复（“由某人发起”“查看执行详情”）
  * 表示，还没有回复的执行以 Agent 条目显示进度或结果。发言规则与 A 的共享讨论一致（3.4）：不 @ 是讨论，@ Agent 才执行，
  * 只有一个可发起的 Agent 时预选它且可取消；发送续写最近一段讨论，没有讨论时开启第一段。
@@ -123,7 +123,8 @@ function displayItem(item: WorkspaceTimelineItem, divider?: string, segmentStart
 
 /**
  * 会话标题默认由首条消息推导：去首尾空白后取前 40 字，超出加“…”（与服务端 `truncateTitle` 一致）。
- * 标题正是这样推导出来的时候，段首分隔只是把下面的消息再说一遍，不插入（SM5）；改过名的标题照常显示。
+ * 已加载范围里第一段话题的标题正是这样推导出来的时候，段首分隔只是把下面的消息再说一遍，不插入（SM5）；
+ * 从别的话题换过来时照常插入，否则看不出换了话题；改过名的标题也照常显示。
  */
 function titleRepeatsMessage(title: string, content: string) {
   const text = content.trim()
@@ -137,11 +138,13 @@ const displayItems = computed<DisplayItem[]>(() => {
   const list = [...items.value].reverse().filter(item => item.kind !== 'run' || !repliedRunIds.value.has(item.runId)).map(item => {
     if (item.kind !== 'message' && item.kind !== 'run') return displayItem(item)
     if (item.sessionId === session) return displayItem(item)
+    const firstTopic = session === undefined
     session = item.sessionId
-    if (item.kind === 'message' && titleRepeatsMessage(item.sessionTitle, item.content)) return displayItem(item, undefined, true)
+    if (firstTopic && item.kind === 'message' && titleRepeatsMessage(item.sessionTitle, item.content)) return displayItem(item, undefined, true)
     return displayItem(item, `${item.sessionTitle} · ${formatTime(item.at)}`, true)
   })
-  return groupCreatedTasks(groupSystemRecords(list))
+  // 先收拢同一执行新建的任务：原本只隔着这些任务卡片的系统消息随之相邻，再按 SM8 合并。
+  return groupSystemRecords(groupCreatedTasks(list))
 })
 
 /** 系统消息统一显示为一组；紧挨着的、满足 SM8 的并入同一组（SM1、SM7）。 */
@@ -224,13 +227,20 @@ function systemText(item: SystemTimelineItem) {
   })
 }
 
-/** 已展开的合并系统消息（只在本页内存中）。 */
-const expandedSystem = ref<Set<string>>(new Set())
-function toggleSystem(id: string) {
-  const next = new Set(expandedSystem.value)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
-  expandedSystem.value = next
+/**
+ * 已展开的合并系统消息，记展开时的组首那一条（只在本页内存中）：加载更早的消息后组首换成更早的一条、
+ * 或实时刷新在组尾并入新的一条，这一条仍在组内，展开状态不丢；加载后一组拆成两行时，只有含这一条的那行展开。
+ * 收起时清掉组内所有记录，免得之后并进来的另一组带着它自己的展开状态。
+ */
+const expandedEntries = ref<Set<string>>(new Set())
+function isSystemExpanded(group: SystemGroupItem) {
+  return group.entries.some(entry => expandedEntries.value.has(entry.id))
+}
+function toggleSystem(group: SystemGroupItem) {
+  const next = new Set(expandedEntries.value)
+  if (isSystemExpanded(group)) group.entries.forEach(entry => next.delete(entry.id))
+  else next.add(group.entries[0]!.id)
+  expandedEntries.value = next
 }
 
 const taskStatusLabels: Record<string, string> = { todo: '待办', in_progress: '进行中', done: '已完成' }
@@ -561,7 +571,6 @@ onBeforeUnmount(() => {
 
             <CollabGroupRunEntry
               v-else-if="item.kind === 'run'"
-              :data-session-id="item.segmentStart && !item.divider ? item.sessionId : undefined"
               :status="item.status"
               :agent-name="item.agentName"
               :requester-name="item.requesterName"
@@ -637,16 +646,16 @@ onBeforeUnmount(() => {
                 v-if="item.entries.length > 1"
                 type="button"
                 class="collab-group-timeline__system-toggle"
-                :aria-expanded="expandedSystem.has(item.id)"
+                :aria-expanded="isSystemExpanded(item)"
                 :aria-controls="`${item.id}-entries`"
-                @click="toggleSystem(item.id)"
+                @click="toggleSystem(item)"
               >
                 <span>{{ systemGroupSummary(item.entries) }} · {{ formatTime(item.at) }}</span>
-                <el-icon class="collab-group-timeline__system-chevron" :class="{ 'is-open': expandedSystem.has(item.id) }"><ArrowDown /></el-icon>
+                <el-icon class="collab-group-timeline__system-chevron" :class="{ 'is-open': isSystemExpanded(item) }"><ArrowDown /></el-icon>
               </button>
               <p v-else class="collab-group-timeline__system-text">{{ systemText(item.entries[0]!) }} · {{ formatTime(item.at) }}</p>
               <ul
-                v-if="item.entries.length > 1 && expandedSystem.has(item.id)"
+                v-if="item.entries.length > 1 && isSystemExpanded(item)"
                 :id="`${item.id}-entries`"
                 class="collab-group-timeline__system-entries"
               >
