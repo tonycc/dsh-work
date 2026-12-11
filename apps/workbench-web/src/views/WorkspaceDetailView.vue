@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowRight } from '@element-plus/icons-vue'
 
 import { useContentStore } from '@/stores/content'
+import { useAuthStore } from '@/stores/auth'
 import { workbenchApi } from '@/api/client'
 import type {
   ProjectTask,
@@ -58,6 +59,7 @@ const emit = defineEmits<{
 const route = useRoute()
 const router = useRouter()
 const contentStore = useContentStore()
+const authStore = useAuthStore()
 const panelCollapsed = ref(!props.infoOpen)
 /** 右栏只在宽屏显示（≤1180px 时改为信息抽屉）：任务信息卡片据此决定传送到右栏还是就地显示。 */
 const wideQuery = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -135,10 +137,6 @@ watch([collabTaskDetail, wideLayout], ([inDetail, wide]) => {
   }
 }, { immediate: true })
 
-function openTaskInfo() {
-  asideView.value = 'task'
-  panelCollapsed.value = false
-}
 
 const workspaceId = computed(() => String(route.params.id ?? ''))
 const {
@@ -458,8 +456,7 @@ const chatScope = computed(() => ({
           :files="workspace.files"
           :detail-task-id="taskDetailId"
           :task-info-target="taskInfoTarget"
-          :can-open-info="wideLayout"
-          @open-info="openTaskInfo"
+          :current-user-id="authStore.user.id"
           @count="setProjectTaskCount"
           @stale="onProjectContentStale"
         />

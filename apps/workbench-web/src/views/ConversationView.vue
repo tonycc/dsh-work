@@ -394,10 +394,6 @@ const taskMentionOptions = computed<MentionOption[]>(() => {
     ? [{ id: task.assignee.agentMemberId, name: task.assignee.name, kind: 'agent' as const }]
     : []
 })
-/** 员工任务对话：这条发言同时设为任务的当前进展。 */
-const asProgress = ref(false)
-const canSetProgressFromConversation = computed(() =>
-  isEmployeeTaskConversation.value && Boolean(taskDetail?.can('update_progress')))
 /** S4：已完成的 Agent 任务不再执行，改回进行中后才能交给 Agent。 */
 const agentTaskDone = computed(() => isAgentTaskConversation.value && conversationTask.value?.status === 'done')
 const canStartFromConversation = computed(() => taskNotStarted.value && Boolean(taskDetail?.can('start')))
@@ -554,19 +550,14 @@ async function submitTaskConversation(
         ElMessage.warning(`引用的成果需要 @${taskAgentLabel.value} 处理；只评论时请先移除引用。`)
         return
       }
-      const setProgress = asProgress.value && canSetProgressFromConversation.value
-      if (setProgress && payload.prompt.trim().length > 200) {
-        ElMessage.warning('当前进展不超过 200 字，请精简后再发送。')
-        return
-      }
       if (payload.files.length) {
         ElMessage.warning(isAgentTaskConversation.value
           ? `评论不支持附件；需要 Agent 处理文件时请 @${taskAgentLabel.value}。`
           : '任务对话中的发言暂不支持附件，请上传到共享文件后在发言中说明。')
         return
       }
+      // TK-S1：负责人的发言由服务端同时写为当前进展，界面不再单独设置。
       await taskStore.postSessionMessage(sessionId, payload.prompt)
-      if (setProgress && taskDetail && await taskDetail.setProgress(payload.prompt)) asProgress.value = false
     }
     payload.confirm?.()
     await refreshTaskConversation()
@@ -1095,19 +1086,6 @@ watch(
             任务信息读取失败：{{ projectTaskError }}
             <el-button link type="primary" @click="reloadProjectTask">重试</el-button>
           </p>
-          <div v-if="canWriteSession && isEmployeeTaskConversation" class="task-conversation-modes" data-testid="task-conversation-modes">
-            <el-checkbox
-              v-if="canSetProgressFromConversation"
-              v-model="asProgress"
-              class="task-conversation-modes__progress"
-              data-testid="task-send-as-progress"
-            >
-              设为当前进展
-            </el-checkbox>
-            <span v-else class="task-conversation-modes__hint" data-testid="task-send-hint">
-              发言对空间成员可见，不会触发 Agent
-            </span>
-          </div>
           <RunComposer
             v-if="canWriteSession"
             :referenced-artifacts="inTaskConversation ? referencedArtifacts : []"
@@ -1601,23 +1579,12 @@ watch(
   font-size: var(--dsh-font-size-micro);
 }
 
-.task-conversation-modes {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 8px;
-}
 
 
 
 
 
 
-.task-conversation-modes__hint {
-  color: #8a8e8b;
-  font-size: var(--dsh-font-size-micro);
-}
 
 .conversation-end {
   height: 12px;

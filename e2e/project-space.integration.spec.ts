@@ -221,24 +221,22 @@ test.describe('PS-E2E-07 任务对话（项目空间 S3）', () => {
     const title = uniqueTitle('PS-E2E-07 员工任务')
     await createTask(page, seed.workspaceId, title, '周衡')
 
-    await expect(page.getByTestId('project-task-detail-status')).toHaveText('待办')
+    await expect(page.getByTestId('project-task-detail-status')).toHaveText('未开始')
     await expect(page.getByTestId('task-send-agent')).toHaveCount(0)
-    await expect(page.getByTestId('task-send-hint')).toHaveCount(0)
+    await expect(page.getByText('设为当前进展')).toHaveCount(0)
 
-    // 负责人首次发言并设为当前进展：带“负责人”标记，任务自动进入“进行中”并留下系统记录。
+    // TK-S1：负责人发言即成为当前进展（不单独设置、不多一条系统记录），任务自动进入“进行中”。
     await page.getByPlaceholder('更新进度或写评论…').fill('已完成数据收集')
-    await page.getByTestId('task-send-as-progress').click()
     await page.getByRole('button', { name: '发送消息', exact: true }).click()
-    await expect(page.getByTestId('project-task-detail-progress')).toContainText('已完成数据收集')
-    await expect(page.getByTestId('task-conversation-event').filter({ hasText: '周衡 将当前进展更新为“已完成数据收集”' })).toHaveCount(1)
+    await expect(page.getByTestId('project-task-detail-secondary')).toHaveText('已完成数据收集')
+    await expect(page.getByTestId('task-conversation-event').filter({ hasText: '将当前进展更新为' })).toHaveCount(0)
     await expect(page.getByTestId('task-conversation-message').filter({ hasText: '已完成数据收集' })
       .getByTestId('task-conversation-tag')).toHaveText('负责人')
     await expect(page.getByTestId('task-conversation-event').filter({ hasText: '周衡 更新了进度，任务进入进行中' })).toHaveCount(1)
     await expect(page.getByTestId('project-task-detail-status')).toHaveText('进行中')
 
-    // “更多任务操作 › 标记完成”：完成说明作为完成记录出现在对话中。
-    await page.getByRole('button', { name: '更多任务操作' }).click()
-    await page.getByRole('menuitem', { name: '标记完成' }).click()
+    // 员工任务的主操作“标记完成”：完成说明作为完成记录出现在对话中。
+    await page.getByTestId('project-task-primary-complete').click()
     const completion = page.getByRole('dialog', { name: `完成任务“${title}”` })
     await completion.getByLabel('完成说明').fill('报表已交付')
     await completion.getByRole('button', { name: '确认完成' }).click()
@@ -275,9 +273,9 @@ test.describe('PS-E2E-07 任务对话（项目空间 S3）', () => {
     const runRecord = page.getByTestId('task-conversation-run').filter({ hasText: '周衡 交给 项目空间助手 执行 · 执行完成' })
     await expect(runRecord).toHaveCount(1, { timeout: 20_000 })
     await expect(page.getByTestId('task-conversation-start')).toHaveCount(0)
-    // S4：执行成功只体现在“最近执行”，任务保持进行中。
+    // S4：执行成功不改任务状态，任务保持进行中；回复首句成为当前进展。
     await expect(page.getByTestId('project-task-detail-status')).toHaveText('进行中')
-    await expect(page.getByTestId('project-task-latest-run')).toContainText('成功')
+    await expect(page.getByTestId('project-task-detail-secondary')).not.toBeEmpty()
     expect(await runCount(page, seed.workspaceId, title)).toBe(1)
 
     // 执行详情不提供输入框，只能回到任务对话发言。
@@ -322,7 +320,7 @@ test.describe('PS-E2E-08 执行规则（项目空间 S4）', () => {
 
     // 保存后直接进入任务对话并开始第一次执行。
     await expect(page).toHaveURL(new RegExp(`/c/chats/group/${seed.workspaceId}/tasks/[^/]+/thread/session-`))
-    await expect(page.getByTestId('project-task-schedule')).toContainText('工作日 09:00')
+    await expect(page.getByTestId('project-task-fact-schedule')).toContainText('工作日 09:00 执行')
     await expect(page.getByTestId('task-conversation-run').filter({ hasText: '周衡 交给 项目空间助手 执行 · 执行完成' }))
       .toHaveCount(1, { timeout: 20_000 })
     await expect(page.getByTestId('project-task-detail-status')).toHaveText('进行中')
@@ -333,7 +331,7 @@ test.describe('PS-E2E-08 执行规则（项目空间 S4）', () => {
     await editor.getByTestId('project-task-schedule-editor').getByText('手动', { exact: true }).click()
     await editor.getByRole('button', { name: '保存', exact: true }).click()
     await expect(editor).toBeHidden()
-    await expect(page.getByTestId('project-task-schedule')).toContainText('手动')
+    await expect(page.getByTestId('project-task-fact-schedule')).toContainText('手动执行')
     await expect(page.getByTestId('task-conversation-event').filter({ hasText: '将执行规则改为手动' })).toHaveCount(1)
 
     // 到点（测试钩子拨动时间点）：以“定时执行”记录出现，不显示固定提示。
@@ -442,7 +440,7 @@ test.describe('MODE-E2E-16 群组任务详情（D37）', () => {
     // 任务信息与任务对话同时可见；不再有面包屑与“执行详情”按钮。
     const info = page.getByTestId('task-info-pane').getByTestId('project-task-info')
     await expect(info).toBeVisible()
-    await expect(info.getByTestId('project-task-description')).toContainText('MODE-16 任务说明')
+    await expect(page.getByTestId('project-task-description')).toContainText('MODE-16 任务说明')
     await expect(page.getByTestId('workspace-crumb-task')).toHaveCount(0)
     await expect(page.getByTestId('project-task-run-detail')).toHaveCount(0)
     await page.getByRole('button', { name: '更多任务操作' }).click()
@@ -476,9 +474,10 @@ test.describe('MODE-E2E-16 群组任务详情（D37）', () => {
     expect(((await runRequest).postDataJSON() as { fileIds: string[] }).fileIds).toHaveLength(1)
     await expect(page.getByTestId('referenced-artifacts')).toHaveCount(0)
 
-    // “最近执行”进入该次执行详情。
-    await expect(info.getByTestId('project-task-latest-run-link')).toBeVisible({ timeout: 20_000 })
-    await info.getByTestId('project-task-latest-run-link').click()
+    // 执行记录进入该次执行详情。
+    const runRecord = page.getByTestId('task-conversation-run').last()
+    await expect(runRecord).toBeVisible({ timeout: 20_000 })
+    await runRecord.click()
     await expect(page).toHaveURL(new RegExp(`/c/chats/group/${seed.workspaceId}/tasks/${taskId}/thread/run-`))
   })
 })

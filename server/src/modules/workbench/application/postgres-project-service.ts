@@ -17,7 +17,7 @@ import { interruptedByRestartSql, noRecordedExternalEffectsSql, RESTART_RETRY_WI
 import type { RuntimeManifest } from '../../runtime/runtime-types.ts'
 import type { SessionAuthorizationContext } from '../../authorization/postgres-authorization-service.ts'
 import { activityTransitionToken, recordWorkspaceActivity } from './workspace-activity-writer.ts'
-import { progressFromReply } from './project-task-progress.ts'
+import { progressFromMessage, progressFromReply } from './project-task-progress.ts'
 import { recordUserNotification } from '../../notification/user-notification-writer.ts'
 import { workspaceStateConflict } from './workspace-state-conflict-error.ts'
 import type { ClientTerminal } from '../../../domain/usage-analytics.ts'
@@ -108,7 +108,7 @@ export interface ProjectTaskThreadPort {
   /** S3：员工任务的任务对话只能评论，不能交给 Agent 执行。 */
   assertNotEmployeeTaskThread(sessionId: string): Promise<void>
   /** S3：任务对话中有人发言后的收敛（承接人首次发言时把待办的员工任务推进为进行中）；不抛错。 */
-  noteTaskConversationMessage(sessionId: string, userId: string): Promise<void>
+  noteTaskConversationMessage(transaction: DatabaseTransaction, sessionId: string, userId: string, content: string): Promise<void>
   /** S4：任务对话中的执行已受理：待办的 Agent 任务进入进行中。不抛错。 */
   noteTaskRunStarted?(sessionId: string): Promise<void>
   /** S4：任务对话中的执行结束：成功清零、失败累计，连续失败达到上限时暂停定时执行；结果写入最近动态，成功时以回复首句更新当前进展。不抛错。 */
@@ -941,30 +941,39 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
     if (row) throw requestInvalid('员工任务的对话只能发表进度与评论，不能交给 Agent 执行')
   }
 
-  /** S3：承接人在待办的员工任务对话中首次发言时，任务自动推进为进行中，并留下系统记录。不抛错。 */
-  async noteTaskConversationMessage(sessionId: string, userId: string): Promise<void> {
-    try {
-      await this.database.begin(async (transaction) => {
-        const [task] = await transaction<{ id: string; workspaceId: string; status: string; assigneeUserId: string | null }[]>`
-          select id, workspace_id as "workspaceId", status, assignee_user_id as "assigneeUserId"
-            from project_tasks
-           where tenant_id = ${tenantId} and session_id = ${sessionId} and removed_at is null
-             and assignee_type = 'employee'
-           for update
-        `
-        if (!task || task.status !== 'todo' || task.assigneeUserId !== userId) return
-        await transaction`
-          update project_tasks set status = 'in_progress', updated_at = now()
-           where tenant_id = ${tenantId} and id = ${task.id}
-        `
-        await this.recordTaskEvent(transaction, {
-          taskId: task.id, sessionId, kind: 'status_changed', actorUserId: userId,
-          metadata: { from: 'todo', to: 'in_progress', auto: true },
-        })
-      })
-    } catch (error) {
-      console.error('Project task conversation sync failed:', error)
+  /**
+   * S3：承接人在待办的员工任务对话中首次发言时，任务自动推进为进行中，并留下系统记录。
+   * TK-S1（优化方案 4.4）：承接人已保存的发言（去掉 @提及后非空）同时写为当前进展；已完成的任务不改。
+   * 自动进展只改任务字段，不写任务事件与动态（否则每条发言都多一条记录）。
+   * 在发言写入的同一事务中执行（调用方已按 空间 → 会话 的顺序加锁，这里再锁任务行），出错时发言一并回滚。
+   */
+  async noteTaskConversationMessage(transaction: DatabaseTransaction, sessionId: string, userId: string, content: string): Promise<void> {
+    const [task] = await transaction<{ id: string; workspaceId: string; status: string; assigneeUserId: string | null }[]>`
+      select id, workspace_id as "workspaceId", status, assignee_user_id as "assigneeUserId"
+        from project_tasks
+       where tenant_id = ${tenantId} and session_id = ${sessionId} and removed_at is null
+         and assignee_type = 'employee'
+       for update
+    `
+    if (!task || task.status === 'done' || task.assigneeUserId !== userId) return
+    const progress = progressFromMessage(content)
+    if (progress) {
+      await transaction`
+        update project_tasks
+           set progress = ${progress}, progress_updated_at = now(), progress_updated_by = ${userId},
+               progress_agent_member_id = null, updated_at = now()
+         where tenant_id = ${tenantId} and id = ${task.id}
+      `
     }
+    if (task.status !== 'todo') return
+    await transaction`
+      update project_tasks set status = 'in_progress', updated_at = now()
+       where tenant_id = ${tenantId} and id = ${task.id}
+    `
+    await this.recordTaskEvent(transaction, {
+      taskId: task.id, sessionId, kind: 'status_changed', actorUserId: userId,
+      metadata: { from: 'todo', to: 'in_progress', auto: true },
+    })
   }
 
   /** S4：任务对话中的执行已受理时，待办的 Agent 任务进入进行中。不抛错。 */
@@ -1050,26 +1059,24 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
         ` : []
         const actorUserId = requester?.id ?? task.setBy ?? task.createdBy
         const agentName = await assigneeName(transaction, 'agent', task.agentMemberId)
-        // 执行成功：取最终回复的首句写入当前进展（“无变化”回复与已完成的任务不改）。
-        const progress = status === 'succeeded' && task.status !== 'done' ? progressFromReply(run.output ?? '') : null
-        // 同一 Run 的结束通知重复到达时只写一次（动态另按 Run 去重）。
-        const [seen] = progress ? await transaction<{ id: string }[]>`
-          select id from project_task_events
-           where tenant_id = ${tenantId} and task_id = ${task.id} and kind = 'progress_updated' and metadata->>'runId' = ${run.id}
+        // 执行成功：取最终回复的首句写入当前进展（“无变化”回复、空回复与已完成的任务不改；失败与停止保留原进展）。
+        // TK-S1（优化方案 4.4）：自动进展只改任务字段，不写任务事件；内容相同（如结束通知重复到达）不改。
+        // 同一 Run 的结束通知重复到达时只处理一次：该 Run 的执行结果动态已写过就不再改进展，
+        // 以免旧摘要覆盖之后的进展（下一次执行或 Agent 工具写入的）。
+        const [seen] = await transaction<{ id: string }[]>`
+          select id from workspace_activity_events
+           where tenant_id = ${tenantId} and workspace_id = ${task.workspaceId} and dedupe_key = ${`project-task-run:${run.id}`}
            limit 1
+        `
+        const summary = !seen && status === 'succeeded' && task.status !== 'done' ? progressFromReply(run.output ?? '') : null
+        const changed = summary ? await transaction<{ id: string }[]>`
+          update project_tasks
+             set progress = ${summary}, progress_updated_at = now(), progress_updated_by = ${actorUserId},
+                 progress_agent_member_id = ${task.agentMemberId}
+           where tenant_id = ${tenantId} and id = ${task.id} and progress is distinct from ${summary}
+          returning id
         ` : []
-        if (progress && !seen) {
-          await transaction`
-            update project_tasks
-               set progress = ${progress}, progress_updated_at = now(), progress_updated_by = ${actorUserId},
-                   progress_agent_member_id = ${task.agentMemberId}
-             where tenant_id = ${tenantId} and id = ${task.id}
-          `
-          await this.recordTaskEvent(transaction, {
-            taskId: task.id, sessionId, kind: 'progress_updated', actorUserId,
-            metadata: { progress, auto: true, agentName, runId: run.id },
-          })
-        }
+        const progress = changed.length > 0
         await recordWorkspaceActivity(transaction, {
           workspaceId: task.workspaceId,
           kind: status === 'succeeded' ? 'project_task_run_succeeded' : 'project_task_run_failed',
