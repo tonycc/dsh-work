@@ -229,6 +229,15 @@ watch(
 )
 
 /**
+ * 成员、Agent、创建人与归档状态的变动写入空间动态，并在群聊留下系统消息，两者都不经推送更新：
+ * 每完成一次这类变动，重取群信息的最近动态，并请群聊重取最新一页。
+ */
+function reloadSpaceActivity() {
+  void loadActivitySummary()
+  chatRefreshRequest.value += 1
+}
+
+/**
  * 恢复空间（design §2.7，仅创建人）：恢复不重新添加已移除成员、不扩大授权，
  * 仅把空间置回 active，写入口随后按当前权限重新出现。确认前置，失败沿用
  * 结构化反馈（design §3 错误映射）。
@@ -247,7 +256,7 @@ async function restoreWorkspace() {
   }
   try {
     await workbenchApi.restoreWorkspace(current.id)
-    chatRefreshRequest.value += 1
+    reloadSpaceActivity()
     await contentStore.refresh()
     ElMessage.success('已恢复该空间')
   } catch (error) {
@@ -265,16 +274,16 @@ function onWorkspaceSettingsSaved(updated: Workspace) {
   else contentStore.workspaces.push(updated)
 }
 
-/** 归档/恢复后刷新服务端状态（含 archivedAt 与当前创建人），群聊随之显示对应的系统消息。 */
+/** 归档/恢复后刷新服务端状态（含 archivedAt 与当前创建人），最近动态与群聊随之显示这次变动。 */
 function onWorkspaceStatusChanged() {
   void contentStore.refresh()
-  chatRefreshRequest.value += 1
+  reloadSpaceActivity()
 }
 
-/** 添加或移除成员与 Agent、转交创建人之后：刷新名册，群聊随之显示对应的系统消息。 */
+/** 添加或移除成员与 Agent、转交创建人之后：重取名册（头部人数随之更新），最近动态与群聊随之显示这次变动。 */
 function onMembersChanged() {
   refreshTeamMembers()
-  chatRefreshRequest.value += 1
+  reloadSpaceActivity()
 }
 
 /**
