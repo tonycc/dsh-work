@@ -56,6 +56,8 @@ export type WorkspaceTimelineItem =
       actorName: string | null
       /** 经 Agent 写入时标注“经 某 Agent”（S6）。 */
       viaAgentName: string | null
+      /** TK-S3：Agent 在执行中判断任务已完成（completed）。 */
+      agentJudged?: boolean
       /** 经 Agent 新建任务的那次执行（2026-12 第 4 步）：同一执行新建的多个任务在群聊中合为一张汇总卡片。 */
       viaRunId?: string | null
       task: {
@@ -300,6 +302,7 @@ export class PostgresWorkspaceTimelineService {
         select p.kind, p.id, p.at,
                jsonb_build_object('event', e.kind, 'actorName', eu.display_name,
                  'viaAgentName', e.metadata #>> '{via,agentName}',
+                 'agentJudged', coalesce((e.metadata ->> 'agentJudged')::boolean, false),
                  'task', ${taskJson(sql)}, 'run', null,
                  'note', case when e.kind = 'completed' then e.metadata ->> 'note' end,
                  'changes', case when e.kind = 'completed' then null else e.metadata - 'via' end)

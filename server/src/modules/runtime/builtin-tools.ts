@@ -76,6 +76,7 @@ export const builtinTools: readonly BuiltinTool[] = [
   { name: 'project_tasks_list', label: '查看项目任务', source: 'platform', effect: 'read', risk: 'low', assembly: 'workspace', constraints: [projectOnly, '不返回任务对话内容'] },
   { name: 'project_task_get', label: '查看任务详情', source: 'platform', effect: 'read', risk: 'low', assembly: 'workspace', constraints: [projectOnly, '不返回任务对话内容'] },
   { name: 'project_task_create', label: '新建项目任务', source: 'platform', effect: 'write', risk: 'medium', assembly: 'workspace', constraints: [projectOnly, actorLimited, '仅在成员明确要求新建任务时调用', 'Agent 任务执行规则为手动，不自动执行'] },
+  { name: 'project_task_mark_done', label: '判断任务已完成', source: 'platform', effect: 'write', risk: 'medium', assembly: 'workspace', constraints: ['只作用于本次执行所在的任务', '只在手动执行规则的 Agent 任务、由成员发起的执行中装配', '执行成功结束后才标记完成，失败或被停止时不生效'] },
   { name: 'project_task_update', label: '修改项目任务', source: 'platform', effect: 'write', risk: 'medium', assembly: 'workspace', constraints: [projectOnly, actorLimited, '不能移除任务'] },
   { name: 'prepare_skill_installation', label: '准备 Skill 安装', source: 'platform', effect: 'read', risk: 'low', assembly: 'purpose', constraints: ['仅管理端安装助手'] },
   { name: 'inspect_admin_state', label: '查看平台状态', source: 'platform', effect: 'read', risk: 'low', assembly: 'purpose', constraints: ['仅管理助手'] },
@@ -146,6 +147,17 @@ export const projectTaskWriteTools = ['project_task_create', 'project_task_updat
 export function projectTaskToolNames(input: { enabled: boolean; mode: 'none' | 'read' | 'read-write' }): string[] {
   if (!input.enabled || input.mode === 'none') return []
   return input.mode === 'read' ? [...projectTaskReadTools] : [...projectTaskReadTools, ...projectTaskWriteTools]
+}
+
+/**
+ * TK-S3：Agent 自主完成。手动执行规则、未完成的 Agent 任务，在其任务对话中由成员发起的执行（mode 为 read-write）
+ * 固定装配 project_task_mark_done，不依赖 Agent 版本的“项目任务管理”开关；定时执行与定时任务不装配。
+ */
+export function projectTaskMarkDoneToolNames(input: {
+  mode: 'none' | 'read' | 'read-write'
+  thread: { manual: boolean; status: string } | null
+}): string[] {
+  return input.mode === 'read-write' && input.thread?.manual && input.thread.status !== 'done' ? ['project_task_mark_done'] : []
 }
 
 /** 推荐工具（功能规则 2.4）：Agent 版本开启且是个人对话中员工发起的交互运行时装配。 */

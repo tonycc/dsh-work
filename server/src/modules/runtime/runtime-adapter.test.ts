@@ -980,6 +980,14 @@ describe('DSH ACP Runtime Adapter', () => {
     assert.equal(result.status, 'completed', result.errorMessage ?? undefined)
     assert.deepEqual(calls, [{ questions: [{ id: 'period', question: '要统计哪个时间范围？', options: [{ label: '本月（推荐）' }, { label: '本季度' }] }] }])
   })
+  it('TK-S3：装配 project_task_mark_done 时提示词写明何时调用、需要成员补充信息或决定时不调用', () => {
+    const input = manifest('run-mark-done', 'attempt-mark-done')
+    input.tools = [...input.tools, { id: 'project_task_mark_done', version: '1.0.0' }]
+    const prompt = renderSystemPrompt(input)
+    assert.match(prompt, /# 判断任务是否已完成[\s\S]*任务说明要求的内容都已交付时才调用 project_task_mark_done/)
+    assert.match(prompt, /需要成员补充信息或做决定时不要调用，在回复中说明需要什么/)
+    assert.doesNotMatch(renderSystemPrompt(manifest('run-plain', 'attempt-plain')), /# 判断任务是否已完成/)
+  })
   it('routes the Skill creation tools with the Attempt workspace and explains saving drafts in the prompt', async () => {
     const calls: Array<{ name: string; input: Record<string, unknown>; skillMd?: string }> = []
     const adapter = await createAdapter(500, undefined, undefined, {

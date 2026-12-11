@@ -505,6 +505,7 @@ async function start() {
         if (name === 'project_tasks_list') return await tools.list(input, manifest, signal)
         if (name === 'project_task_get') return await tools.get(input, manifest, signal)
         if (name === 'project_task_create') return await tools.create(input, manifest, signal)
+        if (name === 'project_task_mark_done') return await tools.markDone(input, manifest, signal)
         return await tools.update(input, manifest, signal)
       } catch (error) {
         mapProjectTaskToolError(error)

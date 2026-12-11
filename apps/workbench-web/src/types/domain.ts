@@ -630,6 +630,8 @@ export interface ProjectTaskEvent {
     dueDate?: string | null
     /** 经 Agent 写入时的归因（S6）。 */
     via?: { agentMemberId: string; agentName: string; runId: string }
+    /** completed：TK-S3 由 Agent 在执行中判断已完成。 */
+    agentJudged?: boolean
     count?: number
     failures?: number
   }
@@ -949,6 +951,8 @@ export type WorkspaceTimelineItem =
       event: 'created' | 'run_finished' | 'completed' | 'edited' | 'reassigned' | 'status_changed'
       actorName: string | null
       viaAgentName: string | null
+      /** TK-S3：Agent 在执行中判断任务已完成。 */
+      agentJudged?: boolean
       /** 经 Agent 新建任务的那次执行：同一执行新建的多个任务合为一张汇总卡片。 */
       viaRunId?: string | null
       task: {

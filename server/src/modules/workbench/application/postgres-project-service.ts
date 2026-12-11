@@ -18,6 +18,7 @@ import type { RuntimeManifest } from '../../runtime/runtime-types.ts'
 import type { SessionAuthorizationContext } from '../../authorization/postgres-authorization-service.ts'
 import { activityTransitionToken, recordWorkspaceActivity } from './workspace-activity-writer.ts'
 import { progressFromMessage, progressFromReply } from './project-task-progress.ts'
+import { isManualSchedule } from './project-task-schedule-kind.ts'
 import { recordUserNotification } from '../../notification/user-notification-writer.ts'
 import { workspaceStateConflict } from './workspace-state-conflict-error.ts'
 import type { ClientTerminal } from '../../../domain/usage-analytics.ts'
@@ -143,6 +144,8 @@ export interface ProjectTaskThread {
   agentMemberId: string
   /** S4：已完成的任务不再执行，重新打开后才能交给 Agent。 */
   status: ProjectTaskStatus
+  /** TK-S3：执行规则为手动（成员发起的执行才装配 project_task_mark_done）。 */
+  manual: boolean
   projectContext: NonNullable<RuntimeManifest['project_context']> | null
 }
 
@@ -720,35 +723,180 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
         })
       }
       if (status === 'done' && task.status !== 'done') {
-        const names = deliverables.length ? await transaction<{ name: string }[]>`
-          select f.name from workspace_file_versions v
-            join workspace_files f on f.tenant_id = v.tenant_id and f.id = v.logical_file_id
-           where v.tenant_id = ${tenantId} and v.file_object_id in ${transaction(deliverables)}
-        ` : []
-        await this.recordTaskEvent(transaction, {
-          taskId, sessionId: task.sessionId, kind: 'completed', actorUserId,
-          metadata: { note, deliverables: names.map(row => row.name), ...(via ? { via } : {}) },
-        })
-        const completionToken = await activityTransitionToken(transaction)
-        const recipientUserId = await followerOrOwner(transaction, taskId, workspaceId)
-        if (recipientUserId) {
-          await recordUserNotification(transaction, {
-            recipientUserId, kind: 'task_completed', workspaceId, objectType: 'project_task', objectId: taskId,
-            actorUserId, dedupeKey: `task_completed:${taskId}:${completionToken}`,
-          })
-        }
-        await recordWorkspaceActivity(transaction, {
-          workspaceId, kind: 'project_task_completed', actorUserId, objectType: 'project_task', objectId: taskId,
-          dedupeKey: `project-task-completed:${taskId}:${completionToken}`,
-          metadata: via ? {
-            viaAgentMemberId: via.agentMemberId,
-            viaAgentName: via.agentName,
-            viaRunId: via.runId,
-          } : {},
+        await this.recordCompletion(transaction, {
+          workspaceId, taskId, sessionId: task.sessionId, actorUserId, notificationActorUserId: actorUserId,
+          note, deliverables, via,
         })
       }
     })
     return this.requireTask(workspaceId, taskId, actorUserId)
+  }
+
+  /**
+   * 完成的系统记录、通知与动态（人工标记完成与 Agent 自主完成共用）。
+   * notificationActorUserId 为空时通知不带触发人：跟进人就是发起成员本人时也会收到（TK-S3 4.2 第 4 步）。
+   */
+  private async recordCompletion(transaction: DatabaseTransaction, input: {
+    workspaceId: string
+    taskId: string
+    sessionId: string | null
+    actorUserId: string
+    notificationActorUserId: string | null
+    note: string | null
+    deliverables: string[]
+    via?: ProjectTaskVia
+    /** TK-S3：Agent 在执行中判断任务已完成（任务对话显示“某 Agent 判断任务已完成”）。 */
+    agentJudged?: boolean
+  }) {
+    const { workspaceId, taskId, actorUserId, via } = input
+    const names = input.deliverables.length ? await transaction<{ name: string }[]>`
+      select f.name from workspace_file_versions v
+        join workspace_files f on f.tenant_id = v.tenant_id and f.id = v.logical_file_id
+       where v.tenant_id = ${tenantId} and v.file_object_id in ${transaction(input.deliverables)}
+    ` : []
+    await this.recordTaskEvent(transaction, {
+      taskId, sessionId: input.sessionId, kind: 'completed', actorUserId,
+      metadata: {
+        note: input.note, deliverables: names.map(row => row.name),
+        ...(via ? { via } : {}), ...(input.agentJudged ? { agentJudged: true } : {}),
+      },
+    })
+    const completionToken = await activityTransitionToken(transaction)
+    const recipientUserId = await followerOrOwner(transaction, taskId, workspaceId)
+    if (recipientUserId) {
+      await recordUserNotification(transaction, {
+        recipientUserId, kind: 'task_completed', workspaceId, objectType: 'project_task', objectId: taskId,
+        actorUserId: input.notificationActorUserId, dedupeKey: `task_completed:${taskId}:${completionToken}`,
+      })
+    }
+    await recordWorkspaceActivity(transaction, {
+      workspaceId, kind: 'project_task_completed', actorUserId, objectType: 'project_task', objectId: taskId,
+      dedupeKey: `project-task-completed:${taskId}:${completionToken}`,
+      metadata: via ? {
+        viaAgentMemberId: via.agentMemberId,
+        viaAgentName: via.agentName,
+        viaRunId: via.runId,
+        ...(input.agentJudged ? { agentJudged: true } : {}),
+      } : {},
+    })
+  }
+
+  /**
+   * TK-S3（优化方案 4.2）：Agent 在执行中调用 project_task_mark_done，登记“本次执行认为任务已完成”，不改状态。
+   * 只接受：本次执行所在任务对话的 Agent 任务、执行规则为手动、尚未完成、负责的仍是执行的 Agent 成员；
+   * 交付文件与人工标记完成同一校验。同一次执行再次调用替换上一条登记（记下当前 Attempt）。
+   */
+  async registerCompletionClaim(input: {
+    workspaceId: string
+    sessionId: string
+    runId: string
+    attemptId: string
+    actorUserId: string
+    agentMemberId: string
+    completionNote: unknown
+    deliverableFileIds?: unknown
+  }): Promise<{ taskId: string; title: string }> {
+    const note = typeof input.completionNote === 'string' ? input.completionNote.trim() : ''
+    if (!note) throw requestInvalid('完成说明不能为空')
+    if (note.length > 500) throw requestInvalid('完成说明不能超过 500 个字符')
+    const deliverables = parseFileIds(input.deliverableFileIds, '交付文件')
+    return this.database.begin(async (transaction) => {
+      await lockActiveWorkspace(transaction, input.workspaceId)
+      await this.requireRole(transaction, input.workspaceId, input.actorUserId, memberRoles)
+      const [row] = await transaction<{ id: string }[]>`
+        select id from project_tasks
+         where tenant_id = ${tenantId} and workspace_id = ${input.workspaceId} and session_id = ${input.sessionId}
+           and removed_at is null
+      `
+      if (!row) throw workspaceStateConflict('本次执行不在项目任务的任务对话中，不能标记完成')
+      const task = await this.lockTask(transaction, input.workspaceId, row.id)
+      if (task.assigneeType !== 'agent' || task.assigneeAgentMemberId !== input.agentMemberId) {
+        throw workspaceStateConflict('任务已不由本 Agent 负责，不能标记完成')
+      }
+      if (!isManualSchedule(task.schedule)) throw workspaceStateConflict('定时执行的任务不会被自动完成')
+      if (task.status === 'done') throw workspaceStateConflict('任务已完成')
+      await this.assertWorkspaceFiles(transaction, input.workspaceId, deliverables, 'deliverable')
+      await transaction`
+        insert into project_task_completion_claims (
+          tenant_id, run_id, attempt_id, task_id, agent_member_id, completion_note, deliverable_file_ids
+        ) values (
+          ${tenantId}, ${input.runId}, ${input.attemptId}, ${task.id}, ${input.agentMemberId}, ${note}, ${deliverables}
+        )
+        on conflict (tenant_id, run_id) do update
+          set attempt_id = excluded.attempt_id, task_id = excluded.task_id, agent_member_id = excluded.agent_member_id,
+              completion_note = excluded.completion_note, deliverable_file_ids = excluded.deliverable_file_ids,
+              updated_at = now(), outcome = null, discard_reason = null, resolved_at = null
+      `
+      return { taskId: task.id, title: task.title }
+    })
+  }
+
+  /**
+   * TK-S3：执行收尾时处理本次 Run 的完成登记（在 Run 结束同步的同一事务内，空间行与任务行已加锁）。
+   * 成功且登记属于 Run 最近一次 Attempt、任务仍是手动规则且未完成、负责的仍是同一个 Agent 时标记完成；
+   * 其余情况丢弃登记并记下原因。返回是否已标记完成。
+   */
+  private async resolveCompletionClaim(transaction: DatabaseTransaction, input: {
+    workspaceId: string
+    taskId: string
+    status: 'succeeded' | 'failed'
+    run: { id: string; requestedBy: string | null }
+    actorUserId: string
+  }): Promise<boolean> {
+    const [claim] = await transaction<{
+      attemptId: string; taskId: string; agentMemberId: string; note: string; deliverables: string[]
+    }[]>`
+      select attempt_id as "attemptId", task_id as "taskId", agent_member_id as "agentMemberId",
+             completion_note as note, deliverable_file_ids as deliverables
+        from project_task_completion_claims
+       where tenant_id = ${tenantId} and run_id = ${input.run.id} and outcome is null
+       for update
+    `
+    if (!claim) return false
+    const discard = async (reason: string) => {
+      await transaction`
+        update project_task_completion_claims
+           set outcome = 'discarded', discard_reason = ${reason}, resolved_at = now()
+         where tenant_id = ${tenantId} and run_id = ${input.run.id}
+      `
+      return false
+    }
+    if (input.status !== 'succeeded') return discard('run_failed')
+    const [latest] = await transaction<{ id: string }[]>`
+      select id from run_attempts where tenant_id = ${tenantId} and run_id = ${input.run.id}
+       order by attempt_no desc limit 1
+    `
+    if (latest?.id !== claim.attemptId) return discard('stale_attempt')
+    if (claim.taskId !== input.taskId) return discard('task_changed')
+    const task = await this.lockTask(transaction, input.workspaceId, input.taskId)
+    if (task.status === 'done') return discard('already_done')
+    if (!isManualSchedule(task.schedule)) return discard('not_manual')
+    if (task.assigneeType !== 'agent' || task.assigneeAgentMemberId !== claim.agentMemberId) return discard('assignee_changed')
+    // 交付文件在收尾时再校验一次：登记后文件被移除的不作为交付文件。
+    const deliverables = await this.activeWorkspaceFiles(transaction, input.workspaceId, claim.deliverables)
+    await transaction`
+      update project_tasks
+         set status = 'done', completion_note = ${claim.note}, completed_by = ${input.actorUserId},
+             completed_at = now(), updated_at = now(),
+             schedule_state = case when schedule is null then schedule_state else 'stopped' end,
+             schedule_reason = case when schedule is null then schedule_reason else 'completed' end,
+             next_slot_utc = null
+       where tenant_id = ${tenantId} and id = ${input.taskId}
+    `
+    await this.replaceTaskFiles(transaction, input.taskId, 'deliverable', deliverables)
+    const agentName = await assigneeName(transaction, 'agent', claim.agentMemberId)
+    await this.recordCompletion(transaction, {
+      workspaceId: input.workspaceId, taskId: input.taskId, sessionId: task.sessionId,
+      actorUserId: input.actorUserId, notificationActorUserId: null,
+      note: claim.note, deliverables,
+      via: { agentMemberId: claim.agentMemberId, agentName: agentName ?? '', runId: input.run.id },
+      agentJudged: true,
+    })
+    await transaction`
+      update project_task_completion_claims set outcome = 'applied', resolved_at = now()
+       where tenant_id = ${tenantId} and run_id = ${input.run.id}
+    `
+    return true
   }
 
   /**
@@ -946,8 +1094,9 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
   // ---------------------------------------------------------------------------
 
   async resolveTaskThread(sessionId: string): Promise<ProjectTaskThread | null> {
-    const [row] = await this.database<{ taskId: string; workspaceId: string; agentMemberId: string; status: ProjectTaskStatus }[]>`
-      select id as "taskId", workspace_id as "workspaceId", assignee_agent_member_id as "agentMemberId", status
+    const [row] = await this.database<{ taskId: string; workspaceId: string; agentMemberId: string; status: ProjectTaskStatus; manual: boolean }[]>`
+      select id as "taskId", workspace_id as "workspaceId", assignee_agent_member_id as "agentMemberId", status,
+             coalesce(schedule->>'kind', 'manual') = 'manual' as manual
         from project_tasks
        where tenant_id = ${tenantId} and session_id = ${sessionId} and removed_at is null
          and assignee_type = 'agent'
@@ -958,6 +1107,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
       taskId: row.taskId,
       agentMemberId: row.agentMemberId,
       status: row.status,
+      manual: row.manual,
       projectContext: brief ? {
         brief: {
           version_id: brief.versionId,
@@ -1053,7 +1203,11 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
           select workspace_id as "workspaceId" from project_tasks
            where tenant_id = ${tenantId} and session_id = ${sessionId} and removed_at is null and assignee_type = 'agent'
         `
-        if (!owner) return
+        // 任务已移除（或已改为员工任务）：本次执行的完成登记不再生效，丢弃而不是悬而未决（TK-S3 4.2 第 3 步）。
+        if (!owner) {
+          if (run) await discardCompletionClaim(transaction, run.id, 'task_removed')
+          return
+        }
         await transaction`
           select id from workspaces where tenant_id = ${tenantId} and id = ${owner.workspaceId} for key share
         `
@@ -1069,7 +1223,10 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
            where tenant_id = ${tenantId} and session_id = ${sessionId} and removed_at is null and assignee_type = 'agent'
            for update
         `
-        if (!task) return
+        if (!task) {
+          if (run) await discardCompletionClaim(transaction, run.id, 'task_removed')
+          return
+        }
         if (status === 'succeeded') {
           if (task.failures !== 0) {
             await transaction`
@@ -1104,6 +1261,10 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
           select id from users where tenant_id = ${tenantId} and id = ${run.requestedBy}
         ` : []
         const actorUserId = requester?.id ?? task.setBy ?? task.createdBy
+        // TK-S3：本次执行的完成登记（Agent 自主完成）在收尾时按条件生效或丢弃。
+        const completedNow = await this.resolveCompletionClaim(transaction, {
+          workspaceId: task.workspaceId, taskId: task.id, status, run, actorUserId,
+        })
         const agentName = await assigneeName(transaction, 'agent', task.agentMemberId)
         // 执行成功：取最终回复的首句写入当前进展（“无变化”回复、空回复与已完成的任务不改；失败与停止保留原进展）。
         // TK-S1（优化方案 4.4）：自动进展只改任务字段，不写任务事件；内容相同（如结束通知重复到达）不改。
@@ -1114,7 +1275,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
            where tenant_id = ${tenantId} and workspace_id = ${task.workspaceId} and dedupe_key = ${`project-task-run:${run.id}`}
            limit 1
         `
-        const summary = !seen && status === 'succeeded' && task.status !== 'done' ? progressFromReply(run.output ?? '') : null
+        const summary = !seen && !completedNow && status === 'succeeded' && task.status !== 'done' ? progressFromReply(run.output ?? '') : null
         const changed = summary ? await transaction<{ id: string }[]>`
           update project_tasks
              set progress = ${summary}, progress_updated_at = now(), progress_updated_by = ${actorUserId},
@@ -1459,6 +1620,20 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
     }
   }
 
+  /** 仍有效的本空间共享文件版本（收尾时复核 Agent 登记的交付文件；已移除的去掉）。 */
+  private async activeWorkspaceFiles(transaction: DatabaseTransaction, workspaceId: string, fileObjectIds: string[]): Promise<string[]> {
+    if (!fileObjectIds.length) return []
+    const rows = await transaction<{ fileObjectId: string }[]>`
+      select v.file_object_id as "fileObjectId"
+        from workspace_file_versions v
+        join workspace_files f on f.tenant_id = v.tenant_id and f.id = v.logical_file_id
+       where v.tenant_id = ${tenantId} and f.workspace_id = ${workspaceId} and f.status = 'active'
+         and v.file_object_id in ${transaction(fileObjectIds)}
+    `
+    const found = new Set(rows.map(row => row.fileObjectId))
+    return fileObjectIds.filter(id => found.has(id))
+  }
+
   private async replaceTaskFiles(
     transaction: DatabaseTransaction,
     taskId: string,
@@ -1757,6 +1932,15 @@ function parseFileIds(value: unknown, field: string): string[] {
   const ids = [...new Set(value.map(id => (id as string).trim()))]
   if (ids.length > 5) throw requestInvalid(`${field}最多 5 个`)
   return ids
+}
+
+/** TK-S3：丢弃一次执行尚未收尾的完成登记并记下原因。 */
+async function discardCompletionClaim(transaction: DatabaseTransaction, runId: string, reason: string) {
+  await transaction`
+    update project_task_completion_claims
+       set outcome = 'discarded', discard_reason = ${reason}, resolved_at = now()
+     where tenant_id = ${tenantId} and run_id = ${runId} and outcome is null
+  `
 }
 
 /**

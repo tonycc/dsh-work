@@ -251,6 +251,7 @@ const taskStatusLabels: Record<string, string> = { todo: '未开始', in_progres
 function taskEventLabel(item: Extract<WorkspaceTimelineItem, { kind: 'task' }>) {
   const actor = item.actorName ?? '成员'
   if (item.event === 'created') return `${actor} 创建了任务`
+  if (item.event === 'completed' && item.agentJudged && item.viaAgentName) return `${item.viaAgentName} 判断任务已完成`
   if (item.event === 'completed') return `${actor} 标记任务完成`
   if (item.event === 'edited') return `${actor} 修改了任务`
   if (item.event === 'reassigned') return `${actor} 改派了任务`
@@ -623,7 +624,7 @@ onBeforeUnmount(() => {
                 <header class="collab-task-card__head">
                   <span class="collab-task-card__icon" aria-hidden="true"><el-icon><Document /></el-icon></span>
                   <span class="collab-task-card__event">{{ taskEventLabel(item) }}</span>
-                  <span v-if="item.viaAgentName" class="collab-task-card__via">经 {{ item.viaAgentName }}</span>
+                  <span v-if="item.viaAgentName && !item.agentJudged" class="collab-task-card__via">经 {{ item.viaAgentName }}</span>
                   <span class="collab-task-card__time">{{ formatTime(item.at) }}</span>
                 </header>
                 <button type="button" class="collab-task-card__body" :aria-label="`打开任务：${item.task.title}`" @click="openTask(item)">

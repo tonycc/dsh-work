@@ -224,7 +224,7 @@ export interface DshAcpRuntimeAdapterConfiguration {
   proposeMemory?: (input: Record<string, unknown>, manifest: RuntimeManifest, signal: AbortSignal) => Promise<unknown>
   /** 项目空间 S6：Agent 查看与维护项目任务。 */
   projectTaskTool?: (
-    name: 'project_tasks_list' | 'project_task_get' | 'project_task_create' | 'project_task_update',
+    name: 'project_tasks_list' | 'project_task_get' | 'project_task_create' | 'project_task_update' | 'project_task_mark_done',
     input: Record<string, unknown>,
     manifest: RuntimeManifest,
     signal: AbortSignal,
@@ -821,7 +821,7 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
         if (!handle) throw dependencyUnavailable('Skill 创建工具不可用：未配置 Skill 提交服务')
         registerPlatformTool(name, async input => handle(name, input, record.manifest, workspaceDirectory))
       }
-      const projectTaskNames = ['project_tasks_list', 'project_task_get', 'project_task_create', 'project_task_update'] as const
+      const projectTaskNames = ['project_tasks_list', 'project_task_get', 'project_task_create', 'project_task_update', 'project_task_mark_done'] as const
       for (const name of projectTaskNames) {
         if (!record.manifest.tools.some(tool => tool.id === name)) continue
         const handle = this.configuration.projectTaskTool

@@ -157,6 +157,8 @@ test('回滚兼容：删除 0022 对象后旧结构与个人数据完整，重�
     alter table project_tasks drop constraint if exists project_tasks_assignee_agent_member_fk;
     alter table project_tasks drop constraint if exists project_tasks_completed_by_fk;
     alter table project_tasks drop constraint if exists project_tasks_removed_by_fk;
+    -- 0179（TK-S3 完成登记）有外键指向 workspace_agent_members：整表随之回滚，重新升级时由 0179 重建（纯新增表）。
+    drop table if exists project_task_completion_claims;
     drop table if exists workspace_agent_members;
     alter table agents drop column if exists allow_workspace_join;
     alter table workspaces drop column if exists team_auth_revision;
@@ -166,7 +168,8 @@ test('回滚兼容：删除 0022 对象后旧结构与个人数据完整，重�
       '0025_workspace_file_versions.sql',
       '0026_workspace_activity.sql',
       '0028_runs_and_usage_indexes.sql',
-      '0091_project_task_references.sql'
+      '0091_project_task_references.sql',
+      '0179_project_task_completion_claims.sql'
     );
   `)
 
@@ -194,6 +197,11 @@ test('回滚兼容：删除 0022 对象后旧结构与个人数据完整，重�
     '0028（runs 活动索引与每 attempt 唯一索引，纯新增）必须能被重放',
   )
   assert.equal(reappliedVersions.some(version => version < '0022'), false)
+  assert.ok(reappliedVersions.includes('0179_project_task_completion_claims.sql'), '0179（纯新增表）回滚后必须能被重放')
+  const [claimsTable] = await database<{ claims: string | null }[]>`
+    select to_regclass('public.project_task_completion_claims')::text as claims
+  `
+  assert.equal(claimsTable?.claims, 'project_task_completion_claims')
   // 动态与通知状态两张表在重放后必须回来（0026 不依赖任何既有表结构变更）。
   const [activityTables] = await database<{ activity: string | null; notifications: string | null }[]>`
     select to_regclass('public.workspace_activity_events')::text as activity,
