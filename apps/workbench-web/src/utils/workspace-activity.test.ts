@@ -191,6 +191,10 @@ describe('任务类动态文案', () => {
       .toBe('林岚 更新了任务“核对库存”的进展')
     expect(describeWorkspaceActivity({ kind: 'project_task_completed', actorDisplayName: '林岚', taskTitle: '核对库存' }))
       .toBe('林岚 完成了任务“核对库存”')
+    expect(describeWorkspaceActivity({
+      kind: 'project_task_completed', actorDisplayName: '林岚', taskTitle: '核对库存',
+      safeMetadata: { agentJudged: true, viaAgentName: '研究助手' },
+    })).toBe('研究助手 判断任务“核对库存”已完成')
   })
 
   it('任务已移除或名称越界时降级为中性文案', () => {

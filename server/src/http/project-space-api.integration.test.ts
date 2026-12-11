@@ -25,6 +25,7 @@ import type {
 import { PostgresContentService } from '../modules/workbench/application/postgres-content-service.ts'
 import { PostgresConversationRepository } from '../modules/workbench/application/postgres-conversation-repository.ts'
 import { PostgresProjectService } from '../modules/workbench/application/postgres-project-service.ts'
+import { ProjectTaskTools } from '../modules/workbench/application/project-task-tools.ts'
 import { PostgresWorkspaceAgentMemberService } from '../modules/workbench/application/postgres-workspace-agent-member-service.ts'
 import type { DatabaseClient } from '../infrastructure/postgres/database.ts'
 import { createThrowawayDatabase, type ThrowawayDatabase } from '../infrastructure/postgres/test-database.ts'
@@ -300,6 +301,94 @@ test('Agent 任务：启动生成任务线程并带上当前简报，线程内�
   assert.equal((await api('POST', `${base}/sessions/${running.sessionId}/runs`, {
     as: ws.other, body: { prompt: '换个 Agent', idempotencyKey: `wrong-${task.id}`, workspaceAgentMemberId: otherAgent },
   })).status, 422)
+})
+
+test('TK-S3 Agent 自主完成：手动任务由成员发起的执行装配 project_task_mark_done，成功收尾时才标记完成', async () => {
+  const ws = await seedSpace('markdone')
+  const agentMemberId = await joinAgent(ws, 'markdone')
+  const tools = new ProjectTaskTools(projects, database)
+  const signal = new AbortController().signal
+  const createAgentTask = async (title: string, schedule?: unknown) => {
+    const created = await api('POST', `${base}/workspaces/${ws.id}/project-tasks`, {
+      as: ws.member, body: { title, assignee: { type: 'agent', id: agentMemberId }, ...(schedule ? { schedule } : {}) },
+    })
+    assert.equal(created.status, 201, JSON.stringify(created.body))
+    return created.body.data as TaskView
+  }
+  const start = async (task: TaskView) => {
+    const started = await api('POST', `${base}/workspaces/${ws.id}/project-tasks/${task.id}/start`, {
+      as: ws.member, body: { idempotencyKey: `markdone-${task.id}-${randomUUID()}` },
+    })
+    assert.equal(started.status, 202, JSON.stringify(started.body))
+    const runId = (started.body.data as TaskView).latestRunId!
+    return { runId, manifest: await waitForManifest(runId) }
+  }
+  const claimOf = async (runId: string) => (await database<{ outcome: string | null; reason: string | null }[]>`
+    select outcome, discard_reason as reason from project_task_completion_claims where tenant_id = ${tenantId} and run_id = ${runId}`)[0]
+
+  // 1. 成功收尾：Agent 登记后任务仍在进行中；执行成功后标记完成，记 Agent 判断，跟进人（即发起成员本人）也收到通知。
+  const task = await createAgentTask('汇总本周退货原因')
+  const first = await start(task)
+  assert.ok(first.manifest.tools.some(tool => tool.id === 'project_task_mark_done'), '手动任务、成员发起的执行装配')
+  const registered = await tools.markDone({ completionNote: '已汇总 3 类退货原因' }, first.manifest, signal) as { registered: boolean }
+  assert.equal(registered.registered, true)
+  assert.equal((await taskById(ws, task.id)).status, 'in_progress', '登记时不改状态')
+  runtime.releaseAll()
+  await waitForRun(first.runId)
+  await waitForCondition(async () => (await taskById(ws, task.id)).status === 'done')
+  const done = await taskById(ws, task.id)
+  assert.equal(done.completionNote, '已汇总 3 类退货原因')
+  assert.notEqual(done.progress, '项目空间测试回答', '完成时不再写当前进展')
+  assert.equal((await claimOf(first.runId))?.outcome, 'applied')
+  const events = (await api('GET', `${base}/workspaces/${ws.id}/project-tasks/${task.id}/events`, { as: ws.member })).body.data as Array<{ kind: string; actor: { userId: string }; metadata: Record<string, unknown> }>
+  const completed = events.find(event => event.kind === 'completed')
+  assert.equal(completed?.actor.userId, ws.member, '操作人记为发起执行的成员')
+  assert.equal(completed?.metadata['agentJudged'], true)
+  assert.equal((completed?.metadata['via'] as { runId?: string } | undefined)?.runId, first.runId)
+  const [notified] = await database<{ count: number }[]>`
+    select count(*)::int as count from user_notifications
+     where tenant_id = ${tenantId} and recipient_user_id = ${ws.member} and kind = 'task_completed' and object_id = ${task.id} and actor_user_id is null`
+  assert.equal(notified!.count, 1, '跟进人就是发起成员本人时也收到')
+  // 已完成后不能再登记。
+  await assert.rejects(tools.markDone({ completionNote: '再来一次' }, first.manifest, signal), /任务已完成/)
+
+  // 2. 执行失败：丢弃登记，不改状态。
+  const failing = await createAgentTask('核对返利口径')
+  const second = await start(failing)
+  await tools.markDone({ completionNote: '已核对' }, second.manifest, signal)
+  runtime.failAll()
+  await waitForRun(second.runId)
+  await waitForCondition(async () => (await claimOf(second.runId))?.outcome === 'discarded')
+  assert.equal((await claimOf(second.runId))?.reason, 'run_failed')
+  assert.equal((await taskById(ws, failing.id)).status, 'in_progress')
+
+  // 3. 执行中改成定时规则：收尾时丢弃登记。
+  const switching = await createAgentTask('整理供应商名单')
+  const third = await start(switching)
+  await tools.markDone({ completionNote: '名单已整理' }, third.manifest, signal)
+  const patched = await api('PATCH', `${base}/workspaces/${ws.id}/project-tasks/${switching.id}`, {
+    as: ws.member, body: { schedule: { kind: 'daily', timeOfDay: '09:00', timezone: 'Asia/Shanghai' } },
+  })
+  assert.equal(patched.status, 200, JSON.stringify(patched.body))
+  runtime.releaseAll()
+  await waitForRun(third.runId)
+  await waitForCondition(async () => (await claimOf(third.runId))?.outcome === 'discarded')
+  assert.equal((await claimOf(third.runId))?.reason, 'not_manual')
+  assert.equal((await taskById(ws, switching.id)).status, 'in_progress')
+
+  // 4. 定时任务的执行不装配，直接调用也被拒绝；交付文件只能是本空间文件。
+  const scheduled = await createAgentTask('每日库存预警', { kind: 'daily', timeOfDay: '09:00', timezone: 'Asia/Shanghai' })
+  const fourth = await start(scheduled)
+  assert.equal(fourth.manifest.tools.some(tool => tool.id === 'project_task_mark_done'), false, '定时任务不装配')
+  await assert.rejects(tools.markDone({ completionNote: '已预警' }, fourth.manifest, signal), /定时执行的任务不会被自动完成/)
+  runtime.releaseAll()
+  await waitForRun(fourth.runId)
+  const fileCheck = await createAgentTask('出具周报')
+  const fifth = await start(fileCheck)
+  await assert.rejects(tools.markDone({ completionNote: '周报已出', deliverableFileIds: ['file-not-here'] }, fifth.manifest, signal), /只能引用本空间有效的共享文件/)
+  await assert.rejects(tools.markDone({ completionNote: '长'.repeat(501) }, fifth.manifest, signal), /500/)
+  runtime.releaseAll()
+  await waitForRun(fifth.runId)
 })
 
 test('任务线程：停止执行后标注由谁停止', async () => {

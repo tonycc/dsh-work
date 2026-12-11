@@ -178,6 +178,20 @@ export const platformToolContracts = {
     outputSchema: objectOutput,
     effect: 'write', retryPolicy: 'never', concurrencyPolicy: 'serialized', timeoutMs: 30_000,
   }),
+  // TK-S3：Agent 自主完成。只登记，执行成功收尾时由平台标记完成；写入不重试，同一次执行再次调用替换上一条登记。
+  project_task_mark_done: contract({
+    description: 'Declare that the project task of this task conversation is done. Call it only when everything the task description asks for has been delivered in this run. Do not call it when you still need information or a decision from a member, when the result is partial, or when you are unsure; say what is missing in your reply instead. It does not change the task immediately: the platform marks the task done only after this run finishes successfully, and discards the declaration if the run fails or is stopped. completionNote (1-500 characters, plain text) tells the members what was delivered. deliverableFileIds are optional file version ids of this project space\'s shared files to attach as deliverables. Calling it again in the same run replaces the previous declaration.',
+    inputSchema: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        completionNote: { type: 'string', minLength: 1, maxLength: 500 },
+        deliverableFileIds: { type: 'array', maxItems: 5, items: { type: 'string', minLength: 1, maxLength: 160 } },
+      },
+      required: ['completionNote'],
+    },
+    outputSchema: objectOutput,
+    effect: 'write', retryPolicy: 'never', concurrencyPolicy: 'serialized', timeoutMs: 30_000,
+  }),
   // 推荐 AI 同事（功能规则 2.4）：目录只读可重试；推荐写入不重试，同一 Attempt 再次调用替换上一组。
   list_colleague_agents: contract({
     description: 'List the other AI colleagues (Agents) the employee you are talking with can use right now: agentId, name, description and example prompts. Use it before recommend_agents. It never includes yourself and never reveals Agents the employee cannot use.',
@@ -447,7 +461,7 @@ export function platformToolsForPurpose(purpose: AdminRunPurpose): RuntimeManife
  * 它们都不进入任何管理或系统运行。
  */
 const projectTaskTools = new Set<string>([
-  'project_tasks_list', 'project_task_get', 'project_task_create', 'project_task_update',
+  'project_tasks_list', 'project_task_get', 'project_task_create', 'project_task_update', 'project_task_mark_done',
   'list_colleague_agents', 'recommend_agents',
   'list_available_skills', 'skill_draft_save',
   'knowledge_search',

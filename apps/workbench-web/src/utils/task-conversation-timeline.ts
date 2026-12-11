@@ -86,6 +86,9 @@ function viaSuffix(event: ProjectTaskEvent) {
 }
 
 export function describeTaskEvent(event: ProjectTaskEvent) {
+  if (event.kind === 'completed' && event.metadata.agentJudged && event.metadata.via?.agentName) {
+    return `${event.metadata.via.agentName} 判断任务已完成`
+  }
   if (event.kind === 'completed') return `${event.actor.displayName} 标记完成${viaSuffix(event)}`
   // S4：执行规则与定时执行的系统记录；定时类记录的 actor 只是归因人，不展示。
   if (event.kind === 'schedule_changed') return `${event.actor.displayName} 将执行规则改为${scheduleLabel(event.metadata.schedule ?? null)}`

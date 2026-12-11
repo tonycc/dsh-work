@@ -351,6 +351,33 @@ test.describe('PS-E2E-08 执行规则（项目空间 S4）', () => {
 
 })
 
+// TK-S3：手动执行的 Agent 任务由 Agent 在执行中判断已完成（合成 Runtime 经工具处理器调用 project_task_mark_done）。
+test.describe('PS-E2E-12 Agent 自主完成（TK-S3）', () => {
+  test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00002' } })
+
+  test('立即执行后 Agent 判断已完成，执行成功收尾时任务进入已完成', async ({ page }) => {
+    const seed = await loadSeed(page)
+    const title = uniqueTitle('PS-E2E-12 P1-判断完成')
+    const created = await page.request.post(`/api/workbench/v1/workspaces/${seed.workspaceId}/project-tasks`, {
+      data: { title, assignee: { type: 'agent', id: seed.agentMemberId } },
+    })
+    expect(created.ok()).toBeTruthy()
+    const taskId = (await created.json()).data.id as string
+
+    await page.goto(`/c/chats/group/${seed.workspaceId}/tasks/${taskId}`)
+    await expect(page.getByTestId('project-task-detail-status')).toHaveText('未开始')
+    await page.getByTestId('project-task-primary-start').click()
+    await expect(page.getByTestId('task-conversation-event').filter({ hasText: '项目空间助手 判断任务已完成' }))
+      .toHaveCount(1, { timeout: 20_000 })
+    await expect(page.getByTestId('project-task-detail-status')).toHaveText('已完成')
+    await expect(page.getByTestId('project-task-fact-done')).toBeVisible()
+
+    const task = (await (await page.request.get(`/api/workbench/v1/workspaces/${seed.workspaceId}/project-tasks/${taskId}`)).json()).data as { status: string; completionNote: string | null }
+    expect(task.status).toBe('done')
+    expect(task.completionNote).toBe('P1 合成：任务要求的内容已全部交付')
+  })
+})
+
 test.describe('MODE-E2E-09/10 群聊（S5d）', () => {
   test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00002' } })
 

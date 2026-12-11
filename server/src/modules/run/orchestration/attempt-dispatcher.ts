@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { assertRuntimeModelRequirements } from '../../runtime/execution-capabilities.ts'
 import type { RuntimeManifest } from '../../runtime/runtime-types.ts'
 import { compileRuntimeManifest } from '../../runtime/manifest-compiler.ts'
-import { agentRecommendationToolNames, artifactVerificationToolNames, askUserToolNames, proposePlanToolNames, builtinToolReference, executionToolNames, knowledgeSearchToolNames, projectTaskToolNames, skillCreationToolNames } from '../../runtime/builtin-tools.ts'
+import { agentRecommendationToolNames, artifactVerificationToolNames, askUserToolNames, proposePlanToolNames, builtinToolReference, executionToolNames, knowledgeSearchToolNames, projectTaskToolNames, projectTaskMarkDoneToolNames, skillCreationToolNames } from '../../runtime/builtin-tools.ts'
 import type { PreparedRuntimeFile } from '../../workbench/application/postgres-content-service.ts'
 import type { RuntimeAuthorizationDecision } from '../../authorization/postgres-authorization-service.ts'
 import { authorizationDenied } from '../../../domain/authorization-errors.ts'
@@ -189,6 +189,9 @@ export class AttemptDispatcher {
             enabled: agent.projectTasksEnabled,
             mode: input.projectTaskToolMode ?? 'none',
           })
+        : []),
+      ...(!input.purpose
+        ? projectTaskMarkDoneToolNames({ mode: input.projectTaskToolMode ?? 'none', thread })
         : []),
       ...(!input.purpose
         ? agentRecommendationToolNames({

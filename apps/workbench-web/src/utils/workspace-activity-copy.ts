@@ -144,8 +144,11 @@ export function describeWorkspaceActivity(input: WorkspaceActivityDescriptor): s
       if (task) return agentTask ? `${actor} 创建了 Agent ${task}` : `${actor} 创建了${task}`
       return agentTask ? `${actor} 创建了一项 Agent 任务` : `${actor} 创建了一项任务`
     }
-    case 'project_task_completed':
+    case 'project_task_completed': {
+      const judgedBy = metadata['agentJudged'] === true ? nameValue(metadata['viaAgentName']) : ''
+      if (judgedBy) return task ? `${judgedBy} 判断${task}已完成` : `${judgedBy} 判断一项任务已完成`
       return task ? `${actor} 完成了${task}` : `${actor} 完成了一项任务`
+    }
     case 'project_task_reassigned': {
       const assignee = nameValue(metadata['assigneeName'])
       if (task && assignee) return `${actor} 把${task}改派给 ${assignee}`

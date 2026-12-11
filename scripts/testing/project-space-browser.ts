@@ -10,6 +10,7 @@ import { envelope } from '../../server/src/http/router.ts'
 import { personalWorkbenchFixture, testTenant } from '../../server/src/infrastructure/postgres/personal-workbench-test-fixture.ts'
 import { PersonalBrowserRuntime } from '../../server/src/infrastructure/postgres/personal-browser-runtime.ts'
 import { publishDraftWithSealedTrial } from '../../server/src/infrastructure/postgres/test-release-fixture.ts'
+import { ProjectTaskTools } from '../../server/src/modules/workbench/application/project-task-tools.ts'
 
 const port = Number(process.env.DSH_WORK_SERVER_PORT ?? 4394)
 const runtime = new PersonalBrowserRuntime()
@@ -34,6 +35,14 @@ runtime.hooks.registerArtifact = async manifest => {
     values(${artifact},${testTenant},${manifest.workspace_id},${manifest.session_id},${name},'text',${manifest.user_context.user_id})`
   await fixture.db.client`insert into artifact_versions(id,tenant_id,artifact_id,version_no,file_object_id,source_run_id,source_attempt_id)
     values(${randomUUID()},${testTenant},${artifact},1,${file.id},${manifest.run_id},${manifest.attempt_id})`
+}
+
+// TK-S3：带 `P1-判断完成` 的执行经项目任务工具处理器调用 project_task_mark_done（合成 Runtime，非真实 DSH）。
+// 没有装配该工具时抛错，执行按失败收尾，旅程据此能发现装配回归。
+runtime.hooks.markTaskDone = async manifest => {
+  if (!manifest.tools.some(tool => tool.id === 'project_task_mark_done')) throw new Error('本次执行没有装配 project_task_mark_done')
+  await new ProjectTaskTools(fixture.projects!, fixture.db.client)
+    .markDone({ completionNote: 'P1 合成：任务要求的内容已全部交付' }, manifest, new AbortController().signal)
 }
 
 const { db, content, agents } = fixture

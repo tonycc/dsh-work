@@ -129,6 +129,37 @@ export class ProjectTaskTools {
     return { task: summarizeTask(task!) }
   }
 
+  /**
+   * TK-S3：project_task_mark_done。只登记“本次执行认为任务已完成”，执行成功收尾时才由平台标记完成。
+   * 只作用于本次执行所在任务对话的任务；是否满足条件（手动规则、未完成、仍由本 Agent 负责）由任务服务复核。
+   */
+  async markDone(input: Record<string, unknown>, manifest: RuntimeManifest, signal: AbortSignal) {
+    this.assertAlive(signal)
+    const { workspaceId, actorUserId } = this.requireEmployeeContext(manifest)
+    const sessionId = manifest.session_id?.trim()
+    if (!sessionId) throw toolPreconditionFailed('project_task_mark_done 只能在任务对话的执行中调用')
+    const via = await this.requireVia(manifest)
+    try {
+      const claim = await this.projects.registerCompletionClaim({
+        workspaceId, sessionId, runId: manifest.run_id, attemptId: manifest.attempt_id, actorUserId,
+        agentMemberId: via.agentMemberId,
+        completionNote: input['completionNote'],
+        deliverableFileIds: input['deliverableFileIds'],
+      })
+      return {
+        registered: true,
+        task: { id: claim.taskId, title: claim.title },
+        message: '已登记：本次执行成功结束后，任务会标记为已完成；执行失败或被停止时不生效。',
+      }
+    } catch (error) {
+      const typed = error as { status?: unknown; message?: unknown }
+      if (typeof typed.status === 'number' && typed.status >= 400 && typed.status < 500) {
+        throw toolPreconditionFailed(typeof typed.message === 'string' ? typed.message : '不能标记完成')
+      }
+      throw error
+    }
+  }
+
   private requireEmployeeContext(manifest: RuntimeManifest) {
     if (manifest.purpose) {
       throw toolPreconditionFailed('项目任务工具不能用于系统或管理运行')
