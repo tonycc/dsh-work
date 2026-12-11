@@ -18,6 +18,7 @@ import type { RuntimeManifest } from '../../runtime/runtime-types.ts'
 import type { SessionAuthorizationContext } from '../../authorization/postgres-authorization-service.ts'
 import { activityTransitionToken, recordWorkspaceActivity } from './workspace-activity-writer.ts'
 import { progressFromMessage, progressFromReply } from './project-task-progress.ts'
+import { isManualSchedule } from './project-task-schedule-kind.ts'
 import { recordUserNotification } from '../../notification/user-notification-writer.ts'
 import { workspaceStateConflict } from './workspace-state-conflict-error.ts'
 import type { ClientTerminal } from '../../../domain/usage-analytics.ts'
@@ -812,7 +813,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
       if (task.assigneeType !== 'agent' || task.assigneeAgentMemberId !== input.agentMemberId) {
         throw workspaceStateConflict('任务已不由本 Agent 负责，不能标记完成')
       }
-      if (task.schedule?.kind !== 'manual') throw workspaceStateConflict('定时执行的任务不会被自动完成')
+      if (!isManualSchedule(task.schedule)) throw workspaceStateConflict('定时执行的任务不会被自动完成')
       if (task.status === 'done') throw workspaceStateConflict('任务已完成')
       await this.assertWorkspaceFiles(transaction, input.workspaceId, deliverables, 'deliverable')
       await transaction`
@@ -869,7 +870,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
     if (claim.taskId !== input.taskId) return discard('task_changed')
     const task = await this.lockTask(transaction, input.workspaceId, input.taskId)
     if (task.status === 'done') return discard('already_done')
-    if (task.schedule?.kind !== 'manual') return discard('not_manual')
+    if (!isManualSchedule(task.schedule)) return discard('not_manual')
     if (task.assigneeType !== 'agent' || task.assigneeAgentMemberId !== claim.agentMemberId) return discard('assignee_changed')
     // 交付文件在收尾时再校验一次：登记后文件被移除的不作为交付文件。
     const deliverables = await this.activeWorkspaceFiles(transaction, input.workspaceId, claim.deliverables)
@@ -1202,7 +1203,11 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
           select workspace_id as "workspaceId" from project_tasks
            where tenant_id = ${tenantId} and session_id = ${sessionId} and removed_at is null and assignee_type = 'agent'
         `
-        if (!owner) return
+        // 任务已移除（或已改为员工任务）：本次执行的完成登记不再生效，丢弃而不是悬而未决（TK-S3 4.2 第 3 步）。
+        if (!owner) {
+          if (run) await discardCompletionClaim(transaction, run.id, 'task_removed')
+          return
+        }
         await transaction`
           select id from workspaces where tenant_id = ${tenantId} and id = ${owner.workspaceId} for key share
         `
@@ -1218,7 +1223,10 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
            where tenant_id = ${tenantId} and session_id = ${sessionId} and removed_at is null and assignee_type = 'agent'
            for update
         `
-        if (!task) return
+        if (!task) {
+          if (run) await discardCompletionClaim(transaction, run.id, 'task_removed')
+          return
+        }
         if (status === 'succeeded') {
           if (task.failures !== 0) {
             await transaction`
@@ -1924,6 +1932,15 @@ function parseFileIds(value: unknown, field: string): string[] {
   const ids = [...new Set(value.map(id => (id as string).trim()))]
   if (ids.length > 5) throw requestInvalid(`${field}最多 5 个`)
   return ids
+}
+
+/** TK-S3：丢弃一次执行尚未收尾的完成登记并记下原因。 */
+async function discardCompletionClaim(transaction: DatabaseTransaction, runId: string, reason: string) {
+  await transaction`
+    update project_task_completion_claims
+       set outcome = 'discarded', discard_reason = ${reason}, resolved_at = now()
+     where tenant_id = ${tenantId} and run_id = ${runId} and outcome is null
+  `
 }
 
 /**

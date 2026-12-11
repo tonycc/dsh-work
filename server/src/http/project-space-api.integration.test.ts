@@ -376,6 +376,16 @@ test('TK-S3 Agent 自主完成：手动任务由成员发起的执行装配 proj
   assert.equal((await claimOf(third.runId))?.reason, 'not_manual')
   assert.equal((await taskById(ws, switching.id)).status, 'in_progress')
 
+  // 3c. 执行中任务被移除：收尾时丢弃登记（不悬而未决）。
+  const removing = await createAgentTask('核对样品寄送')
+  const removingRun = await start(removing)
+  await tools.markDone({ completionNote: '样品已寄出' }, removingRun.manifest, signal)
+  await database`update project_tasks set removed_at = now(), removed_by = ${ws.member} where tenant_id = ${tenantId} and id = ${removing.id}`
+  runtime.releaseAll()
+  await waitForRun(removingRun.runId)
+  await waitForCondition(async () => (await claimOf(removingRun.runId))?.outcome === 'discarded')
+  assert.equal((await claimOf(removingRun.runId))?.reason, 'task_removed')
+
   // 4. 定时任务的执行不装配，直接调用也被拒绝；交付文件只能是本空间文件。
   const scheduled = await createAgentTask('每日库存预警', { kind: 'daily', timeOfDay: '09:00', timezone: 'Asia/Shanghai' })
   const fourth = await start(scheduled)
@@ -389,6 +399,16 @@ test('TK-S3 Agent 自主完成：手动任务由成员发起的执行装配 proj
   await assert.rejects(tools.markDone({ completionNote: '长'.repeat(501) }, fifth.manifest, signal), /500/)
   runtime.releaseAll()
   await waitForRun(fifth.runId)
+
+  // 5. 完成登记不挡住删除空间、任务、执行与 Agent 成员：除租户外的外键全部级联（未处理的登记随之删除）。
+  //    空间本身的硬删除另受任务事件、执行事件等既有表的外键限制，与本表无关。
+  const foreignKeys = await database<{ table: string; action: string }[]>`
+    select confrelid::regclass::text as table, confdeltype as action from pg_constraint
+     where conrelid = 'project_task_completion_claims'::regclass and contype = 'f'`
+  assert.deepEqual(
+    Object.fromEntries(foreignKeys.map(row => [row.table, row.action])),
+    { tenants: 'a', runs: 'c', run_attempts: 'c', project_tasks: 'c', workspace_agent_members: 'c' },
+  )
 })
 
 test('任务线程：停止执行后标注由谁停止', async () => {
