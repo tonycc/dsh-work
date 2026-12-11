@@ -149,6 +149,17 @@ export function registerProjectRoutes(
     }), 'postgres')
   })
 
+  // TK-S2：更改跟进人（默认创建人）；成员都可更改。
+  router.put(`${basePath}/workspaces/:workspaceId/project-tasks/:taskId/follower`, async (request, context) => {
+    const identity = requireRequestIdentity(context, 'workbench')
+    const workspaceId = context.params['workspaceId'] ?? ''
+    await requireTeamActor(authorization, identity, workspaceId, [...allRoles], projectOnly)
+    const body = await readObject(request)
+    return envelope('workbench', await projects.setTaskFollower(workspaceId, context.params['taskId'] ?? '', identity.userId, {
+      userId: body.userId,
+    }), 'postgres')
+  })
+
   // S4：恢复因连续失败或规则设置人失效而暂停的定时执行。
   router.post(`${basePath}/workspaces/:workspaceId/project-tasks/:taskId/schedule/resume`, async (_request, context) => {
     const identity = requireRequestIdentity(context, 'workbench')

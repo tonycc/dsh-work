@@ -439,6 +439,11 @@ export const workbenchApi = {
       method: 'POST',
       body: JSON.stringify(input),
     }),
+  setProjectTaskFollower: (workspaceId: string, taskId: string, userId: string) =>
+    request<ProjectTask>(`/workspaces/${encodeURIComponent(workspaceId)}/project-tasks/${encodeURIComponent(taskId)}/follower`, {
+      method: 'PUT',
+      body: JSON.stringify({ userId }),
+    }),
   setProjectTaskProgress: (workspaceId: string, taskId: string, progress: string) =>
     request<ProjectTask>(`/workspaces/${encodeURIComponent(workspaceId)}/project-tasks/${encodeURIComponent(taskId)}/progress`, {
       method: 'PUT',

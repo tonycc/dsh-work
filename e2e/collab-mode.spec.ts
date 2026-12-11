@@ -436,6 +436,12 @@ test('MODE-E2E-16: group task details show the task info beside the task convers
   // TK-S1：任务说明在标题下方，任务信息只放自述短语。
   await expect(page.getByTestId('project-task-description')).toHaveText(/MODE-16 任务说明/)
   await expect(info.getByTestId('project-task-fact-assignee')).toContainText('负责')
+  // TK-S2：跟进人默认是创建人，可改为其他成员。
+  const follower = info.getByTestId('project-task-fact-follower')
+  await expect(follower).toContainText('林岚 跟进')
+  await follower.getByRole('button', { name: '更改' }).click()
+  await page.getByRole('dialog', { name: '跟进人' }).getByRole('button', { name: /周衡/ }).click()
+  await expect(follower).toContainText('周衡 跟进')
   await expect(info.getByRole('button', { name: '编辑' })).toHaveCount(0)
   await expect(page.getByTestId('project-task-run-detail')).toHaveCount(0)
 

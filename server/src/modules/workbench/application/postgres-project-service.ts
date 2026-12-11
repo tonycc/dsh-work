@@ -64,6 +64,8 @@ export interface ProjectTask {
   title: string
   description: string
   createdBy: { userId: string; displayName: string }
+  /** TK-S2：跟进人（默认创建人，可更改）；接收完成与定时暂停 / 停止通知。退出或被移除后为 null。 */
+  follower: { userId: string; displayName: string } | null
   assignee:
     | { type: 'employee'; userId: string; displayName: string }
     | { type: 'agent'; agentMemberId: string; name: string }
@@ -129,7 +131,7 @@ export interface ProjectTaskEvent {
     | 'status_changed' | 'completed' | 'reassigned' | 'edited'
     | 'schedule_changed' | 'schedule_paused' | 'schedule_resumed' | 'schedule_stopped'
     | 'scheduled_run' | 'execution_skipped' | 'execution_missed'
-    | 'progress_updated'
+    | 'progress_updated' | 'follower_changed'
   sessionId: string | null
   actor: { userId: string; displayName: string }
   metadata: Record<string, unknown>
@@ -188,6 +190,8 @@ interface TaskRow {
   description: string
   createdBy: string
   createdByName: string
+  followUserId: string | null
+  followUserName: string | null
   assigneeType: 'employee' | 'agent'
   assigneeUserId: string | null
   assigneeUserName: string | null
@@ -351,11 +355,11 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
       if (schedule) await assertScheduleQuota(transaction, workspaceId, schedule, null)
       await transaction`
         insert into project_tasks (
-          id, tenant_id, workspace_id, title, description, created_by, assignee_type,
+          id, tenant_id, workspace_id, title, description, created_by, follow_user_id, assignee_type,
           assignee_user_id, assignee_agent_member_id, due_date, session_id,
           schedule, schedule_state, schedule_set_by, next_slot_utc, created_via
         ) values (
-          ${taskId}, ${tenantId}, ${workspaceId}, ${title}, ${description}, ${actorUserId}, ${assignee.type},
+          ${taskId}, ${tenantId}, ${workspaceId}, ${title}, ${description}, ${actorUserId}, ${actorUserId}, ${assignee.type},
           ${assignee.type === 'employee' ? assignee.id : null}, ${assignee.type === 'agent' ? assignee.id : null}, ${dueDate},
           ${sessionId},
           ${schedule ? transaction.json(schedule as never) : null}, ${schedule ? 'active' : null},
@@ -726,10 +730,13 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
           metadata: { note, deliverables: names.map(row => row.name), ...(via ? { via } : {}) },
         })
         const completionToken = await activityTransitionToken(transaction)
-        await recordUserNotification(transaction, {
-          recipientUserId: task.createdBy, kind: 'task_completed', workspaceId, objectType: 'project_task', objectId: taskId,
-          actorUserId, dedupeKey: `task_completed:${taskId}:${completionToken}`,
-        })
+        const recipientUserId = await followerOrOwner(transaction, taskId, workspaceId)
+        if (recipientUserId) {
+          await recordUserNotification(transaction, {
+            recipientUserId, kind: 'task_completed', workspaceId, objectType: 'project_task', objectId: taskId,
+            actorUserId, dedupeKey: `task_completed:${taskId}:${completionToken}`,
+          })
+        }
         await recordWorkspaceActivity(transaction, {
           workspaceId, kind: 'project_task_completed', actorUserId, objectType: 'project_task', objectId: taskId,
           dedupeKey: `project-task-completed:${taskId}:${completionToken}`,
@@ -775,6 +782,44 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
       await recordWorkspaceActivity(transaction, {
         workspaceId, kind: 'project_task_progress_updated', actorUserId, objectType: 'project_task', objectId: taskId,
         dedupeKey: `project-task-progress:${taskId}:${actorUserId}:${progressActivityBucket(new Date())}`,
+      })
+    })
+    return this.requireTask(workspaceId, taskId, actorUserId)
+  }
+
+  /**
+   * TK-S2：更改跟进人。任一可写成员可改为任一现任员工成员；写任务事件 `follower_changed`
+   * （任务对话系统记录），不写动态与通知。
+   */
+  async setTaskFollower(
+    workspaceId: string,
+    taskId: string,
+    actorUserId: string,
+    input: { userId: unknown },
+  ): Promise<ProjectTask> {
+    if (typeof input.userId !== 'string' || !input.userId.trim()) throw requestInvalid('userId 必须是成员的用户标识')
+    const userId = input.userId.trim()
+    await this.database.begin(async (transaction) => {
+      await lockActiveWorkspace(transaction, workspaceId)
+      await this.requireRole(transaction, workspaceId, actorUserId, memberRoles)
+      const task = await this.lockTask(transaction, workspaceId, taskId)
+      const [member] = await transaction<{ displayName: string }[]>`
+        select u.display_name as "displayName" from workspace_members m
+          join users u on u.tenant_id = m.tenant_id and u.id = m.user_id and u.status = 'active'
+         where m.tenant_id = ${tenantId} and m.workspace_id = ${workspaceId} and m.user_id = ${userId}
+      `
+      if (!member) throw requestInvalid('跟进人必须是本空间的成员')
+      const [current] = await transaction<{ followUserId: string | null }[]>`
+        select follow_user_id as "followUserId" from project_tasks where tenant_id = ${tenantId} and id = ${taskId}
+      `
+      if (current?.followUserId === userId) return
+      await transaction`
+        update project_tasks set follow_user_id = ${userId}, updated_at = now()
+         where tenant_id = ${tenantId} and id = ${taskId}
+      `
+      await this.recordTaskEvent(transaction, {
+        taskId, sessionId: task.sessionId, kind: 'follower_changed', actorUserId,
+        metadata: { from: current?.followUserId ?? null, to: userId, followerName: member.displayName },
       })
     })
     return this.requireTask(workspaceId, taskId, actorUserId)
@@ -1049,7 +1094,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
               metadata: { reason: 'consecutive_failures', failures },
             })
             await notifyScheduleHalted(transaction, {
-              taskId: task.id, workspaceId: task.workspaceId, setBy: task.setBy, state: 'paused', reason: 'consecutive_failures',
+              taskId: task.id, workspaceId: task.workspaceId, state: 'paused', reason: 'consecutive_failures',
             })
           }
         }
@@ -1211,9 +1256,9 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
         await this.recordTaskEvent(transaction, {
           taskId, sessionId: task.sessionId, kind: 'schedule_stopped', actorUserId: setBy, metadata: { reason },
         })
-        // 任务已完成而停止时不另发：完成本身已通知创建人（NC-S3）。
+        // 任务已完成而停止时不另发：完成本身已通知跟进人（NC-S3、TK9）。
         if (reason !== 'completed') {
-          await notifyScheduleHalted(transaction, { taskId, workspaceId: task.workspaceId, setBy, state: 'stopped', reason })
+          await notifyScheduleHalted(transaction, { taskId, workspaceId: task.workspaceId, state: 'stopped', reason })
         }
         return null
       }
@@ -1262,7 +1307,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
           `
           if (paused.count > 0) {
             await notifyScheduleHalted(transaction, {
-              taskId, workspaceId: plan.workspaceId, setBy: plan.setBy, state: 'paused', reason: String(metadata.reason),
+              taskId, workspaceId: plan.workspaceId, state: 'paused', reason: String(metadata.reason),
             })
           }
         }
@@ -1450,6 +1495,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
     return database<TaskRow[]>`
       select t.id, t.workspace_id as "workspaceId", t.title, t.description,
              t.created_by as "createdBy", cu.display_name as "createdByName",
+             t.follow_user_id as "followUserId", fu.display_name as "followUserName",
              t.assignee_type as "assigneeType", t.assignee_user_id as "assigneeUserId", au.display_name as "assigneeUserName",
              t.assignee_agent_member_id as "assigneeAgentMemberId", a.name as "assigneeAgentName",
              t.session_id as "sessionId", t.status, t.completion_note as "completionNote", t.completed_at as "completedAt",
@@ -1461,6 +1507,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
              t.next_slot_utc as "nextSlotUtc"
         from project_tasks t
         join users cu on cu.tenant_id = t.tenant_id and cu.id = t.created_by
+        left join users fu on fu.tenant_id = t.tenant_id and fu.id = t.follow_user_id
         left join users au on au.tenant_id = t.tenant_id and au.id = t.assignee_user_id
         left join workspace_agent_members wam on wam.tenant_id = t.tenant_id and wam.id = t.assignee_agent_member_id
         left join agents a on a.tenant_id = wam.tenant_id and a.id = wam.agent_id
@@ -1510,6 +1557,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
         title: row.title,
         description: row.description,
         createdBy: { userId: row.createdBy, displayName: row.createdByName },
+        follower: row.followUserId ? { userId: row.followUserId, displayName: row.followUserName ?? '' } : null,
         assignee: row.assigneeType === 'employee'
           ? { type: 'employee' as const, userId: row.assigneeUserId ?? '', displayName: row.assigneeUserName ?? '' }
           : { type: 'agent' as const, agentMemberId: row.assigneeAgentMemberId ?? '', name: row.assigneeAgentName ?? '' },
@@ -1710,14 +1758,30 @@ function parseFileIds(value: unknown, field: string): string[] {
 }
 
 /**
- * 定时执行被暂停或停止（NC-S3）：通知规则设置人。这是系统动作，触发人记为空；同一任务每次
+ * TK9、TK10：任务通知的接收人是跟进人；跟进人已退出或被移除（为空）时改发空间创建人。
+ */
+async function followerOrOwner(transaction: DatabaseTransaction, taskId: string, workspaceId: string): Promise<string | null> {
+  const [row] = await transaction<{ userId: string }[]>`
+    select coalesce(
+      (select follow_user_id from project_tasks where tenant_id = ${tenantId} and id = ${taskId}),
+      (select user_id from workspace_members
+        where tenant_id = ${tenantId} and workspace_id = ${workspaceId} and member_role = 'owner' limit 1)
+    ) as "userId"
+  `
+  return row?.userId ?? null
+}
+
+/**
+ * 定时执行被暂停或停止（NC-S3）：通知跟进人（TK9，原为规则设置人）。这是系统动作，触发人记为空；同一任务每次
  * 暂停或停止各一条（按事务令牌区分）。
  */
 async function notifyScheduleHalted(transaction: DatabaseTransaction, input: {
-  taskId: string; workspaceId: string; setBy: string; state: 'paused' | 'stopped'; reason: string
+  taskId: string; workspaceId: string; state: 'paused' | 'stopped'; reason: string
 }) {
+  const recipientUserId = await followerOrOwner(transaction, input.taskId, input.workspaceId)
+  if (!recipientUserId) return
   await recordUserNotification(transaction, {
-    recipientUserId: input.setBy, kind: 'task_schedule_stopped', workspaceId: input.workspaceId,
+    recipientUserId, kind: 'task_schedule_stopped', workspaceId: input.workspaceId,
     objectType: 'project_task', objectId: input.taskId, actorUserId: null,
     dedupeKey: `task_schedule_stopped:${input.taskId}:${await activityTransitionToken(transaction)}`,
     metadata: { state: input.state, reason: input.reason },

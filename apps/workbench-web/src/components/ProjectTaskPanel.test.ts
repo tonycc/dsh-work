@@ -43,6 +43,7 @@ function task(overrides: Partial<ProjectTask> = {}): ProjectTask {
     title: '分析缺货原因',
     description: '列出前三个原因',
     createdBy: { userId: 'u-owner', displayName: '林岚' },
+    follower: { userId: 'u-owner', displayName: '林岚' },
     assignee: { type: 'agent', agentMemberId: 'wam-1', name: '缺货分析助手' },
     status: 'todo',
     sessionId: null,
@@ -434,6 +435,38 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
     await wrapper.get('[data-testid="project-task-schedule-resume"]').trigger('click')
     await flushPromises()
     expect(resume).toHaveBeenCalledWith('ws-team', 'ptask-1')
+  })
+
+  it('TK-S2：任务信息显示跟进人，可更改为空间成员；没有跟进人时可设置，只读时不可改', async () => {
+    route.name = 'collab-group-task'
+    route.params = { id: 'ws-team', taskId: 'ptask-1' }
+    vi.spyOn(workbenchApi, 'getProjectTask').mockResolvedValue(task({ sessionId: null, allowedActions: ['edit'] }))
+    const save = vi.spyOn(workbenchApi, 'setProjectTaskFollower').mockResolvedValue(task())
+    const wrapper = mountPanel({ detailTaskId: 'ptask-1' })
+    await flushPromises()
+    const fact = wrapper.get('[data-testid="project-task-fact-follower"]')
+    expect(fact.text().replace(/\s+/g, '')).toBe('林岚跟进·更改')
+    await fact.get('[data-testid="project-task-follower-change"]').trigger('click')
+    await flushPromises()
+    const options = document.querySelectorAll<HTMLButtonElement>('[data-testid="project-task-follower-option"]')
+    expect([...options].map(option => option.textContent?.trim())).toEqual(['林林岚', '苏苏晚'])
+    expect(options[0]!.getAttribute('aria-pressed')).toBe('true')
+    options[1]!.click()
+    await flushPromises()
+    expect(save).toHaveBeenCalledWith('ws-team', 'ptask-1', 'u-member')
+    wrapper.unmount()
+
+    vi.mocked(workbenchApi.getProjectTask).mockResolvedValue(task({ sessionId: null, follower: null, allowedActions: ['edit'] }))
+    const orphaned = mountPanel({ detailTaskId: 'ptask-1' })
+    await flushPromises()
+    expect(orphaned.get('[data-testid="project-task-fact-follower"]').text().replace(/\s+/g, '')).toBe('未设置跟进人·设置')
+    orphaned.unmount()
+
+    vi.mocked(workbenchApi.getProjectTask).mockResolvedValue(task({ sessionId: null, allowedActions: [] }))
+    const readonly = mountPanel({ detailTaskId: 'ptask-1', canWrite: false })
+    await flushPromises()
+    expect(readonly.find('[data-testid="project-task-follower-change"]').exists()).toBe(false)
+    expect(readonly.get('[data-testid="project-task-fact-follower"]').text()).toBe('林岚 跟进')
   })
 
   it('任务详情：没有任务对话的旧任务给出说明', async () => {

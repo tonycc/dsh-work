@@ -472,6 +472,7 @@ const ICONS = {
   check: 'M20 6L9 17l-5-5',
   pause: 'M10 4H6v16h4zM18 4h-4v16h4z',
   pen: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',
+  eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
 } as const
 
 interface Fact {
@@ -523,6 +524,15 @@ const detailFacts = computed<Fact[]>(() => {
       tone: overdue ? 'danger' : 'muted',
     })
   }
+  facts.push({
+    key: 'follower',
+    icon: 'eye',
+    text: task.follower ? `${task.follower.displayName} 跟进` : '未设置跟进人',
+    tone: 'muted',
+    action: can(task, 'edit')
+      ? { label: task.follower ? '更改' : '设置', run: () => { followerDialogOpen.value = true }, testid: 'project-task-follower-change' }
+      : undefined,
+  })
   facts.push({ key: 'created', icon: 'pen', text: `${formatTaskDate(task.createdAt)} 由 ${task.createdBy.displayName} 创建`, tone: 'muted' })
   return facts
 })
@@ -535,6 +545,38 @@ const detailFileGroups = computed(() => {
     { key: 'deliverable', label: '交付文件', files: task.deliverableFiles.map(file => file.name) },
   ].filter(group => group.files.length)
 })
+
+// ---------------------------------------------------------------------------
+// 跟进人（TK-S2）：默认创建人，任一成员可更改为本空间的员工成员
+// ---------------------------------------------------------------------------
+
+const followerDialogOpen = ref(false)
+const followerSaving = ref(false)
+watch(() => props.detailTaskId, () => { followerDialogOpen.value = false })
+
+async function chooseFollower(userId: string) {
+  const task = detailTask.value
+  if (!task || followerSaving.value) return
+  if (task.follower?.userId === userId) {
+    followerDialogOpen.value = false
+    return
+  }
+  followerSaving.value = true
+  try {
+    await workbenchApi.setProjectTaskFollower(props.workspaceId, task.id, userId)
+    followerDialogOpen.value = false
+    await refresh()
+  } catch (error) {
+    notifyActionFailure('更改跟进人', `任务“${task.title}”`, error, '刷新后重试。')
+    onWriteFailed(error)
+  } finally {
+    followerSaving.value = false
+  }
+}
+
+function memberInitial(name: string) {
+  return (name.trim().charAt(0) || '?').toUpperCase()
+}
 
 defineExpose({ reload: scheduleReload })
 </script>
@@ -816,6 +858,32 @@ defineExpose({ reload: scheduleReload })
       </template>
     </template>
 
+    <el-dialog
+      v-model="followerDialogOpen"
+      title="跟进人"
+      width="360px"
+      class="project-task-follower-dialog"
+      append-to-body
+      data-testid="project-task-follower-dialog"
+    >
+      <ul class="project-task-follower__list" aria-label="选择跟进人">
+        <li v-for="member in members" :key="member.userId">
+          <button
+            type="button"
+            class="project-task-follower__option"
+            :class="{ 'is-current': detailTask?.follower?.userId === member.userId }"
+            :aria-pressed="detailTask?.follower?.userId === member.userId"
+            :disabled="followerSaving"
+            data-testid="project-task-follower-option"
+            @click="chooseFollower(member.userId)"
+          >
+            <span class="project-task__avatar" aria-hidden="true">{{ memberInitial(member.displayName) }}</span>
+            <span class="project-task-follower__name">{{ member.displayName }}</span>
+            <svg v-if="detailTask?.follower?.userId === member.userId" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+          </button>
+        </li>
+      </ul>
+    </el-dialog>
     <ProjectTaskEditorDialog
       ref="editorDialog"
       :workspace-id="workspaceId"
@@ -1337,6 +1405,44 @@ button.project-task__mark:hover {
   color: var(--dsh-color-text);
   font-size: var(--dsh-font-size-caption);
   line-height: 20px;
+}
+
+/* 跟进人选择 */
+.project-task-follower__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.project-task-follower__option {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--dsh-radius-sm);
+  color: var(--dsh-color-ink);
+  background: none;
+  font: inherit;
+  font-size: var(--dsh-font-size-body);
+  text-align: left;
+  cursor: pointer;
+}
+
+.project-task-follower__option:hover,
+.project-task-follower__option.is-current {
+  background: #f3f6ff;
+}
+
+.project-task-follower__option svg {
+  color: var(--dsh-color-brand);
+}
+
+.project-task-follower__name {
+  flex: 1;
+  min-width: 0;
 }
 
 /* 手机：行改为卡片（标题最多两行，负责人 · 时间一行） */
