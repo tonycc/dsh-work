@@ -552,11 +552,14 @@ const detailFileGroups = computed(() => {
 
 const followerDialogOpen = ref(false)
 const followerSaving = ref(false)
+const canChangeFollower = computed(() => Boolean(detailTask.value && can(detailTask.value, 'edit')))
 watch(() => props.detailTaskId, () => { followerDialogOpen.value = false })
+// 打开期间空间归档或变为只读：收起选择器。
+watch(canChangeFollower, (allowed) => { if (!allowed) followerDialogOpen.value = false })
 
 async function chooseFollower(userId: string) {
   const task = detailTask.value
-  if (!task || followerSaving.value) return
+  if (!task || followerSaving.value || !canChangeFollower.value) return
   if (task.follower?.userId === userId) {
     followerDialogOpen.value = false
     return
@@ -568,7 +571,13 @@ async function chooseFollower(userId: string) {
     await refresh()
   } catch (error) {
     notifyActionFailure('更改跟进人', `任务“${task.title}”`, error, '刷新后重试。')
-    onWriteFailed(error)
+    // 被拒绝（成员已离开或停用、权限变化、冲突）：关闭选择器，刷新任务并请宿主刷新成员名册，
+    // 不让人继续点已不可选的成员。
+    followerDialogOpen.value = false
+    if (error instanceof WorkbenchApiError && error.status >= 400 && error.status < 500) {
+      void refresh()
+      emit('stale')
+    }
   } finally {
     followerSaving.value = false
   }
@@ -873,7 +882,7 @@ defineExpose({ reload: scheduleReload })
             class="project-task-follower__option"
             :class="{ 'is-current': detailTask?.follower?.userId === member.userId }"
             :aria-pressed="detailTask?.follower?.userId === member.userId"
-            :disabled="followerSaving"
+            :disabled="followerSaving || !canChangeFollower"
             data-testid="project-task-follower-option"
             @click="chooseFollower(member.userId)"
           >

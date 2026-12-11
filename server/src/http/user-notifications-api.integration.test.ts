@@ -356,6 +356,27 @@ test('TK-S2 跟进人：完成与定时暂停通知发给跟进人；跟进人�
   assert.equal((await api('POST', statusPath, { as: ws.first, body: { status: 'done' } })).status, 200)
   assert.equal((await notifications(ws.owner)).filter(item => item.kind === 'task_completed').length, 1)
 
+  // 账号停用但未退出空间：不能设为跟进人（准确提示）；已是跟进人的按没有跟进人处理，通知改发空间创建人。
+  await database`
+    insert into workspace_members (tenant_id, workspace_id, user_id, member_role, added_by)
+    values (${tenantId}, ${ws.id}, ${ws.second}, 'member', ${ws.owner})
+  `
+  assert.equal((await api('PUT', followerPath, { as: ws.first, body: { userId: ws.second } })).status, 200)
+  await database`update users set status = 'disabled' where tenant_id = ${tenantId} and id = ${ws.second}`
+  const disabledView = (await api('GET', `${base}/workspaces/${ws.id}/project-tasks/${task.id}`, { as: ws.first })).body.data as typeof task
+  assert.equal(disabledView.follower, null, '停用的跟进人按没有跟进人显示')
+  const rejected = await api('PUT', followerPath, { as: ws.first, body: { userId: ws.second } })
+  assert.equal(rejected.status, 422)
+  assert.match(JSON.stringify(rejected.body), /账号已停用/)
+  const ownerCompletedBefore = (await notifications(ws.owner)).filter(item => item.kind === 'task_completed').length
+  assert.equal((await api('POST', statusPath, { as: ws.first, body: { status: 'in_progress' } })).status, 200)
+  assert.equal((await api('POST', statusPath, { as: ws.first, body: { status: 'done' } })).status, 200)
+  assert.equal((await notifications(ws.owner)).filter(item => item.kind === 'task_completed').length, ownerCompletedBefore + 1, '改发空间创建人')
+  const [disabledRows] = await database<{ count: number }[]>`
+    select count(*)::int as count from user_notifications where tenant_id = ${tenantId} and recipient_user_id = ${ws.second} and kind = 'task_completed'`
+  assert.equal(disabledRows!.count, 1, '停用后不再发给停用用户（之前的一条保留）')
+  await database`update users set status = 'active' where tenant_id = ${tenantId} and id = ${ws.second}`
+
   // 定时执行连续失败暂停：通知跟进人，不再通知规则设置人。
   const agentMemberId = await joinAgent(ws, 'follow')
   const scheduled = await api('POST', `${base}/workspaces/${ws.id}/project-tasks`, {

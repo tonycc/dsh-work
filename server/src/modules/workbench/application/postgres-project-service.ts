@@ -803,12 +803,13 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
       await lockActiveWorkspace(transaction, workspaceId)
       await this.requireRole(transaction, workspaceId, actorUserId, memberRoles)
       const task = await this.lockTask(transaction, workspaceId, taskId)
-      const [member] = await transaction<{ displayName: string }[]>`
-        select u.display_name as "displayName" from workspace_members m
-          join users u on u.tenant_id = m.tenant_id and u.id = m.user_id and u.status = 'active'
+      const [member] = await transaction<{ displayName: string; status: string }[]>`
+        select u.display_name as "displayName", u.status from workspace_members m
+          join users u on u.tenant_id = m.tenant_id and u.id = m.user_id
          where m.tenant_id = ${tenantId} and m.workspace_id = ${workspaceId} and m.user_id = ${userId}
       `
       if (!member) throw requestInvalid('跟进人必须是本空间的成员')
+      if (member.status !== 'active') throw requestInvalid(`${member.displayName} 的账号已停用，不能设为跟进人`)
       const [current] = await transaction<{ followUserId: string | null }[]>`
         select follow_user_id as "followUserId" from project_tasks where tenant_id = ${tenantId} and id = ${taskId}
       `
@@ -1495,7 +1496,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
     return database<TaskRow[]>`
       select t.id, t.workspace_id as "workspaceId", t.title, t.description,
              t.created_by as "createdBy", cu.display_name as "createdByName",
-             t.follow_user_id as "followUserId", fu.display_name as "followUserName",
+             fu.id as "followUserId", fu.display_name as "followUserName",
              t.assignee_type as "assigneeType", t.assignee_user_id as "assigneeUserId", au.display_name as "assigneeUserName",
              t.assignee_agent_member_id as "assigneeAgentMemberId", a.name as "assigneeAgentName",
              t.session_id as "sessionId", t.status, t.completion_note as "completionNote", t.completed_at as "completedAt",
@@ -1507,7 +1508,8 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
              t.next_slot_utc as "nextSlotUtc"
         from project_tasks t
         join users cu on cu.tenant_id = t.tenant_id and cu.id = t.created_by
-        left join users fu on fu.tenant_id = t.tenant_id and fu.id = t.follow_user_id
+        -- 账号已停用（未退出空间）的跟进人按没有跟进人处理：显示为空，通知改发空间创建人。
+        left join users fu on fu.tenant_id = t.tenant_id and fu.id = t.follow_user_id and fu.status = 'active'
         left join users au on au.tenant_id = t.tenant_id and au.id = t.assignee_user_id
         left join workspace_agent_members wam on wam.tenant_id = t.tenant_id and wam.id = t.assignee_agent_member_id
         left join agents a on a.tenant_id = wam.tenant_id and a.id = wam.agent_id
@@ -1758,12 +1760,14 @@ function parseFileIds(value: unknown, field: string): string[] {
 }
 
 /**
- * TK9、TK10：任务通知的接收人是跟进人；跟进人已退出或被移除（为空）时改发空间创建人。
+ * TK9、TK10：任务通知的接收人是跟进人；跟进人已退出或被移除（为空）、或账号已停用时改发空间创建人。
  */
 async function followerOrOwner(transaction: DatabaseTransaction, taskId: string, workspaceId: string): Promise<string | null> {
   const [row] = await transaction<{ userId: string }[]>`
     select coalesce(
-      (select follow_user_id from project_tasks where tenant_id = ${tenantId} and id = ${taskId}),
+      (select t.follow_user_id from project_tasks t
+         join users u on u.tenant_id = t.tenant_id and u.id = t.follow_user_id and u.status = 'active'
+        where t.tenant_id = ${tenantId} and t.id = ${taskId}),
       (select user_id from workspace_members
         where tenant_id = ${tenantId} and workspace_id = ${workspaceId} and member_role = 'owner' limit 1)
     ) as "userId"
