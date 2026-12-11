@@ -21,8 +21,8 @@ import { scheduleLabel } from '@/utils/project-task-schedule'
 import '@/styles/conversation-thread.css'
 
 /**
- * 群聊（S5d，D26～D28）：一个群组的讨论话题连续显示（段首“话题 · 时间”，话题名就是首条消息时
- * 不再重复），任务以卡片出现，夹有系统记录；连续的建群、添加成员与 Agent 合为一行，点开看逐条
+ * 群聊（S5d，D26～D28）：一个群组的讨论话题连续显示（段首“话题 · 时间”，已加载的第一段话题名就是
+ * 首条消息时不再重复），任务以卡片出现，夹有系统记录；连续的建群、添加成员与 Agent 合为一行，点开看逐条
  * （群组对话系统消息优化方案 SM1～SM8）。执行记录并入 Agent 回复：已有回复的执行只由回复（“由某人发起”“查看执行详情”）
  * 表示，还没有回复的执行以 Agent 条目显示进度或结果。发言规则与 A 的共享讨论一致（3.4）：不 @ 是讨论，@ Agent 才执行，
  * 只有一个可发起的 Agent 时预选它且可取消；发送续写最近一段讨论，没有讨论时开启第一段。
@@ -228,20 +228,18 @@ function systemText(item: SystemTimelineItem) {
 }
 
 /**
- * 已展开的合并系统消息，按组内各条记录（只在本页内存中）：加载更早的消息后组首换成更早的一条、
- * 或实时刷新在组尾并入新的一条，展开状态都不丢。
+ * 已展开的合并系统消息，记展开时的组首那一条（只在本页内存中）：加载更早的消息后组首换成更早的一条、
+ * 或实时刷新在组尾并入新的一条，这一条仍在组内，展开状态不丢；加载后一组拆成两行时，只有含这一条的那行展开。
+ * 收起时清掉组内所有记录，免得之后并进来的另一组带着它自己的展开状态。
  */
 const expandedEntries = ref<Set<string>>(new Set())
 function isSystemExpanded(group: SystemGroupItem) {
   return group.entries.some(entry => expandedEntries.value.has(entry.id))
 }
 function toggleSystem(group: SystemGroupItem) {
-  const open = isSystemExpanded(group)
   const next = new Set(expandedEntries.value)
-  for (const entry of group.entries) {
-    if (open) next.delete(entry.id)
-    else next.add(entry.id)
-  }
+  if (isSystemExpanded(group)) group.entries.forEach(entry => next.delete(entry.id))
+  else next.add(group.entries[0]!.id)
   expandedEntries.value = next
 }
 
@@ -573,7 +571,6 @@ onBeforeUnmount(() => {
 
             <CollabGroupRunEntry
               v-else-if="item.kind === 'run'"
-              :data-session-id="item.segmentStart && !item.divider ? item.sessionId : undefined"
               :status="item.status"
               :agent-name="item.agentName"
               :requester-name="item.requesterName"

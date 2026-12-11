@@ -212,6 +212,32 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     expect(records[1]).toContain('林岚 添加了 周航、林夕 ·')
   })
 
+  it('已展开的合并系统消息在加载更早的消息后拆成两行时，只有含原组首的那行展开', async () => {
+    const at = (minute: number) => new Date(Date.UTC(2026, 11, 10, 8, minute)).toISOString()
+    api.getWorkspaceTimeline
+      .mockResolvedValueOnce({ workspaceId: 'ws-1', nextCursor: 'older', items: [
+        systemRecord('a:agent', 'agent_member_added', '规划助手', at(8)),
+        systemRecord('a:m2', 'member_added', '林夕', at(6)),
+        systemRecord('a:m1', 'member_added', '周航', at(3)),
+      ] })
+      .mockResolvedValueOnce({ workspaceId: 'ws-1', nextCursor: null, items: [
+        systemRecord('w:ws', 'workspace_created', null, at(0)),
+      ] })
+    const wrapper = await mountTimeline()
+    await wrapper.get('[data-testid="group-system-record"] button').trigger('click')
+    expect(wrapper.findAll('[data-testid="group-system-record"] li')).toHaveLength(3)
+
+    await wrapper.get('.thread-earlier').trigger('click')
+    await flushPromises()
+    const records = wrapper.findAll('[data-testid="group-system-record"]')
+    expect(records).toHaveLength(2)
+    expect(records[0]!.get('button').text()).toContain('林岚 创建了群组，添加了 周航')
+    expect(records[0]!.get('button').attributes('aria-expanded')).toBe('true')
+    expect(records[0]!.findAll('li')).toHaveLength(2)
+    expect(records[1]!.get('button').attributes('aria-expanded')).toBe('false')
+    expect(records[1]!.find('li').exists()).toBe(false)
+  })
+
   it('已展开的合并系统消息在加载更早的消息、组首换成更早的一条之后保持展开', async () => {
     const at = (minute: number) => new Date(Date.UTC(2026, 11, 10, 8, minute)).toISOString()
     api.getWorkspaceTimeline
