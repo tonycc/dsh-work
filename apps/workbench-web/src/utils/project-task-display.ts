@@ -20,7 +20,9 @@ export type TaskTone = 'muted' | 'danger' | 'active' | 'success'
 export interface TaskPhrase {
   text: string
   tone: TaskTone
-  icon: 'repeat' | 'calendar' | 'check' | 'none'
+  icon: 'repeat' | 'calendar' | 'check'
+  /** 定时暂停或停止：重复图标变灰。 */
+  dimmed?: boolean
 }
 
 export interface TaskSecondary {
@@ -87,15 +89,14 @@ export function taskTimePhrase(task: ProjectTask, now = new Date()): TaskPhrase 
   if (task.status === 'done') {
     return task.completedAt ? { text: `${formatTaskDate(task.completedAt, now)} 完成`, tone: 'muted', icon: 'check' } : null
   }
+  const days = task.dueDate ? daysUntil(task.dueDate, now) : null
+  // 逾期优先于执行规则：定时任务过了截止日期同样要看得出逾期。
+  if (days !== null && days < 0) return { text: `逾期 ${-days} 天`, tone: 'danger', icon: 'calendar' }
   if (hasRecurringSchedule(task)) {
-    const halted = task.scheduleState !== 'active'
-    return { text: `${scheduleLabel(task.schedule)} 执行`, tone: 'muted', icon: halted ? 'none' : 'repeat' }
+    const phrase: TaskPhrase = { text: `${scheduleLabel(task.schedule)} 执行`, tone: 'muted', icon: 'repeat' }
+    return task.scheduleState === 'active' ? phrase : { ...phrase, dimmed: true }
   }
-  if (task.dueDate) {
-    const days = daysUntil(task.dueDate, now)
-    if (days !== null && days < 0) return { text: `逾期 ${-days} 天`, tone: 'danger', icon: 'calendar' }
-    return { text: `${formatTaskDate(task.dueDate, now)} 截止`, tone: 'muted', icon: 'calendar' }
-  }
+  if (task.dueDate) return { text: `${formatTaskDate(task.dueDate, now)} 截止`, tone: 'muted', icon: 'calendar' }
   return null
 }
 
@@ -107,13 +108,25 @@ export function taskSecondary(task: ProjectTask, now = new Date()): TaskSecondar
     const state = task.scheduleState === 'paused' ? '定时已暂停' : '定时已停止'
     return { text: reason ? `${reason}，${state}` : state, tone: 'danger' }
   }
-  if (isRunning(task)) return { text: '正在执行', tone: 'active' }
+  if (isRunning(task)) return { text: runningText(task.latestRunAt, now), tone: 'active' }
   if (task.progress) return { text: task.progress, tone: 'muted' }
   if (lastRunFailed(task)) {
     const moment = formatRunMoment(task.latestRunAt, now)
     return { text: moment ? `${moment} 执行失败` : '上次执行失败', tone: 'danger' }
   }
   return null
+}
+
+/** “正在执行，已 5 分钟”；不到 1 分钟为“刚开始”，没有开始时间时只写“正在执行”。 */
+export function runningText(startedAt: string | null, now = new Date()): string {
+  const start = startedAt ? new Date(startedAt).getTime() : Number.NaN
+  if (Number.isNaN(start)) return '正在执行'
+  const minutes = Math.floor(Math.max(0, now.getTime() - start) / 60_000)
+  if (minutes < 1) return '正在执行，刚开始'
+  if (minutes < 60) return `正在执行，已 ${minutes} 分钟`
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  return `正在执行，已 ${hours} 小时${rest ? ` ${rest} 分钟` : ''}`
 }
 
 export interface TaskGroup {

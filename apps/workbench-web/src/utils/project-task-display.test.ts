@@ -57,8 +57,15 @@ describe('任务时间短语（TK-S1）', () => {
   })
 
   it('定时暂停时去掉重复图标；跨年日期带年份', () => {
-    expect(taskTimePhrase(task({ schedule: { kind: 'daily', timezone: 'Asia/Shanghai', timeOfDay: '09:00' }, scheduleState: 'paused' }), now)?.icon).toBe('none')
+    // 定时暂停：重复图标保留但变灰。
+    expect(taskTimePhrase(task({ schedule: { kind: 'daily', timezone: 'Asia/Shanghai', timeOfDay: '09:00' }, scheduleState: 'paused' }), now))
+      .toEqual({ text: '每天 09:00 执行', tone: 'muted', icon: 'repeat', dimmed: true })
     expect(formatTaskDate('2027-01-05', now)).toBe('2027年1月5日')
+  })
+
+  it('逾期的定时任务显示逾期，而不是执行规则', () => {
+    expect(taskTimePhrase(task({ schedule: { kind: 'daily', timezone: 'Asia/Shanghai', timeOfDay: '09:00' }, dueDate: '2026-12-08' }), now))
+      .toEqual({ text: '逾期 3 天', tone: 'danger', icon: 'calendar' })
   })
 })
 
@@ -67,7 +74,10 @@ describe('任务副信息（TK-S1）', () => {
     const recurring = { kind: 'daily' as const, timezone: 'Asia/Shanghai', timeOfDay: '09:00' }
     expect(taskSecondary(task({ schedule: recurring, scheduleState: 'paused', scheduleReason: 'consecutive_failures', progress: '进展' }), now))
       .toEqual({ text: '连续失败 3 次，定时已暂停', tone: 'danger' })
-    expect(taskSecondary(task({ latestRunStatus: 'running', progress: '进展' }), now)).toEqual({ text: '正在执行', tone: 'active' })
+    expect(taskSecondary(task({ latestRunStatus: 'running', latestRunAt: new Date(now.getTime() - 5 * 60_000).toISOString(), progress: '进展' }), now))
+      .toEqual({ text: '正在执行，已 5 分钟', tone: 'active' })
+    expect(taskSecondary(task({ latestRunStatus: 'queued', latestRunAt: new Date(now.getTime() - 20_000).toISOString() }), now)?.text).toBe('正在执行，刚开始')
+    expect(taskSecondary(task({ latestRunStatus: 'running', latestRunAt: new Date(now.getTime() - 125 * 60_000).toISOString() }), now)?.text).toBe('正在执行，已 2 小时 5 分钟')
     expect(taskSecondary(task({ latestRunStatus: 'failed', progress: '进展' }), now)).toEqual({ text: '进展', tone: 'muted' })
     expect(taskSecondary(task({ latestRunStatus: 'failed', latestRunAt: '2026-12-10T09:40:00.000Z' }), now)?.text).toMatch(/^昨天 \d{2}:\d{2} 执行失败$/)
     expect(taskSecondary(task({ status: 'done', completionNote: '已交付', progress: '进展' }), now)).toEqual({ text: '已交付', tone: 'muted' })

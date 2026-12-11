@@ -519,6 +519,8 @@ export class PostgresConversationRepository {
     messageId: string
     /** D38：@ 的同事；只为现任成员登记提醒。 */
     mentionedUserIds?: string[]
+    /** 新消息写入后、同一事务内执行（如项目任务的自动推进与当前进展）；抛错时消息一并回滚。重放不执行。 */
+    afterInsert?: (transaction: DatabaseTransaction) => Promise<void>
   }): Promise<{ messageId: string; created: boolean }> {
     return this.database.begin(async (transaction) => {
       const [locked] = await transaction<{
@@ -561,6 +563,7 @@ export class PostgresConversationRepository {
         if (input.mentionedUserIds?.length) {
           await recordMentions(transaction, input.messageId, input.sessionId, input.userId, input.mentionedUserIds)
         }
+        await input.afterInsert?.(transaction)
         return { messageId: input.messageId, created: true, workspaceId: locked.workspaceId }
       }
       // 键冲突即同一次逻辑请求的重放：必须核对确实是「同会话、同发送者、

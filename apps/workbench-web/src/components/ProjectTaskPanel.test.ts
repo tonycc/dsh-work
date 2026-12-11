@@ -264,6 +264,54 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
     expect(wrapper.emitted('saved')?.at(-1)?.[1]).toBe(true)
   })
 
+  it('定时暂停的 Agent 任务：主操作是“恢复定时”，⋯ 里仍可重试（列表与详情）', async () => {
+    const paused = task({
+      status: 'in_progress', sessionId: 'session-9', latestRunId: 'run-9', latestRunStatus: 'failed',
+      scheduleState: 'paused', scheduleReason: 'consecutive_failures', allowedActions: ['edit', 'remove', 'start', 'complete', 'resume'],
+    })
+    vi.mocked(workbenchApi.listProjectTasks).mockResolvedValue(page([paused]))
+    const start = vi.spyOn(workbenchApi, 'startProjectTask').mockResolvedValue(task({ status: 'in_progress', sessionId: 'session-9' }))
+    const list = mountPanel()
+    await flushPromises()
+    expect(list.get('[data-testid="project-task-primary"]').text()).toBe('恢复定时')
+    const rowMenu = list.findComponent({ name: 'ElDropdown' })
+    expect(rowMenu.findAllComponents({ name: 'ElDropdownItem' }).map(item => item.text())).toEqual(['重试', '编辑任务', '标记完成', '移除任务'])
+    rowMenu.vm.$emit('command', 'run')
+    await flushPromises()
+    expect(start).toHaveBeenCalledWith('ws-team', 'ptask-1', expect.any(String), undefined)
+    list.unmount()
+
+    route.name = 'collab-group-task-thread'
+    route.params = { id: 'ws-team', taskId: 'ptask-1', conversationId: 'session-9' }
+    vi.spyOn(workbenchApi, 'getProjectTask').mockResolvedValue(paused)
+    const detail = mountPanel({ detailTaskId: 'ptask-1' })
+    await flushPromises()
+    expect(detail.get('[data-testid="project-task-primary-resume"]').text()).toBe('恢复定时')
+    expect(detail.findComponent({ name: 'ElDropdown' }).findAllComponents({ name: 'ElDropdownItem' }).map(item => item.text()))
+      .toEqual(['重试', '编辑任务', '标记完成', '移除任务'])
+  })
+
+  it('“停止”按任务的可用操作判断；停止被拒绝时刷新并通知宿主', async () => {
+    route.name = 'collab-group-task-thread'
+    route.params = { id: 'ws-team', taskId: 'ptask-1', conversationId: 'session-9' }
+    const running = task({ status: 'in_progress', sessionId: 'session-9', latestRunId: 'run-9', latestRunStatus: 'running' })
+    vi.spyOn(workbenchApi, 'getProjectTask').mockResolvedValue({ ...running, allowedActions: [] })
+    const readonly = mountPanel({ detailTaskId: 'ptask-1' })
+    await flushPromises()
+    expect(readonly.find('[data-testid="project-task-primary-stop"]').exists()).toBe(false)
+    readonly.unmount()
+
+    vi.mocked(workbenchApi.getProjectTask).mockResolvedValue(running)
+    vi.spyOn(workbenchApi, 'cancelRun').mockRejectedValue(new WorkbenchApiError({ code: 'authorization_denied', message: '工作空间已归档' }, 403, ''))
+    const wrapper = mountPanel({ detailTaskId: 'ptask-1' })
+    await flushPromises()
+    vi.mocked(workbenchApi.listProjectTasks).mockClear()
+    await wrapper.get('[data-testid="project-task-primary-stop"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('stale')).toHaveLength(1)
+    expect(workbenchApi.listProjectTasks).toHaveBeenCalled()
+  })
+
   it('S4：暂停的定时执行可恢复（行内常驻“恢复定时”）', async () => {
     vi.mocked(workbenchApi.listProjectTasks).mockResolvedValue(page([
       task({ scheduleState: 'paused', scheduleReason: 'consecutive_failures', allowedActions: ['resume'] }),
@@ -368,7 +416,7 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
     expect(cancel).toHaveBeenCalledWith('run-9')
   })
 
-  it('任务详情：定时暂停时信息里标红并可恢复，菜单含编辑、标记完成、移除', async () => {
+  it('任务详情：定时暂停时信息里标红并可恢复，菜单含立即执行、编辑、标记完成、移除', async () => {
     route.name = 'collab-group-task-thread'
     route.params = { id: 'ws-team', taskId: 'ptask-1', conversationId: 'session-9' }
     vi.spyOn(workbenchApi, 'getProjectTask').mockResolvedValue(task({
@@ -382,7 +430,7 @@ describe('ProjectTaskPanel（项目空间 S1）', () => {
     const halted = wrapper.get('[data-testid="project-task-fact-halted"]')
     expect(halted.text()).toContain('定时已暂停：连续失败 3 次')
     expect(wrapper.findComponent({ name: 'ElDropdown' }).findAllComponents({ name: 'ElDropdownItem' }).map(item => item.text()))
-      .toEqual(['编辑任务', '标记完成', '移除任务'])
+      .toEqual(['立即执行', '编辑任务', '标记完成', '移除任务'])
     await wrapper.get('[data-testid="project-task-schedule-resume"]').trigger('click')
     await flushPromises()
     expect(resume).toHaveBeenCalledWith('ws-team', 'ptask-1')

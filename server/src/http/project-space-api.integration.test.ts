@@ -266,6 +266,20 @@ test('Agent 任务：启动生成任务线程并带上当前简报，线程内�
   const autoProgress = ((await api('GET', `${base}/workspaces/${ws.id}/project-tasks/${task.id}/events`, { as: ws.member })).body.data as Array<{ kind: string; metadata: Record<string, unknown> }>)
     .filter(event => event.kind === 'progress_updated')
   assert.deepEqual(autoProgress, [])
+  // 同一 Run 的结束通知重复到达：不能用旧摘要覆盖之后更新的进展，也不再记“进展已更新”。
+  const progressPath = `${base}/workspaces/${ws.id}/project-tasks/${task.id}/progress`
+  assert.equal((await api('PUT', progressPath, { as: ws.member, body: { progress: '成员补充：华南数据待确认' } })).status, 200)
+  await projects.noteTaskRunTerminal(running.sessionId!, 'succeeded', { id: running.latestRunId!, requestedBy: ws.member, output: '项目空间测试回答' })
+  assert.equal((await taskById(ws, task.id)).progress, '成员补充：华南数据待确认', '重复的结束通知不覆盖更新的进展')
+  // 摘要与当前进展相同（没有真正变化）时，执行结果动态不标“进展已更新”。
+  await api('PUT', progressPath, { as: ws.member, body: { progress: '项目空间测试回答' } })
+  await projects.noteTaskRunTerminal(running.sessionId!, 'succeeded', { id: `run-same-${task.id}`, requestedBy: ws.member, output: '项目空间测试回答' })
+  const [sameRun] = await database<{ meta: Record<string, unknown> }[]>`
+    select safe_metadata as meta from workspace_activity_events
+     where tenant_id = ${tenantId} and workspace_id = ${ws.id} and dedupe_key = ${`project-task-run:run-same-${task.id}`}
+  `
+  assert.ok(sameRun, '执行结果动态已写入')
+  assert.equal(sameRun.meta['progressUpdated'], undefined)
 
   // 简报更新后，线程内回复（不 @、不带成员关联）交给同一 Agent，并带上新版本简报。
   await api('PUT', `${base}/workspaces/${ws.id}/brief`, { as: ws.owner, body: { content: '目标：缺货率降到 2%' } })

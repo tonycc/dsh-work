@@ -27,3 +27,10 @@ test('负责人发言作为当前进展：去掉 @提及与多余空白，只剩
   assert.equal(result?.length, 80)
   assert.ok(result?.endsWith('…'))
 })
+
+test('提及后紧跟标点时只去掉提及，保留正文', () => {
+  assert.equal(progressFromMessage('@周衡，已核对完毕'), '已核对完毕')
+  assert.equal(progressFromMessage('@周衡: 明天给初稿'), '明天给初稿')
+  assert.equal(progressFromMessage('已收到@周衡。'), '已收到@周衡。')
+  assert.equal(progressFromMessage('@周衡，'), null)
+})

@@ -134,13 +134,18 @@ function onWriteFailed(error: unknown) {
 // 列表：分组、筛选与折叠
 // ---------------------------------------------------------------------------
 
+/** 执行时长等相对时间每 30 秒刷新一次。 */
+const now = ref(new Date())
+const nowTimer = setInterval(() => { now.value = new Date() }, 30_000)
+onBeforeUnmount(() => clearInterval(nowTimer))
+
 type TaskFilter = 'all' | 'mine'
 const filter = ref<TaskFilter>('all')
 const collapsed = ref<Record<ProjectTaskStatus, boolean>>({ in_progress: false, todo: false, done: true })
 
 const visibleTasks = computed(() =>
   filter.value === 'mine' ? tasks.value.filter(task => assignedTo(task, props.currentUserId)) : tasks.value)
-const groups = computed(() => groupTasks(visibleTasks.value))
+const groups = computed(() => groupTasks(visibleTasks.value, now.value))
 
 function toggleGroup(status: ProjectTaskStatus) {
   collapsed.value = { ...collapsed.value, [status]: !collapsed.value[status] }
@@ -223,6 +228,7 @@ async function stopRun() {
     await refresh()
   } catch (error) {
     notifyActionFailure('停止执行', `任务“${task.title}”`, error, '稍后重试。')
+    onWriteFailed(error)
   } finally {
     stopping.value = false
   }
@@ -375,7 +381,7 @@ type Primary = { kind: 'resume' | 'start' | 'stop' | 'complete'; label: string }
 /** 情境主操作。行内不放“停止”与“标记完成”（状态圈即完成），详情里才有。 */
 function primaryFor(task: ProjectTask, inDetail: boolean): Primary | null {
   if (task.status === 'done') return null
-  if (inDetail && isRunning(task) && props.canWrite) return { kind: 'stop', label: '停止' }
+  if (inDetail && isRunning(task) && can(task, 'start')) return { kind: 'stop', label: '停止' }
   if (scheduleHalted(task) && can(task, 'resume')) return { kind: 'resume', label: '恢复定时' }
   if (task.assignee.type === 'agent' && can(task, 'start') && !isRunning(task)) {
     return { kind: 'start', label: lastRunFailed(task) ? '重试' : '立即执行' }
@@ -391,7 +397,7 @@ function runPrimary(task: ProjectTask, primary: Primary) {
   else openComplete(task)
 }
 
-type MenuCommand = 'primary' | 'edit' | 'complete' | 'reopen' | 'remove'
+type MenuCommand = 'primary' | 'run' | 'edit' | 'complete' | 'reopen' | 'remove'
 
 /** 手机宽度下行内不放主操作按钮，主操作作为 ⋯ 菜单的第一项。 */
 const narrowQuery = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width: 720px)') : null
@@ -404,6 +410,11 @@ function menuFor(task: ProjectTask, inDetail: boolean) {
   const items: Array<{ command: MenuCommand; label: string }> = []
   const primary = !inDetail && narrow.value ? primaryFor(task, false) : null
   if (primary) items.push({ command: 'primary', label: primary.label })
+  // 定时暂停 / 停止时主操作是“恢复定时”，执行入口留在菜单里（连续失败暂停后正需要重试）。
+  if (scheduleHalted(task) && primary?.kind !== 'start' && task.status !== 'done'
+    && task.assignee.type === 'agent' && can(task, 'start') && !isRunning(task)) {
+    items.push({ command: 'run', label: lastRunFailed(task) ? '重试' : '立即执行' })
+  }
   if (can(task, 'edit')) items.push({ command: 'edit', label: '编辑任务' })
   if (task.status === 'done') {
     if (can(task, 'set_status')) items.push({ command: 'reopen', label: '重新打开' })
@@ -417,6 +428,7 @@ function menuFor(task: ProjectTask, inDetail: boolean) {
 function onMenuCommand(task: ProjectTask, command: MenuCommand) {
   const primary = command === 'primary' ? primaryFor(task, false) : null
   if (primary) runPrimary(task, primary)
+  else if (command === 'run') void startTask(task)
   else if (command === 'edit') openEdit(task)
   else if (command === 'complete') openComplete(task)
   else if (command === 'reopen') void reopen(task)
@@ -450,7 +462,7 @@ function assigneeName(task: ProjectTask) {
 const detailPrimary = computed(() => (detailTask.value ? primaryFor(detailTask.value, true) : null))
 const detailMenu = computed(() => (detailTask.value ? menuFor(detailTask.value, true) : []))
 const detailSecondary = computed(() =>
-  detailTask.value && detailTask.value.status !== 'done' ? taskSecondary(detailTask.value) : null)
+  detailTask.value && detailTask.value.status !== 'done' ? taskSecondary(detailTask.value, now.value) : null)
 
 const ICONS = {
   person: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 20c0-3.3 3.6-6 8-6s8 2.7 8 6',
@@ -608,25 +620,38 @@ defineExpose({ reload: scheduleReload })
               <div class="project-task__main">
                 <RouterLink class="project-task__title" data-testid="project-task-open" :to="taskPath(task.id)">{{ task.title }}</RouterLink>
                 <p
-                  v-if="taskSecondary(task)"
+                  v-if="taskSecondary(task, now)"
                   class="project-task__sub"
-                  :class="`is-${taskSecondary(task)!.tone}`"
+                  :class="`is-${taskSecondary(task, now)!.tone}`"
                   data-testid="project-task-secondary"
                 >
-                  {{ taskSecondary(task)!.text }}
+                  {{ taskSecondary(task, now)!.text }}
                 </p>
               </div>
 
               <span
-                v-if="taskTimePhrase(task)"
+                v-if="taskTimePhrase(task, now)"
                 class="project-task__time"
-                :class="`is-${taskTimePhrase(task)!.tone}`"
+                :class="`is-${taskTimePhrase(task, now)!.tone}`"
                 data-testid="project-task-time"
               >
-                <svg v-if="taskTimePhrase(task)!.icon !== 'none'" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                  <path :d="ICONS[taskTimePhrase(task)!.icon as 'repeat' | 'calendar' | 'check']" />
+                <svg
+                  aria-hidden="true"
+                  class="project-task__time-icon"
+                  :class="{ 'is-dimmed': taskTimePhrase(task, now)!.dimmed }"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.9"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  data-testid="project-task-time-icon"
+                >
+                  <path :d="ICONS[taskTimePhrase(task, now)!.icon]" />
                 </svg>
-                {{ taskTimePhrase(task)!.text }}
+                {{ taskTimePhrase(task, now)!.text }}
               </span>
               <span v-else class="project-task__time" aria-hidden="true"></span>
 
@@ -1029,6 +1054,10 @@ button.project-task__mark:hover {
 
 .project-task__time.is-danger {
   color: var(--dsh-color-danger);
+}
+
+.project-task__time-icon.is-dimmed {
+  color: var(--dsh-color-border-strong);
 }
 
 .project-task__person {

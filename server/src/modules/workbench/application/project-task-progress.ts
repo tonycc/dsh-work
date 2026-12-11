@@ -21,7 +21,12 @@ export function progressFromReply(reply: string): string | null {
  * 去掉 @提及、合并空白后取前 80 字；只剩提及或空白时返回 null（不更新）。
  */
 export function progressFromMessage(content: string): string | null {
-  const text = content.replace(/(^|\s)@\S+/g, ' ').replace(/\s+/g, ' ').trim()
+  // 提及名到空白或标点为止（“@周衡，已核对”只去掉“@周衡”），去掉后句首残留的标点一并去掉。
+  const text = content
+    .replace(/(^|\s)@[^\s，。、；：！？,.;:!?]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[，。、；：！？,.;:!?\s]+/, '')
   if (!text) return null
   return text.length > AUTO_PROGRESS_MAX ? `${text.slice(0, AUTO_PROGRESS_MAX - 1)}…` : text
 }

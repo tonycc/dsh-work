@@ -294,17 +294,18 @@ export class RunOrchestrationService {
       .update(JSON.stringify([tenantId, session.id, input.userId, key]))
       .digest('hex').slice(0, 32)
     const messageId = `message-discussion-${session.id}-${keyHash}`
+    const projectTasks = this.deps.projectTasks
     const committed = await this.deps.conversations.appendDiscussionMessage({
       sessionId: session.id,
       userId: input.userId,
       content,
       messageId,
       mentionedUserIds,
+      // 项目空间 S3 / TK-S1：任务对话中承接人的发言推进员工任务状态并写为当前进展，与发言同一事务。
+      afterInsert: projectTasks && !input.skipProjectTaskSync
+        ? (transaction) => projectTasks.noteTaskConversationMessage(transaction, session.id, input.userId, content)
+        : undefined,
     })
-    // 项目空间 S3：任务对话中的发言可能推进员工任务状态（承接人首次发言）。
-    if (committed.created && !input.skipProjectTaskSync) {
-      await this.deps.projectTasks?.noteTaskConversationMessage(session.id, input.userId, content)
-    }
     return { messageId: committed.messageId, sessionId: session.id, created: committed.created }
   }
 
