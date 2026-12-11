@@ -120,7 +120,6 @@ export function renderSystemPrompt(manifest: RuntimeManifest, options: {
       '调用 propose_plan 后结束本轮：不要开始执行，也不要再调用其他工具；回复只用一两句话请员工确认。员工确认后（例如“按这个计划执行”）按计划直接执行，不要再次提出同一计划；员工提出修改意见时，按意见调整后重新提出。执行中发现计划需要明显改变时，说明原因并重新提出计划。',
     ].join('\n'))
   }
-  // 功能规则 2.7：委派子任务（子 Agent），一次只运行一个，只派一层。
   if (manifest.tools.some(tool => tool.id === 'project_task_mark_done')) {
     // TK-S3（项目任务优化方案 4.2 第 6 步）：Agent 自主判断任务是否已完成。
     sections.push([
@@ -129,6 +128,7 @@ export function renderSystemPrompt(manifest: RuntimeManifest, options: {
       '需要成员补充信息或做决定时不要调用，在回复中说明需要什么；结果不完整、只完成了一部分或没有把握时也不要调用。调用后任务不会立即改变，执行成功结束后才标记完成；成员不满意可以重新打开。',
     ].join('\n'))
   }
+  // 功能规则 2.7：委派子任务（子 Agent），一次只运行一个，只派一层。
   if (manifest.tools.some(tool => tool.id === 'delegate_task')) {
     sections.push([
       '# 委派子任务',
