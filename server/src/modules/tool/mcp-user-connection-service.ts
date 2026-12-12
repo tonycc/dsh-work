@@ -8,6 +8,7 @@ import type { DatabaseClient } from '../../infrastructure/postgres/database.ts'
 import { probeMcpAuthentication, type McpProbeFetch } from './mcp-authentication-probe.ts'
 import type { PostgresMcpOAuthService } from './mcp-oauth-service.ts'
 import type { PostgresEncryptedCredentialStore } from './postgres-encrypted-credential-store.ts'
+import { writeMcpUserAuthorization } from './mcp-user-authorization-writer.ts'
 import { mcpCredentialStoreUnavailable } from './postgres-mcp-connector-service.ts'
 
 const MAX_TOKEN_LENGTH = 8192
@@ -26,6 +27,7 @@ interface ConnectionRow {
   connectorId: string
   name: string
   endpoint: string
+  authType: McpUserConnection['authType']
   connectorStatus: string
   tokenInstructions: string
   status: 'active' | 'needs_reauth' | null
@@ -64,6 +66,7 @@ export class PostgresMcpUserConnectionService implements McpUserConnectionStore 
     return (await this.load(userId)).map(({ row, agents }) => ({
       connectorId: row.connectorId,
       name: row.name,
+      authType: row.authType,
       agents,
       status: row.status ?? 'not_authorized',
       enabled: row.connectorStatus !== 'disabled',
@@ -76,10 +79,8 @@ export class PostgresMcpUserConnectionService implements McpUserConnectionStore 
   /** 保存或更换 Token。先校验（UA11）：无效与连不上都不保存，原 Token 保留。 */
   async save(userId: string, connectorId: string, value: unknown): Promise<McpUserConnection[]> {
     const token = normalizePersonalToken(value)
-    const target = (await this.load(userId)).find(item => item.row.connectorId === connectorId)
-    if (!target || !target.agents.length) throw notFound('这个应用不存在，或没有你能用的 AI 同事在使用它')
-    const { row } = target
-    if (row.connectorStatus === 'disabled') throw stateConflict(`${row.name} 已被管理员停用，暂时不能授权`)
+    const row = await this.requireAuthorizable(userId, connectorId)
+    if (row.authType !== 'user_token') throw new RequestError(422, 'MCP_AUTH_TYPE_MISMATCH', `${row.name} 不使用 Token 授权`, '刷新页面后重新授权。')
     const credentialSecrets = this.credentialSecrets
     if (!credentialSecrets) throw mcpCredentialStoreUnavailable()
 
@@ -93,44 +94,22 @@ export class PostgresMcpUserConnectionService implements McpUserConnectionStore 
       throw new RequestError(503, 'MCP_SERVICE_UNREACHABLE', `${row.name} 暂时连不上，Token 没有保存。请稍后重试，一直连不上请联系管理员。`, '稍后重试；一直连不上请联系管理员。')
     }
 
-    const replaced = await this.database.begin(async transaction => {
-      // 锁住员工：同一员工的保存依次进行，并与停用账号（删除其全部授权）互斥。`no key update` 不挡外键检查。
-      const [user] = await transaction<{ status: string }[]>`
-        select status from users where tenant_id = ${tenantId} and id = ${userId} for no key update
-      `
-      if (user?.status !== 'active') throw stateConflict('账号已停用，不能授权')
-      // 校验期间 Connector 可能被删除、停用或改地址：Token 只对校验过的地址有效。
-      const [connector] = await transaction<{ id: string }[]>`
-        select id from connectors
-         where tenant_id = ${tenantId} and id = ${connectorId} and protocol = 'mcp' and auth_type = 'user_token'
-           and deleted_at is null and status <> 'disabled' and endpoint = ${row.endpoint}
-         for share
-      `
-      if (!connector) throw stateConflict(`${row.name} 的设置刚刚被管理员修改，请重试`)
-      const [previous] = await transaction<{ credentialRefId: string }[]>`
-        select credential_ref_id as "credentialRefId" from mcp_user_authorizations
-         where tenant_id = ${tenantId} and connector_id = ${connectorId} and user_id = ${userId}
-         for update
-      `
-      // 更换时写入新的凭据引用，不在原引用上轮换：运行启动时按引用标记“需要重新授权”，正在用旧 Token 检查的运行不会标记新 Token。
-      const credentialRefId = `credential-mcp-user-${randomUUID()}`
-      await transaction`
-        insert into credential_refs (id, tenant_id, backend, external_ref, status, last_verified_at, updated_by)
-        values (${credentialRefId}, ${tenantId}, 'postgres-encrypted', ${credentialRefId}, 'configured', now(), ${userId})
-      `
-      await credentialSecrets.create(transaction, { tenantId, credentialRefId, bearerToken: token, actorId: userId })
-      await transaction`
-        insert into mcp_user_authorizations (tenant_id, connector_id, user_id, status, credential_ref_id)
-        values (${tenantId}, ${connectorId}, ${userId}, 'active', ${credentialRefId})
-        on conflict (tenant_id, connector_id, user_id) do update
-          set status = 'active', credential_ref_id = excluded.credential_ref_id, authorized_at = now(), updated_at = now()
-      `
-      // 授权已指向新引用后再删旧引用，否则级联会连授权一起删除。
-      if (previous) await transaction`delete from credential_refs where tenant_id = ${tenantId} and id = ${previous.credentialRefId}`
-      return Boolean(previous)
-    })
-    await this.audit(userId, 'connector.mcp.user_authorize', connectorId, 'success', replaced ? '员工更换了个人 Token' : '员工授权了个人 Token')
+    const written = await this.database.begin(transaction => writeMcpUserAuthorization(transaction, {
+      userId, connectorId, authType: 'user_token', endpoint: row.endpoint,
+      writeSecret: (tx, credentialRefId) => credentialSecrets.create(tx, { tenantId, credentialRefId, bearerToken: token, actorId: userId }),
+    }))
+    if (written === 'user_inactive') throw stateConflict('账号已停用，不能授权')
+    if (written === 'connector_changed') throw stateConflict(`${row.name} 的设置刚刚被管理员修改，请重试`)
+    await this.audit(userId, 'connector.mcp.user_authorize', connectorId, 'success', written === 'replaced' ? '员工更换了个人 Token' : '员工授权了个人 Token')
     return this.list(userId)
+  }
+
+  /** 员工能授权的 Connector：已启用，且有本人能用的 Agent 在使用。 */
+  async requireAuthorizable(userId: string, connectorId: string): Promise<Pick<ConnectionRow, 'connectorId' | 'name' | 'endpoint' | 'authType'>> {
+    const target = (await this.load(userId)).find(item => item.row.connectorId === connectorId)
+    if (!target || !target.agents.length) throw notFound('这个应用不存在，或没有你能用的 AI 同事在使用它')
+    if (target.row.connectorStatus === 'disabled') throw stateConflict(`${target.row.name} 已被管理员停用，暂时不能授权`)
+    return target.row
   }
 
   /** 断开：删除凭据引用，级联删除密文与授权；OAuth 的令牌随后尽力在提供方撤销。没有授权时不报错。 */
@@ -157,7 +136,7 @@ export class PostgresMcpUserConnectionService implements McpUserConnectionStore 
   async loadForRuns(runIds: string[], viewerUserId: string): Promise<McpSkipView[]> {
     if (!runIds.length) return []
     const rows = await this.database<Array<Omit<McpSkipView, 'skippedAt'> & { skippedAt: Date }>>`
-      select r.id as "runId", s.connector_id as "connectorId", c.name, s.reason, s.created_at as "skippedAt",
+      select r.id as "runId", s.connector_id as "connectorId", c.name, c.auth_type as "authType", s.reason, s.created_at as "skippedAt",
              -- 只认这次跳过之后的授权：凭据解不开时授权仍为有效，但下次同样用不上，须重新授权。
              coalesce(a.status = 'active' and a.authorized_at > s.created_at, false) as authorized,
              (c.deleted_at is null and c.status <> 'disabled') as authorizable,
@@ -180,14 +159,14 @@ export class PostgresMcpUserConnectionService implements McpUserConnectionStore 
       for (const id of agent.connectorIds) agentsByConnector.set(id, [...(agentsByConnector.get(id) ?? []), agent.name])
     }
     const rows = await this.database<ConnectionRow[]>`
-      select c.id as "connectorId", c.name, c.endpoint, c.status as "connectorStatus",
+      select c.id as "connectorId", c.name, c.endpoint, c.auth_type as "authType", c.status as "connectorStatus",
              p.token_instructions as "tokenInstructions",
              a.status, a.authorized_at as "authorizedAt", a.last_used_at as "lastUsedAt"
         from connectors c
         join mcp_connector_profiles p on p.tenant_id = c.tenant_id and p.connector_id = c.id
         left join mcp_user_authorizations a
           on a.tenant_id = c.tenant_id and a.connector_id = c.id and a.user_id = ${userId}
-       where c.tenant_id = ${tenantId} and c.protocol = 'mcp' and c.auth_type = 'user_token' and c.deleted_at is null
+       where c.tenant_id = ${tenantId} and c.protocol = 'mcp' and c.auth_type in ('user_token', 'user_oauth') and c.deleted_at is null
          and (a.user_id is not null or (c.status <> 'disabled' and c.id = any(${[...agentsByConnector.keys()]}::text[])))
        order by c.name, c.id
     `

@@ -18,6 +18,9 @@ const router = createRouter({
     // Android App 下载页（无需登录，扫码打开）。
     { path: '/app/android', name: 'android-download', component: () => import('@/views/AndroidDownloadView.vue'), meta: { title: '下载手机 App', public: true } },
     { path: '/change-password', name: 'change-password', component: () => import('@/views/LocalLoginView.vue'), meta: { title: '修改密码', public: true } },
+    // 员工 OAuth 的新标签页（UA-S2b）：没有登录时由接口的 401 转到登录页。回调地址登记在提供方，与服务端常量一致，不能改。
+    { path: '/oauth/mcp/start', name: 'mcp-oauth-start', component: () => import('@/views/McpAuthorizationView.vue'), meta: { title: '授权', public: true } },
+    { path: '/oauth/mcp/callback', name: 'mcp-oauth-callback', component: () => import('@/views/McpAuthorizationView.vue'), meta: { title: '授权', public: true } },
     { path: '/', redirect: { name: 'collab-chats' } },
     {
       path: '/login-error',

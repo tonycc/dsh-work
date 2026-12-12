@@ -54,6 +54,9 @@ import type {
   WorkspaceUsageQuery,
   UploadedWorkspaceFileVersion,
   DingTalkSelfBinding,
+  McpAuthorizationFailure,
+  McpAuthorizationOutcome,
+  McpOAuthCallbackParameters,
   McpUserConnection,
 } from '../types/domain'
 import type {
@@ -114,6 +117,15 @@ export const workbenchApi = {
   listMcpConnections: () => request<McpUserConnection[]>('/me/mcp-connections'),
   saveMcpConnection: (connectorId: string, token: string) =>
     request<McpUserConnection[]>(`/me/mcp-connections/${encodeURIComponent(connectorId)}`, { method: 'PUT', body: JSON.stringify({ token }) }),
+  // 员工 OAuth（UA-S2b）：原页面创建授权请求并查询结果，新标签页发起与回调。
+  createMcpAuthorization: (connectorId: string) =>
+    request<{ id: string; startUrl: string }>(`/me/mcp-connections/${encodeURIComponent(connectorId)}/authorizations`, { method: 'POST' }),
+  getMcpAuthorization: (id: string) =>
+    request<{ status: 'pending' | 'authorized' | McpAuthorizationFailure }>(`/me/mcp-authorizations/${encodeURIComponent(id)}`),
+  startMcpAuthorization: (id: string) =>
+    request<McpAuthorizationOutcome>(`/me/mcp-authorizations/${encodeURIComponent(id)}/start`, { method: 'POST' }),
+  completeMcpAuthorization: (parameters: McpOAuthCallbackParameters) =>
+    request<McpAuthorizationOutcome>('/me/mcp-authorizations/callback', { method: 'POST', body: JSON.stringify(parameters) }),
   disconnectMcpConnection: (connectorId: string) =>
     request<McpUserConnection[]>(`/me/mcp-connections/${encodeURIComponent(connectorId)}`, { method: 'DELETE' }),
   listConversationTargets: (query: { query?: string; cursor?: string; limit?: number } = {}) => {

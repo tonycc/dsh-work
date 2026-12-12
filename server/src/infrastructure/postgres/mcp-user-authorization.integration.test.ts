@@ -480,7 +480,7 @@ test('UA-S1c 已连接的应用：只列本人的 AI 同事用到的应用，含
   const row = (await connections.list(employee)).find(item => item.connectorId === github.id)
   assert.deepEqual(row, {
     connectorId: github.id, name: 'GitHub', agents: ['代码助手', '项目助手'], status: 'not_authorized', enabled: true,
-    authorizedAt: null, lastUsedAt: null, tokenInstructions: '在个人设置 › Token 中创建',
+    authType: 'user_token', authorizedAt: null, lastUsedAt: null, tokenInstructions: '在个人设置 › Token 中创建',
   })
   // 较早的个人会话固定着旧版本，继续对话时仍会用到 Wiki。
   await seedSession(employee, coder.versionIds[0]!)
@@ -652,7 +652,7 @@ test('UA-S1c 会话详情列出本次没有使用的应用，只给发起员工�
     assert.ok(Math.abs(Date.parse(skippedAt) - Date.now()) < 60_000)
     return skip
   })
-  const base = { runId: manifest.run_id, authorizable: true, scheduled: false, authorized: false }
+  const base = { runId: manifest.run_id, authType: 'user_token', authorizable: true, scheduled: false, authorized: false }
   assert.deepEqual(await skips(), [
     { ...base, connectorId: github.id, name: 'GitHub', reason: 'not_authorized' },
     { ...base, connectorId: wiki.id, name: '内部 Wiki', reason: 'unavailable' },

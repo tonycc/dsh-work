@@ -75,6 +75,17 @@ assert.match(backup, /off-host backup filesystem changed while the backup was be
   }
 }
 
+{
+  // The OAuth callback address carries a one-time authorization code: keep it out of the access log,
+  // both as the request itself and as the Referer of the files that page loads.
+  const nginx = await readFile(join(projectRoot, 'deploy/nginx/default.conf.template'), 'utf8')
+  const workbench = nginx.split(/\nserver \{/).find(block => block.includes('\n  root /srv/workbench;'))
+  assert.match(nginx, /map \$request_uri \$dsh_work_access_log \{\n {2}default 1;\n {2}~\^\/oauth\/mcp\/callback\\\? 0;\n\}/)
+  assert.match(nginx, /map \$request_uri \$dsh_work_referrer_policy \{\n {2}default "same-origin";\n {2}~\^\/oauth\/mcp\/callback\\\? "strict-origin";\n\}/)
+  assert.match(workbench, /\n {2}access_log \/var\/log\/nginx\/access\.log main if=\$dsh_work_access_log;\n/)
+  assert.match(workbench, /\n {2}add_header Referrer-Policy \$dsh_work_referrer_policy always;\n/)
+}
+
 for (const [script, version] of [[buildPath, '0.1.0'], [releasePath, '2026.9.7-01']]) {
   const result = spawnSync('bash', [script, version], { encoding: 'utf8' })
   assert.notEqual(result.status, 0, `${script} accepted non-stable version ${version}`)

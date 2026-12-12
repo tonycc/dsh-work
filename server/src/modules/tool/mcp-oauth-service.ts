@@ -24,6 +24,8 @@ const REFRESH_POLL_MS = 100
 const WRITE_BACK_RETRY_DELAYS_MS = [200, 1_000, 3_000]
 const WRITE_BACK_RETRY_WINDOW_MS = 45_000
 
+/** 回调页等待换取令牌的时限。 */
+const EXCHANGE_TIMEOUT_MS = 15_000
 const REVOKE_TIMEOUT_MS = 5_000
 const REVOKE_CONCURRENCY = 4
 
@@ -56,6 +58,11 @@ export interface McpOAuthGrantToRevoke {
   client: McpOAuthClient
   tokens: McpOAuthTokens
 }
+
+/** 用授权码换取并校验的结果；没有保存时调用方用 `revoke` 撤销。 */
+export type McpOAuthExchangeResult =
+  | { status: 'ok'; grant: McpOAuthTokenGrant; revoke: () => void }
+  | { status: 'rejected' | 'client_rejected' | 'unreachable' | 'token_too_large' | 'insufficient_scope' | 'connector_changed' }
 
 type CheckResult = { token: string } | { skip: McpSkipReason }
 interface UsableAuthorization { status: 'usable'; authorization: McpOAuthAuthorization; tokens: McpOAuthTokens }
@@ -138,6 +145,30 @@ export class PostgresMcpOAuthService {
       this.report(context, 'MCP_OAUTH_INSUFFICIENT_SCOPE', `${await this.connectorName(context.connectorId)} 要求更多权限，员工的授权不够用`)
     }
     return { skip: 'unavailable' }
+  }
+
+  /** 5.3“回调”：换取令牌并用认证判定校验；没有通过或不能保存的令牌随即撤销。 */
+  async exchangeCode(
+    target: { connectorId: string; endpoint: string; clientId: string; userId: string },
+    input: { code: string; codeVerifier: string; redirectUri: string },
+  ): Promise<McpOAuthExchangeResult> {
+    const row = await this.loadClient(target.connectorId)
+    if (!row || row.clientId !== target.clientId) return { status: 'connector_changed' }
+    const client = await this.toClient(row)
+    if (!client) return { status: 'client_rejected' }
+    const result = await this.protocol(row.networkScope, EXCHANGE_TIMEOUT_MS).exchange(client, input)
+    const revokeTokens = (tokens: McpOAuthTokens) =>
+      void this.revokeGrants([{ connectorId: target.connectorId, networkScope: row.networkScope, client, tokens }], target.userId)
+    if (result.status !== 'ok') {
+      if (result.unsaved) revokeTokens(result.unsaved)
+      return { status: result.status === 'invalid_grant' ? 'rejected' : result.status === 'invalid_client' ? 'client_rejected' : result.status }
+    }
+    const { grant } = result
+    const revoke = () => revokeTokens(grant)
+    const probe = await this.probe(target.endpoint, grant)
+    if (probe === 'valid') return { status: 'ok', grant, revoke }
+    revoke()
+    return { status: probe === 'invalid' ? 'rejected' : probe }
   }
 
   /** 删除授权的事务内、删除之前调用；调用方已锁住员工或 Connector，期间刷新不会写回。解不开的不撤销。 */

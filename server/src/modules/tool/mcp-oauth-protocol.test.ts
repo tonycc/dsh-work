@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
 
 import { addressScope } from '../../infrastructure/network-address.ts'
 import { probeMcpAuthentication } from './mcp-authentication-probe.ts'
-import { McpOAuthDiscoveryError, McpOAuthProtocol, bearerChallenge, parseTokenResponse, requestedScope, type McpOAuthClient, type McpOAuthTransport } from './mcp-oauth-protocol.ts'
+import { McpOAuthDiscoveryError, McpOAuthProtocol, bearerChallenge, buildAuthorizationUrl, createPkce, parseTokenResponse, requestedScope, type McpOAuthClient, type McpOAuthTransport } from './mcp-oauth-protocol.ts'
 import { McpOAuthTransportError, detectOAuthNetworkScope, isAllowedOAuthUrl, oauthNetworkPolicy, sendMcpOAuthRequest, type McpOAuthRequest } from './mcp-oauth-transport.ts'
 
 // 公网 IP 字面量作主机名：不发出真实的域名解析；请求由假传输接管。
@@ -257,4 +258,22 @@ test('认证判定：只有 OAuth 区分 403 的 insufficient_scope', async () =
   assert.equal(await probeMcpAuthentication(endpoint, {}, { fetch: scope }), 'invalid')
   assert.equal(await probeMcpAuthentication(endpoint, {}, { fetch: fetch(403, 'Bearer error="invalid_token"'), detectInsufficientScope: true }), 'invalid')
   assert.equal(await probeMcpAuthentication(endpoint, {}, { fetch: fetch(401, 'Bearer error="insufficient_scope"'), detectInsufficientScope: true }), 'invalid')
+})
+
+test('OAuth 授权地址：保留端点自带的参数；没有权限时不带 scope，带 offline_access 时要求确认', () => {
+  const input = {
+    authorizationEndpoint: 'https://auth.example/authorize?tenant=a', clientId: 'c 1', redirectUri: 'https://work.example/oauth/mcp/callback',
+    resource: 'https://mcp.example/mcp', state: 's1', codeChallenge: 'ch',
+  }
+  const plain = new URL(buildAuthorizationUrl({ ...input, scope: '' }))
+  assert.deepEqual(Object.fromEntries(plain.searchParams), {
+    tenant: 'a', response_type: 'code', client_id: 'c 1', redirect_uri: 'https://work.example/oauth/mcp/callback', state: 's1',
+    code_challenge: 'ch', code_challenge_method: 'S256', resource: 'https://mcp.example/mcp',
+  })
+  const offline = new URL(buildAuthorizationUrl({ ...input, scope: 'read offline_access' }))
+  assert.equal(offline.searchParams.get('scope'), 'read offline_access')
+  assert.equal(offline.searchParams.get('prompt'), 'consent')
+  const { verifier, challenge } = createPkce()
+  assert.match(verifier, /^[A-Za-z0-9_-]{43}$/)
+  assert.equal(challenge, createHash('sha256').update(verifier).digest('base64url'))
 })

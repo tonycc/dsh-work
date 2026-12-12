@@ -1,3 +1,5 @@
+import { createHash, randomBytes } from 'node:crypto'
+
 import type { McpOAuthTokens } from './postgres-encrypted-credential-store.ts'
 import {
   McpOAuthTransportError, detectOAuthNetworkScope, isAllowedOAuthUrl, oauthNetworkPolicy, sendMcpOAuthRequest,
@@ -49,11 +51,12 @@ export interface McpOAuthTokenGrant extends McpOAuthTokens {
 
 /**
  * `invalid_grant`：授权码或刷新令牌无效；`invalid_client`：客户端被拒；`unreachable`：连不上或提供方暂时出错；
- * `token_too_large`：令牌超过保存上限；`rejected`：其余拒绝与不符合规范的响应。
+ * `token_too_large`：令牌超过保存上限；`rejected`：其余拒绝与不符合规范的响应。已经签发、但平台不能保存的令牌在
+ * `unsaved`，供调用方撤销。
  */
 export type McpOAuthTokenResult =
   | { status: 'ok'; grant: McpOAuthTokenGrant }
-  | { status: 'invalid_grant' | 'invalid_client' | 'unreachable' | 'token_too_large' | 'rejected'; error: string }
+  | { status: 'invalid_grant' | 'invalid_client' | 'unreachable' | 'token_too_large' | 'rejected'; error: string; unsaved?: McpOAuthTokens }
 
 /** `unsupported`：服务没有可用的 OAuth；`unreachable`：暂时连不上，可以重试。 */
 export class McpOAuthDiscoveryError extends Error {
@@ -318,6 +321,36 @@ export function requestedScope(scopes: readonly string[], offlineAccess: boolean
   return [...scopes, ...(offlineAccess ? ['offline_access'] : [])].join(' ')
 }
 
+/** PKCE（S256）的校验值与质询。 */
+export function createPkce() {
+  const verifier = randomBytes(32).toString('base64url')
+  return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') }
+}
+
+/** 提供方授权页的地址；保留授权端点自带的查询参数。 */
+export function buildAuthorizationUrl(input: {
+  authorizationEndpoint: string
+  clientId: string
+  redirectUri: string
+  resource: string
+  scope: string
+  state: string
+  codeChallenge: string
+}): string {
+  const url = new URL(input.authorizationEndpoint)
+  url.searchParams.set('response_type', 'code')
+  url.searchParams.set('client_id', input.clientId)
+  url.searchParams.set('redirect_uri', input.redirectUri)
+  url.searchParams.set('state', input.state)
+  url.searchParams.set('code_challenge', input.codeChallenge)
+  url.searchParams.set('code_challenge_method', 'S256')
+  url.searchParams.set('resource', input.resource)
+  if (input.scope) url.searchParams.set('scope', input.scope)
+  // OpenID Connect：没有 `prompt=consent` 时提供方可以忽略 `offline_access`，不发刷新令牌。
+  if (input.scope.split(' ').includes('offline_access')) url.searchParams.set('prompt', 'consent')
+  return url.toString()
+}
+
 export function parseTokenResponse(
   response: Pick<McpOAuthResponse, 'status' | 'body'>,
   requestedAt: number,
@@ -339,15 +372,18 @@ export function parseTokenResponse(
   const accessToken = body?.['access_token']
   const tokenType = body?.['token_type']
   const refreshToken = body?.['refresh_token'] || previousRefreshToken
-  if (typeof accessToken !== 'string' || !accessToken
-    || (tokenType !== undefined && (typeof tokenType !== 'string' || tokenType.toLowerCase() !== 'bearer'))
+  if (typeof accessToken !== 'string' || !accessToken) return { status: 'rejected', error: 'invalid_token_response' }
+  const unsaved = { accessToken, refreshToken: typeof refreshToken === 'string' ? refreshToken : null }
+  if ((tokenType !== undefined && (typeof tokenType !== 'string' || tokenType.toLowerCase() !== 'bearer'))
     || (refreshToken !== null && (typeof refreshToken !== 'string' || !refreshToken))) {
-    return { status: 'rejected', error: 'invalid_token_response' }
+    return { status: 'rejected', error: 'invalid_token_response', unsaved }
   }
   const tokens = refreshToken === null ? [accessToken] : [accessToken, refreshToken]
-  if (tokens.some(token => Buffer.byteLength(token, 'utf8') > MAX_TOKEN_BYTES)) return { status: 'token_too_large', error: 'token_too_large' }
+  if (tokens.some(token => Buffer.byteLength(token, 'utf8') > MAX_TOKEN_BYTES)) {
+    return { status: 'token_too_large', error: 'token_too_large', unsaved }
+  }
   // 令牌要放进请求头：只接受可见 ASCII 字符。
-  if (tokens.some(token => !/^[\x21-\x7e]+$/.test(token))) return { status: 'rejected', error: 'invalid_token_response' }
+  if (tokens.some(token => !/^[\x21-\x7e]+$/.test(token))) return { status: 'rejected', error: 'invalid_token_response', unsaved }
   const seconds = Number(body?.['expires_in'])
   // 有的提供方用 0 表示不过期，按没有给有效期处理：收到 401 时再刷新。
   const expiresAt = Number.isFinite(seconds) && seconds > 0

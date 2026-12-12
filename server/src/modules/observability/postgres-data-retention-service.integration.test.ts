@@ -85,8 +85,19 @@ test('default retention removes only rows past their period and never touches ot
   await audit('a-upload-old', 'knowledge.document.upload', 400)
   await audit('a-workbench-old', 'authorization.workbench', 400)
 
+  await database`
+    insert into connectors (id, tenant_id, key, name, connector_type, status, created_by, system, protocol, auth_type)
+    values ('connector-retention', ${tenantId}, 'connector-retention', 'Notion', 'mcp', 'healthy', ${userId}, 'MCP', 'mcp', 'user_oauth')
+  `
+  await database`
+    insert into mcp_oauth_authorization_requests (id, tenant_id, connector_id, user_id, client_id, expires_at)
+    values ('ar-recent', ${tenantId}, 'connector-retention', ${userId}, 'client', now() - interval '2 hours'),
+           ('ar-old', ${tenantId}, 'connector-retention', ${userId}, 'client', now() - interval '25 hours')
+  `
+
   const result = await new PostgresDataRetentionService(database).purgeExpired()
-  assert.deepEqual(result, { loginSessions: 3, modelRequests: 1, dataProtectionEvents: 1, runtimeAudit: 1 })
+  assert.deepEqual(result, { loginSessions: 3, modelRequests: 1, dataProtectionEvents: 1, runtimeAudit: 1, mcpAuthorizationRequests: 1 })
+  assert.deepEqual(await ids(database`select id from mcp_oauth_authorization_requests`), ['ar-recent'])
   assert.deepEqual(await ids(database`select session_hash as id from authentication_sessions`), ['s-active', 's-expired-recent'])
   assert.deepEqual(await ids(database`select id from model_gateway_requests`), ['mr-new'])
   assert.deepEqual(await ids(database`select id from data_protection_gateway_events`), ['dp-new'])
