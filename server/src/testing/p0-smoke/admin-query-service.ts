@@ -493,6 +493,7 @@ export class AdminQueryService {
   async checkMcpConnector(input: { connectorId: string; actor: string }) {
     const connector = (await this.getMcpConnectors()).find(item => item.id === input.connectorId)
     if (!connector) throw notFound(`MCP Connector 不存在：${input.connectorId}`)
+    if (connector.authType === 'user_token') throw stateConflict('员工个人授权的 MCP Connector 不做检查：员工各自授权时校验自己的凭据')
     return this.checkConnector(input)
   }
 

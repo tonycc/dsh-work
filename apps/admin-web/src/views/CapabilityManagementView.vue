@@ -64,8 +64,9 @@ const selectedMcpCredentialConnectorId = ref('')
 const mcpCredentialToken = ref('')
 const mcpCredentialRotating = ref(false)
 const mcpCreateForm = reactive({
-  name: '', endpoint: '', authType: 'none' as 'none' | 'bearer', bearerToken: '', scopeDescription: '',
+  name: '', endpoint: '', authType: 'none' as 'none' | 'bearer' | 'user_token', bearerToken: '', tokenInstructions: '', scopeDescription: '',
 })
+const mcpCreatePersonal = computed(() => mcpCreateForm.authType === 'user_token')
 const mcpConnectionSignature = computed(() => JSON.stringify({
   name: mcpCreateForm.name.trim(),
   endpoint: mcpCreateForm.endpoint.trim(),
@@ -80,8 +81,7 @@ const mcpConnectionInputReady = computed(() => Boolean(
 const mcpCanRegister = computed(() => Boolean(
   mcpConnectionInputReady.value
   && mcpCreateForm.scopeDescription.trim()
-  && mcpTestResult.value
-  && testedMcpSignature.value === mcpConnectionSignature.value,
+  && (mcpCreatePersonal.value || (mcpTestResult.value && testedMcpSignature.value === mcpConnectionSignature.value)),
 ))
 watch(mcpConnectionSignature, (signature) => {
   if (testedMcpSignature.value && signature !== testedMcpSignature.value) {
@@ -178,6 +178,17 @@ const filteredConnectors = computed(() => {
 })
 const selectedMcpToolsConnector = computed(() => contentStore.connectors.find(item => item.id === selectedMcpToolsConnectorId.value))
 const selectedMcpCredentialConnector = computed(() => contentStore.connectors.find(item => item.id === selectedMcpCredentialConnectorId.value))
+const selectedPersonalConnector = computed(() => {
+  if (detailType.value !== 'connector') return undefined
+  const connector = contentStore.connectors.find(item => item.id === detailTargetId.value)
+  return connector && isPersonalMcp(connector) ? connector : undefined
+})
+const tokenInstructionsDraft = ref('')
+// 切换连接器、保存后与重新打开详情时，草稿回到已保存的内容。
+watch([() => selectedPersonalConnector.value?.id, () => selectedPersonalConnector.value?.mcp?.tokenInstructions, detailOpen], ([, value]) => {
+  tokenInstructionsDraft.value = value ?? ''
+}, { immediate: true })
+const tokenInstructionsChanged = computed(() => tokenInstructionsDraft.value.trim() !== (selectedPersonalConnector.value?.mcp?.tokenInstructions ?? ''))
 const { currentPage: skillPage, pagedItems: pagedSkills } =
   useListPagination(filteredSkills, { resetOn: query })
 const { currentPage: connectorPage, pagedItems: pagedConnectors } =
@@ -244,6 +255,21 @@ async function inspectConnector(connector: ConnectorDefinition) {
     } catch {
       invocationSummary = '调用审计加载失败，请稍后重试'
     }
+  }
+  if (isPersonalMcp(connector)) {
+    showDetail(connector.name, [
+      { label: '连接器标识', value: connector.id },
+      { label: '协议', value: protocolLabel(connector.protocol) },
+      { label: '服务地址', value: connector.endpoint },
+      { label: '认证方式', value: mcpAuthLabel(connector) },
+      { label: '状态', value: connectorStatusLabel(connector) },
+      { label: '已授权', value: `${connector.mcp?.authorizedUserCount ?? 0} 人` },
+      { label: '工具', value: '按员工各自授权开放，不确认清单' },
+      { label: '登记的上游权限说明', value: connector.scopeDescription },
+      { label: 'MCP 命名空间', value: connector.mcp?.serverName ?? '' },
+      { label: '最近调用', value: invocationSummary },
+    ], 'connector', connector.id)
+    return
   }
   showDetail(connector.name, [
     { label: '连接器标识', value: connector.id },
@@ -465,10 +491,11 @@ async function registerMcpConnector() {
       authType: mcpCreateForm.authType,
       scopeDescription: mcpCreateForm.scopeDescription.trim(),
       ...(mcpCreateForm.authType === 'bearer' ? { bearerToken: mcpCreateForm.bearerToken } : {}),
+      ...(mcpCreateForm.authType === 'user_token' ? { tokenInstructions: mcpCreateForm.tokenInstructions.trim() } : {}),
     })
     mcpCreateDialogOpen.value = false
     resetMcpCreateForm()
-    ElMessage.success(`MCP Connector 已添加，${connector.mcp?.capabilityCount ?? 0} 个 Tool 已自动生效`)
+    ElMessage.success(isPersonalMcp(connector) ? 'MCP Connector 已添加' : `MCP Connector 已添加，${connector.mcp?.capabilityCount ?? 0} 个 Tool 已自动生效`)
   } catch (cause) {
     ElMessage.error(cause instanceof Error ? cause.message : 'MCP Connector 登记失败')
   } finally {
@@ -477,7 +504,7 @@ async function registerMcpConnector() {
 }
 
 async function testMcpConnection() {
-  if (!mcpConnectionInputReady.value) return
+  if (!mcpConnectionInputReady.value || mcpCreateForm.authType === 'user_token') return
   const testedSignature = mcpConnectionSignature.value
   mcpTesting.value = true
   mcpTestResult.value = null
@@ -486,7 +513,7 @@ async function testMcpConnection() {
     const result = await contentStore.testMcpConnection({
       name: mcpCreateForm.name.trim(),
       endpoint: mcpCreateForm.endpoint.trim(),
-      authType: mcpCreateForm.authType,
+      authType: mcpCreateForm.authType === 'bearer' ? 'bearer' : 'none',
       ...(mcpCreateForm.authType === 'bearer' ? { bearerToken: mcpCreateForm.bearerToken } : {}),
     })
     if (testedSignature !== mcpConnectionSignature.value) return
@@ -506,7 +533,7 @@ async function testMcpConnection() {
 }
 
 function resetMcpCreateForm() {
-  Object.assign(mcpCreateForm, { name: '', endpoint: '', authType: 'none', bearerToken: '', scopeDescription: '' })
+  Object.assign(mcpCreateForm, { name: '', endpoint: '', authType: 'none', bearerToken: '', tokenInstructions: '', scopeDescription: '' })
   mcpTestResult.value = null
   mcpTestError.value = null
   testedMcpSignature.value = ''
@@ -523,7 +550,7 @@ function mcpCredentialActionLabel(connector: ConnectorDefinition | undefined) {
 }
 
 function clearMcpTokenForNoAuth() {
-  if (mcpCreateForm.authType === 'none') mcpCreateForm.bearerToken = ''
+  if (mcpCreateForm.authType !== 'bearer') mcpCreateForm.bearerToken = ''
 }
 
 async function rotateMcpCredential() {
@@ -574,7 +601,8 @@ async function toggleMcpConnector(connector: ConnectorDefinition) {
   const disabling = connector.status !== 'disabled'
   try {
     await ElMessageBox.confirm(
-      disabling ? '停用后，所有 Agent 的新运行和在途调用都会被拒绝。' : '仅能力摘要仍与当前发现记录一致时才能重新启用。',
+      disabling ? '停用后，所有 Agent 的新运行和在途调用都会被拒绝。'
+        : isPersonalMcp(connector) ? '启用后，已授权员工的新运行可以使用该连接器。' : '仅能力摘要仍与当前发现记录一致时才能重新启用。',
       `${disabling ? '停用' : '启用'}“${connector.name}”？`,
       { confirmButtonText: `确认${disabling ? '停用' : '启用'}`, cancelButtonText: '取消', type: 'warning' },
     )
@@ -590,7 +618,9 @@ async function toggleMcpConnector(connector: ConnectorDefinition) {
 async function deleteMcpConnector(connector: ConnectorDefinition) {
   try {
     await ElMessageBox.confirm(
-      '删除后会立即停止所有 Agent 使用该连接器，并销毁该连接器独占的 Bearer 凭据；能力快照和调用审计继续保留。此操作不能从管理页面恢复。',
+      isPersonalMcp(connector)
+        ? '删除后会立即停止所有 Agent 使用该连接器，并永久删除所有员工对它的个人授权和已保存的 Token；调用审计继续保留。此操作不能恢复。'
+        : '删除后会立即停止所有 Agent 使用该连接器，并销毁该连接器独占的 Bearer 凭据；能力快照和调用审计继续保留。此操作不能从管理页面恢复。',
       `删除“${connector.name}”？`,
       { confirmButtonText: '确认删除', cancelButtonText: '取消', type: 'warning' },
     )
@@ -612,9 +642,14 @@ function handleMcpMoreCommand(command: string, connector: ConnectorDefinition) {
 }
 
 async function refreshHealth() {
+  const checkable = contentStore.connectors.filter(connector => !isPersonalMcp(connector))
+  if (!checkable.length) {
+    ElMessage.info('没有需要检查的连接器')
+    return
+  }
   healthRefreshing.value = true
   try {
-    const results = await Promise.all(contentStore.connectors.map((connector) => contentStore.checkConnector(connector.id)))
+    const results = await Promise.all(checkable.map((connector) => contentStore.checkConnector(connector.id)))
     const unavailable = results.filter(connectorNeedsRecovery)
     const disabledCount = results.filter(connector => connector.status === 'disabled').length
     if (unavailable.length) ElNotification.error({
@@ -637,6 +672,29 @@ function toolNames(references: string[]) {
     const separator = reference.lastIndexOf('@')
     return separator > 0 ? reference.slice(0, separator) : reference
   }).join('、')
+}
+
+function isPersonalMcp(connector: ConnectorDefinition) {
+  return connector.authType === 'user_token' || connector.authType === 'user_oauth'
+}
+
+function mcpAuthLabel(connector: ConnectorDefinition) {
+  const labels: Record<string, string> = { bearer: 'Bearer Token', user_token: '员工个人 Token', user_oauth: '员工个人 OAuth' }
+  return labels[connector.authType] ?? '无认证'
+}
+
+async function saveTokenInstructions() {
+  const connector = selectedPersonalConnector.value
+  if (!connector || !tokenInstructionsChanged.value) return
+  actionLoading.value = `mcp-token-instructions:${connector.id}`
+  try {
+    await contentStore.updateMcpTokenInstructions(connector.id, tokenInstructionsDraft.value.trim())
+    ElMessage.success('已保存')
+  } catch (cause) {
+    ElMessage.error(cause instanceof Error ? cause.message : '保存失败')
+  } finally {
+    actionLoading.value = ''
+  }
 }
 
 function protocolLabel(protocol: ConnectorDefinition['protocol']) {
@@ -753,8 +811,8 @@ onMounted(() => {
       <el-table class="data-table" v-loading="contentStore.loading" :data="pagedConnectors" empty-text="暂无匹配的 MCP 连接器">
         <el-table-column label="名称" min-width="180"><template #default="scope"><strong class="mcp-name">{{ scope.row.name }}</strong></template></el-table-column>
         <el-table-column label="Endpoint" min-width="280"><template #default="scope"><code class="mcp-endpoint">{{ scope.row.endpoint }}</code></template></el-table-column>
-        <el-table-column label="认证方式" width="120"><template #default="scope">{{ scope.row.authType === 'bearer' ? 'Bearer Token' : '无认证' }}</template></el-table-column>
-        <el-table-column label="工具数量" width="130" align="center" header-align="center"><template #default="scope"><el-button link type="primary" data-action="view-mcp-tools" @click="openMcpTools(scope.row)">{{ scope.row.mcp?.capabilityCount ?? 0 }} 个</el-button><el-tag v-if="scope.row.mcp?.pendingCapabilities.length" size="small" type="warning" class="mcp-pending-tag">{{ scope.row.mcp.pendingCapabilities.length }} 待确认</el-tag></template></el-table-column>
+        <el-table-column label="认证方式" width="140"><template #default="scope">{{ mcpAuthLabel(scope.row) }}</template></el-table-column>
+        <el-table-column label="工具数量" width="130" align="center" header-align="center"><template #default="scope"><span v-if="isPersonalMcp(scope.row)" class="muted">—</span><el-button v-else link type="primary" data-action="view-mcp-tools" @click="openMcpTools(scope.row)">{{ scope.row.mcp?.capabilityCount ?? 0 }} 个</el-button><el-tag v-if="!isPersonalMcp(scope.row) && scope.row.mcp?.pendingCapabilities.length" size="small" type="warning" class="mcp-pending-tag">{{ scope.row.mcp.pendingCapabilities.length }} 待确认</el-tag></template></el-table-column>
         <el-table-column label="状态" width="115"><template #default="scope"><StatusTag :status="scope.row.status" :label="connectorStatusLabel(scope.row)" dot /></template></el-table-column>
         <el-table-column label="更新时间" width="175"><template #default="scope">{{ formatConnectorDateTime(scope.row.updatedAt) }}</template></el-table-column>
         <el-table-column label="添加时间" width="175"><template #default="scope">{{ formatConnectorDateTime(scope.row.createdAt) }}</template></el-table-column>
@@ -763,7 +821,7 @@ onMounted(() => {
           <template #default="scope">
             <div class="mcp-row-actions">
               <el-button link type="primary" :icon="View" data-action="view-connector" @click="inspectConnector(scope.row)">查看</el-button>
-              <el-button v-if="authStore.canWrite('connector')" link type="primary" :loading="actionLoading === `connector:${scope.row.id}`" data-action="check-connector" @click="checkConnector(scope.row)">检查</el-button>
+              <el-button v-if="authStore.canWrite('connector') && !isPersonalMcp(scope.row)" link type="primary" :loading="actionLoading === `connector:${scope.row.id}`" data-action="check-connector" @click="checkConnector(scope.row)">检查</el-button>
               <el-dropdown v-if="authStore.canWrite('connector') && scope.row.mcp" trigger="click" placement="bottom-end" popper-class="mcp-more-dropdown" @command="handleMcpMoreCommand(String($event), scope.row)">
                 <el-button link type="primary" data-action="mcp-more"><span>更多</span><el-icon><ArrowDown /></el-icon></el-button>
                 <template #dropdown>
@@ -811,14 +869,16 @@ onMounted(() => {
       <el-form label-position="top" :model="mcpCreateForm">
         <el-form-item label="连接器名称" required><el-input v-model="mcpCreateForm.name" placeholder="例如：ERP 只读查询 MCP" /></el-form-item>
         <el-form-item label="Streamable HTTP 地址" required><el-input v-model="mcpCreateForm.endpoint" class="mono" placeholder="https://erp.example.internal/mcp" /></el-form-item>
-        <el-form-item label="认证方式" required><el-radio-group v-model="mcpCreateForm.authType" @change="clearMcpTokenForNoAuth"><el-radio value="none">无认证</el-radio><el-radio value="bearer">Bearer Token</el-radio></el-radio-group></el-form-item>
+        <el-form-item label="认证方式" required><el-radio-group v-model="mcpCreateForm.authType" @change="clearMcpTokenForNoAuth"><el-radio value="none">无认证</el-radio><el-radio value="bearer">Bearer Token</el-radio><el-radio value="user_token">员工个人 Token</el-radio></el-radio-group></el-form-item>
+        <el-form-item v-if="mcpCreatePersonal" label="员工获取 Token 的方法"><el-input v-model="mcpCreateForm.tokenInstructions" type="textarea" :rows="2" maxlength="2000" placeholder="例如：在 Jira 个人设置 › 安全 › API Token 中创建" /></el-form-item>
         <el-form-item v-if="mcpCreateForm.authType === 'bearer'" label="Bearer Token" required><el-input v-model="mcpCreateForm.bearerToken" type="password" autocomplete="new-password" placeholder="输入 MCP 服务签发的 Token" /><small>Token 使用 AES-256-GCM 加密后存入数据库，保存后不再回显。</small></el-form-item>
         <el-form-item label="上游权限说明" required><el-input v-model="mcpCreateForm.scopeDescription" type="textarea" :rows="3" placeholder="说明 MCP 凭据和服务端允许访问的系统、数据及操作边界；此说明不执行过滤" /></el-form-item>
       </el-form>
-      <el-alert v-if="mcpTestResult" type="success" :closable="false" show-icon :title="`连通测试成功：${mcpTestResult.latencyMs} ms，发现 ${mcpTestResult.capabilityCount} 个 Tool`" />
+      <el-alert v-if="mcpCreatePersonal" type="warning" :closable="false" show-icon title="登记时不连接服务，没有工具清单。员工授权后，服务向该员工列出的全部工具都开放给 Agent，不逐个确认。" />
+      <el-alert v-else-if="mcpTestResult" type="success" :closable="false" show-icon :title="`连通测试成功：${mcpTestResult.latencyMs} ms，发现 ${mcpTestResult.capabilityCount} 个 Tool`" />
       <el-alert v-else-if="mcpTestError" type="error" :closable="false" show-icon :title="mcpTestError.title" :description="mcpTestError.description" />
       <el-alert v-else type="info" :closable="false" show-icon title="先通过 DSH 测试 Streamable HTTP 连通性并发现 Tool；登记复核成功后连接器与 Tool 清单立即生效，可在 Agent 中选择使用；之后远端新增或变更的 Tool 需在工具清单中确认后才生效。" />
-      <template #footer><el-button @click="mcpCreateDialogOpen = false">取消</el-button><el-button :loading="mcpTesting" :disabled="!mcpConnectionInputReady || mcpCreating" data-action="test-mcp-connection" @click="testMcpConnection">测试连接</el-button><el-button type="primary" :loading="mcpCreating" :disabled="!mcpCanRegister || mcpTesting" data-action="confirm-add-mcp-connector" @click="registerMcpConnector">添加 MCP</el-button></template>
+      <template #footer><el-button @click="mcpCreateDialogOpen = false">取消</el-button><el-button v-if="!mcpCreatePersonal" :loading="mcpTesting" :disabled="!mcpConnectionInputReady || mcpCreating" data-action="test-mcp-connection" @click="testMcpConnection">测试连接</el-button><el-button type="primary" :loading="mcpCreating" :disabled="!mcpCanRegister || mcpTesting" data-action="confirm-add-mcp-connector" @click="registerMcpConnector">添加 MCP</el-button></template>
     </el-dialog>
 
     <el-dialog v-model="mcpCredentialDialogOpen" :title="`轮换 Bearer Token · ${selectedMcpCredentialConnector?.name ?? ''}`" width="min(520px, calc(100vw - 32px))" destroy-on-close @closed="mcpCredentialToken = ''">
@@ -851,6 +911,14 @@ onMounted(() => {
           </dd>
         </div>
       </dl>
+      <section v-if="selectedPersonalConnector" class="capability-detail__coverage" aria-labelledby="token-instructions-title">
+        <h3 id="token-instructions-title">员工获取 Token 的方法</h3>
+        <template v-if="authStore.canWrite('connector')">
+          <el-input v-model="tokenInstructionsDraft" type="textarea" :rows="3" maxlength="2000" aria-labelledby="token-instructions-title" class="capability-detail__visibility-reason" />
+          <el-button size="small" type="primary" :disabled="!tokenInstructionsChanged" :loading="actionLoading === `mcp-token-instructions:${selectedPersonalConnector.id}`" data-action="save-token-instructions" @click="saveTokenInstructions">保存</el-button>
+        </template>
+        <p v-else class="capability-detail__multiline">{{ selectedPersonalConnector.mcp?.tokenInstructions || '—' }}</p>
+      </section>
       <section v-if="detailType === 'skill' && skillDetailTab === 'config' && selectedSkill && builtinScenarioOptions.length" class="capability-detail__coverage" aria-labelledby="skill-coverage-title">
         <h3 id="skill-coverage-title">覆盖内置场景</h3>
         <p>勾选后，运行中有这个 Skill 时不再提供对应的平台内置 Skill。只对可由模型调用的 Skill 生效，修改立即作用于新运行。</p>
@@ -965,6 +1033,7 @@ onMounted(() => {
 .capability-detail__hint { margin: 0; color: var(--color-text-secondary); font-size: var(--font-size-caption); }
 .capability-detail__coverage { display: grid; justify-items: start; gap: 10px; margin-top: 20px; padding: 14px; border: 1px solid var(--color-border); border-radius: var(--radius-card); }
 .capability-detail__coverage h3 { margin: 0; color: var(--color-text-heading); font-size: var(--font-size-caption); }
+.capability-detail__coverage p.capability-detail__multiline { white-space: pre-wrap; overflow-wrap: anywhere; }
 .capability-detail__coverage p { margin: 0; color: var(--color-text-secondary); font-size: var(--font-size-badge); line-height: 1.6; }
 .capability-detail__visibility-roles, .capability-detail__visibility-reason { width: min(100%, 420px); }
 .builtin-skills { padding: 18px 0 4px; border-top: 1px solid var(--color-border); }

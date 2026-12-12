@@ -50,6 +50,8 @@ interface McpConnectorRow {
   discoveredAt: Date | null
   reviewedAt: Date | null
   reviewedBy: string | null
+  tokenInstructions: string
+  authorizedUserCount: number
 }
 
 interface CredentialRevision {
@@ -113,7 +115,10 @@ export class PostgresMcpConnectorService implements McpScopePort {
              p.server_name as "serverName", p.approval_status as "approvalStatus",
              p.capability_digest as "capabilityDigest", p.approved_digest as "approvedDigest",
              p.capability_snapshot as "capabilitySnapshot", p.approved_snapshot as "approvedSnapshot",
-             p.discovered_at as "discoveredAt", p.reviewed_at as "reviewedAt", reviewer.display_name as "reviewedBy"
+             p.discovered_at as "discoveredAt", p.reviewed_at as "reviewedAt", reviewer.display_name as "reviewedBy",
+             p.token_instructions as "tokenInstructions",
+             (select count(*)::int from mcp_user_authorizations ua
+               where ua.tenant_id = c.tenant_id and ua.connector_id = c.id) as "authorizedUserCount"
         from connectors c
         join mcp_connector_profiles p on p.tenant_id = c.tenant_id and p.connector_id = c.id
         join users creator on creator.tenant_id = c.tenant_id and creator.id = c.created_by
@@ -161,7 +166,9 @@ export class PostgresMcpConnectorService implements McpScopePort {
     const actor = await requireAdminModuleActor(this.database, input.actor, 'connector', 'write')
     const id = `connector-mcp-${randomUUID()}`
     if (!input.scopeDescription.trim()) throw stateConflict('整体权限范围不能为空')
-    const inspected = await this.inspectRegistrationInput(input, id)
+    if (input.authType === 'user_token') return this.registerPersonalMcpConnector(input, id, actor.id)
+    if (input.tokenInstructions) throw invalidMcpConnectionInput('只有员工个人 Token 的 MCP 可以填写获取 Token 的方法')
+    const inspected = await this.inspectRegistrationInput({ ...input, authType: input.authType }, id)
     const digest = mcpCapabilityDigest(inspected.capabilities)
 
     await this.database.begin(async transaction => {
@@ -207,11 +214,74 @@ export class PostgresMcpConnectorService implements McpScopePort {
   }
 
   /**
+   * 员工个人 Token（方案 5.5）：不连接服务、不发现工具，直接登记为已启用。员工授权后，
+   * 服务向该员工列出的全部工具都开放给 Agent（UA5），因此没有能力清单，也不写健康记录。
+   */
+  private async registerPersonalMcpConnector(input: RegisterMcpConnectorInput, id: string, actorId: string): Promise<ConnectorDefinition> {
+    const name = input.name.trim()
+    if (!name) throw invalidMcpConnectionInput('连接器名称不能为空')
+    let endpoint: string
+    try { endpoint = normalizeMcpEndpoint(input.endpoint) }
+    catch (cause) { throw invalidMcpConnectionInput(cause instanceof Error ? cause.message : 'MCP 服务地址无效') }
+    if (input.bearerToken) throw invalidMcpConnectionInput('员工个人 Token 的 MCP 不能提交共享 Token')
+    const tokenInstructions = normalizeTokenInstructions(input.tokenInstructions ?? '')
+    const serverName = createMcpServerName(name, id)
+    await this.database.begin(async transaction => {
+      await transaction`
+        insert into connectors (
+          id, tenant_id, key, name, connector_type, credential_ref_id, status, created_by,
+          system, protocol, endpoint, auth_type, scope_description, updated_at
+        ) values (
+          ${id}, ${tenantId}, ${serverName}, ${name}, 'mcp', null, 'healthy', ${actorId},
+          'MCP', 'mcp', ${endpoint}, 'user_token', ${input.scopeDescription.trim()}, now()
+        )
+      `
+      await transaction`
+        insert into mcp_connector_profiles (
+          tenant_id, connector_id, server_name, approval_status, token_instructions,
+          reviewed_by, reviewed_at, updated_at
+        ) values (
+          ${tenantId}, ${id}, ${serverName}, 'approved', ${tokenInstructions},
+          ${actorId}, now(), now()
+        )
+      `
+    })
+    await this.audit(actorId, 'connector.mcp.register', id, 'success', '登记员工个人 Token 的 MCP Connector；员工各自授权后开放其全部工具')
+    return this.requireConnector(id)
+  }
+
+  /** 修改员工获取 Token 的方法（UA10）；只对员工个人 Token 的 Connector 有效。 */
+  async updateMcpTokenInstructions(input: { connectorId: string; tokenInstructions: string; actor: string }): Promise<ConnectorDefinition> {
+    const actor = await requireAdminModuleActor(this.database, input.actor, 'connector', 'write')
+    const tokenInstructions = normalizeTokenInstructions(input.tokenInstructions)
+    const [updated] = await this.database<{ id: string }[]>`
+      update mcp_connector_profiles p
+         set token_instructions = ${tokenInstructions}, updated_at = now()
+        from connectors c
+       where p.tenant_id = ${tenantId} and p.connector_id = ${input.connectorId}
+         and c.tenant_id = p.tenant_id and c.id = p.connector_id
+         and c.protocol = 'mcp' and c.auth_type = 'user_token' and c.deleted_at is null
+      returning p.connector_id as id
+    `
+    if (!updated) throw notFound('目标不是员工个人 Token 的 MCP Connector')
+    await this.audit(actor.id, 'connector.mcp.token_instructions', input.connectorId, 'success', '修改员工获取 Token 的方法')
+    return this.requireConnector(input.connectorId)
+  }
+
+  /**
    * 重新发现能力。名称与输入 Schema 未变的 Tool 继续生效（描述随之更新），远端删除的
    * Tool 立即下线；新增或 Schema 变化的 Tool 进入待确认，须管理员确认后才生效。
    */
   async checkMcpConnector(input: { connectorId: string; actor: string }): Promise<ConnectorDefinition> {
     const actor = await requireAdminModuleActor(this.database, input.actor, 'connector', 'write')
+    // 员工个人授权的 Connector 没有共享凭据与能力清单可检查（方案 5.5），直接拒绝，不写健康记录。
+    const [target] = await this.database<{ authType: string }[]>`
+      select auth_type as "authType" from connectors
+       where tenant_id = ${tenantId} and id = ${input.connectorId} and protocol = 'mcp' and deleted_at is null
+    `
+    if (target && isPersonalMcpAuthType(target.authType)) {
+      throw stateConflict('员工个人授权的 MCP Connector 不做检查：员工各自授权时校验自己的凭据')
+    }
     const checkedCredential = await this.readCredentialRevision(this.database, input.connectorId)
     const started = performance.now()
     let status: 'healthy' | 'offline' = 'offline'
@@ -866,7 +936,7 @@ function toConnectorDefinition(row: McpConnectorRow): ConnectorDefinition {
     authType: row.authType,
     credentialRef: row.authType === 'bearer'
       ? row.credentialBackend === 'postgres-encrypted' ? 'Bearer Token 已加密存储' : 'Bearer Token 需要重新录入'
-      : '无独立凭据',
+      : isPersonalMcpAuthType(row.authType) ? '员工各自授权' : '无独立凭据',
     scopeDescription: row.scopeDescription,
     createdAt: row.createdAt.toISOString(),
     createdBy: row.createdBy,
@@ -886,8 +956,22 @@ function toConnectorDefinition(row: McpConnectorRow): ConnectorDefinition {
       discoveredAt: row.discoveredAt?.toISOString() ?? null,
       reviewedAt: row.reviewedAt?.toISOString() ?? null,
       reviewedBy: row.reviewedBy,
+      ...(isPersonalMcpAuthType(row.authType)
+        ? { authorizedUserCount: row.authorizedUserCount, tokenInstructions: row.tokenInstructions }
+        : {}),
     },
   }
+}
+
+const tokenInstructionsMaxLength = 2000
+
+function normalizeTokenInstructions(value: unknown) {
+  if (typeof value !== 'string') throw invalidMcpConnectionInput('获取 Token 的方法必须是文本')
+  const text = value.trim()
+  if (text.length > tokenInstructionsMaxLength) {
+    throw invalidMcpConnectionInput(`获取 Token 的方法不能超过 ${tokenInstructionsMaxLength} 字`)
+  }
+  return text
 }
 
 function createMcpServerName(name: string, connectorId: string) {

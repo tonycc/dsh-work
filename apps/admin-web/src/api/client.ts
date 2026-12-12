@@ -397,14 +397,17 @@ export const adminApi = {
   registerMcpConnector: (input: {
     name: string
     endpoint: string
-    authType: 'none' | 'bearer'
+    authType: 'none' | 'bearer' | 'user_token'
     bearerToken?: string
+    tokenInstructions?: string
     scopeDescription: string
   }) => request<ConnectorDefinition>('/connectors/mcp', { method: 'POST', body: JSON.stringify(input) }),
   deleteMcpConnector: (connectorId: string) =>
     request<McpConnectorDeletionResult>(`/connectors/mcp/${encodeURIComponent(connectorId)}`, { method: 'DELETE' }),
   rotateMcpCredential: (input: { connectorId: string; bearerToken: string }) =>
     request<ConnectorDefinition>('/connectors/mcp/credential', { method: 'PATCH', body: JSON.stringify(input) }),
+  updateMcpTokenInstructions: (input: { connectorId: string; tokenInstructions: string }) =>
+    request<ConnectorDefinition>('/connectors/mcp/token-instructions', { method: 'PATCH', body: JSON.stringify(input) }),
   checkConnector: (input: { connectorId: string }) =>
     request<ConnectorDefinition>('/connectors/check', { method: 'POST', body: JSON.stringify(input) }),
   approveMcpCapabilities: (input: { connectorId: string; capabilityDigest: string }) =>
