@@ -79,6 +79,9 @@ export type DingTalkLoginBinding =
   | { status: 'refused'; reason: Extract<SelfBindOutcome, { status: 'refused' }>['reason'] | 'ticket_invalid' }
   | { status: 'password_change_required' }
 
+/** MCP 模块提供：员工停用时在提供方撤销其 OAuth 令牌。先在事务内、删除凭据之前取出，提交后再调用返回的函数。 */
+export type CollectUserGrantRevocation = (transaction: DatabaseTransaction, userId: string, actorId: string) => Promise<() => void>
+
 export class LocalAuthService {
   private readonly configuration: LocalIdentityConfiguration
   private readonly database: DatabaseClient
@@ -88,9 +91,11 @@ export class LocalAuthService {
   private readonly dingtalk: DingTalkSettingsProvider | null
   /** 登录会话有效期（秒）：平台配置“登录会话有效期”，每次签发时读取；未接入时用启动配置。 */
   private readonly sessionTtl: () => number
+  private readonly collectGrantRevocation: CollectUserGrantRevocation | undefined
 
-  constructor(configuration: LocalIdentityConfiguration, database: DatabaseClient, dingtalk: DingTalkSettingsProvider | null = null, options: { sessionTtlSeconds?: () => number } = {}) {
+  constructor(configuration: LocalIdentityConfiguration, database: DatabaseClient, dingtalk: DingTalkSettingsProvider | null = null, options: { sessionTtlSeconds?: () => number; collectGrantRevocation?: CollectUserGrantRevocation } = {}) {
     this.configuration = configuration
+    this.collectGrantRevocation = options.collectGrantRevocation
     this.sessionTtl = options.sessionTtlSeconds ?? (() => configuration.sessionTtlSeconds)
     this.database = database
     this.repository = new IdentitySessionRepository(database)
@@ -600,7 +605,8 @@ export class LocalAuthService {
 
   async setStatus(userId: string, status: unknown, actorId: string) {
     if (status !== 'active' && status !== 'disabled') throw new IdentityAccessError(422, 'invalid_status', '账号状态无效')
-    await this.database.begin(async transaction => {
+    const revokeGrants = await this.database.begin(async transaction => {
+      let revoke: (() => void) | undefined
       await lockPlatformAdminInvariant(transaction)
       await assertIdentityWriter(transaction, actorId)
       await mapDenial(assertCanManageUser(transaction, actorId, userId))
@@ -621,6 +627,7 @@ export class LocalAuthService {
       if (status === 'disabled') {
         await invalidateUserBindings(transaction, userId, 'account_disabled')
         await revokeUserSessions(transaction, userId)
+        revoke = await this.collectGrantRevocation?.(transaction, userId, actorId)
         // MCP 员工个人授权方案 5.2 作废：员工停用时删除其个人授权的凭据（凭据引用级联删除密文与授权）。
         await transaction`
           delete from credential_refs cr
@@ -630,7 +637,9 @@ export class LocalAuthService {
         `
       }
       await localAudit(transaction, actorId, 'identity.local.status', 'success', { userId, status })
+      return revoke
     })
+    revokeGrants?.()
     return { userId, status }
   }
 }

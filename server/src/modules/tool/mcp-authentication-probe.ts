@@ -9,9 +9,12 @@
  * 同源的 307、308 跟随（最多 3 次）后再判定：DSH 的 MCP 客户端用默认 `fetch`，同样会跟随，
  * 地址多一个末尾斜杠之类的跳转不应让所有员工都被跳过。跨源跳转与其他 3xx 不跟随、判为连不上，避免把凭据带到别处。
  *
+ * 员工 OAuth 另区分 403 的 `insufficient_scope`（`detectInsufficientScope`）：令牌有效、权限不够，重新授权得到的权限相同。
+ *
  * 保存个人 Token 时的校验（UA11）与 Worker 启动前检查共用这一判定。
  */
 export type McpAuthenticationProbeResult = 'valid' | 'invalid' | 'unreachable'
+export type McpOAuthProbeResult = McpAuthenticationProbeResult | 'insufficient_scope'
 
 export type McpProbeFetch = (input: string, init: RequestInit) => Promise<Response>
 
@@ -20,11 +23,19 @@ export const MCP_AUTHENTICATION_PROBE_TIMEOUT_MS = 5_000
 
 const MAX_SAME_ORIGIN_REDIRECTS = 3
 
+interface McpProbeOptions { fetch?: McpProbeFetch; timeoutMs?: number }
+
+export async function probeMcpAuthentication(
+  endpoint: string, headers: Record<string, string>, options: McpProbeOptions & { detectInsufficientScope: true },
+): Promise<McpOAuthProbeResult>
+export async function probeMcpAuthentication(
+  endpoint: string, headers: Record<string, string>, options?: McpProbeOptions,
+): Promise<McpAuthenticationProbeResult>
 export async function probeMcpAuthentication(
   endpoint: string,
   headers: Record<string, string>,
-  options: { fetch?: McpProbeFetch; timeoutMs?: number } = {},
-): Promise<McpAuthenticationProbeResult> {
+  options: McpProbeOptions & { detectInsufficientScope?: boolean } = {},
+): Promise<McpOAuthProbeResult> {
   const fetchImpl = options.fetch ?? fetch
   // 自己计时而不用 AbortSignal.timeout：后者的计时器不占住事件循环，没有其他活动时超时永远不会触发。
   const controller = new AbortController()
@@ -51,6 +62,8 @@ export async function probeMcpAuthentication(
       }
       await response.body?.cancel().catch(() => undefined)
       const next = redirects < MAX_SAME_ORIGIN_REDIRECTS ? sameOriginRedirect(url, response) : undefined
+      if (!next && options.detectInsufficientScope && response.status === 403
+        && /\berror\s*=\s*"?insufficient_scope\b/i.test(response.headers.get('www-authenticate') ?? '')) return 'insufficient_scope'
       if (!next) return classifyMcpProbeStatus(response.status)
       url = next
     }

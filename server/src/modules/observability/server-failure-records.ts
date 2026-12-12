@@ -37,6 +37,22 @@ export function serverFailureRecord(failure: ServerFailure, release: string | nu
   }
 }
 
+/**
+ * 运行启动前 MCP 员工 OAuth 的失败（MCP 员工个人授权方案 5.3、5.4）：运行照常，只是没有加载该服务，
+ * 因此不在接口 5xx 与运行失败里出现，单独记入，由管理员处理。
+ */
+export function mcpOAuthFailureRecord(
+  failure: { code: string; message: string; userId: string; runId: string }, release: string | null,
+): ErrorRecordInput {
+  const message = sanitizeErrorMessage(`502 ${failure.code}：${failure.message}`)
+  return {
+    source: 'server', kind: 'http', message, stack: null, route: null, traceId: null,
+    runId: RUN_ID.test(failure.runId) ? failure.runId : null, release, client: null, userId: failure.userId, count: 1,
+    endpoint: null, failure: null, background: true, elapsedMs: null, occurredAt: null,
+    fingerprint: fingerprintOf(['server', 'mcp-oauth', message]),
+  }
+}
+
 export function processFailureRecord(kind: 'uncaughtException' | 'unhandledRejection', error: unknown, release: string | null): ErrorRecordInput {
   const message = sanitizeErrorMessage(error instanceof Error ? `${error.name}: ${error.message}` : String(error))
   const frames = error instanceof Error ? parseServerStackFrames(error.stack) : []

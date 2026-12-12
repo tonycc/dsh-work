@@ -19,7 +19,7 @@ import {
   sanitizeStack,
 } from './error-sanitize.ts'
 import { FixedWindowLimiter } from './fixed-window-limiter.ts'
-import { installProcessFailureHandlers, serverFailureRecord } from './server-failure-records.ts'
+import { installProcessFailureHandlers, mcpOAuthFailureRecord, serverFailureRecord } from './server-failure-records.ts'
 import { mkdtemp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -452,4 +452,12 @@ test('失败分层：平台、模型或工具、权限审批三层，只有服�
   for (const key of ERROR_EXPLANATION_KEYS.filter(item => item !== 'SERVICE_RESTARTED')) {
     assert.equal(explainError(key)?.autoRetry, null, key)
   }
+})
+
+test('MCP 员工 OAuth 的启动前失败：关联运行，能按错误码查到说明，不同员工归为同类', () => {
+  const failure = { code: 'MCP_OAUTH_CLIENT_REJECTED', message: 'Notion 的授权服务器拒绝了平台的 OAuth 客户端（invalid_client）', userId: 'user-1', runId: 'run-1' }
+  const record = mcpOAuthFailureRecord(failure, null)
+  assert.deepEqual([record.source, record.runId, record.userId], ['server', 'run-1', 'user-1'])
+  assert.equal(occurrenceExplanation({ kind: 'http', failure: null }, [{ side: 'server', kind: record.kind, message: record.message, failure: null }]).code, 'MCP_OAUTH_CLIENT_REJECTED')
+  assert.equal(mcpOAuthFailureRecord({ ...failure, userId: 'user-2', runId: 'run-2' }, null).fingerprint, record.fingerprint)
 })

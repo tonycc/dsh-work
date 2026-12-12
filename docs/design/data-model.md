@@ -150,7 +150,9 @@ flowchart LR
 | `tool_audit_logs` | 内置与平台工具调用审计 | 直接记录工具名称（`tool_name`） |
 | `connectors`、`connector_health_checks` | 连接器与健康检查 | 健康状态与配置分离 |
 | `mcp_connector_profiles` | MCP 连接器的发现清单与生效清单 | 只支持 Streamable HTTP；新增或输入 Schema 变化的 Tool 须确认后进入生效清单；员工个人 Token 的 Connector（`connectors.auth_type = 'user_token'`）没有清单，`token_instructions` 为员工获取 Token 的方法（迁移 0177，UA10） |
-| `mcp_user_authorizations` | 员工对个人 Token 的 Connector 的授权（迁移 0177，[MCP 员工个人授权方案](mcp-user-authorization-plan.md) 5.2） | 每个 Connector 每名员工一条；Token 存为该员工独占的凭据引用（`credential_ref_id` 唯一，删除凭据引用级联删除授权）；状态为有效或需要重新授权（启动前检查认证无效时标记，只改本次检查所用的凭据）；启动前检查通过时记最近使用时间；删除 Connector 或停用员工时删除授权与密文 |
+| `mcp_user_authorizations` | 员工对个人 Token 的 Connector 的授权（迁移 0177，[MCP 员工个人授权方案](mcp-user-authorization-plan.md) 5.2） | 每个 Connector 每名员工一条；Token 存为该员工独占的凭据引用（`credential_ref_id` 唯一，删除凭据引用级联删除授权）；状态为有效或需要重新授权（启动前检查认证无效时标记，只改本次检查所用的凭据）；启动前检查通过时记最近使用时间；删除 Connector 或停用员工时删除授权与密文；员工 OAuth（迁移 0180）的访问令牌与刷新令牌合为一份密文，`token_expires_at` 为有效期（提供方没有给时为空），`refresh_claim_id`、`refresh_claim_until` 为限时的刷新占用，刷新写入新的凭据引用、授权时间不变 |
+| `mcp_oauth_clients` | 员工 OAuth 的 Connector 的客户端与授权服务器信息（迁移 0180，[MCP 员工个人授权方案](mcp-user-authorization-plan.md) 5.3） | 每个 Connector 一份；自动注册或管理员填写；`network_scope` 为登记时确定的地址范围，OAuth 请求按它限制；Client Secret 存为独占的凭据引用；`scopes` 为登记时选定的权限，`offline_access` 单独记；删除 Connector 时一并删除 |
+| `mcp_oauth_authorization_requests` | 员工发起的 OAuth 授权请求及其结果（迁移 0180） | `state` 只存摘要、只能用一次，用掉后清空 `code_verifier`；`result` 为空表示进行中，过了 `expires_at` 仍为空即超时；写入由 UA-S2b 实现 |
 | `mcp_attempt_skips` | 运行时跳过的个人授权 Connector（迁移 0177） | 按 Attempt + Connector 唯一；原因为未授权、需要重新授权或连不上；Worker 启动时写入，同一 Attempt 再次启动时按本次结果覆盖，加载成功的删除；随 Attempt 删除 |
 | `credential_refs`、`credential_secrets` | 凭据引用与加密密文 | 密文为 AES-256-GCM；接口不回显、不导出密钥正文 |
 
@@ -271,6 +273,7 @@ Run 和 Attempt 的普通状态转换不能从终态回退。只有失败或取�
 - [MCP 发送员工身份](../../server/migrations/0131_mcp_employee_identity.sql)：Connector 的“发送员工身份”开关、每个 Attempt 下发的调用上下文与调用审计的 `call_context`（外部业务应用接入方案 EA-S1）；开关列与调用上下文表已由 0176 删除。
 - [取消发送员工身份](../../server/migrations/0176_drop_mcp_employee_identity.sql)（UA-S0）：删除 `mcp_connector_profiles.employee_identity_enabled` 与 `mcp_attempt_call_contexts`，不可回滚；`mcp_invocation_audits.call_context` 保留为历史记录（MCP 员工个人授权方案 5.0）。
 - [MCP 员工个人授权](../../server/migrations/0177_mcp_user_authorizations.sql)（UA-S1a）：新增 `mcp_user_authorizations`、`mcp_attempt_skips`、`mcp_connector_profiles.token_instructions` 与 `mcp_invocation_audits.auth_type`；只加表与列，可与上一版本同时运行；回退到上一版本前不能存在个人 Token 的 Connector（上一版本不认识该认证方式）。
+- [MCP 员工 OAuth](../../server/migrations/0180_mcp_oauth.sql)（UA-S2a）：新增 `mcp_oauth_clients`、`mcp_oauth_authorization_requests` 与 `mcp_user_authorizations` 的令牌有效期、刷新占用，调用审计的认证方式增加 `user_oauth`；只加表与列、放宽取值，可与上一版本同时运行；登记过员工 OAuth 的 Connector 后，回退前须先删除它们。
 - [读取网页开关](../../server/migrations/0132_agent_web_fetch.sql)：`agent_versions.web_fetch_enabled`（默认关闭；迁移 `0154` 起改为 `agent_spec.capabilities.webFetch`），见读取网页方案。
 
 新增变更使用新的顺序迁移，保留已应用迁移；迁移运行器以咨询锁串行执行并校验已执行迁移的 SHA-256，修改已执行迁移会拒绝启动。应用回滚不会自动降低 Schema，至少保持上一版本兼容；破坏性清理需独立安排。操作流程见 [部署手册](../release/mac-mini-deployment-runbook.md)。

@@ -10,6 +10,7 @@ import { isPersonalMcpAuthType, type AgentRuntimePort, type McpAuthType, type Mc
 import { probeMcpAuthentication, type McpProbeFetch } from './mcp-authentication-probe.ts'
 import { normalizeAgentMcpScope } from './agent-mcp-scope.ts'
 import { mcpCapabilityDigest, mergeMcpCapabilities, normalizeMcpCapabilities, pendingMcpCapabilities, type McpCapability } from './mcp-capabilities.ts'
+import type { McpOAuthAuthorization, McpOAuthGrantToRevoke, PostgresMcpOAuthService } from './mcp-oauth-service.ts'
 import { normalizeBearerToken, type PostgresEncryptedCredentialStore } from './postgres-encrypted-credential-store.ts'
 import { requireAdminModuleActor } from '../authorization/admin-actor.ts'
 
@@ -74,10 +75,9 @@ interface RuntimeConnectionRow {
   credentialVersion: number | null
 }
 
-interface PersonalAuthorizationRow {
+interface PersonalAuthorizationRow extends McpOAuthAuthorization {
   connectorId: string
   status: 'active' | 'needs_reauth'
-  credentialRefId: string
 }
 
 export class PostgresMcpConnectorService implements McpScopePort {
@@ -86,6 +86,7 @@ export class PostgresMcpConnectorService implements McpScopePort {
   private readonly operations?: AuditTrail
   private readonly credentialSecrets?: PostgresEncryptedCredentialStore
   private readonly probeOptions: { fetch?: McpProbeFetch; timeoutMs?: number }
+  private readonly oauth?: PostgresMcpOAuthService
 
   constructor(
     database: DatabaseClient,
@@ -94,12 +95,15 @@ export class PostgresMcpConnectorService implements McpScopePort {
     credentialSecrets?: PostgresEncryptedCredentialStore,
     /** 认证判定（5.4）的请求实现与超时；只有测试替换。 */
     probeOptions: { fetch?: McpProbeFetch; timeoutMs?: number } = {},
+    /** 员工 OAuth（5.3）；未配置凭据主密钥时没有。 */
+    oauth?: PostgresMcpOAuthService,
   ) {
     this.database = database
     this.runtime = runtime
     this.operations = operations
     this.credentialSecrets = credentialSecrets
     this.probeOptions = probeOptions
+    this.oauth = oauth
   }
 
   /* ---------- 管理端 ---------- */
@@ -384,6 +388,7 @@ export class PostgresMcpConnectorService implements McpScopePort {
     let credentialDestroyed = false
     let personal = false
     let personalAuthorizations = 0
+    let grants: McpOAuthGrantToRevoke[] = []
     await this.database.begin(async transaction => {
       const [connector] = await transaction<{ credentialRefId: string | null; authType: McpAuthType }[]>`
         select credential_ref_id as "credentialRefId", auth_type as "authType" from connectors
@@ -398,6 +403,7 @@ export class PostgresMcpConnectorService implements McpScopePort {
          where tenant_id = ${tenantId} and id = ${input.connectorId}
       `
       personal = isPersonalMcpAuthType(connector.authType)
+      grants = await this.oauth?.collectGrants(transaction, { connectorId: input.connectorId }) ?? []
       // 5.2 作废：删除 Connector 时删除所有员工对它的个人授权（凭据引用级联删除密文与授权）。
       personalAuthorizations = (await transaction<{ id: string }[]>`
         delete from credential_refs cr
@@ -406,6 +412,13 @@ export class PostgresMcpConnectorService implements McpScopePort {
            and a.tenant_id = ${tenantId} and a.connector_id = ${input.connectorId}
         returning cr.id
       `).length
+      // 员工 OAuth：登记的客户端、未完成的授权请求与 Client Secret 一并删除。
+      await transaction`delete from mcp_oauth_authorization_requests where tenant_id = ${tenantId} and connector_id = ${input.connectorId}`
+      const [client] = await transaction<{ clientSecretRefId: string | null }[]>`
+        delete from mcp_oauth_clients where tenant_id = ${tenantId} and connector_id = ${input.connectorId}
+        returning client_secret_ref_id as "clientSecretRefId"
+      `
+      if (client?.clientSecretRefId) await transaction`delete from credential_refs where tenant_id = ${tenantId} and id = ${client.clientSecretRefId}`
       if (connector.credentialRefId) {
         const deleted = await transaction<{ id: string }[]>`
           delete from credential_refs cr
@@ -418,6 +431,7 @@ export class PostgresMcpConnectorService implements McpScopePort {
         credentialDestroyed = deleted.length > 0
       }
     })
+    void this.oauth?.revokeGrants(grants, actor.id)
     await this.audit(actor.id, 'connector.mcp.delete', input.connectorId, 'success',
       `删除 MCP Connector；所有 Agent 后续运行均停止使用；${personal
         ? `已删除 ${personalAuthorizations} 名员工的个人授权`
@@ -716,7 +730,8 @@ export class PostgresMcpConnectorService implements McpScopePort {
     // 跳过记录的时间取读取授权之前：员工在检查期间（最长 5 秒）换好的 Token 晚于它，才算跳过之后的授权。
     const [{ checkedAt }] = await this.database<[{ checkedAt: string }]>`select clock_timestamp()::text as "checkedAt"`
     const authorizations = new Map((await this.database<PersonalAuthorizationRow[]>`
-      select a.connector_id as "connectorId", a.status, a.credential_ref_id as "credentialRefId"
+      select a.connector_id as "connectorId", a.status, a.credential_ref_id as "credentialRefId",
+             a.token_expires_at as "tokenExpiresAt"
         from mcp_user_authorizations a
        where a.tenant_id = ${tenantId} and a.user_id = ${userId}
          and a.connector_id = any(${pins.map(pin => pin.connector_id)})
@@ -727,6 +742,15 @@ export class PostgresMcpConnectorService implements McpScopePort {
       if (!authorization) return void skips.set(pin.connector_id, 'not_authorized')
       if (authorization.status !== 'active') return void skips.set(pin.connector_id, 'needs_reauth')
       if (!this.credentialSecrets) throw mcpCredentialStoreUnavailable()
+      if (pin.auth_type === 'user_oauth') {
+        if (!this.oauth) throw mcpCredentialStoreUnavailable()
+        const result = await this.oauth.checkAuthorization({
+          connectorId: pin.connector_id, endpoint: pin.endpoint, userId, runId: manifest.run_id,
+        }, authorization)
+        if ('skip' in result) skips.set(pin.connector_id, result.skip)
+        else loaded.set(pin.connector_id, { snapshot: pin, headers: { Authorization: `Bearer ${result.token}` } })
+        return
+      }
       let token: string
       try {
         token = await this.credentialSecrets.readBearerToken(tenantId, authorization.credentialRefId)

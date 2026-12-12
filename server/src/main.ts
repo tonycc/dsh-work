@@ -117,6 +117,7 @@ import { PostgresSkillService } from './modules/skill/postgres-skill-service.ts'
 import { SkillArtifactStore } from './modules/skill/skill-artifact-store.ts'
 import { migrateSkillFilesToFileSystem } from './modules/skill/skill-file-storage-migration.ts'
 import { builtinToolsWithParameters, missingDshBuiltinTools, type BuiltinToolStatus } from './modules/runtime/builtin-tools.ts'
+import { PostgresMcpOAuthService } from './modules/tool/mcp-oauth-service.ts'
 import { PostgresMcpConnectorService } from './modules/tool/postgres-mcp-connector-service.ts'
 import { PostgresEncryptedCredentialStore } from './modules/tool/postgres-encrypted-credential-store.ts'
 import { ModelGateway } from './modules/model-gateway/model-gateway.ts'
@@ -148,7 +149,7 @@ import { RequestError, invalidRequest } from './domain/request-errors.ts'
 import { LocalObjectStorage } from './infrastructure/storage/local-object-storage.ts'
 import { validateRequestOrigin } from './modules/identity/request-security.ts'
 import { PostgresErrorRecordsService } from './modules/observability/postgres-error-records-service.ts'
-import { installProcessFailureHandlers, serverFailureRecord } from './modules/observability/server-failure-records.ts'
+import { installProcessFailureHandlers, mcpOAuthFailureRecord, serverFailureRecord } from './modules/observability/server-failure-records.ts'
 import { runtimeFailureRecord } from './modules/observability/runtime-failure-records.ts'
 import { createSourceMapStackResolver } from './modules/observability/source-map-resolver.ts'
 import { registerClientErrorRoutes } from './http/client-error-routes.ts'
@@ -211,7 +212,22 @@ async function start() {
     ...(credentialSecrets ? { credentials: credentialSecrets } : {}),
   })
   await dingtalkSettings.ensureBootstrap()
-  const localAuthentication = new LocalAuthService(identityConfiguration, database, dingtalkSettings, { sessionTtlSeconds: () => platformSettings.sessionTtlSeconds() })
+  // MCP 员工 OAuth（MCP 员工个人授权方案 5.3）：停用员工时也要在提供方撤销令牌，因此先于登录服务构造；
+  // 审计与错误记录在其后装配，只在开始监听之后调用。
+  const mcpOAuth = credentialSecrets ? new PostgresMcpOAuthService(database, credentialSecrets, {
+    audit: { appendAudit: (...entry) => operations.appendAudit(...entry) },
+    reportFailure: failure => {
+      void errorRecords.record(mcpOAuthFailureRecord(failure, releaseVersion))
+        .catch(error => console.error('error record write failed', error instanceof Error ? error.message : 'unknown'))
+    },
+  }) : undefined
+  const localAuthentication = new LocalAuthService(identityConfiguration, database, dingtalkSettings, {
+    sessionTtlSeconds: () => platformSettings.sessionTtlSeconds(),
+    ...(mcpOAuth ? { collectGrantRevocation: async (transaction, userId, actorId) => {
+      const grants = await mcpOAuth.collectGrants(transaction, { userId })
+      return () => void mcpOAuth.revokeGrants(grants, actorId)
+    } } : {}),
+  })
   const dingtalkAuthentication = new DingTalkAuthService(identityConfiguration, database, dingtalkSettings)
   // 错误记录（错误记录方案 OBS-S1）：服务端 5xx、进程异常与浏览器上报写入同一组表。
   const errorRecords = new PostgresErrorRecordsService(database, {
@@ -607,7 +623,7 @@ async function start() {
   )
   const runtimePolicy = await operations.getRuntimePolicy('runtime-local-01')
   await runtime.configureScheduling(runtimePolicy.schedulingStatus)
-  const mcpService = runtimePorts.provide('mcp', new PostgresMcpConnectorService(database, runtime, operations, credentialSecrets))
+  const mcpService = runtimePorts.provide('mcp', new PostgresMcpConnectorService(database, runtime, operations, credentialSecrets, {}, mcpOAuth))
   // 内置工具由代码注册表管理；启动时尽力比对 DSH 当前工具目录，结果只用于 Runtime 详情展示，
   // 执行能力不可用不阻止核心 API 启动。
   let builtinCatalog: BuiltinToolStatus['catalog'] = null
@@ -680,7 +696,7 @@ async function start() {
   conversations.setUserQuestionReader(runtimePorts.provide('userQuestions', new AgentUserQuestionService(database)))
   conversations.setPlanReader(runtimePorts.provide('plans', new AgentPlanService(database)))
   // MCP 员工个人授权：用户中心“已连接的应用”与回答下方的跳过列表。
-  const mcpUserConnections = new PostgresMcpUserConnectionService(database, userId => listAgentMcpUsage(database, userId), credentialSecrets, operations)
+  const mcpUserConnections = new PostgresMcpUserConnectionService(database, userId => listAgentMcpUsage(database, userId), credentialSecrets, operations, {}, mcpOAuth)
   conversations.setMcpSkipReader(mcpUserConnections)
   // AG-03：仓库先建，orchestration 的执行前复核用它反查任务状态（暂停/停用兜底）。
   const automationRepository = new PostgresAutomationRepository(database)
