@@ -214,9 +214,9 @@
 **spec：** `e2e/mvp-smoke.spec.ts`、`server/src/infrastructure/postgres/mcp-oauth.integration.test.ts`、`apps/admin-web/src/views/CapabilityManagementView.test.ts`
 
 1. 认证方式选“员工 OAuth”后先“检查授权方式”；没有授权信息时说明原因、不能登记，改了地址须重新检查。
-2. 支持自动注册的不填客户端；不支持的给出回调地址并要求填写 Client ID 与 Client Secret。请求的权限默认全选，至少保留一项。
+2. 支持自动注册的不填客户端；不支持的，以及登记时拒绝自动注册的，给出回调地址并要求填写 Client ID 与 Client Secret。请求的权限默认全选，至少保留一项。
 3. 列表显示“员工 OAuth”，没有“检查”；详情显示客户端、请求的权限、回调地址与已授权人数，没有获取 Token 的方法。
-4. 手工填写的可更换 Client Secret；自动注册的可重新注册，确认时说明员工须重新授权；平台地址改变后提示并更新回调地址。
+4. 手工填写的可更换 Client Secret；自动注册的可重新注册，确认时说明已有授权全部作废；平台地址改变后提示并更新回调地址。
 
 **验收：** 检查时不注册客户端；登记被拒不留下连接器；重新注册成功后才作废原授权；更换密钥与手工更新回调地址不影响已有授权；接口不返回密钥。P0 通过不代表真实提供方通过。
 

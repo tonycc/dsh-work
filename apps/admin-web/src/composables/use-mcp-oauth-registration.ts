@@ -8,6 +8,7 @@ export function useMcpOAuthRegistration(endpoint: () => string) {
   const inspecting = ref(false)
   const inspection = ref<McpOAuthInspection | null>(null)
   const error = ref<{ title: string; description: string } | null>(null)
+  const rejected = ref(false)
   const form = reactive({ scopes: [] as string[], clientId: '', clientSecret: '' })
   const ready = computed(() => {
     if (!inspection.value) return false
@@ -21,6 +22,7 @@ export function useMcpOAuthRegistration(endpoint: () => string) {
     inspecting.value = false
     inspection.value = null
     error.value = null
+    rejected.value = false
     Object.assign(form, { scopes: [], clientId: '', clientSecret: '' })
   }
 
@@ -50,6 +52,13 @@ export function useMcpOAuthRegistration(endpoint: () => string) {
     }
   }
 
+  /** 登记时服务拒绝了自动注册：改为手工填写，已选的权限保留。重新检查可回到自动注册。 */
+  function fillManually() {
+    if (!inspection.value) return
+    inspection.value = { ...inspection.value, registration: 'manual' }
+    rejected.value = true
+  }
+
   function payload() {
     const { registration } = inspection.value!
     return {
@@ -58,5 +67,5 @@ export function useMcpOAuthRegistration(endpoint: () => string) {
     }
   }
 
-  return { inspecting, inspection, error, form, ready, inspect, reset, payload }
+  return { inspecting, inspection, error, rejected, form, ready, inspect, reset, fillManually, payload }
 }

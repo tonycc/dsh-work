@@ -303,6 +303,17 @@ test('administrator registers OAuth MCP connectors and maintains their clients (
   await linear.submit.click()
   await expect(page.getByRole('row').filter({ hasText: 'Linear' })).toBeVisible()
 
+  // 声明支持自动注册、登记时却拒绝的：改为手工填写。
+  const figma = await open('Figma', 'https://rejects.example.invalid/mcp')
+  await figma.inspect.click()
+  await figma.submit.click()
+  await expect(figma.dialog.getByText('服务拒绝了自动注册')).toBeVisible()
+  await expect(figma.submit).toBeDisabled()
+  await figma.dialog.getByLabel('Client ID').fill('figma-client')
+  await figma.dialog.getByLabel('Client Secret').fill('fixture-only')
+  await figma.submit.click()
+  await expect(page.getByRole('row').filter({ hasText: 'Figma' })).toBeVisible()
+
   // 平台地址改变过的连接器：更新回调地址后提示消失，已有授权保留。
   await page.getByRole('row').filter({ hasText: 'GitHub' }).getByRole('button', { name: '查看' }).click()
   const github = page.getByRole('dialog', { name: 'GitHub' })
@@ -314,6 +325,13 @@ test('administrator registers OAuth MCP connectors and maintains their clients (
   await expect(github).toContainText('https://work.example.invalid/oauth/mcp/callback')
   await expect(github).toContainText('5 人')
   await github.getByRole('button', { name: '更换 Client Secret' }).click()
+  // 没有保存就关闭详情：密钥不留到下次打开。
+  await github.getByLabel('新的 Client Secret').fill('fixture-unsaved')
+  await github.getByRole('button', { name: /关闭|Close/ }).click()
+  await expect(github).toBeHidden()
+  await page.getByRole('row').filter({ hasText: 'GitHub' }).getByRole('button', { name: '查看' }).click()
+  await github.getByRole('button', { name: '更换 Client Secret' }).click()
+  await expect(github.getByLabel('新的 Client Secret')).toHaveValue('')
   await github.getByLabel('新的 Client Secret').fill('fixture-next')
   await github.getByRole('button', { name: '保存' }).click()
   await expect(github.getByRole('status').filter({ hasText: '已更换' })).toBeVisible()

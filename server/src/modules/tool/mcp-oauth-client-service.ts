@@ -65,7 +65,10 @@ export class PostgresMcpOAuthClientService {
     return { registration: registrationOf(discovery), scopes: discovery.scopes, callbackUrl: this.options.callbackUrl }
   }
 
-  /** 登记：授权信息由服务端重新读取，不采用页面提交的；支持自动注册的在本地校验都通过后才注册客户端。 */
+  /**
+   * 登记：授权信息由服务端重新读取，不采用页面提交的；支持自动注册的在本地校验都通过后才注册客户端。
+   * 声明支持自动注册的服务也可能拒绝注册，因此只要它接受 Client Secret，就允许手工填写。
+   */
   async register(input: RegisterMcpOAuthConnectorInput): Promise<ConnectorDefinition> {
     const actor = await requireAdminModuleActor(this.database, input.actor, 'connector', 'write')
     const { credentialSecrets } = this.options
@@ -75,7 +78,7 @@ export class PostgresMcpOAuthClientService {
       ? { clientId: requireClientId(input.clientId), clientSecret: requireClientSecret(input.clientSecret) }
       : undefined
     const discovery = await this.discover(connector.endpoint)
-    if (registrationOf(discovery) !== input.registration) {
+    if (manual ? !confidentialMethod(discovery) : registrationOf(discovery) !== 'dynamic') {
       throw new RequestError(409, 'MCP_OAUTH_DISCOVERY_CHANGED', '服务的授权方式已改变，请重新检查')
     }
     const scopes = selectScopes(input.scopes, discovery.scopes)
@@ -209,6 +212,10 @@ export class PostgresMcpOAuthClientService {
       }
       return client
     } catch (cause) {
+      // 服务接受 Client Secret 的用单独的错误码，管理员可改为手工填写。
+      if (cause instanceof McpOAuthDiscoveryError && cause.kind === 'unsupported' && confidentialMethod(server)) {
+        throw new RequestError(422, 'MCP_OAUTH_REGISTRATION_REJECTED', cause.message)
+      }
       throw discoveryFailure(cause)
     }
   }
@@ -266,12 +273,12 @@ function registrationOf(discovery: McpOAuthDiscovery): 'dynamic' | 'manual' {
 }
 
 /** 手工填写的客户端一律使用 Client Secret（UA6）。 */
-function confidentialMethod(discovery: McpOAuthDiscovery): McpOAuthTokenAuthMethod | undefined {
+function confidentialMethod(discovery: Pick<McpOAuthDiscovery, 'tokenAuthMethods'>): McpOAuthTokenAuthMethod | undefined {
   return discovery.tokenAuthMethods.find(method => method !== 'none')
 }
 
 /** UA15：只能从服务列出的权限中选，至少一项；服务没有列出时不指定。 */
-function selectScopes(selected: unknown, listed: string[]): string[] {
+export function selectScopes(selected: unknown, listed: string[]): string[] {
   const values = Array.isArray(selected) ? selected : []
   const scopes = listed.filter(scope => values.includes(scope))
   if (values.some(value => !listed.includes(value as string))) {
@@ -281,13 +288,13 @@ function selectScopes(selected: unknown, listed: string[]): string[] {
   return scopes
 }
 
-function requireClientId(value: unknown): string {
+export function requireClientId(value: unknown): string {
   const clientId = typeof value === 'string' ? value.trim() : ''
   if (!clientId || clientId.length > 2048) throw invalidMcpConnectionInput('请填写 Client ID')
   return clientId
 }
 
-function requireClientSecret(value: unknown): string {
+export function requireClientSecret(value: unknown): string {
   const clientSecret = typeof value === 'string' ? value.trim() : ''
   if (!clientSecret) throw invalidMcpConnectionInput('请填写 Client Secret')
   if (!isStorableSecret(clientSecret)) throw invalidMcpConnectionInput('Client Secret 过长或包含空白字符')

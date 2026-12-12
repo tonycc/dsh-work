@@ -60,8 +60,8 @@ async function confirmed(message: string, title: string, confirmButtonText: stri
 }
 
 async function reregister() {
-  const count = props.connector.mcp!.authorizedUserCount ?? 0
-  const message = `平台会向服务方重新注册客户端。成功后${count ? `已授权的 ${count} 名员工须重新授权` : '员工用新的客户端授权'}；注册失败时不改变现有授权。`
+  // 不写人数：页面上的可能已过时，说少了管理员会以为没有授权受影响。
+  const message = '平台会向服务方重新注册客户端。成功后已有授权全部作废，员工须重新授权；注册失败时不改变现有授权。'
   if (!await confirmed(message, dynamic.value && oauth.value.nextRedirectUri ? '更新回调地址' : '重新注册', '重新注册')) return
   await run(() => contentStore.reregisterMcpOAuthClient(props.connector.id), () => ElMessage.success('已重新注册'))
 }

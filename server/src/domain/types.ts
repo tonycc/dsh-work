@@ -709,7 +709,7 @@ export interface RegisterMcpOAuthConnectorInput {
   name: string
   endpoint: string
   scopeDescription: string
-  /** 检查时看到的方式；登记时已改变的须重新检查。 */
+  /** 检查时看到的方式，登记时已改变的须重新检查；自动注册被拒后可改为 `manual`。 */
   registration: 'dynamic' | 'manual'
   scopes: string[]
   clientId?: string

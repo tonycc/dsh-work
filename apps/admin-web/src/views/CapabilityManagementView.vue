@@ -71,7 +71,7 @@ const mcpCreateForm = reactive({
 })
 const mcpCreateOAuth = computed(() => mcpCreateForm.authType === 'user_oauth')
 const mcpCreatePersonal = computed(() => mcpCreateOAuth.value || mcpCreateForm.authType === 'user_token')
-const { inspecting: oauthInspecting, inspection: oauthInspection, error: oauthError, form: oauthForm, ready: oauthReady, inspect: inspectOAuth, reset: resetOAuth, payload: oauthPayload } = useMcpOAuthRegistration(() => mcpCreateForm.endpoint)
+const { inspecting: oauthInspecting, inspection: oauthInspection, error: oauthError, rejected: oauthRejected, form: oauthForm, ready: oauthReady, inspect: inspectOAuth, reset: resetOAuth, fillManually: fillOAuthManually, payload: oauthPayload } = useMcpOAuthRegistration(() => mcpCreateForm.endpoint)
 const mcpConnectionSignature = computed(() => JSON.stringify({
   name: mcpCreateForm.name.trim(),
   endpoint: mcpCreateForm.endpoint.trim(),
@@ -516,7 +516,9 @@ async function registerMcpConnector() {
     ElMessage.success(isPersonalMcp(connector) ? 'MCP Connector 已添加' : `MCP Connector 已添加，${connector.mcp?.capabilityCount ?? 0} 个 Tool 已自动生效`)
   } catch (cause) {
     // 检查之后服务的授权方式或权限已改变：清掉结果，重新检查。
-    if (cause instanceof Error && 'code' in cause && cause.code === 'MCP_OAUTH_DISCOVERY_CHANGED') resetOAuth()
+    const code = cause instanceof Error && 'code' in cause ? cause.code : undefined
+    if (code === 'MCP_OAUTH_DISCOVERY_CHANGED') resetOAuth()
+    if (code === 'MCP_OAUTH_REGISTRATION_REJECTED') fillOAuthManually()
     ElMessage.error(cause instanceof Error ? cause.message : 'MCP Connector 登记失败')
   } finally {
     mcpCreating.value = false
@@ -902,7 +904,7 @@ onMounted(() => {
           <el-alert v-if="oauthError" class="mcp-oauth-result" type="error" :closable="false" show-icon :title="oauthError.title" :description="oauthError.description" />
           <el-alert v-else-if="oauthInspection?.registration === 'dynamic'" class="mcp-oauth-result" type="success" :closable="false" show-icon title="支持自动注册，登记时平台自动取得客户端。" />
           <div v-else-if="oauthInspection" class="mcp-oauth-manual">
-            <p>不支持自动注册。先在服务方创建 OAuth 应用，填入这个回调地址：</p>
+            <p>{{ oauthRejected ? '服务拒绝了自动注册' : '不支持自动注册' }}。先在服务方创建 OAuth 应用，填入这个回调地址：</p>
             <div class="mcp-oauth-callback"><code>{{ oauthInspection.callbackUrl }}</code><el-button data-action="copy-oauth-callback" @click="copyText(oauthInspection.callbackUrl)">复制</el-button></div>
             <div class="mcp-form-grid">
               <el-form-item label="Client ID" required><el-input v-model="oauthForm.clientId" autocomplete="off" /></el-form-item>
@@ -952,7 +954,8 @@ onMounted(() => {
           </dd>
         </div>
       </dl>
-      <McpOAuthClientPanel v-if="selectedPersonalConnector?.mcp?.oauth" :key="selectedPersonalConnector.id" :connector="selectedPersonalConnector" :can-write="authStore.canWrite('connector')" @updated="onOAuthClientUpdated" />
+      <!-- 关闭详情即卸载：没有保存的 Client Secret 不留到下次打开。 -->
+      <McpOAuthClientPanel v-if="detailOpen && selectedPersonalConnector?.mcp?.oauth" :key="selectedPersonalConnector.id" :connector="selectedPersonalConnector" :can-write="authStore.canWrite('connector')" @updated="onOAuthClientUpdated" />
       <section v-if="selectedPersonalConnector?.authType === 'user_token'" class="capability-detail__coverage" aria-labelledby="token-instructions-title">
         <h3 id="token-instructions-title">员工获取 Token 的方法</h3>
         <template v-if="authStore.canWrite('connector')">

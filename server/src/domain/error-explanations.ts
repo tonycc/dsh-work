@@ -336,7 +336,7 @@ const ENTRIES: Record<string, Entry> = {
   MCP_OAUTH_CLIENT_REJECTED: {
     name: 'MCP 的 OAuth 客户端被拒',
     cause: '运行启动前刷新员工的 OAuth 令牌时，提供方不接受平台的客户端：常见为 Client Secret 到期、被重置，或客户端在提供方被删除。令牌过期后，员工的运行会跳过该连接器。',
-    advice: '密钥到期或被重置的，在 MCP 连接器页更换 Client Secret，员工不需要重新授权；客户端在提供方被删除的，需重新注册，员工须重新授权。',
+    advice: '在 MCP 连接器页打开该连接器的详情：客户端为自动注册的，点“重新注册”，员工须重新授权；手工填写的，更换 Client Secret，员工不需要重新授权，但客户端已在提供方被删除时，只能删除该连接器后重新登记。',
     links: [CONNECTORS],
   },
   MCP_OAUTH_REFRESH_REJECTED: {

@@ -927,12 +927,16 @@ test('UA-S2c 登记被拒时不留下连接器，也不注册客户端；授权�
   await assert.rejects(attempt({ scopeDescription: '' }), { status: 422 })
   await assert.rejects(attempt({ scopes: [] }), { status: 422, message: /至少选择一项/ })
   await assert.rejects(attempt({ scopes: ['read', 'admin'] }), { status: 409, code: 'MCP_OAUTH_DISCOVERY_CHANGED' })
-  await assert.rejects(attempt({ registration: 'manual', clientId: 'a', clientSecret: 'b' }), { status: 409, code: 'MCP_OAUTH_DISCOVERY_CHANGED' })
   await assert.rejects(attempt({ registration: 'manual', clientId: 'a' }), { status: 422, message: /Client Secret/ })
   await assert.rejects(attempt({ actor: await createEmployee() }), { status: 403 })
   assert.equal(provider.registrations.length, 0)
   provider.registerStatus = 400
+  await assert.rejects(attempt({}), { status: 422, code: 'MCP_OAUTH_REGISTRATION_REJECTED' })
+  // 只接受公开客户端的，被拒后也不能手工填写。
+  provider.authMethods = ['none']
   await assert.rejects(attempt({}), { status: 422, code: 'MCP_OAUTH_UNSUPPORTED' })
+  await assert.rejects(attempt({ registration: 'manual', clientId: 'a', clientSecret: 'b' }), { status: 409, code: 'MCP_OAUTH_DISCOVERY_CHANGED' })
+  provider.authMethods = ['client_secret_basic', 'none']
   provider.registerStatus = 503
   await assert.rejects(attempt({}), { status: 503, code: 'MCP_OAUTH_UNREACHABLE' })
   provider.metadata = 'manual'
@@ -946,6 +950,22 @@ test('UA-S2c 登记被拒时不留下连接器，也不注册客户端；授权�
   // 服务没有列出权限时不指定。
   Object.assign(provider, { registerStatus: 201, scopes: [] })
   assert.deepEqual((await register('dynamic', [])).connector.mcp?.oauth?.scopes, [])
+})
+
+test('UA-S2c 声明支持自动注册但拒绝平台的服务：改为手工填写后可登记，按手工填写的客户端授权与维护', async () => {
+  Object.assign(provider, { metadata: 'dynamic', registerStatus: 403, clientSecret: 'manual-secret' })
+  const input = { name: 'Figma', endpoint: `${base}/mcp`, scopeDescription: '按员工本人', scopes: ['read'], actor: adminId }
+  await assert.rejects(clients.register({ ...input, registration: 'dynamic' }), { status: 422, code: 'MCP_OAUTH_REGISTRATION_REJECTED' })
+  const { id, mcp } = await clients.register({ ...input, registration: 'manual', clientId: 'manual-2', clientSecret: 'manual-secret' })
+  assert.deepEqual(mcp?.oauth, { registration: 'manual', clientId: 'manual-2', scopes: ['read'], redirectUri: callbackUrl })
+  assert.equal(provider.registrations.length, 1)
+  usedConnectors.push(id)
+  const userId = await createEmployee()
+  const flow = await beginAuthorization(id, userId)
+  assert.equal((await authorizations.callback(userId, flow.approve)).status, 'authorized')
+  await assert.rejects(clients.reregister({ connectorId: id, actor: adminId }), { status: 409 })
+  await clients.replaceClientSecret({ connectorId: id, clientSecret: 'next-secret', actor: adminId })
+  assert.equal((await authorizationOf(id, userId))?.status, 'active')
 })
 
 test('UA-S2c 自动注册：登记时才注册；重新注册成功后才作废原授权并用原客户端撤销，员工重新授权后恢复', async () => {
