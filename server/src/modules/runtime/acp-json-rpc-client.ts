@@ -196,6 +196,11 @@ export class AcpJsonRpcClient {
     return this.process.pid
   }
 
+  /** 进程已退出（或没能启动）；等待进程外的信号时用它提前结束。 */
+  get hasExited(): boolean {
+    return this.exited || this.process.pid === undefined
+  }
+
   async initialize(): Promise<Record<string, unknown>> {
     const result = await this.request('initialize', {
       protocolVersion: 1,

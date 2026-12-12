@@ -20,6 +20,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, before, describe, it } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
@@ -61,6 +62,8 @@ const skip = process.env.DSH_WORK_UA_P1_E2E !== '1' ? 'DSH_WORK_UA_P1_E2E is not
 const projectRoot = resolve(import.meta.dirname, '../../../..')
 const tenantId = 'tenant-dsh-work'
 const VENDOR_SECRET = 'sk-ua-p1-vendor-secret'
+/** 高于慢速服务完成握手的时间，低于挂住的服务。 */
+const MCP_STARTUP_TIMEOUT_MS = 10_000
 const PERSONAL_LIST = 'my_items_list'
 const PERSONAL_EXTRA = 'my_items_archive'
 const SHARED_LIST = 'public_notice_list'
@@ -87,9 +90,12 @@ async function readJsonRpc(request: IncomingMessage): Promise<{ body: unknown; m
 async function startPersonalService(owners: Map<string, string>, initFail: Set<string>) {
   const requests: ObservedRequest[] = []
   const sessions = new Map<string, { transport: StreamableHTTPServerTransport; token: string }>()
+  let delayMs = 0
   const handle = async (request: IncomingMessage, response: ServerResponse) => {
     const token = (request.headers.authorization ?? '').replace(/^Bearer /, '')
     const { body, method, tool } = await readJsonRpc(request)
+    // 认证探测照常回应：只有 DSH 建立的连接变慢。
+    if (method !== 'ping') await delay(delayMs)
     const reply = (status: number, text: string) => {
       requests.push({ token, method, tool, status })
       response.writeHead(status, { 'Content-Type': 'application/json' }).end(text)
@@ -136,6 +142,7 @@ async function startPersonalService(owners: Map<string, string>, initFail: Set<s
   const service = await listen(handle, requests)
   return {
     ...service,
+    slowDown: (ms: number) => { delayMs = ms },
     close: async () => {
       await Promise.all([...sessions.values()].map(session => session.transport.close().catch(() => undefined)))
       await service.close()
@@ -147,11 +154,15 @@ async function startPersonalService(owners: Map<string, string>, initFail: Set<s
 async function startSharedService(token: string) {
   const requests: ObservedRequest[] = []
   let extra = false
+  let delayMs = 0
+  let rejecting = false
   const handle = async (request: IncomingMessage, response: ServerResponse) => {
     const presented = (request.headers.authorization ?? '').replace(/^Bearer /, '')
     const { body, method, tool } = await readJsonRpc(request)
-    requests.push({ token: presented, method, tool, status: presented === token ? 200 : 401 })
-    if (presented !== token) {
+    await delay(delayMs)
+    const accepted = presented === token && !rejecting
+    requests.push({ token: presented, method, tool, status: accepted ? 200 : 401 })
+    if (!accepted) {
       response.writeHead(401).end('unauthorized')
       return
     }
@@ -170,7 +181,12 @@ async function startSharedService(token: string) {
     await transport.handleRequest(request, response, body)
   }
   const service = await listen(handle, requests)
-  return { ...service, expose: () => { extra = true } }
+  return {
+    ...service,
+    expose: () => { extra = true },
+    slowDown: (ms: number) => { delayMs = ms },
+    reject: (value: boolean) => { rejecting = value },
+  }
 }
 
 async function listen(handle: (request: IncomingMessage, response: ServerResponse) => Promise<void>, requests: ObservedRequest[]) {
@@ -184,7 +200,10 @@ async function listen(handle: (request: IncomingMessage, response: ServerRespons
   return {
     url: `http://127.0.0.1:${(server.address() as { port: number }).port}/mcp`,
     requests,
-    close: () => new Promise<void>(resolveClose => server.close(() => resolveClose())),
+    close: () => new Promise<void>(resolveClose => {
+      server.close(() => resolveClose())
+      server.closeAllConnections()
+    }),
   }
 }
 
@@ -297,8 +316,10 @@ describe('UA-S1 P1：受控真实 DSH 按发起人加载员工个人 Token 的 C
       process: installation.process,
       modelGateway: gateway,
       setupTimeoutMs: 60_000,
+      mcpStartupTimeoutMs: MCP_STARTUP_TIMEOUT_MS,
       authorizeExecution: async manifest => { await orchestration.assertCurrentRunAuthorization(manifest) },
       resolveMcpConnections: manifest => mcp.resolveRuntimeConnections(manifest),
+      recordMcpStartupSkips: (manifest, connectorIds) => mcp.recordMcpStartupSkips(manifest, connectorIds),
       recordMcpInvocation: (manifest, invocation) => mcp.recordMcpInvocation(manifest, invocation),
       permissionDecision: async () => 'allow_once',
       collectArtifacts: (manifest, workspaceDirectory) => content.publishRuntimeArtifacts({ manifest, workspaceDirectory }),
@@ -427,7 +448,7 @@ describe('UA-S1 P1：受控真实 DSH 按发起人加载员工个人 Token 的 C
   }
 
   /** 等运行结束并汇总本次运行期间的观察：假服务收到的请求、模型看到的工具与工具结果、跳过记录、固定的连接。 */
-  async function finish(runId: string, since: ReturnType<typeof mark>) {
+  async function finish(runId: string, since: ReturnType<typeof mark>, expected: 'succeeded' | 'failed' = 'succeeded') {
     const deadline = Date.now() + 240_000
     let status = ''
     while (Date.now() < deadline) {
@@ -438,7 +459,8 @@ describe('UA-S1 P1：受控真实 DSH 按发起人加载员工个人 Token 的 C
     const [attempt] = await disposable.client<{ id: string; manifest: { mcp_connections?: Array<{ connector_id: string }> }; errorCode: string | null }[]>`
       select id, manifest, error_code as "errorCode" from run_attempts where tenant_id = ${tenantId} and run_id = ${runId} order by attempt_no desc limit 1
     `
-    assert.equal(status, 'succeeded', `run ${runId} did not succeed: ${attempt?.errorCode ?? 'no error code'}`)
+    if (expected === 'failed') assert.equal(status, 'failed')
+    else assert.equal(status, 'succeeded', `run ${runId} did not succeed: ${attempt?.errorCode ?? 'no error code'}`)
     const skips = await disposable.client<{ connectorId: string; reason: string }[]>`
       select connector_id as "connectorId", reason from mcp_attempt_skips where tenant_id = ${tenantId} and attempt_id = ${attempt!.id}
     `
@@ -446,6 +468,8 @@ describe('UA-S1 P1：受控真实 DSH 按发起人加载员工个人 Token 的 C
     const offered = new Set(seen.flatMap(request => request.tools))
     return {
       attemptId: attempt!.id,
+      errorCode: attempt!.errorCode,
+      modelRequests: seen.length,
       serialized: JSON.stringify(attempt!.manifest),
       pinned: (attempt!.manifest.mcp_connections ?? []).map(connection => connection.connector_id).sort(),
       personalRequests: personalService.requests.slice(since.personal),
@@ -499,20 +523,20 @@ describe('UA-S1 P1：受控真实 DSH 按发起人加载员工个人 Token 的 C
   it('未授权、对方已撤销、检查通过后启动时被拒：运行都成功，只是没有个人授权服务的工具', async () => {
     const agent = await publishedAgent('skipped')
     const cases = [
-      { name: 'carol', skip: 'not_authorized', pinged: false },
-      { name: 'erin', skip: 'needs_reauth', pinged: true },
-      { name: 'dave', skip: undefined, pinged: true },
+      { name: 'carol', skip: 'not_authorized', pinged: false, listed: false },
+      { name: 'erin', skip: 'needs_reauth', pinged: true, listed: false },
+      { name: 'dave', skip: 'unavailable', pinged: true, listed: true },
     ] as const
     for (const item of cases) {
       const userId = employees[item.name]
       const since = mark()
       const result = await finish(await conversation(userId, await personalWorkspaceOf(userId), agent, `skipped-${item.name}`), since)
       assert.equal(result.offered(personalConnector.serverName, PERSONAL_LIST), false, `${item.name} gets no personal tools`)
-      // 跳过的服务不出现在系统提示的能力边界里；检查通过、DSH 启动时才被拒的，平台不知道，仍会列出。
-      assert.deepEqual(result.mcpServerLists, [item.skip ? [sharedServerName] : [personalConnector.serverName, sharedServerName].sort()])
+      // 启动前就跳过的服务不出现在系统提示的能力边界里；DSH 启动时才被拒的，系统提示已随进程固定，仍会列出。
+      assert.deepEqual(result.mcpServerLists, [!item.listed ? [sharedServerName] : [personalConnector.serverName, sharedServerName].sort()])
       assert.ok(result.offered(sharedServerName, SHARED_LIST), 'the shared server still loads')
       assert.match(result.toolResults, /notice-public-1/)
-      assert.deepEqual(result.skips, item.skip ? { [personalConnector.id]: item.skip } : {})
+      assert.deepEqual(result.skips, { [personalConnector.id]: item.skip })
       assert.equal(result.personalRequests.some(request => request.method === 'ping'), item.pinged)
       assert.equal(result.personalRequests.some(request => request.method === 'tools/call'), false)
     }
@@ -521,8 +545,61 @@ describe('UA-S1 P1：受控真实 DSH 按发起人加载员工个人 Token 的 C
       select status from mcp_user_authorizations where tenant_id = ${tenantId} and connector_id = ${personalConnector.id} and user_id = ${employees.erin}
     `
     assert.equal(erin?.status, 'needs_reauth')
-    // 检查通过、建立会话时被拒（failOnStartupError: false）：DSH 确实尝试过连接，Attempt 没有失败，也不写跳过记录。
+    // 检查通过、建立会话时被拒（failOnStartupError: false）：DSH 确实尝试过连接，Attempt 没有失败，授权不变。
     assert.ok(personalService.requests.some(request => request.token === tokens.dave && request.method === 'initialize' && request.status === 401))
+  })
+
+  it('服务响应较慢：等个人授权与共享凭据的服务都连上才发出问题，首个模型请求就带上它们的工具', async () => {
+    const agent = await publishedAgent('slow')
+    // 握手与列工具要多次往返；不等连接时首个模型请求早已发出。
+    personalService.slowDown(1_200)
+    sharedService.slowDown(1_200)
+    try {
+      const since = mark()
+      const result = await finish(await conversation(employees.alice, await personalWorkspaceOf(employees.alice), agent, 'slow'), since)
+      const [first] = modelRequests.slice(since.model)
+      assert.ok(first?.tools.includes(`mcp__${personalConnector.serverName}__${PERSONAL_LIST}`))
+      assert.ok(first?.tools.includes(`mcp__${sharedServerName}__${SHARED_LIST}`))
+      assert.match(result.toolResults, /alice-item-1/)
+      assert.match(result.toolResults, /notice-public-1/)
+      assert.deepEqual(result.skips, {})
+    } finally {
+      personalService.slowDown(0)
+      sharedService.slowDown(0)
+    }
+  })
+
+  it('服务一直连不上：个人授权的记为本次没有使用并继续，共享凭据的让运行失败且不发出模型请求', async () => {
+    const agent = await publishedAgent('hanging')
+    const start = async (key: string) => conversation(employees.alice, await personalWorkspaceOf(employees.alice), agent, key)
+    personalService.slowDown(60_000)
+    try {
+      const since = mark()
+      const result = await finish(await start('hanging-personal'), since)
+      assert.equal(result.offered(personalConnector.serverName, PERSONAL_LIST), false)
+      assert.match(result.toolResults, /notice-public-1/)
+      assert.deepEqual(result.skips, { [personalConnector.id]: 'unavailable' })
+    } finally {
+      personalService.slowDown(0)
+    }
+    sharedService.slowDown(60_000)
+    try {
+      const since = mark()
+      const result = await finish(await start('hanging-shared'), since, 'failed')
+      assert.equal(result.errorCode, 'CONNECTOR_TIMEOUT')
+      assert.equal(result.modelRequests, 0)
+    } finally {
+      sharedService.slowDown(0)
+    }
+    sharedService.reject(true)
+    try {
+      const since = mark()
+      const result = await finish(await start('rejected-shared'), since, 'failed')
+      assert.equal(result.errorCode, 'CONNECTOR_UNAVAILABLE')
+      assert.equal(result.modelRequests, 0)
+    } finally {
+      sharedService.reject(false)
+    }
   })
 
   it('项目空间的对话、主动任务不加载个人授权的 Connector；个人空间的定时任务加载', async () => {

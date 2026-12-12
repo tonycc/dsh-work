@@ -1775,6 +1775,73 @@ describe('DSH ACP Runtime Adapter', () => {
     assert.deepEqual(audited, [{ serverName: 'crm', capabilityName: 'customer__get' }])
   })
 
+  describe('waits for MCP servers before sending the question', () => {
+    const start = async (key: string, environment: Record<string, string>, options: { mcpStartupTimeoutMs?: number } = {}) => {
+      const skipped: string[][] = []
+      const adapter = await createAdapter(500, undefined, undefined, {
+        process: {
+          command: process.execPath,
+          args: ['--experimental-strip-types', mockWorker, '--profile', 'test'],
+          cwd: process.cwd(),
+          env: environment,
+        },
+        resolveMcpConnections: async manifest => manifest.mcp_connections?.map(snapshot => ({ snapshot, headers: {} })) ?? [],
+        recordMcpInvocation: async () => undefined,
+        recordMcpStartupSkips: async (_manifest, connectorIds) => { skipped.push(connectorIds) },
+        ...options,
+      })
+      const input = manifest(`run-mcp-startup-${key}`, 'attempt-1', 'finish normally')
+      input.mcp_connections = (['shared', 'mine'] as const).map(serverName => ({
+        connector_id: `connector-${serverName}`, server_name: serverName, transport: 'streamable-http',
+        endpoint: 'https://mcp.example.test/rpc', auth_type: serverName === 'mine' ? 'user_token' : 'none', capability_digest: 'a'.repeat(64),
+      }))
+      input.permission_policy.network_policy = 'allowlist'
+      const events: RuntimeEvent[] = []
+      const handle = await adapter.execute(input)
+      adapter.subscribe(input.run_id, event => { events.push(event) })
+      return { adapter, input, events, skipped, handle }
+    }
+    const started = (events: RuntimeEvent[]) => events.find(event => event.event_type === 'run.started')
+
+    it('starts only after every server has settled', async () => {
+      const { handle, events, skipped } = await start('slow', { MOCK_MCP_STARTUP_DELAY_MS: '400' })
+      assert.equal((await handle.done).status, 'completed')
+      assert.ok(Number(started(events)?.safe_metadata['mcp_ready_ms']) >= 200)
+      assert.deepEqual(skipped, [])
+    })
+
+    it('continues without a personal server that did not connect and records it as unused', async () => {
+      for (const result of ['failed', 'timeout']) {
+        const { handle, skipped } = await start(`personal-${result}`, { MOCK_MCP_STARTUP_RESULTS_JSON: JSON.stringify({ mine: result }) })
+        assert.equal((await handle.done).status, 'completed')
+        assert.deepEqual(skipped, [['connector-mine']])
+      }
+    })
+
+    it('fails without sending the question when a shared server did not connect', async () => {
+      for (const [result, code] of [['failed', 'CONNECTOR_UNAVAILABLE'], ['timeout', 'CONNECTOR_TIMEOUT']] as const) {
+        const { handle, events } = await start(`shared-${result}`, { MOCK_MCP_STARTUP_RESULTS_JSON: JSON.stringify({ shared: result }) })
+        const finished = await handle.done
+        assert.equal(finished.status, 'failed')
+        assert.equal(finished.errorCode, code)
+        assert.equal(started(events), undefined)
+      }
+    })
+
+    it('reports the connector, not a worker crash, when DSH exits because a shared server was refused', async () => {
+      const { handle } = await start('shared-exit', { MOCK_MCP_STARTUP_RESULTS_JSON: JSON.stringify({ shared: 'failed', exit: true }) })
+      assert.equal((await handle.done).errorCode, 'CONNECTOR_UNAVAILABLE')
+    })
+
+    it('can be cancelled while waiting', async () => {
+      const { adapter, input, handle, events } = await start('cancel', { MOCK_MCP_STARTUP_DELAY_MS: '60000' })
+      await new Promise(resolve => setTimeout(resolve, 600))
+      await adapter.cancel(input.run_id, 'user')
+      assert.equal((await handle.done).status, 'cancelled')
+      assert.equal(started(events), undefined)
+    })
+  })
+
   it('close waits for the post-run MCP audit wrap-up, not only for Attempts that are still running', async () => {
     let finalized = false
     const adapter = await createAdapter(500, undefined, undefined, {

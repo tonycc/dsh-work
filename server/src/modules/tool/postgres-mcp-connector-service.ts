@@ -664,6 +664,16 @@ export class PostgresMcpConnectorService implements McpScopePort {
     return resolved.filter((connection): connection is McpRuntimeConnection => connection !== undefined)
   }
 
+  /** 启动前检查通过、DSH 启动时却没有连上的个人授权 Connector：本次没有使用，授权本身不变。 */
+  async recordMcpStartupSkips(manifest: RuntimeManifest, connectorIds: readonly string[]): Promise<void> {
+    await this.database`
+      insert into mcp_attempt_skips (tenant_id, attempt_id, connector_id, reason)
+      select ${tenantId}, ${manifest.attempt_id}, connector_id, 'unavailable'
+        from unnest(${[...connectorIds]}::text[]) as connector_id
+      on conflict (tenant_id, attempt_id, connector_id) do update set reason = excluded.reason, created_at = excluded.created_at
+    `
+  }
+
   async recordMcpInvocation(manifest: RuntimeManifest, input: {
     serverName: string
     callId: string

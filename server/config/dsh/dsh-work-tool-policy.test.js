@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { afterEach, test } from 'node:test'
 
-import { apply, DELEGATE_TASK_TOOL, disabledToolReason, parsePlatformToolDefinitions, runDelegatedTask, TRIAL_ONLY_MCP_REASON } from './dsh-work-tool-policy.js'
+import { apply, DELEGATE_TASK_TOOL, disabledToolReason, parsePlatformToolDefinitions, runDelegatedTask, TRIAL_ONLY_MCP_REASON, watchMcpStartup } from './dsh-work-tool-policy.js'
 
 // Runtime Adapter 在有平台桥时总是一并下发契约生成的工具定义（见 dsh-acp-runtime-adapter.ts）。
 process.env.DSH_PLATFORM_TOOLS_JSON = JSON.stringify(platformToolDefinitions())
@@ -697,4 +697,53 @@ test('while the execution container is still cleaning up, a tool call is refused
     cleaning = false
     assert.equal((await preExecute({ name: 'todo_write', arguments: {} }, next)).kind, 'allow')
   } finally { await bridge.close() }
+})
+
+/** 假的 Cordis 上下文：每个服务一个 MCP 客户端条目，`settle` 改变状态并触发状态事件。 */
+async function mcpStartup({ servers, unrestricted = [], timeoutMs = 60_000 }) {
+  const path = join(await mkdtemp(join(tmpdir(), 'dsh-work-mcp-startup-')), 'mcp-startup.json')
+  const tools = []
+  const entries = servers.map(serverName => ({
+    options: { name: '@deepseek-ai/dsh-mcp-client', config: { serverName } }, fiber: { state: 1 },
+  }))
+  let changed
+  const unrestrictedServers = new Set(unrestricted)
+  watchMcpStartup({
+    get: () => ({ entries: () => entries }),
+    on: (event, listener) => { if (event === 'internal/status') changed = listener },
+    tools: { schemas: () => tools },
+  }, { path, timeoutMs, servers: new Set(servers), unrestricted: unrestrictedServers })
+  return {
+    unrestricted: unrestrictedServers,
+    results: () => readFile(path, 'utf8').then(content => JSON.parse(content).servers, () => undefined),
+    settle: (serverName, state, toolNames = []) => {
+      tools.push(...toolNames.map(name => ({ name: `mcp__${serverName}__${name}` })))
+      entries.find(entry => entry.options.config.serverName === serverName).fiber.state = state
+      changed()
+    },
+  }
+}
+
+test('MCP startup is reported per server as soon as DSH settles it', async () => {
+  const startup = await mcpStartup({ servers: ['shared', 'mine', 'mine_down'], unrestricted: ['mine', 'mine_down'] })
+  assert.equal(await startup.results(), undefined, 'nothing is reported while servers are still loading')
+  startup.settle('mine', 2, ['list'])
+  assert.deepEqual(await startup.results(), { mine: 'ready' })
+  // 个人授权的服务连接失败时插件同样 ACTIVE，但没有工具；不能被名字相近的服务误认。
+  startup.settle('mine_down', 2)
+  startup.settle('shared', 3)
+  assert.deepEqual(await startup.results(), { mine: 'ready', mine_down: 'failed', shared: 'failed' })
+  // 之后拆除插件不改变已有结果。
+  startup.settle('mine', 4)
+  assert.deepEqual(await startup.results(), { mine: 'ready', mine_down: 'failed', shared: 'failed' })
+})
+
+test('MCP startup times out per server and a late personal server stays closed for this Attempt', async () => {
+  const startup = await mcpStartup({ servers: ['shared', 'mine'], unrestricted: ['mine'], timeoutMs: 20 })
+  startup.settle('shared', 2, ['list'])
+  await new Promise(resolve => { globalThis.setTimeout(resolve, 60) })
+  assert.deepEqual(await startup.results(), { shared: 'ready', mine: 'timeout' })
+  assert.equal(startup.unrestricted.has('mine'), false)
+  startup.settle('mine', 2, ['list'])
+  assert.deepEqual(await startup.results(), { shared: 'ready', mine: 'timeout' })
 })
