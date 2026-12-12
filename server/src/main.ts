@@ -117,6 +117,7 @@ import { PostgresSkillService } from './modules/skill/postgres-skill-service.ts'
 import { SkillArtifactStore } from './modules/skill/skill-artifact-store.ts'
 import { migrateSkillFilesToFileSystem } from './modules/skill/skill-file-storage-migration.ts'
 import { builtinToolsWithParameters, missingDshBuiltinTools, type BuiltinToolStatus } from './modules/runtime/builtin-tools.ts'
+import { PostgresMcpOAuthAuthorizationService } from './modules/tool/mcp-oauth-authorization-service.ts'
 import { PostgresMcpOAuthService } from './modules/tool/mcp-oauth-service.ts'
 import { PostgresMcpConnectorService } from './modules/tool/postgres-mcp-connector-service.ts'
 import { PostgresEncryptedCredentialStore } from './modules/tool/postgres-encrypted-credential-store.ts'
@@ -697,6 +698,10 @@ async function start() {
   conversations.setPlanReader(runtimePorts.provide('plans', new AgentPlanService(database)))
   // MCP 员工个人授权：用户中心“已连接的应用”与回答下方的跳过列表。
   const mcpUserConnections = new PostgresMcpUserConnectionService(database, userId => listAgentMcpUsage(database, userId), credentialSecrets, operations, {}, mcpOAuth)
+  const mcpAuthorizations = new PostgresMcpOAuthAuthorizationService(database, mcpUserConnections, {
+    workbenchOrigin: identityConfiguration.audiences.workbench.defaultOrigin, operations,
+    ...(credentialSecrets ? { credentialSecrets } : {}), ...(mcpOAuth ? { oauth: mcpOAuth } : {}),
+  })
   conversations.setMcpSkipReader(mcpUserConnections)
   // AG-03：仓库先建，orchestration 的执行前复核用它反查任务状态（暂停/停用兜底）。
   const automationRepository = new PostgresAutomationRepository(database)
@@ -827,7 +832,7 @@ async function start() {
   registerWorkspaceLifecycleRoutes(router, workspaceLifecycle, authorization)
   registerWorkspaceActivityRoutes(router, workspaceActivity, authorization)
   registerDingTalkBindingRoutes(router, new PostgresDingTalkSelfBindingService(database, dingtalkSettings))
-  registerMcpConnectionRoutes(router, mcpUserConnections)
+  registerMcpConnectionRoutes(router, mcpUserConnections, mcpAuthorizations)
   registerConversationTargetRoutes(router, new PostgresConversationTargetService(database, agents), authorization)
   const userNotifications = new PostgresUserNotificationService(database, { settings: platformSettings })
   registerUserNotificationRoutes(router, userNotifications, authorization)

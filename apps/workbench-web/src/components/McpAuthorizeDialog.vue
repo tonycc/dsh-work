@@ -2,10 +2,12 @@
 import { ref, watch } from 'vue'
 
 import { workbenchApi } from '@/api/client'
+import McpOAuthDialog from '@/components/McpOAuthDialog.vue'
 import type { McpUserConnection } from '@/types/domain'
 
 /**
  * 授权窗口（MCP 员工个人授权方案 5.2）：用户中心“已连接的应用”与回答下方的“去授权”共用。
+ * 员工 OAuth 的应用在新标签页授权（UA14），见 McpOAuthDialog。
  * 服务端先校验 Token（UA11），无效或连不上都不保存；Token 只在本窗口内存中，关闭即清空。
  */
 const props = defineProps<{ connection: McpUserConnection | null }>()
@@ -39,7 +41,9 @@ async function save() {
 </script>
 
 <template>
+  <McpOAuthDialog v-if="connection?.authType === 'user_oauth'" v-model="visible" :connection="connection" @saved="emit('saved', $event)" />
   <el-dialog
+    v-else
     v-model="visible"
     :title="connection ? `${connection.status === 'active' ? '更换 Token：' : '授权 '}${connection.name}` : ''"
     width="min(480px, calc(100vw - 32px))"

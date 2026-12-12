@@ -41,7 +41,7 @@ test('UA-EMP-P0: 在“已连接的应用”授权、更换与断开个人 Token
 
   // 回答下方：未授权的给入口并就地授权，连不上的只说明。
   const run = mockTasks.find(item => item.id === 'run-260827-002')!
-  const skip = { runId: run.id, skippedAt: new Date().toISOString(), authorized: false, authorizable: true, scheduled: false }
+  const skip = { runId: run.id, authType: 'user_token', skippedAt: new Date().toISOString(), authorized: false, authorizable: true, scheduled: false }
   await page.route(`**/api/workbench/v1/runs/${run.id}`, route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({
     data: {
       ...run, workspaceType: 'personal', requestedBy: 'U00001',
@@ -64,6 +64,50 @@ test('UA-EMP-P0: 在“已连接的应用”授权、更换与断开个人 Token
   await expect(skips).toContainText('Jira 已授权，下次提问时使用')
   await expect(skips.getByRole('button')).toHaveCount(0)
   await page.request.delete('/api/workbench/v1/me/mcp-connections/connector-mcp-jira')
+})
+
+test('UA-EMP-OAUTH-P0: 员工 OAuth 在新标签页授权，原页面自动更新；拒绝时说明并可重试，断开后恢复', async ({ page, context }) => {
+  await page.request.delete('/api/workbench/v1/me/mcp-connections/connector-mcp-github')
+  const origin = new URL((await page.request.get('/api/workbench/v1/me/mcp-connections')).url()).origin
+  // 假的提供方授权页：同意与拒绝分别带回授权码与错误。
+  await context.route('https://github.example.invalid/**', route => {
+    const callback = `${origin}/oauth/mcp/callback?state=${new URL(route.request().url()).searchParams.get('state')}`
+    return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<a href="${callback}&code=smoke-code">同意</a> <a href="${callback}&error=access_denied">拒绝</a>` })
+  })
+  await page.goto('/settings?section=connections')
+  const row = page.getByRole('region', { name: '已连接的应用' }).getByRole('listitem', { name: 'GitHub' })
+  await expect(row).toContainText('未授权')
+  await row.getByRole('button', { name: '授权' }).click()
+  const dialog = page.getByRole('dialog', { name: '授权 GitHub' })
+  await expect(dialog).toContainText('能以你的身份做你在 GitHub 中能做的事')
+
+  const openProvider = async () => {
+    const [tab] = await Promise.all([context.waitForEvent('page'), dialog.getByRole('button', { name: '前往 GitHub 授权' }).click()])
+    await expect(dialog.getByRole('status')).toHaveText('请在新标签页中完成授权。')
+    return tab
+  }
+  const denied = await openProvider()
+  await denied.getByRole('link', { name: '拒绝' }).click()
+  await expect(denied.getByRole('heading')).toHaveText('没有授权 GitHub')
+  await expect(dialog.getByRole('alert')).toHaveText('你在 GitHub 拒绝了授权。')
+  await expect(row).toContainText('未授权')
+
+  const tab = await openProvider()
+  await tab.getByRole('link', { name: '同意' }).click()
+  await expect(tab.getByRole('heading')).toHaveText('已授权 GitHub')
+  // 授权码不留在地址栏。
+  expect(new URL(tab.url()).search).toBe('')
+  await expect(dialog).toBeHidden()
+  await expect(row).toContainText('已授权')
+  await expect(row.getByRole('button')).toHaveText(['断开'])
+  // 标签页在点击处理中就已关闭，点击本身可能报“页面已关闭”。
+  await Promise.all([tab.waitForEvent('close'), tab.getByRole('button', { name: '关闭此页' }).click().catch(() => undefined)])
+
+  await row.getByRole('button', { name: '断开' }).click()
+  const confirm = page.getByRole('dialog', { name: '断开 GitHub？' })
+  await expect(confirm).toContainText('平台删除你的授权并通知 GitHub 撤销')
+  await confirm.getByRole('button', { name: '断开' }).click()
+  await expect(row).toContainText('未授权')
 })
 
 test('NC-03: the bell lists notifications newest first, filters unread and jumps to the group', async ({ page }) => {

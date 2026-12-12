@@ -219,6 +219,19 @@
 
 **验收：** Token 不回显、不进审计；无效与连不上都不保存，更换失败时原 Token 保留；其他员工看不到本人的跳过与授权。P0 通过不代表真实服务与 DSH 通过。
 
+### UA-EMP-OAUTH-P0 员工 OAuth 在新标签页授权
+
+**优先级：** P0 · **角色：** 普通员工 · **运行层级：** P0 浏览器冒烟（内存授权、假的提供方授权页）；隔离 PostgreSQL 集成（假授权服务器）<br>
+**前置数据：** 一个员工 OAuth 的 Connector，有员工能用的 Agent 选用它<br>
+**spec：** `e2e/personal-workbench.spec.ts`、`server/src/infrastructure/postgres/mcp-oauth.integration.test.ts`、`apps/workbench-web/src/components/McpConnectionsSection.test.ts`、`apps/workbench-web/src/views/McpAuthorizationView.test.ts`
+
+1. 授权窗口点“前往 X 授权”在新标签页打开提供方的授权页，原页面停在原处。
+2. 拒绝后原页面说明原因并可重试，不保存；同意后原页面自动变为“已授权”，只给“断开”。
+3. 新标签页只显示结果，地址栏不留授权码；登录的是另一个账号时不保存并说明。
+4. 钉钉与 Android App 内只显示状态与“请在电脑上授权”，仍可断开。
+
+**验收：** `state` 只能用一次、10 分钟内有效、只接受发起的员工；没有保存的令牌在提供方撤销；接口与页面都不返回令牌。P0 通过不代表真实提供方与登录通过。
+
 ### PF-MCP-P2 真实 MCP 与 DSH 发布前验收
 
 **优先级：** P0（发布门禁）

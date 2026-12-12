@@ -60,6 +60,7 @@ export interface McpSkipView {
   runId: string
   connectorId: string
   name: string
+  authType: 'user_token' | 'user_oauth'
   reason: McpSkipReason
   /** 本次读取授权的时间；此后的授权下次可用。 */
   skippedAt: string
@@ -75,6 +76,7 @@ export interface McpSkipView {
 export interface McpUserConnection {
   connectorId: string
   name: string
+  authType: 'user_token' | 'user_oauth'
   /** 用到它的 Agent 名称；为空时只能断开。 */
   agents: string[]
   status: 'not_authorized' | 'active' | 'needs_reauth'
@@ -83,6 +85,22 @@ export interface McpUserConnection {
   authorizedAt: string | null
   lastUsedAt: string | null
   tokenInstructions: string
+}
+
+/** 一次员工 OAuth 授权没有完成的原因；过期没有完成的为 `expired`。 */
+export type McpAuthorizationFailure =
+  | 'denied' | 'wrong_account' | 'rejected' | 'insufficient_scope' | 'unreachable'
+  | 'client_rejected' | 'token_too_large' | 'connector_changed'
+
+/** 原页面轮询的授权进度（MCP 员工个人授权方案 5.3“原页面更新”）。 */
+export type McpAuthorizationStatus = 'pending' | 'authorized' | 'expired' | McpAuthorizationFailure
+
+/** 新标签页中的发起与回调结果；`invalid`：链接已用过或不存在。另一个账号打开时不给出应用名称。 */
+export interface McpAuthorizationOutcome {
+  status: Exclude<McpAuthorizationStatus, 'pending'> | 'invalid' | 'redirect'
+  name: string | null
+  /** `redirect`：提供方的授权页。 */
+  url?: string
 }
 
 export interface TaskSource {

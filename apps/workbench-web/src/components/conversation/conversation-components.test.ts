@@ -320,8 +320,8 @@ describe('RunMessageList', () => {
   })
 
   it('UA-S1c: lists unused personal apps under the answer; only the latest round offers to authorize in place', async () => {
-    const jira = { runId: 'run-1', connectorId: 'jira', name: 'Jira', reason: 'not_authorized' as const, skippedAt: '2026-12-12T02:00:00.000Z', authorized: false, authorizable: true, scheduled: false }
-    const connection = { connectorId: 'jira', name: 'Jira', agents: ['代码助手'], status: 'not_authorized' as const, enabled: true, authorizedAt: null, lastUsedAt: null, tokenInstructions: '' }
+    const jira = { runId: 'run-1', connectorId: 'jira', name: 'Jira', authType: 'user_token' as const, reason: 'not_authorized' as const, skippedAt: '2026-12-12T02:00:00.000Z', authorized: false, authorizable: true, scheduled: false }
+    const connection = { connectorId: 'jira', name: 'Jira', authType: 'user_token' as const, agents: ['代码助手'], status: 'not_authorized' as const, enabled: true, authorizedAt: null, lastUsedAt: null, tokenInstructions: '' }
     const mountList = (mcpSkips: TaskRun['mcpSkips'], overrides: Partial<TaskRun> = {}) => mount(RunMessageList, {
       global: { ...global, stubs: { teleport: true } },
       props: {
@@ -374,6 +374,14 @@ describe('RunMessageList', () => {
       expect(stale.find('input[aria-label="Token"]').exists()).toBe(dialog)
       expect(lines(stale)).toEqual([dialog ? 'Jira 需要重新授权，本次没有使用' : 'Jira 已授权，下次提问时使用'])
     }
+
+    // UA-S2b：钉钉内 OAuth 的应用只说明，个人 Token 照常授权。
+    vi.stubGlobal('navigator', { userAgent: 'AliApp(DingTalk/7.6.0)' })
+    const github = { ...jira, connectorId: 'github', name: 'GitHub', authType: 'user_oauth' as const }
+    const mobile = mountList([jira, github, { ...github, reason: 'unavailable' }])
+    expect(lines(mobile)).toEqual(['Jira 未授权，本次没有使用', 'GitHub 未授权，本次没有使用。请在电脑上授权', 'GitHub 暂时连不上，本次没有使用'])
+    expect(buttons(mobile)).toEqual(['去授权'])
+    vi.unstubAllGlobals()
   })
 
   it('ASK-01: the question card sits under the run’s last reply and turns the answer into the next message', async () => {

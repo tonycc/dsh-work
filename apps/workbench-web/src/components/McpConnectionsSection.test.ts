@@ -2,13 +2,13 @@ import ElementPlus from 'element-plus'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { workbenchApi } from '@/api/client'
+import { WorkbenchApiError, workbenchApi } from '@/api/client'
 import type { McpUserConnection } from '@/types/domain'
 import McpConnectionsSection from './McpConnectionsSection.vue'
 
 function connection(overrides: Partial<McpUserConnection> = {}): McpUserConnection {
   return {
-    connectorId: 'jira', name: 'Jira', agents: ['代码助手', '项目助手'], status: 'not_authorized', enabled: true,
+    connectorId: 'jira', name: 'Jira', authType: 'user_token', agents: ['代码助手', '项目助手'], status: 'not_authorized', enabled: true,
     authorizedAt: null, lastUsedAt: null, tokenInstructions: '在 Jira 个人设置中创建', ...overrides,
   }
 }
@@ -23,7 +23,11 @@ async function mountSection(connections: McpUserConnection[]) {
 type Wrapper = Awaited<ReturnType<typeof mountSection>>
 const button = (wrapper: Wrapper, text: string) => wrapper.findAll('button').find(item => item.text() === text)
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 describe('用户中心 › 已连接的应用 (UA-S1c)', () => {
   it('shows each status with its actions', async () => {
@@ -93,5 +97,134 @@ describe('用户中心 › 已连接的应用 (UA-S1c)', () => {
     await flushPromises()
     expect(disconnect).toHaveBeenCalledWith('jira')
     expect(wrapper.get('li').text()).toContain('未授权')
+  })
+})
+
+describe('用户中心 › 员工 OAuth (UA-S2b)', () => {
+  const github = (overrides: Partial<McpUserConnection> = {}) => connection({ connectorId: 'github', name: 'GitHub', authType: 'user_oauth', tokenInstructions: '', ...overrides })
+  const alert = (wrapper: Wrapper) => wrapper.get('.mcp-oauth [role="alert"]').text()
+
+  function fakeTab() {
+    return { opener: window, close: vi.fn(), location: { replace: vi.fn() } }
+  }
+
+  async function openDialog() {
+    vi.useFakeTimers()
+    const wrapper = await mountSection([github()])
+    await button(wrapper, '授权')!.trigger('click')
+    await flushPromises()
+    const tabs: ReturnType<typeof fakeTab>[] = []
+    const open = vi.spyOn(window, 'open').mockImplementation(() => {
+      tabs.push(fakeTab())
+      return tabs.at(-1) as unknown as Window
+    })
+    const create = vi.spyOn(workbenchApi, 'createMcpAuthorization')
+      .mockImplementation(async () => ({ id: `request-${create.mock.calls.length}`, startUrl: `https://work.example/oauth/mcp/start?request=request-${create.mock.calls.length}` }))
+    const status = vi.spyOn(workbenchApi, 'getMcpAuthorization').mockResolvedValue({ status: 'pending' })
+    return { wrapper, tabs, open, create, status }
+  }
+
+  it('shows only 断开 once authorized, and how the platform revokes it', async () => {
+    const wrapper = await mountSection([github(), github({ status: 'active' }), github({ status: 'needs_reauth' })])
+    const rows = wrapper.findAll('li')
+    expect(rows.map(row => row.findAll('button').map(item => item.text()))).toEqual([['授权'], ['断开'], ['重新授权', '断开']])
+    expect(rows[2]!.text()).toContain('授权已失效')
+    await rows[1]!.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('平台删除你的授权并通知 GitHub 撤销，之后的对话不再使用 GitHub。')
+  })
+
+  it('opens the new tab within the click, then updates this page by itself', async () => {
+    const { wrapper, tabs, open, create, status } = await openDialog()
+    expect(wrapper.get('.mcp-oauth').text()).toContain('能以你的身份做你在 GitHub 中能做的事')
+    let resolveCreate: (value: { id: string; startUrl: string }) => void = () => {}
+    create.mockReturnValueOnce(new Promise(resolve => { resolveCreate = resolve }))
+    void button(wrapper, '前往 GitHub 授权')!.trigger('click')
+    // 接口还没返回时就已打开：晚了会被浏览器拦截。
+    expect(open).toHaveBeenCalledWith('', '_blank')
+    expect(tabs[0]!.opener).toBeNull()
+    expect(tabs[0]!.location.replace).not.toHaveBeenCalled()
+    resolveCreate({ id: 'request-1', startUrl: 'https://work.example/oauth/mcp/start?request=request-1' })
+    await flushPromises()
+    expect(tabs[0]!.location.replace).toHaveBeenCalledWith('https://work.example/oauth/mcp/start?request=request-1')
+    expect(wrapper.get('.mcp-oauth [role="status"]').text()).toBe('请在新标签页中完成授权。')
+
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(status).toHaveBeenCalledTimes(1)
+    vi.spyOn(workbenchApi, 'listMcpConnections').mockResolvedValue([github({ status: 'active' })])
+    status.mockResolvedValue({ status: 'authorized' })
+    // 切回本页时立即查，不等下一次轮询。
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(wrapper.get('li').text()).toContain('已授权')
+    // el-dialog 在退场动画结束后再发一次关闭，结果页仍要留着。
+    wrapper.getComponent({ name: 'ElDialog' }).vm.$emit('update:modelValue', false)
+    expect(tabs[0]!.close).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(status).toHaveBeenCalledTimes(2)
+  })
+
+  it('explains a failure and allows a retry; cancelling stops polling and closes the tab', async () => {
+    const { wrapper, tabs, status } = await openDialog()
+    await button(wrapper, '前往 GitHub 授权')!.trigger('click')
+    await flushPromises()
+    for (const [result, text] of [['denied', '你在 GitHub 拒绝了授权。'], ['expired', '授权已超时'], ['wrong_account', '另一个账号'], ['insufficient_scope', '联系管理员'], ['unreachable', '暂时连不上']] as const) {
+      status.mockResolvedValueOnce({ status: result })
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(alert(wrapper)).toContain(text)
+      await button(wrapper, '前往 GitHub 授权')!.trigger('click')
+      await flushPromises()
+      expect(wrapper.find('.mcp-oauth [role="alert"]').exists()).toBe(false)
+    }
+    // 一时查不到时继续等；Connector 已删除时说明。
+    status.mockRejectedValueOnce(new Error('网络异常'))
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(button(wrapper, '重新打开授权页')).toBeTruthy()
+    status.mockRejectedValueOnce(new WorkbenchApiError({}, 404, '授权请求不存在'))
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(alert(wrapper)).toContain('被管理员修改')
+
+    await button(wrapper, '前往 GitHub 授权')!.trigger('click')
+    await flushPromises()
+    const calls = status.mock.calls.length
+    await button(wrapper, '取消')!.trigger('click')
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(status).toHaveBeenCalledTimes(calls)
+    expect(tabs.at(-1)!.close).toHaveBeenCalled()
+  })
+
+  it('accepts an authorization finished in the earlier tab after reopening', async () => {
+    const { wrapper, tabs, status } = await openDialog()
+    await button(wrapper, '前往 GitHub 授权')!.trigger('click')
+    await flushPromises()
+    await button(wrapper, '重新打开授权页')!.trigger('click')
+    await flushPromises()
+    expect(tabs[0]!.close).toHaveBeenCalled()
+    status.mockImplementation(async id => ({ status: id === 'request-1' ? 'authorized' : 'pending' }))
+    vi.spyOn(workbenchApi, 'listMcpConnections').mockResolvedValue([github({ status: 'active' })])
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(wrapper.get('li').text()).toContain('已授权')
+  })
+
+  it('says so when the browser blocks the tab or the request cannot be created', async () => {
+    const { wrapper, tabs, open, create } = await openDialog()
+    open.mockReturnValueOnce(null)
+    await button(wrapper, '前往 GitHub 授权')!.trigger('click')
+    await flushPromises()
+    expect(alert(wrapper)).toContain('拦截了新标签页')
+    expect(create).not.toHaveBeenCalled()
+    create.mockRejectedValueOnce(new Error('平台地址已改变，请联系管理员'))
+    await button(wrapper, '前往 GitHub 授权')!.trigger('click')
+    await flushPromises()
+    expect(alert(wrapper)).toContain('请联系管理员')
+    expect(tabs[0]!.close).toHaveBeenCalled()
+  })
+
+  it('in DingTalk only shows the status and 请在电脑上授权; disconnecting still works', async () => {
+    vi.stubGlobal('navigator', { userAgent: 'AliApp(DingTalk/7.6.0)' })
+    const wrapper = await mountSection([connection(), github(), github({ status: 'active' }), github({ status: 'needs_reauth' })])
+    const rows = wrapper.findAll('li')
+    expect(rows.map(row => row.findAll('button').map(item => item.text()))).toEqual([['授权'], [], ['断开'], ['断开']])
+    expect(rows.map(row => row.text().includes('请在电脑上授权'))).toEqual([false, true, false, true])
   })
 })

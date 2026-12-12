@@ -1,3 +1,5 @@
+import { createHash, randomBytes } from 'node:crypto'
+
 import type { McpOAuthTokens } from './postgres-encrypted-credential-store.ts'
 import {
   McpOAuthTransportError, detectOAuthNetworkScope, isAllowedOAuthUrl, oauthNetworkPolicy, sendMcpOAuthRequest,
@@ -316,6 +318,36 @@ export class McpOAuthProtocol {
 /** 发起授权与注册时的 `scope`；服务没有列出权限时不指定（只在支持时带 `offline_access`）。 */
 export function requestedScope(scopes: readonly string[], offlineAccess: boolean): string {
   return [...scopes, ...(offlineAccess ? ['offline_access'] : [])].join(' ')
+}
+
+/** PKCE（S256）的校验值与质询。 */
+export function createPkce() {
+  const verifier = randomBytes(32).toString('base64url')
+  return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') }
+}
+
+/** 提供方授权页的地址；保留授权端点自带的查询参数。 */
+export function buildAuthorizationUrl(input: {
+  authorizationEndpoint: string
+  clientId: string
+  redirectUri: string
+  resource: string
+  scope: string
+  state: string
+  codeChallenge: string
+}): string {
+  const url = new URL(input.authorizationEndpoint)
+  url.searchParams.set('response_type', 'code')
+  url.searchParams.set('client_id', input.clientId)
+  url.searchParams.set('redirect_uri', input.redirectUri)
+  url.searchParams.set('state', input.state)
+  url.searchParams.set('code_challenge', input.codeChallenge)
+  url.searchParams.set('code_challenge_method', 'S256')
+  url.searchParams.set('resource', input.resource)
+  if (input.scope) url.searchParams.set('scope', input.scope)
+  // OpenID Connect：没有 `prompt=consent` 时提供方可以忽略 `offline_access`，不发刷新令牌。
+  if (input.scope.split(' ').includes('offline_access')) url.searchParams.set('prompt', 'consent')
+  return url.toString()
 }
 
 export function parseTokenResponse(

@@ -4,6 +4,7 @@ import { computed, reactive, ref } from 'vue'
 
 import { workbenchApi } from '@/api/client'
 import McpAuthorizeDialog from '@/components/McpAuthorizeDialog.vue'
+import { isInContainer } from '@/container/host'
 import type { McpSkip, McpUserConnection } from '@/types/domain'
 import { notifyActionFailure } from '@/utils/feedback'
 
@@ -19,15 +20,19 @@ const loading = ref('')
 const connection = ref<McpUserConnection | null>(null)
 const dialogOpen = ref(false)
 
+const inContainer = isInContainer()
+
 const rows = computed(() => props.skips.map(skip => {
   const authorized = props.latest && skip.reason !== 'unavailable' && (skip.authorized || authorizedHere.has(skip.connectorId))
   const state = { not_authorized: '未授权', needs_reauth: '需要重新授权', unavailable: '暂时连不上' }[skip.reason]
+  const authorizable = props.latest && !authorized && skip.authorizable && skip.reason !== 'unavailable'
+  const onComputerOnly = inContainer && skip.authType === 'user_oauth'
   return {
     skip,
     text: authorized
       ? `${skip.name} 已授权，下次${skip.scheduled ? '执行' : '提问'}时使用`
-      : `${skip.name} ${state}，本次没有使用`,
-    action: props.latest && !authorized && skip.authorizable && skip.reason !== 'unavailable'
+      : `${skip.name} ${state}，本次没有使用${authorizable && onComputerOnly ? '。请在电脑上授权' : ''}`,
+    action: authorizable && !onComputerOnly
       ? skip.reason === 'needs_reauth' ? '重新授权' : '去授权'
       : '',
   }

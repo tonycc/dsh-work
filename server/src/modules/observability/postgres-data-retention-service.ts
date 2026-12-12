@@ -9,6 +9,7 @@ export interface DataRetentionResult {
   modelRequests: number
   dataProtectionEvents: number
   runtimeAudit: number
+  mcpAuthorizationRequests: number
 }
 
 /**
@@ -59,7 +60,15 @@ export class PostgresDataRetentionService {
          limit ${PURGE_BATCH}
       )
     `)
-    return { loginSessions, modelRequests, dataProtectionEvents, runtimeAudit }
+    // 员工 OAuth 的授权请求过期后只剩结果可查，多留一天供原页面读取，不设运行参数。
+    const mcpAuthorizationRequests = await this.purge(() => sql`
+      delete from mcp_oauth_authorization_requests where id in (
+        select id from mcp_oauth_authorization_requests
+         where tenant_id = ${tenantId} and expires_at < now() - interval '1 day'
+         limit ${PURGE_BATCH}
+      )
+    `)
+    return { loginSessions, modelRequests, dataProtectionEvents, runtimeAudit, mcpAuthorizationRequests }
   }
 
   private async purge(batch: () => Promise<{ count: number }>): Promise<number> {

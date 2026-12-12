@@ -1196,6 +1196,7 @@ export interface McpSkip {
   runId: string
   connectorId: string
   name: string
+  authType: 'user_token' | 'user_oauth'
   reason: 'not_authorized' | 'needs_reauth' | 'unavailable'
   skippedAt: string
   /** 本人在这次跳过之后已授权。 */
@@ -1209,6 +1210,7 @@ export interface McpSkip {
 export interface McpUserConnection {
   connectorId: string
   name: string
+  authType: 'user_token' | 'user_oauth'
   /** 用到它的 AI 同事；为空时只能断开。 */
   agents: string[]
   status: 'not_authorized' | 'active' | 'needs_reauth'
@@ -1217,6 +1219,18 @@ export interface McpUserConnection {
   authorizedAt: string | null
   lastUsedAt: string | null
   tokenInstructions: string
+}
+
+/** 一次员工 OAuth 授权没有完成的原因（UA-S2b）。 */
+export type McpAuthorizationFailure =
+  | 'expired' | 'denied' | 'wrong_account' | 'rejected' | 'insufficient_scope' | 'unreachable'
+  | 'client_rejected' | 'token_too_large' | 'connector_changed'
+
+/** 新标签页中的发起与回调结果；`invalid`：链接已用过或不存在，`redirect`：前往 `url`。 */
+export interface McpAuthorizationOutcome {
+  status: 'authorized' | 'invalid' | 'redirect' | McpAuthorizationFailure
+  name: string | null
+  url?: string
 }
 
 /** 用户中心 › 钉钉（钉钉接入 DT-S1）。`enabled` 为部署是否配置了钉钉应用。 */

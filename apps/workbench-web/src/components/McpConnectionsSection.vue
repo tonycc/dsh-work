@@ -4,6 +4,7 @@ import { nextTick, onMounted, ref } from 'vue'
 
 import { workbenchApi } from '@/api/client'
 import McpAuthorizeDialog from '@/components/McpAuthorizeDialog.vue'
+import { isInContainer } from '@/container/host'
 import type { McpUserConnection } from '@/types/domain'
 
 /** 用户中心 › 已连接的应用（MCP 员工个人授权方案 5.2）。没有要用个人授权的应用时不显示。 */
@@ -30,13 +31,17 @@ function formatTime(value: string) {
 function detail(connection: McpUserConnection) {
   if (!connection.enabled) return '管理员已停用'
   const parts = [connection.agents.length ? `${connection.agents.join('、')} 使用` : '没有你能用的 AI 同事在使用']
-  if (connection.status === 'needs_reauth') parts.push('Token 已失效')
+  if (connection.status === 'needs_reauth') parts.push(connection.authType === 'user_oauth' ? '授权已失效' : 'Token 已失效')
   if (connection.status === 'active') {
     if (connection.authorizedAt) parts.push(`${formatTime(connection.authorizedAt)} 授权`)
     if (connection.lastUsedAt) parts.push(`最近使用 ${formatTime(connection.lastUsedAt)}`)
   }
   return parts.join(' · ')
 }
+
+/** 容器内打不开可回到原页面的新标签页，OAuth 只能在电脑上授权（方案第 7 节 UA-S2b）。 */
+const inContainer = isInContainer()
+const onComputerOnly = (connection: McpUserConnection) => inContainer && connection.authType === 'user_oauth'
 
 function canAuthorize(connection: McpUserConnection) {
   return connection.enabled && connection.agents.length > 0
@@ -102,7 +107,8 @@ onMounted(async () => {
           <p>{{ detail(connection) }}</p>
         </div>
         <div class="mcp-connections__actions">
-          <el-button v-if="canAuthorize(connection)" :type="connection.status === 'active' ? 'default' : 'primary'" @click="openAuthorize(connection)">
+          <span v-if="canAuthorize(connection) && connection.status !== 'active' && onComputerOnly(connection)" class="mcp-connections__elsewhere">请在电脑上授权</span>
+          <el-button v-else-if="canAuthorize(connection) && !(connection.authType === 'user_oauth' && connection.status === 'active')" :type="connection.status === 'active' ? 'default' : 'primary'" @click="openAuthorize(connection)">
             {{ connection.status === 'active' ? '更换 Token' : connection.status === 'needs_reauth' ? '重新授权' : '授权' }}
           </el-button>
           <el-button v-if="connection.status !== 'not_authorized'" @click="openDisconnect(connection)">断开</el-button>
@@ -112,7 +118,7 @@ onMounted(async () => {
 
     <McpAuthorizeDialog v-model="authorizeOpen" :connection="authorizing" @saved="connections = $event" />
     <el-dialog v-model="disconnectOpen" :title="disconnecting ? `断开 ${disconnecting.name}？` : ''" width="min(420px, calc(100vw - 32px))" append-to-body>
-      <p class="mcp-connections__confirm">平台删除你保存的 Token，之后的对话不再使用 {{ disconnecting?.name }}。</p>
+      <p class="mcp-connections__confirm">{{ disconnecting?.authType === 'user_oauth' ? `平台删除你的授权并通知 ${disconnecting.name} 撤销` : '平台删除你保存的 Token' }}，之后的对话不再使用 {{ disconnecting?.name }}。</p>
       <p v-if="disconnectError" role="alert" class="mcp-connections__confirm mcp-connections__confirm--error">{{ disconnectError }}</p>
       <template #footer>
         <el-button :disabled="busy" @click="disconnectOpen = false">取消</el-button>
@@ -134,7 +140,9 @@ onMounted(async () => {
 .mcp-connections__main { flex: 1 1 240px; min-width: 0; }
 .mcp-connections__name { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--dsh-color-ink); font-size: var(--dsh-font-size-caption); overflow-wrap: anywhere; }
 .mcp-connections__main p { margin: 4px 0 0; color: var(--dsh-color-muted); font-size: var(--dsh-font-size-badge); line-height: 1.6; overflow-wrap: anywhere; }
-.mcp-connections__actions { display: flex; flex: 0 0 auto; }
+.mcp-connections__actions { display: flex; align-items: center; gap: 12px; flex: 0 0 auto; }
+.mcp-connections__actions .el-button + .el-button { margin-left: 0; }
+.mcp-connections__elsewhere { color: var(--dsh-color-muted); font-size: var(--dsh-font-size-badge); }
 .mcp-connections__confirm { margin: 0; line-height: 1.7; }
 .mcp-connections__confirm--error { margin-top: 8px; color: var(--dsh-color-danger); }
 </style>
