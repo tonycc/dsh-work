@@ -1219,7 +1219,7 @@ export interface McpUserConnection {
   authorizedAt: string | null
   lastUsedAt: string | null
   tokenInstructions: string
-  /** 断开时平台能否通知对方撤销；OAuth 提供方没有撤销端点（如 GitHub）与个人 Token 为 false。 */
+  /** OAuth 提供方有撤销端点，断开时平台会通知它；个人 Token 为 false。不检查令牌能否解开，解不开时不会通知。 */
   revocable: boolean
 }
 
