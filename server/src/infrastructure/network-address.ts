@@ -1,7 +1,8 @@
 import { BlockList, isIP } from 'node:net'
 
 /**
- * 非公网地址：私网、回环、链路本地、运营商 NAT、基准测试、组播与保留地址；IPv4 映射的 IPv6 一律视为非公网。
+ * 非公网地址：私网、回环、链路本地、运营商 NAT、基准测试、组播与保留地址；内嵌 IPv4 地址的
+ * IPv6（映射、兼容、NAT64、6to4、Teredo）一律视为非公网，避免借它绕到内网。
  * IPv4 与 IPv6 分两张表：同一张表里 `::ffff:0:0/96` 会把所有 IPv4 地址都判为命中。
  */
 const nonPublicV4 = new BlockList()
@@ -12,8 +13,8 @@ for (const [network, prefix] of [
   ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
 ] as const) nonPublicV4.addSubnet(network, prefix, 'ipv4')
 for (const [network, prefix] of [
-  ['::', 128], ['::1', 128], ['::ffff:0:0', 96], ['64:ff9b::', 96], ['100::', 64], ['2001:db8::', 32],
-  ['fc00::', 7], ['fe80::', 10], ['ff00::', 8],
+  ['::', 96], ['::ffff:0:0', 96], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['100::', 64], ['2001:db8::', 32],
+  ['2001::', 32], ['2002::', 16], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8],
 ] as const) nonPublicV6.addSubnet(network, prefix, 'ipv6')
 
 const loopback = new BlockList()

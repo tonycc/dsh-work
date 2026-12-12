@@ -1,7 +1,7 @@
 import type { McpOAuthTokens } from './postgres-encrypted-credential-store.ts'
 import {
-  McpOAuthTransportError, isAllowedOAuthUrl, oauthNetworkPolicy, sendMcpOAuthRequest,
-  type McpOAuthNetworkPolicy, type McpOAuthRequest, type McpOAuthResponse,
+  McpOAuthTransportError, detectOAuthNetworkScope, isAllowedOAuthUrl, oauthNetworkPolicy, sendMcpOAuthRequest,
+  type McpOAuthNetworkPolicy, type McpOAuthNetworkScope, type McpOAuthRequest, type McpOAuthResponse,
 } from './mcp-oauth-transport.ts'
 
 /**
@@ -13,6 +13,8 @@ export type McpOAuthTokenAuthMethod = 'none' | 'client_secret_basic' | 'client_s
 
 /** 登记时从服务与授权服务器的元数据读到的信息。 */
 export interface McpOAuthDiscovery {
+  /** 登记地址所在的范围，随客户端保存；之后的请求按它限制，不再按域名重新判断。 */
+  networkScope: McpOAuthNetworkScope
   resource: string
   issuer: string
   authorizationEndpoint: string
@@ -79,24 +81,25 @@ export class McpOAuthProtocol {
   private readonly transport: McpOAuthTransport
   private readonly timeoutMs: number
   private readonly policy: McpOAuthNetworkPolicy
-  private readonly endpoint: string
+  private readonly networkScope: McpOAuthNetworkScope
 
-  private constructor(endpoint: string, policy: McpOAuthNetworkPolicy, options: McpOAuthProtocolOptions) {
-    this.endpoint = endpoint
-    this.policy = policy
+  constructor(networkScope: McpOAuthNetworkScope, options: McpOAuthProtocolOptions = {}) {
+    this.networkScope = networkScope
+    this.policy = oauthNetworkPolicy(networkScope)
     this.transport = options.transport ?? sendMcpOAuthRequest
     this.timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
   }
 
-  /** 按 Connector 的登记地址确定可访问的地址范围。 */
-  static async forEndpoint(endpoint: string, options: McpOAuthProtocolOptions = {}): Promise<McpOAuthProtocol> {
-    return new McpOAuthProtocol(endpoint, await oauthNetworkPolicy(endpoint), options)
+  /** 检查授权方式与登记时：按登记地址确定范围并读取授权信息。 */
+  static async discover(endpoint: string, options: McpOAuthProtocolOptions = {}): Promise<McpOAuthDiscovery> {
+    const networkScope = await detectOAuthNetworkScope(endpoint, { timeoutMs: options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS })
+    return new McpOAuthProtocol(networkScope, options).discover(endpoint)
   }
 
-  async discover(): Promise<McpOAuthDiscovery> {
-    const { metadata: resourceMetadata, challengeScope } = await this.discoverResource()
+  private async discover(endpoint: string): Promise<McpOAuthDiscovery> {
+    const { metadata: resourceMetadata, challengeScope } = await this.discoverResource(endpoint)
     const resource = resourceMetadata['resource']
-    if (typeof resource !== 'string' || !coversEndpoint(resource, this.endpoint)) {
+    if (typeof resource !== 'string' || !coversEndpoint(resource, endpoint)) {
       throw new McpOAuthDiscoveryError('unsupported', '服务的授权信息与登记地址不符')
     }
     const issuers = stringList(resourceMetadata['authorization_servers'])
@@ -108,6 +111,7 @@ export class McpOAuthProtocol {
         // 授权服务器的 scopes_supported 是提供方全部服务共用的，不用来列权限，只用来判断是否支持 offline_access。
         const listed = challengeScope.length ? challengeScope : stringList(resourceMetadata['scopes_supported'])
         return {
+          networkScope: this.networkScope,
           resource,
           ...server.discovery,
           scopes: [...new Set(listed)].filter(scope => scope !== 'offline_access'),
@@ -169,7 +173,10 @@ export class McpOAuthProtocol {
     return this.requestTokens(client, { grant_type: 'refresh_token', refresh_token: refreshToken }, refreshToken)
   }
 
-  /** 撤销（RFC 7009）：先撤销刷新令牌，再撤销访问令牌。没有撤销端点时视为完成；任一失败返回 false。 */
+  /**
+   * 撤销（RFC 7009）：先撤销刷新令牌，再撤销访问令牌。没有撤销端点时视为完成；任一失败返回 false。
+   * 刷新令牌已撤销、提供方只是不支持单独撤销访问令牌（`unsupported_token_type`）的，不算失败。
+   */
   async revoke(client: McpOAuthClient, tokens: McpOAuthTokens): Promise<boolean> {
     if (!client.revocationEndpoint) return true
     let revoked = true
@@ -177,7 +184,9 @@ export class McpOAuthProtocol {
       if (!token) continue
       try {
         const response = await this.sendForm(client, client.revocationEndpoint, { token, token_type_hint: hint })
-        if (response.status !== 200) revoked = false
+        if (response.status === 200) continue
+        const unsupported = jsonObject(response.body)?.['error'] === 'unsupported_token_type'
+        if (!(unsupported && hint === 'access_token' && tokens.refreshToken && revoked)) revoked = false
       } catch {
         revoked = false
       }
@@ -185,16 +194,16 @@ export class McpOAuthProtocol {
     return revoked
   }
 
-  private async discoverResource() {
+  private async discoverResource(endpoint: string) {
     // 写法同认证探测（5.4）：不带凭据的一次无副作用 ping，只看 401 给出的授权信息。
     const challenge = await this.discoveryRequest({
-      url: this.endpoint,
+      url: endpoint,
       method: 'POST',
       headers: { Accept: 'application/json, text/event-stream', 'Content-Type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 'dsh-work-oauth-discovery', method: 'ping' }),
     })
     const header = challenge.status === 401 ? bearerChallenge(challenge.headers['www-authenticate']) : {}
-    const url = new URL(this.endpoint)
+    const url = new URL(endpoint)
     const path = url.pathname.replace(/\/+$/, '')
     const candidates = header['resource_metadata']
       ? [header['resource_metadata']]
@@ -316,7 +325,8 @@ export function parseTokenResponse(
 ): McpOAuthTokenResult {
   if (isUnavailable(response.status)) return { status: 'unreachable', error: `HTTP ${response.status}` }
   const body = jsonObject(response.body)
-  const declared = body?.['error']
+  // 空的字段当作没有：否则会丢掉刚签发的令牌。
+  const declared = body?.['error'] || undefined
   // GitHub 用 HTTP 200 返回错误，错误码也与规范不同。
   if (response.status !== 200 || declared !== undefined) {
     const error = typeof declared === 'string' && /^[a-z_]{1,64}$/.test(declared) ? declared : `HTTP ${response.status}`
@@ -328,7 +338,7 @@ export function parseTokenResponse(
   }
   const accessToken = body?.['access_token']
   const tokenType = body?.['token_type']
-  const refreshToken = body?.['refresh_token'] ?? previousRefreshToken
+  const refreshToken = body?.['refresh_token'] || previousRefreshToken
   if (typeof accessToken !== 'string' || !accessToken
     || (tokenType !== undefined && (typeof tokenType !== 'string' || tokenType.toLowerCase() !== 'bearer'))
     || (refreshToken !== null && (typeof refreshToken !== 'string' || !refreshToken))) {

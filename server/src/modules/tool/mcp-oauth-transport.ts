@@ -8,9 +8,15 @@ import { addressScope, type AddressScope } from '../../infrastructure/network-ad
 /**
  * MCP 员工个人授权方案 5.3“服务端请求的地址限制”：授权服务器的地址由对方返回，发现、注册、换取、刷新与撤销请求
  * 都经这里发出：只走 HTTPS、不跟随重定向，先解析域名并检查全部地址，再按检查过的地址连接（避免校验后再被改指）。
- * 登记地址本身在内网或回环时才允许对应的地址；回环可用 HTTP。链路本地等保留地址一律拒绝。
+ * 登记地址本身在内网或回环时才允许对应的地址，只在登记时判断一次并随客户端保存；回环可用 HTTP。
+ * 链路本地等保留地址一律拒绝。
  */
+export type McpOAuthNetworkScope = 'public' | 'internal' | 'loopback'
 export type McpOAuthNetworkPolicy = ReadonlySet<AddressScope>
+
+export function oauthNetworkPolicy(scope: McpOAuthNetworkScope): McpOAuthNetworkPolicy {
+  return new Set<AddressScope>(['public', scope])
+}
 
 export interface McpOAuthRequest {
   url: string
@@ -41,15 +47,21 @@ type ResolveAddresses = (hostname: string) => Promise<Array<{ address: string; f
 
 const resolveHost: ResolveAddresses = hostname => lookup(hostname, { all: true, verbatim: true })
 
-/** 登记地址决定本 Connector 的 OAuth 请求可以访问哪类地址；解析不了时只允许公网。 */
-export async function oauthNetworkPolicy(endpoint: string, resolve: ResolveAddresses = resolveHost): Promise<McpOAuthNetworkPolicy> {
-  const allowed = new Set<AddressScope>(['public'])
-  const addresses = await resolveAddresses(new URL(endpoint), resolve).catch(() => [])
-  for (const { address } of addresses) {
-    const scope = addressScope(address)
-    if (scope === 'loopback' || scope === 'internal') allowed.add(scope)
-  }
-  return allowed
+/**
+ * 登记地址所在的范围，只在检查授权方式与登记时调用。全部地址同在内网或同在回环时才算；
+ * 公网与内网混合、解析不了或超时的都按公网，不放宽。
+ */
+export async function detectOAuthNetworkScope(
+  endpoint: string, options: { timeoutMs: number; resolve?: ResolveAddresses },
+): Promise<McpOAuthNetworkScope> {
+  let timer: NodeJS.Timeout | undefined
+  const timeout = new Promise<[]>(resolve => { timer = setTimeout(() => resolve([]), options.timeoutMs) })
+  const addresses = await Promise.race([
+    timeout, resolveAddresses(new URL(endpoint), options.resolve ?? resolveHost).catch(() => []),
+  ]).finally(() => clearTimeout(timer))
+  const scopes = new Set(addresses.map(item => addressScope(item.address)))
+  const [scope] = scopes
+  return scopes.size === 1 && (scope === 'internal' || scope === 'loopback') ? scope : 'public'
 }
 
 /** 不发请求时的检查（授权地址由浏览器打开）：HTTPS，或允许回环时的本机 HTTP；不带账号密码与片段。 */

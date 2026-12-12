@@ -123,8 +123,8 @@ beforeEach(() => {
   audits.length = 0
 })
 
-function createOAuth(refreshWaitMs?: number) {
-  return new PostgresMcpOAuthService(throwaway.client, credentialSecrets, {
+function createOAuth(refreshWaitMs?: number, secrets = credentialSecrets) {
+  return new PostgresMcpOAuthService(throwaway.client, secrets, {
     audit, reportFailure: failure => failures.push(failure), probe: { timeoutMs: 2_000 }, ...(refreshWaitMs ? { refreshWaitMs } : {}),
   })
 }
@@ -159,10 +159,10 @@ async function seedConnector() {
   `
   await throwaway.client`
     insert into mcp_oauth_clients (
-      tenant_id, connector_id, registration, client_id, client_secret_ref_id, token_auth_method, redirect_uri, resource, issuer,
+      tenant_id, connector_id, registration, client_id, client_secret_ref_id, token_auth_method, redirect_uri, resource, issuer, network_scope,
       authorization_endpoint, token_endpoint, revocation_endpoint, scopes, created_by, updated_by
     ) values (
-      ${tenantId}, ${id}, 'manual', 'client-1', ${secretRef}, 'client_secret_basic', 'http://localhost:4174/callback', ${`${base}/mcp`}, ${base},
+      ${tenantId}, ${id}, 'manual', 'client-1', ${secretRef}, 'client_secret_basic', 'http://localhost:4174/callback', ${`${base}/mcp`}, ${base}, 'loopback',
       ${`${base}/authorize`}, ${`${base}/token`}, ${`${base}/revoke`}, ${['read']}, ${adminId}, ${adminId}
     )
   `
@@ -357,6 +357,82 @@ test('UA-S2a 刷新比运行愿意等的久：本次跳过，请求继续并写�
   await until(async () => (await authorizationOf(id, userId))?.ref !== ref, '写回新令牌')
   assert.match(String(await start(userId, pin)), /^Bearer access-/)
   assert.equal(provider.refreshes.length, 1)
+})
+
+/** 保存新令牌时前 `times` 次报数据库错误。 */
+function failingWrites(times: number, options: { refreshWaitMs?: number } = {}) {
+  let failuresLeft = times
+  const secrets = new PostgresEncryptedCredentialStore(throwaway.client, { masterKeyBase64: Buffer.alloc(32, 7).toString('base64') })
+  const write = secrets.createOAuthTokens.bind(secrets)
+  secrets.createOAuthTokens = async (transaction, input) => {
+    if (failuresLeft-- > 0) throw new Error('canceling statement due to lock timeout')
+    await write(transaction, input)
+  }
+  return new PostgresMcpConnectorService(throwaway.client, undefined, undefined, credentialSecrets, {}, createOAuth(options.refreshWaitMs, secrets))
+}
+
+test('UA-S2a 写回新令牌遇到数据库错误：占用期内重试，不丢失新令牌、不让运行失败；一直失败时撤销新令牌并跳过', async () => {
+  const transient = await setup(-1)
+  assert.equal(await start(transient.userId, transient.pin, failingWrites(1)), `Bearer ${provider.grants.at(-1)!.access}`)
+  assert.equal(provider.refreshes.length, 1)
+  assert.deepEqual(provider.revoked, [])
+
+  const persistent = await setup(-1)
+  assert.equal(await start(persistent.userId, persistent.pin, failingWrites(99, { refreshWaitMs: 10_000 })), 'unavailable')
+  const issued = provider.grants.at(-1)!
+  await until(() => provider.revoked.includes(issued.refresh!) && provider.revoked.includes(issued.access), '撤销没能保存的令牌')
+  assert.deepEqual(await authorizationOf(persistent.id, persistent.userId).then(row => [row?.ref, row?.claim]), [persistent.ref, null])
+})
+
+test('UA-S2a 写回已提交但连接中断：重试时认出已写入，不撤销正在使用的新令牌', async () => {
+  const { id, pin, userId, ref } = await setup(-1)
+  let dropped = false
+  // 只有写回使用事务：第一次提交成功后报连接中断。
+  const flaky = new Proxy(throwaway.client, {
+    get: (target, property, receiver) => property !== 'begin' ? Reflect.get(target, property, receiver) as unknown
+      : async (run: Parameters<typeof target.begin>[1]) => {
+        const result: unknown = await target.begin(run)
+        if (!dropped) {
+          dropped = true
+          throw new Error('CONNECTION_CLOSED')
+        }
+        return result
+      },
+  })
+  const service = new PostgresMcpOAuthService(flaky, credentialSecrets, { probe: { timeoutMs: 2_000 } })
+  const result = await service.checkAuthorization({ connectorId: id, endpoint: pin.endpoint, userId, runId: 'run-dropped' },
+    { credentialRefId: ref, tokenExpiresAt: new Date(0) })
+  assert.equal(dropped, true)
+  assert.deepEqual(result, { token: provider.grants.at(-1)!.access })
+  assert.notEqual((await authorizationOf(id, userId))?.ref, ref)
+  assert.deepEqual(provider.revoked, [])
+})
+
+test('UA-S2a 等待刷新超时后才写回新令牌：原令牌被拒时改用新令牌，不误判为连不上', async () => {
+  const { id, pin, userId, grant, ref } = await setup(5 * 60_000)
+  const release = hold()
+  // 探测原令牌时，刷新恰好完成：提供方作废原令牌，新令牌已写回。
+  const probe = async (url: string, init: RequestInit) => {
+    if ((init.headers as Record<string, string>)['Authorization'] === `Bearer ${grant.access}`) {
+      release()
+      await until(async () => (await authorizationOf(id, userId))?.ref !== ref, '写回新令牌')
+    }
+    return fetch(url, init)
+  }
+  const late = new PostgresMcpOAuthService(throwaway.client, credentialSecrets, { refreshWaitMs: 200, probe: { fetch: probe } })
+  const header = await start(userId, pin, new PostgresMcpConnectorService(throwaway.client, undefined, undefined, credentialSecrets, {}, late))
+  assert.equal(header, `Bearer ${provider.grants.at(-1)!.access}`)
+  assert.equal(provider.refreshes.length, 1)
+})
+
+test('UA-S2a 可访问的地址范围以登记时保存的为准：登记为公网的，不因域名解析到本机而放行', async () => {
+  const { id, pin, userId } = await setup(-1)
+  await throwaway.client`update mcp_oauth_clients set network_scope = 'public' where connector_id = ${id}`
+  assert.equal(await start(userId, pin), 'unavailable')
+  assert.equal(provider.refreshes.length, 0)
+  await connections.disconnect(userId, id)
+  await until(() => audits.some(entry => entry.action === 'connector.mcp.oauth_revoke'), '撤销被拒的审计')
+  assert.deepEqual(provider.revoked, [])
 })
 
 test('UA-S2a 刷新期间断开、停用账号、停用 Connector 或重新授权：不写回，撤销刚取得的令牌', async () => {

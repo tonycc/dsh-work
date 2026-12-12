@@ -20,6 +20,8 @@ create table mcp_oauth_clients (
   token_endpoint text not null,
   registration_endpoint text,
   revocation_endpoint text,
+  -- 登记时按登记地址的解析结果确定，之后不再按域名重新判断：否则提供方改一下 DNS 就能让平台访问内网或本机。
+  network_scope text not null check (network_scope in ('public', 'internal', 'loopback')),
   -- 元数据声明回调带 iss（RFC 9207）：声明了而回调中没有时拒绝。
   iss_parameter_supported boolean not null default false,
   -- UA15：向员工请求的权限，登记后不变；空数组表示服务没有列出、授权时不指定。offline_access 单独记，不在其中。

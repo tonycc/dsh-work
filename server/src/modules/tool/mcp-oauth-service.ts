@@ -6,6 +6,7 @@ import type { McpSkipReason } from '../../domain/types.ts'
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
 import { probeMcpAuthentication, type McpProbeFetch } from './mcp-authentication-probe.ts'
 import { McpOAuthProtocol, type McpOAuthClient, type McpOAuthTokenAuthMethod, type McpOAuthTokenGrant, type McpOAuthTransport } from './mcp-oauth-protocol.ts'
+import type { McpOAuthNetworkScope } from './mcp-oauth-transport.ts'
 import type { McpOAuthTokens, PostgresEncryptedCredentialStore } from './postgres-encrypted-credential-store.ts'
 
 /** 剩余有效期不足时在运行启动前刷新（UA8）。 */
@@ -14,11 +15,14 @@ const REFRESH_WINDOW_MS = 15 * 60_000
 const REFRESH_WAIT_MS = 5_000
 /**
  * 刷新请求自身的时限，长于运行等待的时限：提供方轮换刷新令牌时，放弃已经发出的请求会丢失新令牌，员工只能重新授权。
- * 运行不再等待后请求继续，拿到新令牌仍写回。占用须覆盖请求与写回。
+ * 运行不再等待后请求继续，拿到新令牌仍写回。占用须覆盖请求、写回的重试与最后一次写回的等锁时间，否则另一次运行会重复使用旧的刷新令牌。
  */
 const REFRESH_REQUEST_TIMEOUT_MS = 20_000
-const REFRESH_CLAIM_MS = 45_000
+const REFRESH_CLAIM_MS = 120_000
 const REFRESH_POLL_MS = 100
+/** 写回失败时在占用期内重试：新令牌已签发、旧的已作废，丢掉它员工就要重新授权。 */
+const WRITE_BACK_RETRY_DELAYS_MS = [200, 1_000, 3_000]
+const WRITE_BACK_RETRY_WINDOW_MS = 45_000
 
 const REVOKE_TIMEOUT_MS = 5_000
 const REVOKE_CONCURRENCY = 4
@@ -48,8 +52,7 @@ export interface McpOAuthAuthorization {
 /** 断开、删除 Connector 与停用员工时，删除前取出的令牌；提交后用来在提供方撤销。 */
 export interface McpOAuthGrantToRevoke {
   connectorId: string
-  connectorName: string
-  endpoint: string
+  networkScope: McpOAuthNetworkScope
   client: McpOAuthClient
   tokens: McpOAuthTokens
 }
@@ -69,6 +72,7 @@ interface CheckContext {
 
 interface ClientRow {
   connectorName: string
+  networkScope: McpOAuthNetworkScope
   clientId: string
   clientSecretRefId: string | null
   tokenAuthMethod: McpOAuthTokenAuthMethod
@@ -117,8 +121,13 @@ export class PostgresMcpOAuthService {
       ;({ authorization, tokens } = result)
       probe = await this.probe(context.endpoint, tokens)
     } else if (probe === 'invalid' && refreshed && !rotated) {
-      // 刷新过但提供方不可用，原访问令牌又被拒：不知道授权是否还有效，不要求员工重新授权。
-      return { skip: 'unavailable' }
+      // 没等到刷新结果，原访问令牌又被拒：刷新可能刚在这期间完成，有新令牌就用新的；
+      // 否则不知道授权是否还有效，不要求员工重新授权。
+      const latest = await this.latest(context)
+      if (latest.status !== 'usable') return { skip: latest.status }
+      if (latest.authorization.credentialRefId === authorization.credentialRefId) return { skip: 'unavailable' }
+      ;({ authorization, tokens } = latest)
+      probe = await this.probe(context.endpoint, tokens)
     }
     if (probe === 'valid') return { token: tokens.accessToken }
     if (probe === 'invalid') {
@@ -133,8 +142,8 @@ export class PostgresMcpOAuthService {
 
   /** 删除授权的事务内、删除之前调用；调用方已锁住员工或 Connector，期间刷新不会写回。解不开的不撤销。 */
   async collectGrants(transaction: DatabaseTransaction, filter: { connectorId?: string; userId?: string }): Promise<McpOAuthGrantToRevoke[]> {
-    const rows = await transaction<Array<ClientRow & { connectorId: string; endpoint: string; credentialRefId: string }>>`
-      select c.id as "connectorId", c.name as "connectorName", c.endpoint, a.credential_ref_id as "credentialRefId",
+    const rows = await transaction<Array<ClientRow & { connectorId: string; credentialRefId: string }>>`
+      select c.id as "connectorId", c.name as "connectorName", a.credential_ref_id as "credentialRefId",
              ${clientColumns(transaction)}
         from mcp_user_authorizations a
         join connectors c on c.tenant_id = a.tenant_id and c.id = a.connector_id
@@ -147,7 +156,7 @@ export class PostgresMcpOAuthService {
     for (const row of rows) {
       const tokens = await this.readTokens(row, transaction)
       const client = tokens && await this.toClient(row, transaction)
-      if (client) grants.push({ connectorId: row.connectorId, connectorName: row.connectorName, endpoint: row.endpoint, client, tokens })
+      if (client) grants.push({ connectorId: row.connectorId, networkScope: row.networkScope, client, tokens })
     }
     return grants
   }
@@ -158,8 +167,7 @@ export class PostgresMcpOAuthService {
     const queue = [...grants]
     await Promise.all(Array.from({ length: Math.min(REVOKE_CONCURRENCY, queue.length) }, async () => {
       for (let grant = queue.shift(); grant; grant = queue.shift()) {
-        const revoked = await this.protocol(grant.endpoint, REVOKE_TIMEOUT_MS)
-          .then(protocol => protocol.revoke(grant.client, grant.tokens)).catch(() => false)
+        const revoked = await this.protocol(grant.networkScope, REVOKE_TIMEOUT_MS).revoke(grant.client, grant.tokens).catch(() => false)
         if (!revoked) failed.set(grant.connectorId, (failed.get(grant.connectorId) ?? 0) + 1)
       }
     }))
@@ -202,17 +210,17 @@ export class PostgresMcpOAuthService {
         this.report(context, 'MCP_OAUTH_CLIENT_REJECTED', `${await this.connectorName(context.connectorId)} 的 OAuth 客户端信息不可用，员工的令牌无法刷新`)
         return { status: 'unavailable' }
       }
-      const protocol = await this.protocol(context.endpoint, REFRESH_REQUEST_TIMEOUT_MS)
-      const result = await protocol.refresh(client, tokens.refreshToken!)
+      const result = await this.protocol(row.networkScope, REFRESH_REQUEST_TIMEOUT_MS).refresh(client, tokens.refreshToken!)
       if (result.status === 'ok') {
-        const written = await this.writeBack(context, authorization, result.grant)
+        const written = await this.writeBackWithRetry(context, authorization, result.grant)
+        if (written === 'unknown') return { status: 'unavailable' }
         if (written) {
           keepClaim = true
           return { status: 'usable', authorization: written, tokens: result.grant }
         }
-        // 期间已断开、停用或重新授权：不写回，撤销刚取得的令牌。
+        // 期间已断开、停用或重新授权，或确认没有写入：撤销刚取得的令牌。
         void this.revokeGrants([{
-          connectorId: context.connectorId, connectorName: row.connectorName, endpoint: context.endpoint, client, tokens: result.grant,
+          connectorId: context.connectorId, networkScope: row.networkScope, client, tokens: result.grant,
         }], context.userId)
         const latest = await this.latest(context)
         return latest.status === 'usable' && latest.authorization.credentialRefId === authorization.credentialRefId
@@ -251,11 +259,46 @@ export class PostgresMcpOAuthService {
     return rows.length > 0
   }
 
+  /**
+   * 写回遇到数据库错误（锁等待超时、连接中断）时重试，不让运行失败。各次用同一个凭据引用：提交成功但连接中断的，
+   * 重试时能认出已经写入。仍失败时，确认没有写入返回空（调用方撤销新令牌）；连这也查不到返回 `unknown`，不撤销。
+   */
+  private async writeBackWithRetry(
+    context: CheckContext, authorization: McpOAuthAuthorization, grant: McpOAuthTokenGrant,
+  ): Promise<McpOAuthAuthorization | 'unknown' | undefined> {
+    const credentialRefId = `credential-mcp-user-${randomUUID()}`
+    const startedAt = Date.now()
+    for (const delay of [...WRITE_BACK_RETRY_DELAYS_MS, null]) {
+      try {
+        return await this.writeBack(context, authorization, grant, credentialRefId)
+      } catch (error) {
+        console.warn('MCP OAuth token write-back failed:', error instanceof Error ? error.message : 'unknown')
+        if (delay === null || Date.now() - startedAt > WRITE_BACK_RETRY_WINDOW_MS) break
+        await new Promise(resolve => setTimeout(resolve, delay))
+      }
+    }
+    try {
+      return await this.isCurrent(this.database, context, credentialRefId) ? { credentialRefId, tokenExpiresAt: grant.expiresAt } : undefined
+    } catch {
+      return 'unknown'
+    }
+  }
+
+  private async isCurrent(sql: DatabaseClient | DatabaseTransaction, context: CheckContext, credentialRefId: string) {
+    const rows = await sql<{ id: string }[]>`
+      select user_id as id from mcp_user_authorizations
+       where tenant_id = ${tenantId} and connector_id = ${context.connectorId} and user_id = ${context.userId}
+         and credential_ref_id = ${credentialRefId}
+    `
+    return rows.length > 0
+  }
+
   /** 写入新的凭据引用，授权时间不变。加锁顺序同个人 Token 的保存：员工、Connector、授权。 */
   private async writeBack(
-    context: CheckContext, authorization: McpOAuthAuthorization, grant: McpOAuthTokenGrant,
+    context: CheckContext, authorization: McpOAuthAuthorization, grant: McpOAuthTokenGrant, credentialRefId: string,
   ): Promise<McpOAuthAuthorization | undefined> {
     return this.database.begin(async transaction => {
+      if (await this.isCurrent(transaction, context, credentialRefId)) return { credentialRefId, tokenExpiresAt: grant.expiresAt }
       const [user] = await transaction<{ status: string }[]>`
         select status from users where tenant_id = ${tenantId} and id = ${context.userId} for no key update
       `
@@ -274,7 +317,6 @@ export class PostgresMcpOAuthService {
          for update
       `
       if (!current) return undefined
-      const credentialRefId = `credential-mcp-user-${randomUUID()}`
       await transaction`
         insert into credential_refs (id, tenant_id, backend, external_ref, status, last_verified_at, updated_by)
         values (${credentialRefId}, ${tenantId}, 'postgres-encrypted', ${credentialRefId}, 'configured', now(), ${context.userId})
@@ -370,8 +412,8 @@ export class PostgresMcpOAuthService {
     })
   }
 
-  private protocol(endpoint: string, timeoutMs: number) {
-    return McpOAuthProtocol.forEndpoint(endpoint, { timeoutMs, ...(this.options.transport ? { transport: this.options.transport } : {}) })
+  private protocol(networkScope: McpOAuthNetworkScope, timeoutMs: number) {
+    return new McpOAuthProtocol(networkScope, { timeoutMs, ...(this.options.transport ? { transport: this.options.transport } : {}) })
   }
 
   private report(context: CheckContext, code: McpOAuthFailure['code'], message: string) {
@@ -385,7 +427,7 @@ function isValid(authorization: McpOAuthAuthorization) {
 
 function clientColumns(sql: DatabaseClient | DatabaseTransaction) {
   return sql`
-    o.client_id as "clientId", o.client_secret_ref_id as "clientSecretRefId", o.token_auth_method as "tokenAuthMethod",
+    o.network_scope as "networkScope", o.client_id as "clientId", o.client_secret_ref_id as "clientSecretRefId", o.token_auth_method as "tokenAuthMethod",
     o.resource, o.token_endpoint as "tokenEndpoint", o.revocation_endpoint as "revocationEndpoint"
   `
 }

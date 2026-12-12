@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { addressScope } from '../../infrastructure/network-address.ts'
 import { probeMcpAuthentication } from './mcp-authentication-probe.ts'
 import { McpOAuthDiscoveryError, McpOAuthProtocol, bearerChallenge, parseTokenResponse, requestedScope, type McpOAuthClient, type McpOAuthTransport } from './mcp-oauth-protocol.ts'
-import { McpOAuthTransportError, isAllowedOAuthUrl, oauthNetworkPolicy, sendMcpOAuthRequest, type McpOAuthRequest } from './mcp-oauth-transport.ts'
+import { McpOAuthTransportError, detectOAuthNetworkScope, isAllowedOAuthUrl, oauthNetworkPolicy, sendMcpOAuthRequest, type McpOAuthRequest } from './mcp-oauth-transport.ts'
 
 // 公网 IP 字面量作主机名：不发出真实的域名解析；请求由假传输接管。
 const endpoint = 'https://8.8.8.8/api/mcp'
@@ -46,14 +46,14 @@ function replies(overrides: { resource?: object; server?: object; challenge?: st
 }
 
 async function discover(table: Record<string, Reply>) {
-  return (await McpOAuthProtocol.forEndpoint(endpoint, { transport: fakeTransport(table).transport })).discover()
+  return McpOAuthProtocol.discover(endpoint, { transport: fakeTransport(table).transport })
 }
 
 const rejectsAs = (kind: 'unsupported' | 'unreachable') => (error: unknown) => error instanceof McpOAuthDiscoveryError && error.kind === kind
 
 test('OAuth 发现：401 给出的元数据地址，再读授权服务器；权限取受保护资源，offline_access 单独记', async () => {
   assert.deepEqual(await discover(replies()), {
-    resource: `${origin}/api`, issuer,
+    networkScope: 'public', resource: `${origin}/api`, issuer,
     authorizationEndpoint: 'https://1.1.1.1/authorize', tokenEndpoint: 'https://1.1.1.1/token',
     registrationEndpoint: 'https://1.1.1.1/register', revocationEndpoint: 'https://1.1.1.1/revoke',
     issParameterSupported: true, tokenAuthMethods: ['client_secret_post', 'none'],
@@ -98,7 +98,7 @@ test('OAuth 动态注册：带回调地址与权限，认证方式以授权服�
   const discovery = await discover(replies())
   const register = async (reply: Reply) => {
     const { transport, requests } = fakeTransport({ 'POST https://1.1.1.1/register': reply })
-    const protocol = await McpOAuthProtocol.forEndpoint(endpoint, { transport })
+    const protocol = new McpOAuthProtocol('public', { transport })
     return { requests, result: await protocol.register(discovery, { clientName: 'dsh-work', redirectUri: 'https://work.example/cb', scopes: ['read'] }) }
   }
   const { requests, result } = await register({ status: 201, body: { client_id: 'c1', client_secret: 's1' } })
@@ -119,7 +119,7 @@ const client: McpOAuthClient = {
 
 test('OAuth 换取与刷新：带资源标识与客户端认证；没有轮换刷新令牌时沿用原来的', async () => {
   const { transport, requests } = fakeTransport({ 'POST https://1.1.1.1/token': { status: 200, body: { access_token: 'a2', token_type: 'Bearer', expires_in: 3600 } } })
-  const protocol = await McpOAuthProtocol.forEndpoint(endpoint, { transport })
+  const protocol = new McpOAuthProtocol('public', { transport })
   await protocol.exchange(client, { code: 'code-1', codeVerifier: 'v', redirectUri: 'https://work.example/cb' })
   const refreshed = await protocol.refresh({ ...client, tokenAuthMethod: 'client_secret_post' }, 'r1')
   assert.equal(requests[0]!.headers?.['Authorization'], `Basic ${Buffer.from('id%3A1:a+b%26c').toString('base64')}`)
@@ -149,16 +149,27 @@ test('OAuth 令牌响应：区分授权无效、客户端被拒与暂时不可�
     { status: 'ok', grant: { accessToken: 'a', refreshToken: 'r', expiresAt: new Date(61_000) } })
   assert.deepEqual(parseTokenResponse({ status: 200, body: '{"access_token":"a"}' }, 0, null),
     { status: 'ok', grant: { accessToken: 'a', refreshToken: null, expiresAt: null } })
+  // 空的 refresh_token、error 当作没有，不丢掉刚签发的令牌。
+  for (const extra of ['"refresh_token":""', '"refresh_token":null', '"error":null', '"error":""']) {
+    assert.deepEqual(parseTokenResponse({ status: 200, body: `{"access_token":"a",${extra}}` }, 0, 'r'),
+      { status: 'ok', grant: { accessToken: 'a', refreshToken: 'r', expiresAt: null } }, extra)
+  }
 })
 
 test('OAuth 撤销：先刷新令牌后访问令牌；没有撤销端点时不发请求', async () => {
   const { transport, requests } = fakeTransport({ 'POST https://1.1.1.1/revoke': { status: 200 } })
-  const protocol = await McpOAuthProtocol.forEndpoint(endpoint, { transport })
+  const protocol = new McpOAuthProtocol('public', { transport })
   assert.equal(await protocol.revoke(client, { accessToken: 'a', refreshToken: 'r' }), true)
   assert.deepEqual(requests.map(request => new URLSearchParams(request.body).get('token')), ['r', 'a'])
   assert.equal(await protocol.revoke({ ...client, revocationEndpoint: null }, { accessToken: 'a', refreshToken: null }), true)
   assert.equal(requests.length, 2)
-  const failing = await McpOAuthProtocol.forEndpoint(endpoint, { transport: fakeTransport({}).transport })
+  // 刷新令牌已撤销、只是不支持单独撤销访问令牌：不算失败；只有访问令牌时没有撤销成，算失败。
+  const refreshOnly: McpOAuthTransport = async input => new URLSearchParams(input.body).get('token_type_hint') === 'refresh_token'
+    ? { status: 200, headers: {}, body: '' } : { status: 400, headers: {}, body: '{"error":"unsupported_token_type"}' }
+  const partial = new McpOAuthProtocol('public', { transport: refreshOnly })
+  assert.equal(await partial.revoke(client, { accessToken: 'a', refreshToken: 'r' }), true)
+  assert.equal(await partial.revoke(client, { accessToken: 'a', refreshToken: null }), false)
+  const failing = new McpOAuthProtocol('public', { transport: fakeTransport({}).transport })
   assert.equal(await failing.revoke(client, { accessToken: 'a', refreshToken: null }), false)
 })
 
@@ -172,17 +183,26 @@ test('地址范围：公网、内网、回环与保留地址；登记地址在�
   for (const [address, scope] of [
     ['8.8.8.8', 'public'], ['2606:4700::1111', 'public'], ['10.1.2.3', 'internal'], ['172.31.0.1', 'internal'], ['192.168.1.1', 'internal'],
     ['100.64.0.1', 'internal'], ['fd00::1', 'internal'], ['127.0.0.1', 'loopback'], ['::1', 'loopback'], ['169.254.169.254', 'reserved'],
-    ['198.18.0.5', 'reserved'], ['0.0.0.0', 'reserved'], ['fe80::1', 'reserved'], ['::ffff:127.0.0.1', 'reserved'], ['::ffff:8.8.8.8', 'reserved'], ['nope', 'reserved'],
+    ['198.18.0.5', 'reserved'], ['0.0.0.0', 'reserved'], ['fe80::1', 'reserved'], ['::ffff:127.0.0.1', 'reserved'], ['::ffff:8.8.8.8', 'reserved'],
+    ['2002:7f00:1::1', 'reserved'], ['64:ff9b:1::1', 'reserved'], ['64:ff9b::7f00:1', 'reserved'], ['fec0::1', 'reserved'], ['::7f00:1', 'reserved'],
+    ['2001:0:7f00:1::1', 'reserved'], ['2001:4860:4860::8888', 'public'], ['nope', 'reserved'],
   ] as const) assert.equal(addressScope(address), scope, address)
 
-  const policyOf = async (address: string) => [...await oauthNetworkPolicy('https://mcp.example/mcp', async () => [{ address, family: 4 }])]
-  assert.deepEqual(await policyOf('8.8.8.8'), ['public'])
-  assert.deepEqual(await policyOf('10.0.0.1'), ['public', 'internal'])
-  assert.deepEqual(await policyOf('127.0.0.1'), ['public', 'loopback'])
-  assert.deepEqual(await policyOf('169.254.169.254'), ['public'])
+  const scopeOf = (...addresses: string[]) => detectOAuthNetworkScope('https://mcp.example/mcp', {
+    timeoutMs: 1_000, resolve: async () => addresses.map(address => ({ address, family: address.includes(':') ? 6 : 4 })),
+  })
+  assert.equal(await scopeOf('8.8.8.8'), 'public')
+  assert.equal(await scopeOf('10.0.0.1', '192.168.0.1'), 'internal')
+  assert.equal(await scopeOf('127.0.0.1', '::1'), 'loopback')
+  // 公网服务的域名另外解析到本机或内网时不放宽。
+  assert.equal(await scopeOf('8.8.8.8', '127.0.0.1'), 'public')
+  assert.equal(await scopeOf('10.0.0.1', '127.0.0.1'), 'public')
+  assert.equal(await scopeOf('169.254.169.254'), 'public')
+  assert.equal(await scopeOf(), 'public')
+  assert.equal(await detectOAuthNetworkScope('https://mcp.example/', { timeoutMs: 50, resolve: () => new Promise(() => undefined) }), 'public', '解析卡住按公网')
 
-  const publicOnly = new Set(['public'] as const)
-  const withLoopback = new Set(['public', 'loopback'] as const)
+  const publicOnly = oauthNetworkPolicy('public')
+  const withLoopback = oauthNetworkPolicy('loopback')
   assert.equal(isAllowedOAuthUrl('https://auth.example/token', publicOnly), true)
   for (const url of ['http://auth.example/token', 'https://u:p@auth.example', 'https://10.0.0.1', 'http://127.0.0.1:1', 'file:///etc', 7]) {
     assert.equal(isAllowedOAuthUrl(url, publicOnly), false, String(url))
