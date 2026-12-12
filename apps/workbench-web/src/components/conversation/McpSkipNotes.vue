@@ -37,8 +37,9 @@ async function authorize(skip: McpSkip) {
   loading.value = skip.connectorId
   try {
     const current = (await workbenchApi.listMcpConnections()).find(item => item.connectorId === skip.connectorId)
-    if (skip.reason === 'not_authorized' && current?.status === 'active') {
-      // 员工已在别处授权。
+    if (current?.status === 'active' && (skip.reason === 'not_authorized'
+      || Date.parse(current.authorizedAt ?? '') > Date.parse(skip.skippedAt))) {
+      // 员工在这次跳过之后已在别处授权。授权早于跳过时仍为有效的（凭据解不开），仍须重新授权。
       authorizedHere.add(skip.connectorId)
     } else if (!current?.enabled || !current.agents.length) {
       ElMessage.warning(`${skip.name} 已停用，或没有你能用的 AI 同事在使用它`)

@@ -292,7 +292,7 @@ test('UA-S1 认证判定发现无效时只标记本次检查所用的凭据：�
         `
         await credentialSecrets.create(transaction, { tenantId, credentialRefId: newCredential, bearerToken: 'stateless-dave', actorId: dave })
         await transaction`
-          update mcp_user_authorizations set credential_ref_id = ${newCredential}, status = 'active'
+          update mcp_user_authorizations set credential_ref_id = ${newCredential}, status = 'active', authorized_at = now()
            where tenant_id = ${tenantId} and connector_id = ${github.id} and user_id = ${dave}
         `
         await transaction`delete from credential_refs where tenant_id = ${tenantId} and id = ${oldCredential}`
@@ -303,6 +303,9 @@ test('UA-S1 认证判定发现无效时只标记本次检查所用的凭据：�
   assert.deepEqual(await slowService.resolveRuntimeConnections(manifest), [])
   assert.deepEqual(await skipsOf(manifest.attempt_id), { [github.id]: 'needs_reauth' })
   assert.equal((await authorizationOf(github.id, dave))?.status, 'active')
+  // 检查期间换好的 Token 算跳过之后的授权：回答下方直接写“下次提问时使用”。
+  await throwaway.client`update runs set current_attempt_id = ${manifest.attempt_id} where tenant_id = ${tenantId} and id = ${manifest.run_id}`
+  assert.deepEqual((await connectionService().loadForRuns([manifest.run_id], dave)).map(item => item.authorized), [true])
 })
 
 test('UA-S1 作废：删除 Connector 与员工停用时删除个人授权与凭据密文', async () => {
@@ -596,6 +599,36 @@ test('UA-S1c 校验期间管理员改了地址、删除 Connector 或停用员�
   assert.equal(await authorizationOf(github.id, employee), undefined)
 })
 
+test('UA-S1c 断开与保存按员工依次进行：两者加锁顺序相反，不先排队会死锁', async () => {
+  const github = await seedPersonalConnector('GitHub')
+  const employee = await createEmployee('并发员工')
+  const credentialRefId = await authorize(github.id, employee, 'stateless-old')
+  // 扮演正在更换 Token 的事务，按保存的顺序加锁：员工、授权、旧凭据引用。
+  let disconnecting: Promise<unknown> | undefined
+  await throwaway.client.begin(async saving => {
+    await saving`select 1 from users where tenant_id = ${tenantId} and id = ${employee} for no key update`
+    disconnecting = connectionService().disconnect(employee, github.id)
+    disconnecting.catch(() => undefined)
+    // 等断开停在某个锁上，或（没有先锁员工时）已经完成。
+    let waiting = false
+    for (let attempt = 0; attempt < 100 && !waiting; attempt += 1) {
+      await new Promise(resolveWait => setTimeout(resolveWait, 20))
+      const [row] = await throwaway.client<{ count: number }[]>`
+        select count(*)::int as count from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'
+      `
+      waiting = row!.count > 0
+    }
+    assert.equal(waiting, true, '断开应等待同一员工的保存完成')
+    const locked = await saving`
+      select 1 from mcp_user_authorizations where tenant_id = ${tenantId} and connector_id = ${github.id} and user_id = ${employee} for update nowait
+    `
+    assert.equal(locked.length, 1)
+    assert.equal((await saving`select 1 from credential_refs where id = ${credentialRefId} for update nowait`).length, 1)
+  })
+  await disconnecting
+  assert.equal(await authorizationOf(github.id, employee), undefined)
+})
+
 test('UA-S1c 会话详情列出本次没有使用的应用，只给发起员工本人；授权后标为已授权，定时任务另标', async () => {
   const github = await seedPersonalConnector('GitHub')
   const wiki = await seedPersonalConnector('内部 Wiki', '/down')
@@ -615,7 +648,10 @@ test('UA-S1c 会话详情列出本次没有使用的应用，只给发起员工�
   await service.resolveRuntimeConnections(manifest)
   const conversations = new PostgresConversationRepository(throwaway.client)
   conversations.setMcpSkipReader(connections)
-  const skips = async () => (await conversations.getTask(manifest.run_id, employee))?.mcpSkips
+  const skips = async () => (await conversations.getTask(manifest.run_id, employee))?.mcpSkips?.map(({ skippedAt, ...skip }) => {
+    assert.ok(Math.abs(Date.parse(skippedAt) - Date.now()) < 60_000)
+    return skip
+  })
   const base = { runId: manifest.run_id, authorizable: true, scheduled: false, authorized: false }
   assert.deepEqual(await skips(), [
     { ...base, connectorId: github.id, name: 'GitHub', reason: 'not_authorized' },
@@ -662,6 +698,18 @@ test('UA-S1c 发布验证结果列出没有加载的个人授权 Connector', asy
   }
   const validations = new PostgresAgentValidationService(throwaway.client, new PostgresAgentService(throwaway.client))
   assert.deepEqual((await validations.getValidation(agent.agentId, validationId)).cases.map(item => item.mcpSkips), [
-    [{ connectorId: github.id, name: 'GitHub', reason: 'not_authorized' }], [],
+    [{ connectorId: github.id, name: 'GitHub', reason: 'not_authorized', authorizable: true }], [],
   ])
+
+  // 验证后草稿改为不用该应用：仍在验证的版本可重跑，仍可授权；验证被取代后不再列出。
+  const usesGithub = async () => (await listAgentMcpUsage(throwaway.client, adminId)).some(item => item.connectorIds.includes(github.id))
+  await throwaway.client`update agents set draft_version_id = null where tenant_id = ${tenantId} and id = ${agent.agentId}`
+  assert.equal(await usesGithub(), true)
+  const reader = await createEmployee('普通员工')
+  assert.equal((await listAgentMcpUsage(throwaway.client, reader)).some(item => item.agentId === agent.agentId), false)
+  await throwaway.client`update agent_validations set status = 'superseded' where tenant_id = ${tenantId} and id = ${validationId}`
+  assert.equal(await usesGithub(), false)
+
+  await throwaway.client`update connectors set status = 'disabled' where tenant_id = ${tenantId} and id = ${github.id}`
+  assert.equal((await validations.getValidation(agent.agentId, validationId)).cases[0]?.mcpSkips[0]?.authorizable, false)
 })

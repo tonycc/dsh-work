@@ -132,7 +132,7 @@ export interface AgentMcpUsage {
 
 /**
  * 员工的运行可能用到哪些 MCP Connector：可用 Agent 的当前版本、本人个人会话与定时任务仍固定着的旧版本，
- * 以及本人可发布验证的 Agent 的待发布版本（UA7）。项目规划助手只在项目空间运行，不加载个人授权，不计入。
+ * 以及本人可发布验证的 Agent 的待发布版本与仍在验证的版本（UA7；验证后草稿再改，旧案例仍可重跑）。项目规划助手只在项目空间运行，不加载个人授权，不计入。
  */
 export async function listAgentMcpUsage(database: DatabaseClient, userId: string): Promise<AgentMcpUsage[]> {
   const permissions = await loadLocalAdminPermissions(database, userId)
@@ -164,6 +164,12 @@ export async function listAgentMcpUsage(database: DatabaseClient, userId: string
       select a.id, dv.agent_spec #>> '{metadata,name}', dv.mcp_scope
         from agents a
         join agent_versions dv on dv.tenant_id = a.tenant_id and dv.id = a.draft_version_id
+       where ${canValidate}::boolean and a.tenant_id = ${tenantId}
+      union all
+      select a.id, vv.agent_spec #>> '{metadata,name}', vv.mcp_scope
+        from agents a
+        join agent_validations v on v.tenant_id = a.tenant_id and v.agent_id = a.id and v.status in ('running', 'completed')
+        join agent_versions vv on vv.tenant_id = v.tenant_id and vv.id = v.agent_version_id
        where ${canValidate}::boolean and a.tenant_id = ${tenantId}
     )
     select used.agent_id as "agentId", min(used.name) as name, array_agg(distinct connector.value) as "connectorIds"

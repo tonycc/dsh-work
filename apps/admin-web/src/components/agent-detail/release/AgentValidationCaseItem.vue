@@ -98,7 +98,7 @@ defineExpose({ reset: cancel })
       <ul v-if="item.mcpSkips.length" class="case-item__skips" aria-label="本次没有使用的 MCP">
         <li v-for="skip in item.mcpSkips" :key="skip.connectorId">
           {{ skip.name }} {{ skipStates[skip.reason] }}，本次没有使用
-          <a v-if="skip.reason !== 'unavailable'" :href="workbenchConnectionsUrl()" target="_blank" rel="noopener">{{ skip.reason === 'needs_reauth' ? '重新授权' : '去授权' }}</a>
+          <a v-if="canEdit && skip.authorizable && skip.reason !== 'unavailable'" :href="workbenchConnectionsUrl()" target="_blank" rel="noopener">{{ skip.reason === 'needs_reauth' ? '重新授权' : '去授权' }}</a>
         </li>
       </ul>
       <p v-if="item.error" class="case-item__error">{{ item.error }}</p>

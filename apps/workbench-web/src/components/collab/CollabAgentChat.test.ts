@@ -88,6 +88,21 @@ describe('CollabAgentChat (S5c 单聊)', () => {
     Element.prototype.scrollTo = vi.fn()
   })
 
+  it('UA-S1c: only the newest segment offers to authorize unused apps', async () => {
+    api.getAgentConversation.mockResolvedValue(conversation())
+    api.getRun.mockImplementation(async (id: string) => ({
+      ...run(id, id === 'r-new' ? 's-new' : 's-old', id),
+      mcpSkips: [{
+        runId: id, connectorId: 'jira', name: 'Jira', reason: 'not_authorized', skippedAt: '2026-10-22T09:00:00.000Z',
+        authorized: false, authorizable: true, scheduled: false,
+      }],
+    }))
+    const wrapper = await mountChat()
+    const buttons = (id: string) => wrapper.get(`[data-session-id="${id}"]`).findAll('[data-testid="mcp-skips"] button').length
+    expect(wrapper.findAll('[data-testid="mcp-skips"]')).toHaveLength(2)
+    expect([buttons('s-old'), buttons('s-new')]).toEqual([0, 1])
+  })
+
   it('shows the sessions oldest first with “话题 · 时间” dividers', async () => {
     api.getAgentConversation.mockResolvedValue(conversation())
     const wrapper = await mountChat()

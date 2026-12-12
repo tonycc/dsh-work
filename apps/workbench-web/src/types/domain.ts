@@ -1197,6 +1197,7 @@ export interface McpSkip {
   connectorId: string
   name: string
   reason: 'not_authorized' | 'needs_reauth' | 'unavailable'
+  skippedAt: string
   /** 本人在这次跳过之后已授权。 */
   authorized: boolean
   /** 应用仍启用，可以授权。 */

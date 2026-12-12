@@ -320,7 +320,7 @@ describe('RunMessageList', () => {
   })
 
   it('UA-S1c: lists unused personal apps under the answer; only the latest round offers to authorize in place', async () => {
-    const jira = { runId: 'run-1', connectorId: 'jira', name: 'Jira', reason: 'not_authorized' as const, authorized: false, authorizable: true, scheduled: false }
+    const jira = { runId: 'run-1', connectorId: 'jira', name: 'Jira', reason: 'not_authorized' as const, skippedAt: '2026-12-12T02:00:00.000Z', authorized: false, authorizable: true, scheduled: false }
     const connection = { connectorId: 'jira', name: 'Jira', agents: ['代码助手'], status: 'not_authorized' as const, enabled: true, authorizedAt: null, lastUsedAt: null, tokenInstructions: '' }
     const mountList = (mcpSkips: TaskRun['mcpSkips'], overrides: Partial<TaskRun> = {}) => mount(RunMessageList, {
       global: { ...global, stubs: { teleport: true } },
@@ -364,6 +364,16 @@ describe('RunMessageList', () => {
     expect(lines(past)).toEqual(['Jira 未授权，本次没有使用'])
     expect(buttons(past)).toEqual([])
     expect(lines(mountList([jira], { status: 'awaiting_approval' }))).toEqual([])
+
+    // 跳过之后已在别处重新授权：直接改写，不再要 Token；授权早于跳过（凭据解不开）仍弹窗。
+    for (const [authorizedAt, dialog] of [['2026-12-12T02:00:03.000Z', false], ['2026-12-11T02:00:00.000Z', true]] as const) {
+      listMcpConnections.mockResolvedValue([{ ...connection, status: 'active', authorizedAt }])
+      const stale = mountList([{ ...jira, reason: 'needs_reauth' }])
+      await stale.get('[data-testid="mcp-skips"] button').trigger('click')
+      await flushPromises()
+      expect(stale.find('input[aria-label="Token"]').exists()).toBe(dialog)
+      expect(lines(stale)).toEqual([dialog ? 'Jira 需要重新授权，本次没有使用' : 'Jira 已授权，下次提问时使用'])
+    }
   })
 
   it('ASK-01: the question card sits under the run’s last reply and turns the answer into the next message', async () => {

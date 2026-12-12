@@ -131,13 +131,17 @@ export class PostgresMcpUserConnectionService implements McpUserConnectionStore 
 
   /** 断开：删除凭据引用，级联删除密文与授权。没有授权时不报错。 */
   async disconnect(userId: string, connectorId: string): Promise<McpUserConnection[]> {
-    const deleted = await this.database<{ id: string }[]>`
-      delete from credential_refs cr
-       using mcp_user_authorizations a
-       where a.tenant_id = cr.tenant_id and a.credential_ref_id = cr.id
-         and a.tenant_id = ${tenantId} and a.connector_id = ${connectorId} and a.user_id = ${userId}
-      returning cr.id
-    `
+    const deleted = await this.database.begin(async transaction => {
+      // 与保存先锁同一行：两者对授权与凭据引用的加锁顺序相反，不先排队会死锁。
+      await transaction`select 1 from users where tenant_id = ${tenantId} and id = ${userId} for no key update`
+      return transaction<{ id: string }[]>`
+        delete from credential_refs cr
+         using mcp_user_authorizations a
+         where a.tenant_id = cr.tenant_id and a.credential_ref_id = cr.id
+           and a.tenant_id = ${tenantId} and a.connector_id = ${connectorId} and a.user_id = ${userId}
+        returning cr.id
+      `
+    })
     if (deleted.length) await this.audit(userId, 'connector.mcp.user_disconnect', connectorId, 'success', '员工断开授权，已删除保存的个人 Token')
     return this.list(userId)
   }
@@ -145,8 +149,8 @@ export class PostgresMcpUserConnectionService implements McpUserConnectionStore 
   /** 会话详情：各 Run 当前 Attempt 没有加载的个人授权 Connector，只给发起员工本人看。 */
   async loadForRuns(runIds: string[], viewerUserId: string): Promise<McpSkipView[]> {
     if (!runIds.length) return []
-    const rows = await this.database<McpSkipView[]>`
-      select r.id as "runId", s.connector_id as "connectorId", c.name, s.reason,
+    const rows = await this.database<Array<Omit<McpSkipView, 'skippedAt'> & { skippedAt: Date }>>`
+      select r.id as "runId", s.connector_id as "connectorId", c.name, s.reason, s.created_at as "skippedAt",
              -- 只认这次跳过之后的授权：凭据解不开时授权仍为有效，但下次同样用不上，须重新授权。
              coalesce(a.status = 'active' and a.authorized_at > s.created_at, false) as authorized,
              (c.deleted_at is null and c.status <> 'disabled') as authorizable,
@@ -160,7 +164,7 @@ export class PostgresMcpUserConnectionService implements McpUserConnectionStore 
        where r.tenant_id = ${tenantId} and r.id = any(${runIds}) and r.requested_by = ${viewerUserId}
        order by r.created_at, c.name, c.id
     `
-    return [...rows]
+    return rows.map(row => ({ ...row, skippedAt: row.skippedAt.toISOString() }))
   }
 
   private async load(userId: string): Promise<Array<{ row: ConnectionRow; agents: string[] }>> {

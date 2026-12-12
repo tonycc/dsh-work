@@ -32,6 +32,8 @@ const props = withDefaults(defineProps<{
   /** 本人发送的消息（右侧）；由调用方按发送者与会话类型判定。 */
   isOwn: (message: ChatMessage) => boolean
   canFollowUp?: boolean
+  /** 是否为对话中最新的一段；单聊里较早的会话传 false，没有使用的应用只保留当时的事实。 */
+  latest?: boolean
   canRetry?: boolean
   /** 已在输入区引用的成果文件，对应卡片显示“已引用”。 */
   referencedFileIds?: string[]
@@ -39,7 +41,7 @@ const props = withDefaults(defineProps<{
   previewKey?: string | null
   /** 提问卡片的回答正在发送：按钮显示加载中，避免重复发送。 */
   answeringQuestions?: boolean
-}>(), { canFollowUp: false, canRetry: false, referencedFileIds: () => [], previewKey: null, answeringQuestions: false })
+}>(), { canFollowUp: false, latest: true, canRetry: false, referencedFileIds: () => [], previewKey: null, answeringQuestions: false })
 
 const authStore = useAuthStore()
 
@@ -272,7 +274,7 @@ function messageBadge(message: ChatMessage) {
         </ul>
       </div>
 
-      <McpSkipNotes :skips="mcpSkipsForMessage(message)" :latest="belongsToCurrentRun(message)" />
+      <McpSkipNotes :skips="mcpSkipsForMessage(message)" :latest="latest && belongsToCurrentRun(message)" />
 
       <div class="assistant-actions">
         <button type="button" aria-label="复制回答" @click="emit('copy-answer', message.content)">

@@ -41,7 +41,7 @@ test('UA-EMP-P0: 在“已连接的应用”授权、更换与断开个人 Token
 
   // 回答下方：未授权的给入口并就地授权，连不上的只说明。
   const run = mockTasks.find(item => item.id === 'run-260827-002')!
-  const skip = { runId: run.id, authorized: false, authorizable: true, scheduled: false }
+  const skip = { runId: run.id, skippedAt: new Date().toISOString(), authorized: false, authorizable: true, scheduled: false }
   await page.route(`**/api/workbench/v1/runs/${run.id}`, route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({
     data: {
       ...run, workspaceType: 'personal', requestedBy: 'U00001',

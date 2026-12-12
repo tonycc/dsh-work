@@ -454,6 +454,7 @@ watch(() => latestTask.value?.messages.at(-1)?.content.length, (length, previous
                 :task="segmentTask(segment)!"
                 :is-own="isOwn"
                 :can-follow-up="canFollowUp(segment)"
+                :latest="segment === newestSegment"
                 :can-retry="canRetry(segment)"
                 :referenced-file-ids="referencedArtifactFileIds"
                 :preview-key="previewKey"

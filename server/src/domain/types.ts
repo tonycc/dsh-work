@@ -61,6 +61,8 @@ export interface McpSkipView {
   connectorId: string
   name: string
   reason: McpSkipReason
+  /** 本次读取授权的时间；此后的授权下次可用。 */
+  skippedAt: string
   /** 查看者在这次跳过之后是否已授权：已授权则改为“下次提问时使用”。 */
   authorized: boolean
   /** Connector 仍启用，可以授权。 */

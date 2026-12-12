@@ -209,9 +209,10 @@ it('自定义测试问题未保存时不能开始验证', async () => {
 it('案例列出没有使用的个人授权 MCP，去授权在新标签页打开员工端', async () => {
   vi.spyOn(adminApi, 'getAgentRelease').mockResolvedValue({ agent, release: overview(validation([validationCase({
     mcpSkips: [
-      { connectorId: 'jira', name: 'Jira', reason: 'not_authorized' },
-      { connectorId: 'github', name: 'GitHub', reason: 'needs_reauth' },
-      { connectorId: 'wiki', name: 'Wiki', reason: 'unavailable' },
+      { connectorId: 'jira', name: 'Jira', reason: 'not_authorized', authorizable: true },
+      { connectorId: 'github', name: 'GitHub', reason: 'needs_reauth', authorizable: true },
+      { connectorId: 'wiki', name: 'Wiki', reason: 'unavailable', authorizable: true },
+      { connectorId: 'off', name: '旧系统', reason: 'not_authorized', authorizable: false },
     ],
   })])) })
   const wrapper = await mountView()
@@ -219,10 +220,16 @@ it('案例列出没有使用的个人授权 MCP，去授权在新标签页打开
     const rows = wrapper.findAll('[aria-label="本次没有使用的 MCP"] li')
     expect(rows.map(row => row.text().replace(/\s+/g, ' '))).toEqual([
       'Jira 未授权，本次没有使用 去授权', 'GitHub 需要重新授权，本次没有使用 重新授权', 'Wiki 暂时连不上，本次没有使用',
+      '旧系统 未授权，本次没有使用',
     ])
     const link = rows[0]!.get('a')
     expect(link.attributes('href')).toMatch(/\/settings\?section=connections$/)
     expect(link.attributes('target')).toBe('_blank')
+
+    useAuthStore().$patch({ permissions: ['agent:read'] })
+    await flushPromises()
+    expect(wrapper.findAll('[aria-label="本次没有使用的 MCP"] li')).toHaveLength(4)
+    expect(wrapper.find('[aria-label="本次没有使用的 MCP"] a').exists()).toBe(false)
   } finally {
     wrapper.unmount()
   }

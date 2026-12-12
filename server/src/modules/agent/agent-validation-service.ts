@@ -56,7 +56,7 @@ export interface ValidationCase {
   startedAt: string | null
   finishedAt: string | null
   /** 没有加载的员工个人授权 MCP（MCP 员工个人授权方案 5.2）：按操作人自己的授权加载（UA7）。 */
-  mcpSkips: Array<{ connectorId: string; name: string; reason: McpSkipReason }>
+  mcpSkips: Array<{ connectorId: string; name: string; reason: McpSkipReason; authorizable: boolean }>
 }
 
 export interface AgentValidation {
@@ -835,7 +835,8 @@ export class PostgresAgentValidationService {
     const byAttempt = new Map<string, ValidationCase['mcpSkips']>()
     if (!attemptIds.length) return byAttempt
     const rows = await this.database<Array<ValidationCase['mcpSkips'][number] & { attemptId: string }>>`
-      select s.attempt_id as "attemptId", s.connector_id as "connectorId", c.name, s.reason
+      select s.attempt_id as "attemptId", s.connector_id as "connectorId", c.name, s.reason,
+             (c.deleted_at is null and c.status <> 'disabled') as authorizable
         from mcp_attempt_skips s
         join connectors c on c.tenant_id = s.tenant_id and c.id = s.connector_id
        where s.tenant_id = ${tenantId} and s.attempt_id = any(${attemptIds})

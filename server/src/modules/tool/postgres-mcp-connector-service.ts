@@ -713,6 +713,8 @@ export class PostgresMcpConnectorService implements McpScopePort {
     const loaded = new Map<string, McpRuntimeConnection>()
     if (!pins.length) return loaded
     const userId = manifest.user_context.user_id
+    // 跳过记录的时间取读取授权之前：员工在检查期间（最长 5 秒）换好的 Token 晚于它，才算跳过之后的授权。
+    const [{ checkedAt }] = await this.database<[{ checkedAt: string }]>`select clock_timestamp()::text as "checkedAt"`
     const authorizations = new Map((await this.database<PersonalAuthorizationRow[]>`
       select a.connector_id as "connectorId", a.status, a.credential_ref_id as "credentialRefId"
         from mcp_user_authorizations a
@@ -760,9 +762,9 @@ export class PostgresMcpConnectorService implements McpScopePort {
       }
       for (const [connectorId, reason] of skips) {
         await transaction`
-          insert into mcp_attempt_skips (tenant_id, attempt_id, connector_id, reason)
-          values (${tenantId}, ${manifest.attempt_id}, ${connectorId}, ${reason})
-          on conflict (tenant_id, attempt_id, connector_id) do update set reason = excluded.reason, created_at = now()
+          insert into mcp_attempt_skips (tenant_id, attempt_id, connector_id, reason, created_at)
+          values (${tenantId}, ${manifest.attempt_id}, ${connectorId}, ${reason}, ${checkedAt}::text::timestamptz)
+          on conflict (tenant_id, attempt_id, connector_id) do update set reason = excluded.reason, created_at = excluded.created_at
         `
       }
     })
