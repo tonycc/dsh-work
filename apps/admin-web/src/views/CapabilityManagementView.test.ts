@@ -1,4 +1,4 @@
-import ElementPlus, { ElNotification } from 'element-plus'
+import ElementPlus, { ElDrawer, ElMessage, ElMessageBox, ElNotification } from 'element-plus'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
@@ -354,6 +354,62 @@ describe('Skill installation sibling tab', () => {
     await save.trigger('click')
     await flushPromises()
     expect(update).toHaveBeenCalledWith('connector-mcp-jira', '联系 IT 申请')
+  })
+
+  it('drops an unsaved instructions draft when another connector is opened or the detail is reopened (UA-S1b)', async () => {
+    const { wrapper, content } = await render(true, '/connectors')
+    const jira = personalMcp()
+    jira.mcp!.tokenInstructions = ''
+    const github = { ...personalMcp(), id: 'connector-mcp-github', name: 'GitHub' }
+    github.mcp = { ...github.mcp!, tokenInstructions: '' }
+    content.connectors.push(jira, github)
+    vi.spyOn(content, 'getMcpInvocationAudits').mockResolvedValue([])
+    await flushPromises()
+    const open = async (name: string) => {
+      await wrapper.findAll('.el-table__row').find(row => row.text().includes(name))!.get('[data-action="view-connector"]').trigger('click')
+      await flushPromises()
+    }
+    const field = () => wrapper.get('textarea[aria-labelledby="token-instructions-title"]')
+    const draft = () => (field().element as HTMLTextAreaElement).value
+
+    await open('Jira')
+    await field().setValue('只给 Jira 的方法')
+    expect(draft()).toBe('只给 Jira 的方法')
+    await open('GitHub')
+    expect(draft()).toBe('')
+    expect(wrapper.get('[data-action="save-token-instructions"]').attributes('disabled')).toBeDefined()
+
+    await field().setValue('未保存')
+    // 关闭动画在测试中被替换，直接发出抽屉离场后的关闭事件。
+    wrapper.findAllComponents(ElDrawer)[0]!.vm.$emit('update:modelValue', false)
+    await flushPromises()
+    await open('GitHub')
+    expect(draft()).toBe('')
+  })
+
+  it('words delete and enable for personal authorization and checks nothing when only personal connectors exist (UA-S1b)', async () => {
+    const { wrapper, content } = await render(true, '/connectors')
+    content.connectors.push({ ...personalMcp(), status: 'disabled' })
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValue('cancel')
+    const success = vi.spyOn(ElMessage, 'success')
+    const info = vi.spyOn(ElMessage, 'info')
+    const check = vi.spyOn(content, 'checkConnector')
+    await flushPromises()
+
+    const dropdown = wrapper.getComponent('.el-dropdown-stub') as VueWrapper
+    for (const command of ['delete', 'status']) {
+      (dropdown.vm.$attrs['onCommand'] as (value: string) => void)(command)
+      await flushPromises()
+    }
+    expect(confirm.mock.calls[0]![0]).toContain('所有员工对它的个人授权')
+    expect(confirm.mock.calls[0]![0]).not.toContain('Bearer')
+    expect(confirm.mock.calls[1]![0]).not.toContain('能力摘要')
+
+    await wrapper.get('[data-action="refresh-connectors"]').trigger('click')
+    await flushPromises()
+    expect(check).not.toHaveBeenCalled()
+    expect(success).not.toHaveBeenCalled()
+    expect(info).toHaveBeenCalledWith('没有需要检查的连接器')
   })
 
   it('registers a personal-token connector without a connection test (UA-S1b)', async () => {

@@ -167,7 +167,7 @@ export class PostgresMcpConnectorService implements McpScopePort {
     const id = `connector-mcp-${randomUUID()}`
     if (!input.scopeDescription.trim()) throw stateConflict('整体权限范围不能为空')
     if (input.authType === 'user_token') return this.registerPersonalMcpConnector(input, id, actor.id)
-    if (input.tokenInstructions?.trim()) throw invalidMcpConnectionInput('只有员工个人 Token 的 MCP 可以填写获取 Token 的方法')
+    if (input.tokenInstructions) throw invalidMcpConnectionInput('只有员工个人 Token 的 MCP 可以填写获取 Token 的方法')
     const inspected = await this.inspectRegistrationInput({ ...input, authType: input.authType }, id)
     const digest = mcpCapabilityDigest(inspected.capabilities)
 
@@ -224,7 +224,7 @@ export class PostgresMcpConnectorService implements McpScopePort {
     try { endpoint = normalizeMcpEndpoint(input.endpoint) }
     catch (cause) { throw invalidMcpConnectionInput(cause instanceof Error ? cause.message : 'MCP 服务地址无效') }
     if (input.bearerToken) throw invalidMcpConnectionInput('员工个人 Token 的 MCP 不能提交共享 Token')
-    const tokenInstructions = normalizeTokenInstructions(input.tokenInstructions)
+    const tokenInstructions = normalizeTokenInstructions(input.tokenInstructions ?? '')
     const serverName = createMcpServerName(name, id)
     await this.database.begin(async transaction => {
       await transaction`
@@ -965,8 +965,9 @@ function toConnectorDefinition(row: McpConnectorRow): ConnectorDefinition {
 
 const tokenInstructionsMaxLength = 2000
 
-function normalizeTokenInstructions(value: string | undefined) {
-  const text = (value ?? '').trim()
+function normalizeTokenInstructions(value: unknown) {
+  if (typeof value !== 'string') throw invalidMcpConnectionInput('获取 Token 的方法必须是文本')
+  const text = value.trim()
   if (text.length > tokenInstructionsMaxLength) {
     throw invalidMcpConnectionInput(`获取 Token 的方法不能超过 ${tokenInstructionsMaxLength} 字`)
   }

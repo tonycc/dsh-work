@@ -184,7 +184,10 @@ const selectedPersonalConnector = computed(() => {
   return connector && isPersonalMcp(connector) ? connector : undefined
 })
 const tokenInstructionsDraft = ref('')
-watch(() => selectedPersonalConnector.value?.mcp?.tokenInstructions, (value) => { tokenInstructionsDraft.value = value ?? '' }, { immediate: true })
+// 切换连接器、保存后与重新打开详情时，草稿回到已保存的内容。
+watch([() => selectedPersonalConnector.value?.id, () => selectedPersonalConnector.value?.mcp?.tokenInstructions, detailOpen], ([, value]) => {
+  tokenInstructionsDraft.value = value ?? ''
+}, { immediate: true })
 const tokenInstructionsChanged = computed(() => tokenInstructionsDraft.value.trim() !== (selectedPersonalConnector.value?.mcp?.tokenInstructions ?? ''))
 const { currentPage: skillPage, pagedItems: pagedSkills } =
   useListPagination(filteredSkills, { resetOn: query })
@@ -598,7 +601,8 @@ async function toggleMcpConnector(connector: ConnectorDefinition) {
   const disabling = connector.status !== 'disabled'
   try {
     await ElMessageBox.confirm(
-      disabling ? '停用后，所有 Agent 的新运行和在途调用都会被拒绝。' : '仅能力摘要仍与当前发现记录一致时才能重新启用。',
+      disabling ? '停用后，所有 Agent 的新运行和在途调用都会被拒绝。'
+        : isPersonalMcp(connector) ? '启用后，已授权员工的新运行可以使用该连接器。' : '仅能力摘要仍与当前发现记录一致时才能重新启用。',
       `${disabling ? '停用' : '启用'}“${connector.name}”？`,
       { confirmButtonText: `确认${disabling ? '停用' : '启用'}`, cancelButtonText: '取消', type: 'warning' },
     )
@@ -614,7 +618,9 @@ async function toggleMcpConnector(connector: ConnectorDefinition) {
 async function deleteMcpConnector(connector: ConnectorDefinition) {
   try {
     await ElMessageBox.confirm(
-      '删除后会立即停止所有 Agent 使用该连接器，并销毁该连接器独占的 Bearer 凭据；能力快照和调用审计继续保留。此操作不能从管理页面恢复。',
+      isPersonalMcp(connector)
+        ? '删除后会立即停止所有 Agent 使用该连接器，并永久删除所有员工对它的个人授权和已保存的 Token；调用审计继续保留。此操作不能恢复。'
+        : '删除后会立即停止所有 Agent 使用该连接器，并销毁该连接器独占的 Bearer 凭据；能力快照和调用审计继续保留。此操作不能从管理页面恢复。',
       `删除“${connector.name}”？`,
       { confirmButtonText: '确认删除', cancelButtonText: '取消', type: 'warning' },
     )
@@ -636,11 +642,14 @@ function handleMcpMoreCommand(command: string, connector: ConnectorDefinition) {
 }
 
 async function refreshHealth() {
+  const checkable = contentStore.connectors.filter(connector => !isPersonalMcp(connector))
+  if (!checkable.length) {
+    ElMessage.info('没有需要检查的连接器')
+    return
+  }
   healthRefreshing.value = true
   try {
-    const results = await Promise.all(contentStore.connectors
-      .filter(connector => !isPersonalMcp(connector))
-      .map((connector) => contentStore.checkConnector(connector.id)))
+    const results = await Promise.all(checkable.map((connector) => contentStore.checkConnector(connector.id)))
     const unavailable = results.filter(connectorNeedsRecovery)
     const disabledCount = results.filter(connector => connector.status === 'disabled').length
     if (unavailable.length) ElNotification.error({
@@ -908,7 +917,7 @@ onMounted(() => {
           <el-input v-model="tokenInstructionsDraft" type="textarea" :rows="3" maxlength="2000" aria-labelledby="token-instructions-title" class="capability-detail__visibility-reason" />
           <el-button size="small" type="primary" :disabled="!tokenInstructionsChanged" :loading="actionLoading === `mcp-token-instructions:${selectedPersonalConnector.id}`" data-action="save-token-instructions" @click="saveTokenInstructions">保存</el-button>
         </template>
-        <p v-else>{{ selectedPersonalConnector.mcp?.tokenInstructions || '—' }}</p>
+        <p v-else class="capability-detail__multiline">{{ selectedPersonalConnector.mcp?.tokenInstructions || '—' }}</p>
       </section>
       <section v-if="detailType === 'skill' && skillDetailTab === 'config' && selectedSkill && builtinScenarioOptions.length" class="capability-detail__coverage" aria-labelledby="skill-coverage-title">
         <h3 id="skill-coverage-title">覆盖内置场景</h3>
@@ -1024,6 +1033,7 @@ onMounted(() => {
 .capability-detail__hint { margin: 0; color: var(--color-text-secondary); font-size: var(--font-size-caption); }
 .capability-detail__coverage { display: grid; justify-items: start; gap: 10px; margin-top: 20px; padding: 14px; border: 1px solid var(--color-border); border-radius: var(--radius-card); }
 .capability-detail__coverage h3 { margin: 0; color: var(--color-text-heading); font-size: var(--font-size-caption); }
+.capability-detail__coverage p.capability-detail__multiline { white-space: pre-wrap; overflow-wrap: anywhere; }
 .capability-detail__coverage p { margin: 0; color: var(--color-text-secondary); font-size: var(--font-size-badge); line-height: 1.6; }
 .capability-detail__visibility-roles, .capability-detail__visibility-reason { width: min(100%, 420px); }
 .builtin-skills { padding: 18px 0 4px; border-top: 1px solid var(--color-border); }

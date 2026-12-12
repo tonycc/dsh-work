@@ -362,6 +362,13 @@ test('UA-S1b 管理端登记员工个人 Token：不连接服务、不写健康�
   const updated = await service.updateMcpTokenInstructions({ connectorId: registered.id, tokenInstructions: ' 联系管理员 ', actor: adminId })
   assert.equal(updated.mcp?.tokenInstructions, '联系管理员')
   await assert.rejects(service.updateMcpTokenInstructions({ connectorId: registered.id, tokenInstructions: 'x'.repeat(2001), actor: adminId }), /不能超过 2000 字/)
+  // 缺少字段或不是文本：拒绝，已保存的内容不变。
+  for (const value of [undefined, null, 1]) {
+    await assert.rejects(service.updateMcpTokenInstructions({
+      connectorId: registered.id, tokenInstructions: value as unknown as string, actor: adminId,
+    }), /必须是文本/)
+  }
+  assert.equal((await service.getMcpConnectors()).find(item => item.id === registered.id)?.mcp?.tokenInstructions, '联系管理员')
 
   await assert.rejects(service.registerMcpConnector({
     name: '带共享 Token', endpoint: `${mcpBase}/mcp`, authType: 'user_token', bearerToken: 'shared', scopeDescription: '范围', actor: adminId,
