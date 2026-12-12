@@ -207,6 +207,18 @@
 
 2026-12-10 由 MCP 员工个人授权方案 UA9 取消，开关、调用上下文请求头与 `mcp_attempt_call_contexts` 已删除（UA-S0，迁移 0176）；调用审计中的 `call_context` 只保留历史记录。
 
+### UA-EMP-P0 员工授权自己的个人 Token 与回答下方入口
+
+**优先级：** P0 · **角色：** 普通员工 · **运行层级：** P0 浏览器冒烟（内存授权、会话详情用接口替身）；隔离 PostgreSQL 集成<br>
+**前置数据：** 一个员工个人 Token 的 Connector，有员工能用的 Agent 选用它<br>
+**spec：** `e2e/personal-workbench.spec.ts`、`server/src/infrastructure/postgres/mcp-user-authorization.integration.test.ts`、`apps/workbench-web/src/components/McpConnectionsSection.test.ts`、`apps/workbench-web/src/components/conversation/conversation-components.test.ts`
+
+1. “用户中心 › 已连接的应用”列出应用、哪些 AI 同事使用与授权状态；授权窗口显示管理员填写的获取方法与授权后哪些 AI 同事能以本人身份操作。
+2. 被服务拒绝的 Token 不保存，窗口内说明原因；通过后状态变为“已授权”，可更换 Token 或断开，断开前确认。
+3. 回答下方逐个列出本次没有使用的应用：未授权或需要重新授权的就地弹出授权窗口，授权后改为“下次提问时使用”（定时任务为“下次执行时使用”）；连不上的只说明、不给入口。
+
+**验收：** Token 不回显、不进审计；无效与连不上都不保存，更换失败时原 Token 保留；其他员工看不到本人的跳过与授权。P0 通过不代表真实服务与 DSH 通过。
+
 ### PF-MCP-P2 真实 MCP 与 DSH 发布前验收
 
 **优先级：** P0（发布门禁）

@@ -2,6 +2,7 @@ import { tenantId } from '../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
+import type { McpSkipReason } from '../../domain/types.ts'
 import { requireAdminModuleActor } from '../authorization/admin-actor.ts'
 import { assertAgentCapabilityWithinActor } from './agent-access-service.ts'
 import type { PostgresSkillService } from '../skill/postgres-skill-service.ts'
@@ -54,6 +55,8 @@ export interface ValidationCase {
   verdictAt: string | null
   startedAt: string | null
   finishedAt: string | null
+  /** 没有加载的员工个人授权 MCP（MCP 员工个人授权方案 5.2）：按操作人自己的授权加载（UA7）。 */
+  mcpSkips: Array<{ connectorId: string; name: string; reason: McpSkipReason; authorizable: boolean }>
 }
 
 export interface AgentValidation {
@@ -828,8 +831,25 @@ export class PostgresAgentValidationService {
     `
   }
 
+  private async mcpSkips(attemptIds: string[]): Promise<Map<string, ValidationCase['mcpSkips']>> {
+    const byAttempt = new Map<string, ValidationCase['mcpSkips']>()
+    if (!attemptIds.length) return byAttempt
+    const rows = await this.database<Array<ValidationCase['mcpSkips'][number] & { attemptId: string }>>`
+      select s.attempt_id as "attemptId", s.connector_id as "connectorId", c.name, s.reason,
+             (c.deleted_at is null and c.status <> 'disabled') as authorizable
+        from mcp_attempt_skips s
+        join connectors c on c.tenant_id = s.tenant_id and c.id = s.connector_id
+       where s.tenant_id = ${tenantId} and s.attempt_id = any(${attemptIds})
+       order by c.name, c.id
+    `
+    for (const { attemptId, ...skip } of rows) byAttempt.set(attemptId, [...(byAttempt.get(attemptId) ?? []), skip])
+    return byAttempt
+  }
+
   private async toValidation(row: ValidationRow): Promise<AgentValidation> {
-    const cases = (await this.caseRows(row.id)).map(toCase)
+    const rows = await this.caseRows(row.id)
+    const skips = await this.mcpSkips(rows.flatMap(item => item.attemptId ? [item.attemptId] : []))
+    const cases = rows.map(item => toCase(item, skips.get(item.attemptId ?? '') ?? []))
     return {
       id: row.id,
       agentId: row.agentId,
@@ -872,7 +892,7 @@ function caseOutcome(result: ReleaseTrialResult): {
   return { status: 'failed', checks, error: result.errorCode ? `执行失败（${result.errorCode}）` : '执行失败' }
 }
 
-function toCase(row: CaseRow): ValidationCase {
+function toCase(row: CaseRow, mcpSkips: ValidationCase['mcpSkips']): ValidationCase {
   const finished = !['queued', 'running'].includes(row.status)
   return {
     id: row.id,
@@ -897,5 +917,6 @@ function toCase(row: CaseRow): ValidationCase {
     verdictAt: iso(row.verdictAt),
     startedAt: iso(row.startedAt),
     finishedAt: iso(row.finishedAt),
+    mcpSkips,
   }
 }

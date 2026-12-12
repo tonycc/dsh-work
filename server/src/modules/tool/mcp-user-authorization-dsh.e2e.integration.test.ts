@@ -11,7 +11,7 @@
  *
  * 与 `src/infrastructure/postgres/mcp-user-authorization.integration.test.ts` 的分工：后者直接调用服务方法核对
  * 解析、认证判定与跳过记录；本文件核对真实入口的运行场景判断，以及真实 DSH 对个人授权服务的工具放行与
- * `failOnStartupError: false`。回答下方入口与保存时校验在 UA-S1c 补充。
+ * `failOnStartupError: false`。回答下方入口与保存时校验见 `mcp-user-authorization.integration.test.ts`。
  */
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -378,7 +378,7 @@ describe('UA-S1 P1：受控真实 DSH 按发起人加载员工个人 Token 的 C
     if (directory) await rm(directory, { recursive: true, force: true })
   })
 
-  /** 员工保存个人 Token：员工端在 UA-S1c，这里直接写表。 */
+  /** 员工保存个人 Token：保存与校验另有集成测试，这里直接写表。 */
   async function authorize(userId: string, token: string) {
     const credentialRefId = `credential-mcp-user-${randomUUID()}`
     await disposable.client.begin(async transaction => {

@@ -28,7 +28,7 @@ function validationCase(position: number, overrides: Record<string, unknown> = {
     status: 'succeeded', runId: `run-${position + 1}`, attemptId: `attempt-${position + 1}`, runCount: 1,
     checks: passedChecks, output: '符合预期的回答', error: null,
     verdict: null as 'passed' | 'failed' | null, verdictNote: null as string | null, verdictBy: null, verdictAt: null,
-    startedAt: '2026-10-16T00:00:00.000Z', finishedAt: '2026-10-16T00:00:05.000Z',
+    startedAt: '2026-10-16T00:00:00.000Z', finishedAt: '2026-10-16T00:00:05.000Z', mcpSkips: [],
     ...overrides,
   }
 }

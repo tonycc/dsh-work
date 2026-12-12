@@ -321,6 +321,12 @@ const ENTRIES: Record<string, Entry> = {
     advice: '在 MCP 连接器页核对地址与凭据，确认服务器能访问该地址后重新测试。',
     links: [CONNECTORS],
   },
+  MCP_SERVICE_UNREACHABLE: {
+    name: '授权时 MCP 服务连不上',
+    cause: '员工保存个人 Token 时，平台无法连上该服务，Token 没有保存；常见为地址不对、服务未启动或平台服务器访问不到。',
+    advice: '在 MCP 连接器页核对地址，确认平台服务器能直接访问该服务后，请员工重新授权。',
+    links: [CONNECTORS],
+  },
   SKILL_DEPENDENCIES_UNAVAILABLE: {
     name: 'Skill 依赖未就绪',
     cause: 'Skill 声明的 Python 依赖尚未配置并通过验证，因此不能发布。',

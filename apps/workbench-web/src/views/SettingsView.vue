@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import { workbenchApi } from '@/api/client'
 import PageHeader from '@/components/PageHeader.vue'
 import DingTalkSettingsSection from '@/components/DingTalkSettingsSection.vue'
+import McpConnectionsSection from '@/components/McpConnectionsSection.vue'
 import { User } from '@element-plus/icons-vue'
 
 import { roleLabels, useAuthStore } from '@/stores/auth'
@@ -35,6 +36,8 @@ onMounted(() => { void loadPolicy() })
           <div><dt>角色</dt><dd>{{ roleLabels[authStore.user.role] }}</dd></div>
         </dl>
       </section>
+
+      <McpConnectionsSection />
 
       <DingTalkSettingsSection v-if="!authStore.inAndroidApp" />
 

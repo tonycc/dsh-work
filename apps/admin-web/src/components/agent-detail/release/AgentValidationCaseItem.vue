@@ -5,6 +5,7 @@ import { AssistantMessageContent, StatusTag } from '@dsh-work/ui-core'
 import { AGENT_RELEASE_LIMITS } from '@/composables/use-agent-draft'
 import type { ValidationCase, ValidationCaseSource, ValidationChecks } from '@/types/domain'
 import { formatDateTime } from '@/utils/format'
+import { workbenchConnectionsUrl } from '@/utils/workbench-url'
 
 /** 单个验证案例：机器检查、回答（按 Markdown 显示）、运行详情与人工判定。 */
 const props = defineProps<{
@@ -36,6 +37,12 @@ const checkLabels: Array<[keyof ValidationChecks, string]> = [
   ['executionSucceeded', '执行成功'],
   ['outputNonEmpty', '回答非空'],
 ]
+
+const skipStates: Record<ValidationCase['mcpSkips'][number]['reason'], string> = {
+  not_authorized: '未授权',
+  needs_reauth: '需要重新授权',
+  unavailable: '暂时连不上',
+}
 
 const rejecting = ref(false)
 const rejectNote = ref('')
@@ -88,6 +95,12 @@ defineExpose({ reset: cancel })
       <div v-if="item.output" class="case-item__output" role="region" :aria-label="`案例 ${item.position + 1} 的回答`" tabindex="0">
         <AssistantMessageContent :text="item.output" />
       </div>
+      <ul v-if="item.mcpSkips.length" class="case-item__skips" aria-label="本次没有使用的 MCP">
+        <li v-for="skip in item.mcpSkips" :key="skip.connectorId">
+          {{ skip.name }} {{ skipStates[skip.reason] }}，本次没有使用
+          <a v-if="canEdit && skip.authorizable && skip.reason !== 'unavailable'" :href="workbenchConnectionsUrl()" target="_blank" rel="noopener">{{ skip.reason === 'needs_reauth' ? '重新授权' : '去授权' }}</a>
+        </li>
+      </ul>
       <p v-if="item.error" class="case-item__error">{{ item.error }}</p>
       <p v-if="item.verdict === 'failed' && item.verdictNote" class="case-item__note">不通过原因：{{ item.verdictNote }}</p>
       <details class="case-item__details">
@@ -134,6 +147,8 @@ defineExpose({ reset: cancel })
 .machine-checks--passed { color: var(--color-success); }
 .machine-checks--failed { color: var(--color-danger); }
 .case-item__output { max-height: 360px; padding: 10px 12px; overflow: auto; border-radius: var(--radius-button); color: var(--color-text-primary); background: var(--color-bg-subtle); font-size: var(--font-size-caption); line-height: 1.6; overflow-wrap: anywhere; }
+.case-item__skips { display: grid; gap: 4px; margin: 8px 0 0; padding: 0; list-style: none; color: var(--color-text-secondary); font-size: var(--font-size-badge); overflow-wrap: anywhere; }
+.case-item__skips a { margin-left: 6px; color: var(--color-primary); }
 .case-item__error { margin: 8px 0 0; color: var(--color-danger); font-size: var(--font-size-badge); overflow-wrap: anywhere; }
 .case-item__note { margin: 8px 0 0; color: var(--color-text-secondary); font-size: var(--font-size-badge); }
 .case-item__details { margin-top: 8px; font-size: var(--font-size-badge); }

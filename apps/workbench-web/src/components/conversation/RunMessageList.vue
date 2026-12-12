@@ -10,6 +10,7 @@ import AgentRecommendationCards from './AgentRecommendationCards.vue'
 import SkillDraftCards from './SkillDraftCards.vue'
 import UserQuestionCards from './UserQuestionCards.vue'
 import PlanCards from './PlanCards.vue'
+import McpSkipNotes from './McpSkipNotes.vue'
 import RunProgressCard from './RunProgressCard.vue'
 import RunProgressSummary from './RunProgressSummary.vue'
 import { resultOutcomeLabels, useRunProgress } from '@/composables/useRunProgress'
@@ -31,6 +32,8 @@ const props = withDefaults(defineProps<{
   /** 本人发送的消息（右侧）；由调用方按发送者与会话类型判定。 */
   isOwn: (message: ChatMessage) => boolean
   canFollowUp?: boolean
+  /** 是否为对话中最新的一段；单聊里较早的会话传 false，没有使用的应用只保留当时的事实。 */
+  latest?: boolean
   canRetry?: boolean
   /** 已在输入区引用的成果文件，对应卡片显示“已引用”。 */
   referencedFileIds?: string[]
@@ -38,7 +41,7 @@ const props = withDefaults(defineProps<{
   previewKey?: string | null
   /** 提问卡片的回答正在发送：按钮显示加载中，避免重复发送。 */
   answeringQuestions?: boolean
-}>(), { canFollowUp: false, canRetry: false, referencedFileIds: () => [], previewKey: null, answeringQuestions: false })
+}>(), { canFollowUp: false, latest: true, canRetry: false, referencedFileIds: () => [], previewKey: null, answeringQuestions: false })
 
 const authStore = useAuthStore()
 
@@ -164,6 +167,14 @@ function skippedArtifactsForMessage(message: ChatMessage) {
   return task.value.result.pendingItems.filter(item => item.kind === 'artifact_skipped').map(item => item.message)
 }
 
+/** 该 Run 没有加载的个人授权应用，列在最后一条助手回复下（MCP 员工个人授权方案 5.2）；本轮结束后才显示。 */
+function mcpSkipsForMessage(message: ChatMessage) {
+  if (message.role !== 'assistant' || !message.runId) return NONE
+  if (lastAssistantIdByRun.value.get(message.runId) !== message.id) return NONE
+  if (belongsToCurrentRun(message) && !isTerminalRun.value) return NONE
+  return (task.value.mcpSkips ?? []).filter(item => item.runId === message.runId)
+}
+
 /**
  * 历史轮次的结果说明：停止或失败、没有任何回复的较早一轮，在其问题下留一行说明；
  * 本轮的停止与失败仍由下方的卡片说明，这里不重复。
@@ -262,6 +273,8 @@ function messageBadge(message: ChatMessage) {
           <li v-for="line in skippedArtifactsForMessage(message)" :key="line">{{ line }}</li>
         </ul>
       </div>
+
+      <McpSkipNotes :skips="mcpSkipsForMessage(message)" :latest="latest && belongsToCurrentRun(message)" />
 
       <div class="assistant-actions">
         <button type="button" aria-label="复制回答" @click="emit('copy-answer', message.content)">

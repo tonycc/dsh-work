@@ -1,7 +1,7 @@
 import { tenantId } from '../../domain/tenant.ts'
 import { createHash, randomUUID } from 'node:crypto'
 
-import type { AgentMcpScope, ConnectorDefinition, McpConnectionTestResult, McpConnectorDeletionResult, McpInvocationAudit, McpReconciliationItem, McpReconciliationPage, RegisterMcpConnectorInput, TestMcpConnectionInput } from '../../domain/types.ts'
+import type { AgentMcpScope, ConnectorDefinition, McpConnectionTestResult, McpConnectorDeletionResult, McpInvocationAudit, McpReconciliationItem, McpReconciliationPage, McpSkipReason, RegisterMcpConnectorInput, TestMcpConnectionInput } from '../../domain/types.ts'
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
 import type { AuditTrail } from '../../domain/audit-trail.ts'
 import { authorizationDenied } from '../../domain/authorization-errors.ts'
@@ -79,8 +79,6 @@ interface PersonalAuthorizationRow {
   status: 'active' | 'needs_reauth'
   credentialRefId: string
 }
-
-type McpSkipReason = 'not_authorized' | 'needs_reauth' | 'unavailable'
 
 export class PostgresMcpConnectorService implements McpScopePort {
   private readonly database: DatabaseClient
@@ -715,6 +713,8 @@ export class PostgresMcpConnectorService implements McpScopePort {
     const loaded = new Map<string, McpRuntimeConnection>()
     if (!pins.length) return loaded
     const userId = manifest.user_context.user_id
+    // 跳过记录的时间取读取授权之前：员工在检查期间（最长 5 秒）换好的 Token 晚于它，才算跳过之后的授权。
+    const [{ checkedAt }] = await this.database<[{ checkedAt: string }]>`select clock_timestamp()::text as "checkedAt"`
     const authorizations = new Map((await this.database<PersonalAuthorizationRow[]>`
       select a.connector_id as "connectorId", a.status, a.credential_ref_id as "credentialRefId"
         from mcp_user_authorizations a
@@ -762,9 +762,9 @@ export class PostgresMcpConnectorService implements McpScopePort {
       }
       for (const [connectorId, reason] of skips) {
         await transaction`
-          insert into mcp_attempt_skips (tenant_id, attempt_id, connector_id, reason)
-          values (${tenantId}, ${manifest.attempt_id}, ${connectorId}, ${reason})
-          on conflict (tenant_id, attempt_id, connector_id) do update set reason = excluded.reason, created_at = now()
+          insert into mcp_attempt_skips (tenant_id, attempt_id, connector_id, reason, created_at)
+          values (${tenantId}, ${manifest.attempt_id}, ${connectorId}, ${reason}, ${checkedAt}::text::timestamptz)
+          on conflict (tenant_id, attempt_id, connector_id) do update set reason = excluded.reason, created_at = excluded.created_at
         `
       }
     })
@@ -994,7 +994,7 @@ function normalizeMcpEndpoint(value: string) {
   return endpoint.toString()
 }
 
-function mcpCredentialStoreUnavailable() {
+export function mcpCredentialStoreUnavailable() {
   return Object.assign(
     new Error('MCP 加密凭据存储不可用：请配置 DSH_CREDENTIAL_MASTER_KEY 并重启服务'),
     { status: 503 as const, code: 'MCP_CREDENTIAL_STORE_UNAVAILABLE' },

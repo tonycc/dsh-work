@@ -1,7 +1,8 @@
 /**
  * MCP 员工个人授权方案 UA-S1（S1a 数据与运行时）：员工个人 Token 的 Connector 在哪些运行中固定、
  * Worker 启动时按员工解析与认证判定、跳过记录，以及删除 Connector 与员工停用时作废凭据。
- * 运行时用例直接写表构造 Connector 与员工授权（员工保存 Token 随 S1c）；管理端登记、检查拒绝与获取方法见 S1b 用例。
+ * 运行时用例直接写表构造 Connector 与员工授权；管理端登记、检查拒绝与获取方法见 S1b 用例；
+ * 员工查看、保存、更换与断开授权，以及回答下方与发布验证结果中的跳过列表见 S1c 用例。
  * 真实 DSH 下的加载与工具放行见 `mcp-user-authorization-dsh.e2e.integration.test.ts`。
  */
 import assert from 'node:assert/strict'
@@ -9,12 +10,19 @@ import { randomUUID } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import { after, before, test } from 'node:test'
 
+import { listAgentMcpUsage } from '../../modules/agent/agent-workbench-directory.ts'
+import { PostgresAgentService } from '../../modules/agent/postgres-agent-service.ts'
+import { PostgresAgentValidationService } from '../../modules/agent/agent-validation-service.ts'
 import { loadsPersonalMcp } from '../../modules/agent/agent-runtime-snapshot.ts'
 import { loadIdentityConfiguration } from '../../modules/identity/config.ts'
 import { LocalAuthService } from '../../modules/identity/local-auth-service.ts'
 import type { McpConnectionSnapshot, RuntimeManifest } from '../../modules/runtime/runtime-types.ts'
 import { PostgresEncryptedCredentialStore } from '../../modules/tool/postgres-encrypted-credential-store.ts'
 import { PostgresMcpConnectorService } from '../../modules/tool/postgres-mcp-connector-service.ts'
+import { PostgresMcpUserConnectionService } from '../../modules/tool/mcp-user-connection-service.ts'
+import { PostgresConversationRepository } from '../../modules/workbench/application/postgres-conversation-repository.ts'
+import { fixtureAgentSpec } from '../../testing/agent-spec-fixture.ts'
+import { grantRoleVisibility } from '../../testing/visibility-fixture.ts'
 import { createThrowawayDatabase, type ThrowawayDatabase } from './test-database.ts'
 
 const tenantId = 'tenant-dsh-work'
@@ -284,7 +292,7 @@ test('UA-S1 认证判定发现无效时只标记本次检查所用的凭据：�
         `
         await credentialSecrets.create(transaction, { tenantId, credentialRefId: newCredential, bearerToken: 'stateless-dave', actorId: dave })
         await transaction`
-          update mcp_user_authorizations set credential_ref_id = ${newCredential}, status = 'active'
+          update mcp_user_authorizations set credential_ref_id = ${newCredential}, status = 'active', authorized_at = now()
            where tenant_id = ${tenantId} and connector_id = ${github.id} and user_id = ${dave}
         `
         await transaction`delete from credential_refs where tenant_id = ${tenantId} and id = ${oldCredential}`
@@ -295,6 +303,9 @@ test('UA-S1 认证判定发现无效时只标记本次检查所用的凭据：�
   assert.deepEqual(await slowService.resolveRuntimeConnections(manifest), [])
   assert.deepEqual(await skipsOf(manifest.attempt_id), { [github.id]: 'needs_reauth' })
   assert.equal((await authorizationOf(github.id, dave))?.status, 'active')
+  // 检查期间换好的 Token 算跳过之后的授权：回答下方直接写“下次提问时使用”。
+  await throwaway.client`update runs set current_attempt_id = ${manifest.attempt_id} where tenant_id = ${tenantId} and id = ${manifest.run_id}`
+  assert.deepEqual((await connectionService().loadForRuns([manifest.run_id], dave)).map(item => item.authorized), [true])
 })
 
 test('UA-S1 作废：删除 Connector 与员工停用时删除个人授权与凭据密文', async () => {
@@ -384,4 +395,321 @@ test('UA-S1b 管理端登记员工个人 Token：不连接服务、不写健康�
   const sharedListed = (await service.getMcpConnectors()).find(item => item.id === shared.id)
   assert.equal(sharedListed?.mcp?.authorizedUserCount, undefined)
   assert.equal(sharedListed?.mcp?.tokenInstructions, undefined)
+})
+
+/* ---------- UA-S1c 员工端 ---------- */
+
+type Audit = { actor: string; action: string; result: string; detail: string }
+
+function connectionService(options: { audits?: Audit[]; fetch?: (input: string, init: RequestInit) => Promise<Response> } = {}) {
+  return new PostgresMcpUserConnectionService(
+    throwaway.client, userId => listAgentMcpUsage(throwaway.client, userId), credentialSecrets,
+    { appendAudit: async (actor, action, _object, result, _trace, detail) => { options.audits?.push({ actor, action, result, detail }) } },
+    { timeoutMs: 2_000, ...(options.fetch ? { fetch: options.fetch } : {}) },
+  )
+}
+
+/** 一个 Agent 与它的各版本；`active`、`draft` 是版本下标。 */
+async function seedAgent(name: string, versions: string[][], options: { active?: number; draft?: number; visible?: boolean } = {}) {
+  const suffix = randomUUID().slice(0, 8)
+  const agentId = `agent-ua-${suffix}`
+  const versionIds = versions.map((_, index) => `agent-version-ua-${suffix}-${index}`)
+  await throwaway.client`
+    insert into agents (id, tenant_id, name, description, welcome_message, owner_user_id, created_by, status, active_version_id)
+    values (${agentId}, ${tenantId}, ${name}, '', '', ${adminId}, ${adminId}, ${options.active === undefined ? 'draft' : 'published'}, null)
+  `
+  for (const [index, connectorIds] of versions.entries()) {
+    const version = `1.${index}.0`
+    await throwaway.client`
+      insert into agent_versions (id, tenant_id, agent_id, version, status, created_by, agent_spec, mcp_scope)
+      values (${versionIds[index]!}, ${tenantId}, ${agentId}, ${version}, ${index === options.draft ? 'draft' : 'published'}, ${adminId},
+              ${throwaway.client.json(fixtureAgentSpec({ agentId, version, name, systemPrompt: '测试', skills: [] }) as never)},
+              ${throwaway.client.json(connectorIds.length ? { mode: 'selected', connectorIds } : { mode: 'none', connectorIds: [] })})
+    `
+  }
+  await throwaway.client`
+    update agents set active_version_id = ${options.active === undefined ? null : versionIds[options.active]!},
+                      draft_version_id = ${options.draft === undefined ? null : versionIds[options.draft]!}
+     where tenant_id = ${tenantId} and id = ${agentId}
+  `
+  await grantRoleVisibility(throwaway.client, 'agent', agentId, options.visible === false ? [] : ['role-employee'])
+  return { agentId, versionIds }
+}
+
+async function personalWorkspace(userId: string) {
+  const [row] = await throwaway.client<{ id: string }[]>`
+    select id from workspaces where tenant_id = ${tenantId} and workspace_type = 'personal' and created_by = ${userId}
+  `
+  return row!.id
+}
+
+async function seedSession(userId: string, agentVersionId: string) {
+  const id = `session-ua-${randomUUID().slice(0, 8)}`
+  await throwaway.client`
+    insert into sessions (id, tenant_id, workspace_id, created_by, agent_version_id, title, status)
+    values (${id}, ${tenantId}, ${await personalWorkspace(userId)}, ${userId}, ${agentVersionId}, '话题', 'active')
+  `
+  return id
+}
+
+const isRequestError = (code: string, message: RegExp) => (error: unknown) => {
+  assert.equal((error as { code?: string }).code, code)
+  assert.match((error as Error).message, message)
+  return true
+}
+
+test('UA-S1c 已连接的应用：只列本人的 AI 同事用到的应用，含会话仍固定的旧版本；发布验证人另含待发布版本', async () => {
+  const github = await seedPersonalConnector('GitHub')
+  const jira = await seedPersonalConnector('Jira')
+  const wiki = await seedPersonalConnector('Wiki')
+  const draftOnly = await seedPersonalConnector('待发布用')
+  const hidden = await seedPersonalConnector('看不到的')
+  const off = await seedPersonalConnector('已停用', '/mcp', 'disabled')
+  const shared = await seedPersonalConnector('共享')
+  await throwaway.client`update connectors set auth_type = 'none' where tenant_id = ${tenantId} and id = ${shared.id}`
+  const ids = new Set([github, jira, wiki, draftOnly, hidden, off, shared].map(item => item.id))
+  const coder = await seedAgent('代码助手', [[wiki.id], [github.id, jira.id, off.id, shared.id], [draftOnly.id]], { active: 1, draft: 2 })
+  await seedAgent('项目助手', [[github.id]], { active: 0 })
+  await seedAgent('保密助手', [[hidden.id]], { active: 0, visible: false })
+  const employee = await createEmployee('连接甲')
+  const connections = connectionService()
+  const summary = async (userId: string) => Object.fromEntries((await connections.list(userId))
+    .filter(item => ids.has(item.connectorId)).map(item => [item.name, item.agents]))
+
+  assert.deepEqual(await summary(employee), { GitHub: ['代码助手', '项目助手'], Jira: ['代码助手'] })
+  const row = (await connections.list(employee)).find(item => item.connectorId === github.id)
+  assert.deepEqual(row, {
+    connectorId: github.id, name: 'GitHub', agents: ['代码助手', '项目助手'], status: 'not_authorized', enabled: true,
+    authorizedAt: null, lastUsedAt: null, tokenInstructions: '在个人设置 › Token 中创建',
+  })
+  // 较早的个人会话固定着旧版本，继续对话时仍会用到 Wiki。
+  await seedSession(employee, coder.versionIds[0]!)
+  assert.deepEqual((await summary(employee)).Wiki, ['代码助手'])
+  // 平台管理员能发布验证：待发布版本用到的也列出（UA7）。
+  assert.deepEqual((await summary(adminId))['待发布用'], ['代码助手'])
+  assert.equal((await summary(adminId)).Wiki, undefined)
+
+  // 已经授权的始终列出，可以断开：Connector 停用，或不再有可用的 AI 同事使用它。
+  await authorize(off.id, employee, 'stateless-off')
+  await authorize(hidden.id, employee, 'stateless-hidden')
+  const listed = await connections.list(employee)
+  assert.equal(listed.find(item => item.connectorId === off.id)?.enabled, false)
+  assert.deepEqual(listed.find(item => item.connectorId === hidden.id)?.agents, [])
+  // 停用的、看不到的与共享凭据的都不能保存 Token，也不向服务发请求。
+  const before = probes.length
+  await assert.rejects(connections.save(employee, off.id, 'stateless-new'), isRequestError('state_conflict', /已被管理员停用/))
+  for (const id of [hidden.id, shared.id, draftOnly.id, 'connector-mcp-missing']) {
+    await assert.rejects(connections.save(employee, id, 'stateless-new'), isRequestError('resource_not_found', /没有你能用的 AI 同事/))
+  }
+  assert.equal(probes.length, before)
+})
+
+test('UA-S1c 保存个人 Token：校验通过才保存；无效与连不上都不保存，更换失败时原 Token 保留', async () => {
+  const github = await seedPersonalConnector('GitHub')
+  const wiki = await seedPersonalConnector('内部 Wiki', '/down')
+  await seedAgent('代码助手', [[github.id, wiki.id]], { active: 0 })
+  const employee = await createEmployee('保存甲')
+  const audits: Audit[] = []
+  const connections = connectionService({ audits })
+  const credentialRef = async () => (await throwaway.client<{ id: string }[]>`
+    select credential_ref_id as id from mcp_user_authorizations
+     where tenant_id = ${tenantId} and connector_id = ${github.id} and user_id = ${employee}
+  `)[0]?.id
+  const savedToken = async () => credentialSecrets.readBearerToken(tenantId, (await credentialRef())!)
+
+  for (const value of [undefined, null, 1, '', '   ', 'two words', '令牌', 'x'.repeat(8193)]) {
+    await assert.rejects(connections.save(employee, github.id, value), isRequestError('MCP_TOKEN_INVALID', /Token/))
+  }
+  await assert.rejects(connections.save(employee, github.id, 'wrong'), isRequestError('MCP_TOKEN_REJECTED', /GitHub 拒绝了这个 Token/))
+  await assert.rejects(connections.save(employee, wiki.id, 'stateless-ok'), isRequestError('MCP_SERVICE_UNREACHABLE', /暂时连不上，Token 没有保存/))
+  assert.equal(await authorizationOf(github.id, employee), undefined)
+  assert.equal(await authorizationOf(wiki.id, employee), undefined)
+
+  // 有状态服务对不带会话号的 ping 返回 400，视为通过；粘贴带进的首尾空白去掉。
+  const saved = await connections.save(employee, github.id, '  stateful-first\n')
+  assert.equal(saved.find(item => item.connectorId === github.id)?.status, 'active')
+  assert.doesNotMatch(JSON.stringify(saved), /stateful-first/)
+  assert.equal(await savedToken(), 'stateful-first')
+  const firstRef = await credentialRef()
+
+  // 下一次运行即加载。
+  const pins = await service.resolveConnections({ mode: 'selected', connectorIds: [github.id] }, { personal: true })
+  const loaded = await service.resolveRuntimeConnections(await attemptFor(employee, pins))
+  assert.deepEqual(loaded.map(connection => connection.headers), [{ Authorization: 'Bearer stateful-first' }])
+
+  // 更换失败：原 Token 与授权状态不变。
+  await assert.rejects(connections.save(employee, github.id, 'wrong'), isRequestError('MCP_TOKEN_REJECTED', /拒绝/))
+  assert.equal(await credentialRef(), firstRef)
+  assert.equal(await savedToken(), 'stateful-first')
+  assert.equal((await authorizationOf(github.id, employee))?.status, 'active')
+
+  // 更换成功：写入新的凭据引用，旧引用与密文删除；需要重新授权的恢复为有效，最近使用时间保留。
+  await throwaway.client`update mcp_user_authorizations set status = 'needs_reauth' where tenant_id = ${tenantId} and user_id = ${employee}`
+  await connections.save(employee, github.id, 'stateless-second')
+  assert.notEqual(await credentialRef(), firstRef)
+  assert.equal(await savedToken(), 'stateless-second')
+  const authorization = await authorizationOf(github.id, employee)
+  assert.equal(authorization?.status, 'active')
+  assert.ok(authorization?.lastUsedAt)
+  const [old] = await throwaway.client<{ count: number }[]>`
+    select (select count(*)::int from credential_refs where id = ${firstRef!}) + (select count(*)::int from credential_secrets where credential_ref_id = ${firstRef!}) as count
+  `
+  assert.equal(old?.count, 0)
+
+  // 同时保存两次：不冲突，只留下一份凭据。
+  await Promise.all([connections.save(employee, github.id, 'stateless-a'), connections.save(employee, github.id, 'stateless-b')])
+  const credentials = async () => (await throwaway.client<{ count: number }[]>`
+    select count(*)::int as count from credential_refs where tenant_id = ${tenantId} and updated_by = ${employee}
+  `)[0]?.count
+  assert.equal(await credentials(), 1)
+
+  // 断开：凭据与授权一并删除，重复断开不报错；其他员工的授权不受影响。
+  const other = await createEmployee('保存乙')
+  await connections.save(other, github.id, 'stateless-other')
+  const after = await connections.disconnect(employee, github.id)
+  assert.equal(after.find(item => item.connectorId === github.id)?.status, 'not_authorized')
+  assert.equal(await credentials(), 0)
+  await connections.disconnect(employee, github.id)
+  assert.equal((await authorizationOf(github.id, other))?.status, 'active')
+
+  assert.equal(audits.every(item => !/stateful|stateless|wrong/.test(item.detail)), true, '审计不含 Token')
+  assert.deepEqual(audits.filter(item => item.actor === employee).map(item => [item.action, item.result]), [
+    ['connector.mcp.user_authorize', 'failed'], ['connector.mcp.user_authorize', 'failed'],
+    ['connector.mcp.user_authorize', 'success'], ['connector.mcp.user_authorize', 'failed'],
+    ['connector.mcp.user_authorize', 'success'], ['connector.mcp.user_authorize', 'success'], ['connector.mcp.user_authorize', 'success'],
+    ['connector.mcp.user_disconnect', 'success'],
+  ])
+})
+
+test('UA-S1c 校验期间管理员改了地址、删除 Connector 或停用员工：不保存', async () => {
+  const github = await seedPersonalConnector('GitHub')
+  await seedAgent('代码助手', [[github.id]], { active: 0 })
+  const employee = await createEmployee('竞态员工')
+  const during = (change: () => Promise<unknown>) => connectionService({
+    fetch: async () => { await change(); return new Response('{}', { status: 200 }) },
+  })
+  await assert.rejects(during(() => throwaway.client`
+    update connectors set endpoint = ${`${mcpBase}/moved`} where tenant_id = ${tenantId} and id = ${github.id}
+  `).save(employee, github.id, 'stateless-x'), isRequestError('state_conflict', /刚刚被管理员修改/))
+  await assert.rejects(during(() => auth.setStatus(employee, 'disabled', adminId))
+    .save(employee, github.id, 'stateless-x'), isRequestError('state_conflict', /账号已停用/))
+  await auth.setStatus(employee, 'active', adminId)
+  await assert.rejects(during(() => service.deleteMcpConnector({ connectorId: github.id, actor: adminId }))
+    .save(employee, github.id, 'stateless-x'), isRequestError('state_conflict', /刚刚被管理员修改/))
+  assert.equal(await authorizationOf(github.id, employee), undefined)
+})
+
+test('UA-S1c 断开与保存按员工依次进行：两者加锁顺序相反，不先排队会死锁', async () => {
+  const github = await seedPersonalConnector('GitHub')
+  const employee = await createEmployee('并发员工')
+  const credentialRefId = await authorize(github.id, employee, 'stateless-old')
+  // 扮演正在更换 Token 的事务，按保存的顺序加锁：员工、授权、旧凭据引用。
+  let disconnecting: Promise<unknown> | undefined
+  await throwaway.client.begin(async saving => {
+    await saving`select 1 from users where tenant_id = ${tenantId} and id = ${employee} for no key update`
+    disconnecting = connectionService().disconnect(employee, github.id)
+    disconnecting.catch(() => undefined)
+    // 等断开停在某个锁上，或（没有先锁员工时）已经完成。
+    let waiting = false
+    for (let attempt = 0; attempt < 100 && !waiting; attempt += 1) {
+      await new Promise(resolveWait => setTimeout(resolveWait, 20))
+      const [row] = await throwaway.client<{ count: number }[]>`
+        select count(*)::int as count from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'
+      `
+      waiting = row!.count > 0
+    }
+    assert.equal(waiting, true, '断开应等待同一员工的保存完成')
+    const locked = await saving`
+      select 1 from mcp_user_authorizations where tenant_id = ${tenantId} and connector_id = ${github.id} and user_id = ${employee} for update nowait
+    `
+    assert.equal(locked.length, 1)
+    assert.equal((await saving`select 1 from credential_refs where id = ${credentialRefId} for update nowait`).length, 1)
+  })
+  await disconnecting
+  assert.equal(await authorizationOf(github.id, employee), undefined)
+})
+
+test('UA-S1c 会话详情列出本次没有使用的应用，只给发起员工本人；授权后标为已授权，定时任务另标', async () => {
+  const github = await seedPersonalConnector('GitHub')
+  const wiki = await seedPersonalConnector('内部 Wiki', '/down')
+  const agent = await seedAgent('代码助手', [[github.id, wiki.id]], { active: 0 })
+  const employee = await createEmployee('对话员工')
+  const stranger = await createEmployee('旁人')
+  const connections = connectionService()
+  await authorize(wiki.id, employee, 'stateless-wiki')
+  const pins = await service.resolveConnections({ mode: 'selected', connectorIds: [github.id, wiki.id] }, { personal: true })
+
+  const manifest = await attemptFor(employee, pins)
+  const sessionId = await seedSession(employee, agent.versionIds[0]!)
+  await throwaway.client`
+    update runs set session_id = ${sessionId}, current_attempt_id = ${manifest.attempt_id}, status = 'succeeded'
+     where tenant_id = ${tenantId} and id = ${manifest.run_id}
+  `
+  await service.resolveRuntimeConnections(manifest)
+  const conversations = new PostgresConversationRepository(throwaway.client)
+  conversations.setMcpSkipReader(connections)
+  const skips = async () => (await conversations.getTask(manifest.run_id, employee))?.mcpSkips?.map(({ skippedAt, ...skip }) => {
+    assert.ok(Math.abs(Date.parse(skippedAt) - Date.now()) < 60_000)
+    return skip
+  })
+  const base = { runId: manifest.run_id, authorizable: true, scheduled: false, authorized: false }
+  assert.deepEqual(await skips(), [
+    { ...base, connectorId: github.id, name: 'GitHub', reason: 'not_authorized' },
+    { ...base, connectorId: wiki.id, name: '内部 Wiki', reason: 'unavailable' },
+  ])
+  assert.deepEqual(await connections.loadForRuns([manifest.run_id], stranger), [])
+
+  await connections.save(employee, github.id, 'stateless-new')
+  assert.equal((await skips())?.find(item => item.connectorId === github.id)?.authorized, true)
+
+  // 授权仍为有效、但凭据解不开而跳过：不算已授权，仍要重新授权。
+  await throwaway.client`
+    update mcp_attempt_skips set reason = 'needs_reauth', created_at = now() + interval '1 second'
+     where tenant_id = ${tenantId} and attempt_id = ${manifest.attempt_id} and connector_id = ${github.id}
+  `
+  assert.equal((await skips())?.find(item => item.connectorId === github.id)?.authorized, false)
+
+  await throwaway.client`
+    update tasks set source_type = 'automation' where tenant_id = ${tenantId} and id = (select task_id from runs where id = ${manifest.run_id})
+  `
+  await throwaway.client`update connectors set status = 'disabled' where tenant_id = ${tenantId} and id = ${github.id}`
+  const changed = (await skips())?.find(item => item.connectorId === github.id)
+  assert.equal(changed?.scheduled, true)
+  assert.equal(changed?.authorizable, false)
+})
+
+test('UA-S1c 发布验证结果列出没有加载的个人授权 Connector', async () => {
+  const github = await seedPersonalConnector('GitHub')
+  const agent = await seedAgent('待发布助手', [[github.id]], { draft: 0 })
+  const pins = await service.resolveConnections({ mode: 'selected', connectorIds: [github.id] }, { personal: true })
+  const manifest = await attemptFor(adminId, pins)
+  await service.resolveRuntimeConnections(manifest)
+  const sessionId = await seedSession(adminId, agent.versionIds[0]!)
+  const validationId = `validation-ua-${randomUUID().slice(0, 8)}`
+  await throwaway.client`
+    insert into agent_validations (id, tenant_id, agent_id, agent_version_id, session_id, status, created_by)
+    values (${validationId}, ${tenantId}, ${agent.agentId}, ${agent.versionIds[0]!}, ${sessionId}, 'completed', ${adminId})
+  `
+  for (const [position, attemptId] of [manifest.attempt_id, null].entries()) {
+    await throwaway.client`
+      insert into agent_validation_cases (id, tenant_id, validation_id, position, source, prompt, status, attempt_id)
+      values (${`${validationId}-${position}`}, ${tenantId}, ${validationId}, ${position}, 'example', '问题', 'succeeded', ${attemptId})
+    `
+  }
+  const validations = new PostgresAgentValidationService(throwaway.client, new PostgresAgentService(throwaway.client))
+  assert.deepEqual((await validations.getValidation(agent.agentId, validationId)).cases.map(item => item.mcpSkips), [
+    [{ connectorId: github.id, name: 'GitHub', reason: 'not_authorized', authorizable: true }], [],
+  ])
+
+  // 验证后草稿改为不用该应用：仍在验证的版本可重跑，仍可授权；验证被取代后不再列出。
+  const usesGithub = async () => (await listAgentMcpUsage(throwaway.client, adminId)).some(item => item.connectorIds.includes(github.id))
+  await throwaway.client`update agents set draft_version_id = null where tenant_id = ${tenantId} and id = ${agent.agentId}`
+  assert.equal(await usesGithub(), true)
+  const reader = await createEmployee('普通员工')
+  assert.equal((await listAgentMcpUsage(throwaway.client, reader)).some(item => item.agentId === agent.agentId), false)
+  await throwaway.client`update agent_validations set status = 'superseded' where tenant_id = ${tenantId} and id = ${validationId}`
+  assert.equal(await usesGithub(), false)
+
+  await throwaway.client`update connectors set status = 'disabled' where tenant_id = ${tenantId} and id = ${github.id}`
+  assert.equal((await validations.getValidation(agent.agentId, validationId)).cases[0]?.mcpSkips[0]?.authorizable, false)
 })

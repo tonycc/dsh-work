@@ -19,6 +19,8 @@ import { ModelGovernanceService } from '../../modules/model/model-governance-ser
 import { testApiAuthenticator } from '../test-identity.ts'
 import { AdminQueryService } from './admin-query-service.ts'
 import { MemoryDingTalkBindingStore } from './memory-dingtalk-binding.ts'
+import { MemoryMcpConnectionStore } from './memory-mcp-connections.ts'
+import { registerMcpConnectionRoutes } from '../../http/workbench/mcp-connection-routes.ts'
 import { registerDingTalkBindingRoutes } from '../../http/workbench/dingtalk-binding-routes.ts'
 import { MemoryConversationTargetStore } from './memory-conversation-targets.ts'
 import { MemoryOrganizationStore } from './memory-organization.ts'
@@ -62,6 +64,7 @@ export function createSmokeRouter() {
   registerWorkbenchRoutes(router, workbenchQueries)
   registerSmokeProjectRoutes(router)
   registerDingTalkBindingRoutes(router, new MemoryDingTalkBindingStore(), 'prototype-memory')
+  registerMcpConnectionRoutes(router, new MemoryMcpConnectionStore(), 'prototype-memory')
   registerConversationTargetRoutes(router, new MemoryConversationTargetStore(repository), undefined, 'prototype-memory')
   registerUserNotificationRoutes(router, new MemoryUserNotificationStore(), undefined, 'prototype-memory')
   const knowledge = new MemoryKnowledgeBaseStore()

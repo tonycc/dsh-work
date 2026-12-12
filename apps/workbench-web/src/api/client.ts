@@ -54,6 +54,7 @@ import type {
   WorkspaceUsageQuery,
   UploadedWorkspaceFileVersion,
   DingTalkSelfBinding,
+  McpUserConnection,
 } from '../types/domain'
 import type {
   KnowledgeBase,
@@ -109,6 +110,12 @@ export const workbenchApi = {
   // 用户中心 › 钉钉（钉钉接入 DT-S1）：查看与解除本人的钉钉绑定。
   getDingTalkBinding: () => request<DingTalkSelfBinding>('/me/dingtalk-binding'),
   unbindDingTalk: () => request<DingTalkSelfBinding>('/me/dingtalk-binding', { method: 'DELETE' }),
+  // 用户中心 › 已连接的应用（UA-S1c）：查看、授权（含更换 Token）与断开；都返回最新列表。
+  listMcpConnections: () => request<McpUserConnection[]>('/me/mcp-connections'),
+  saveMcpConnection: (connectorId: string, token: string) =>
+    request<McpUserConnection[]>(`/me/mcp-connections/${encodeURIComponent(connectorId)}`, { method: 'PUT', body: JSON.stringify({ token }) }),
+  disconnectMcpConnection: (connectorId: string) =>
+    request<McpUserConnection[]>(`/me/mcp-connections/${encodeURIComponent(connectorId)}`, { method: 'DELETE' }),
   listConversationTargets: (query: { query?: string; cursor?: string; limit?: number } = {}) => {
     const params = searchParams(query)
     return request<{ items: ConversationTarget[]; nextCursor: string | null }>(`/me/conversation-targets?${params}`)
