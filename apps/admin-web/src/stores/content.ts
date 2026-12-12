@@ -342,6 +342,12 @@ export const useContentStore = defineStore('admin-content', () => {
     return connector
   }
 
+  async function updateMcpTokenInstructions(connectorId: string, tokenInstructions: string) {
+    const connector = await adminApi.updateMcpTokenInstructions({ connectorId, tokenInstructions })
+    replaceById(connectors.value, connector)
+    return connector
+  }
+
   async function approveMcpCapabilities(connectorId: string, capabilityDigest: string) {
     const connector = await adminApi.approveMcpCapabilities({ connectorId, capabilityDigest })
     replaceById(connectors.value, connector)
@@ -420,6 +426,7 @@ export const useContentStore = defineStore('admin-content', () => {
     registerMcpConnector,
     deleteMcpConnector,
     rotateMcpCredential,
+    updateMcpTokenInstructions,
     setMcpConnectorStatus,
     approveMcpCapabilities,
     getMcpInvocationAudits,

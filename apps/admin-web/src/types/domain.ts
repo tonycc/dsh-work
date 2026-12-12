@@ -792,6 +792,10 @@ export interface ConnectorDefinition {
     discoveredAt: string | null
     reviewedAt: string | null
     reviewedBy: string | null
+    /** 员工个人 Token 的 Connector：已授权的员工人数。 */
+    authorizedUserCount?: number
+    /** 员工个人 Token 的 Connector：员工获取 Token 的方法。 */
+    tokenInstructions?: string
   }
 }
 

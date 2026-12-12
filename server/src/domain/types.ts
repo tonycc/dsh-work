@@ -604,6 +604,10 @@ export interface ConnectorDefinition {
     discoveredAt: string | null
     reviewedAt: string | null
     reviewedBy: string | null
+    /** 员工个人授权的 Connector（UA12）：已授权的员工人数，含需要重新授权的。 */
+    authorizedUserCount?: number
+    /** 员工个人授权的 Connector（UA10）：员工获取 Token 的方法。 */
+    tokenInstructions?: string
   }
 }
 
@@ -621,8 +625,11 @@ export interface ConnectorConfiguration {
 export interface RegisterMcpConnectorInput {
   name: string
   endpoint: string
-  authType: 'none' | 'bearer'
+  /** `user_token`：员工个人 Token（MCP 员工个人授权方案 5.5），登记时不连接服务、不发现工具。 */
+  authType: 'none' | 'bearer' | 'user_token'
   bearerToken?: string
+  /** 员工获取 Token 的方法（UA10，选填），只对 `user_token` 有意义。 */
+  tokenInstructions?: string
   scopeDescription: string
   actor: string
 }

@@ -88,6 +88,21 @@ function offlinePendingMcp(): import('../types/domain').ConnectorDefinition {
   }
 }
 
+function personalMcp(): import('../types/domain').ConnectorDefinition {
+  return {
+    id: 'connector-mcp-jira', name: 'Jira', system: 'MCP', status: 'healthy',
+    toolCount: 0, protocol: 'mcp', endpoint: 'https://jira.example.invalid/mcp', authType: 'user_token',
+    credentialRef: '员工各自授权', scopeDescription: '按员工本人的 Jira 权限', latency: '未检查', lastCheckedAt: '未检查',
+    createdAt: '2026-12-10T02:30:00.000Z', createdBy: '陈默', updatedAt: '2026-12-10T02:30:00.000Z',
+    mcp: {
+      serverName: 'jira_0000jira', transport: 'streamable-http', approvalStatus: 'approved',
+      capabilityDigest: null, approvedDigest: null, capabilityCount: 0, capabilities: [], pendingCapabilities: [],
+      discoveredAt: null, reviewedAt: '2026-12-10T02:30:00.000Z', reviewedBy: '陈默',
+      authorizedUserCount: 12, tokenInstructions: '在 Jira 个人设置中创建',
+    },
+  }
+}
+
 describe('Skill installation sibling tab', () => {
   it('opens the dedicated tab, removes the old create dialog, and preserves inputs across tabs', async () => {
     const { wrapper, router } = await render()
@@ -286,6 +301,85 @@ describe('Skill installation sibling tab', () => {
     expect(wrapper.find('[role="switch"][aria-label="发送员工身份"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('query（success，执行者 历史记录未归因，调用上下文 个人')
     expect(wrapper.text()).toContain('list（success，执行者 历史记录未归因，2026')
+  })
+
+  it('lists a personal-token connector without tools, check or token rotation (UA-S1b)', async () => {
+    const { wrapper, content } = await render(true, '/connectors')
+    const shared = offlinePendingMcp()
+    content.connectors.push(personalMcp(), { ...shared, status: 'healthy' })
+    vi.spyOn(content, 'getMcpInvocationAudits').mockResolvedValue([])
+    const check = vi.spyOn(content, 'checkConnector').mockImplementation(async id => content.connectors.find(item => item.id === id)!)
+    vi.spyOn(ElNotification, 'error').mockImplementation(() => ({ close: () => undefined }))
+    await flushPromises()
+
+    const row = wrapper.findAll('.el-table__row').find(item => item.text().includes('Jira'))!
+    expect(row.text()).toContain('员工个人 Token')
+    expect(row.findAll('td')[3]?.text()).toBe('—')
+    expect(row.find('[data-action="view-mcp-tools"]').exists()).toBe(false)
+    expect(row.find('[data-action="check-connector"]').exists()).toBe(false)
+    expect(row.find('[data-action="rotate-mcp-credential"]').exists()).toBe(false)
+    expect(row.text()).toContain('停用')
+    expect(row.text()).toContain('删除')
+
+    await wrapper.get('[data-action="refresh-connectors"]').trigger('click')
+    await flushPromises()
+    expect(check.mock.calls.map(call => call[0])).toEqual([shared.id])
+  })
+
+  it('shows authorized count and edits token instructions in a personal connector detail (UA-S1b)', async () => {
+    const { wrapper, content } = await render(true, '/connectors')
+    content.connectors.push(personalMcp())
+    vi.spyOn(content, 'getMcpInvocationAudits').mockResolvedValue([])
+    const update = vi.spyOn(content, 'updateMcpTokenInstructions').mockImplementation(async (_id, tokenInstructions) => {
+      const next = personalMcp()
+      next.mcp!.tokenInstructions = tokenInstructions
+      content.connectors.splice(0, 1, next)
+      return next
+    })
+    await flushPromises()
+    await wrapper.get('[data-action="view-connector"]').trigger('click')
+    await flushPromises()
+
+    const text = wrapper.get('.capability-detail__rows').text()
+    expect(text).toContain('12 人')
+    expect(text).toContain('按员工各自授权开放，不确认清单')
+    expect(text).not.toContain('认证凭据')
+    expect(text).not.toContain('Tool 描述与输入 Schema')
+    expect(text).not.toContain('当前延迟')
+    const save = wrapper.get('[data-action="save-token-instructions"]')
+    expect(save.attributes('disabled')).toBeDefined()
+    const input = wrapper.get('[aria-labelledby="token-instructions-title"] textarea, textarea[aria-labelledby="token-instructions-title"]')
+    expect((input.element as HTMLTextAreaElement).value).toBe('在 Jira 个人设置中创建')
+    await input.setValue('联系 IT 申请')
+    await save.trigger('click')
+    await flushPromises()
+    expect(update).toHaveBeenCalledWith('connector-mcp-jira', '联系 IT 申请')
+  })
+
+  it('registers a personal-token connector without a connection test (UA-S1b)', async () => {
+    const { wrapper, content } = await render(true, '/connectors')
+    const register = vi.spyOn(content, 'registerMcpConnector').mockResolvedValue(personalMcp())
+    const test = vi.spyOn(content, 'testMcpConnection')
+    await wrapper.get('[data-action="add-mcp-connector"]').trigger('click')
+    await flushPromises()
+    const dialog = wrapper.get('.el-dialog')
+    const inputs = dialog.findAll('input:not([type="radio"])')
+    await inputs[0]!.setValue('Jira')
+    await inputs[1]!.setValue('https://jira.example.invalid/mcp')
+    await dialog.get('input[type="radio"][value="user_token"]').setValue(true)
+    await flushPromises()
+    expect(dialog.find('[data-action="test-mcp-connection"]').exists()).toBe(false)
+    expect(dialog.text()).toContain('全部工具都开放给 Agent')
+    const textareas = dialog.findAll('textarea')
+    await textareas[0]!.setValue(' 在 Jira 个人设置中创建 ')
+    await textareas[1]!.setValue('按员工本人的 Jira 权限')
+    await dialog.get('[data-action="confirm-add-mcp-connector"]').trigger('click')
+    await flushPromises()
+    expect(test).not.toHaveBeenCalled()
+    expect(register).toHaveBeenCalledWith({
+      name: 'Jira', endpoint: 'https://jira.example.invalid/mcp', authType: 'user_token',
+      scopeDescription: '按员工本人的 Jira 权限', tokenInstructions: '在 Jira 个人设置中创建',
+    })
   })
 
   it('does not expose the DSH Runtime internal connector in MCP management', async () => {

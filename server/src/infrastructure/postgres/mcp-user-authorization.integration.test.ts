@@ -1,7 +1,7 @@
 /**
  * MCP 员工个人授权方案 UA-S1（S1a 数据与运行时）：员工个人 Token 的 Connector 在哪些运行中固定、
  * Worker 启动时按员工解析与认证判定、跳过记录，以及删除 Connector 与员工停用时作废凭据。
- * 个人授权的 Connector 由管理端登记（S1b）、员工保存 Token（S1c）之前，这里直接写表构造。
+ * 运行时用例直接写表构造 Connector 与员工授权（员工保存 Token 随 S1c）；管理端登记、检查拒绝与获取方法见 S1b 用例。
  * 真实 DSH 下的加载与工具放行见 `mcp-user-authorization-dsh.e2e.integration.test.ts`。
  */
 import assert from 'node:assert/strict'
@@ -324,4 +324,57 @@ test('UA-S1 作废：删除 Connector 与员工停用时删除个人授权与凭
   await auth.setStatus(erin, 'disabled', adminId)
   assert.equal(await credentialCount([erinJira]), 0)
   assert.equal(await authorizationOf(jira.id, erin), undefined)
+})
+
+test('UA-S1b 管理端登记员工个人 Token：不连接服务、不写健康记录，检查被拒，授权人数与获取方法', async () => {
+  // 未接 DSH Runtime：登记员工个人 Token 不需要连接服务与发现工具。
+  const probesBefore = probes.length
+  const registered = await service.registerMcpConnector({
+    name: 'Jira 个人', endpoint: `${mcpBase}/mcp`, authType: 'user_token',
+    tokenInstructions: '  在 Jira 个人设置 › 安全 › API Token 中创建  ', scopeDescription: '按员工本人的 Jira 权限', actor: adminId,
+  })
+  assert.equal(registered.authType, 'user_token')
+  assert.equal(registered.status, 'healthy')
+  assert.equal(registered.toolCount, 0)
+  assert.equal(registered.credentialRef, '员工各自授权')
+  assert.equal(registered.mcp?.authorizedUserCount, 0)
+  assert.equal(registered.mcp?.tokenInstructions, '在 Jira 个人设置 › 安全 › API Token 中创建')
+  assert.equal(registered.mcp?.capabilityDigest, null)
+  assert.equal(probes.length, probesBefore)
+
+  const healthRecords = async () => (await throwaway.client<{ count: number }[]>`
+    select count(*)::int as count from connector_health_checks where tenant_id = ${tenantId} and connector_id = ${registered.id}
+  `)[0]!.count
+  assert.equal(await healthRecords(), 0)
+
+  // 登记后运行时按个人授权固定：没有能力清单也能固定。
+  const pins = await service.resolveConnections({ mode: 'selected', connectorIds: [registered.id] }, { personal: true })
+  assert.deepEqual(pins.map(pin => pin.auth_type), ['user_token'])
+
+  await assert.rejects(service.checkMcpConnector({ connectorId: registered.id, actor: adminId }), /不做检查/)
+  assert.equal(await healthRecords(), 0)
+
+  await authorize(registered.id, await createEmployee('授权甲'), 'stateless-a')
+  await authorize(registered.id, await createEmployee('授权乙'), 'expired', 'needs_reauth')
+  const listed = (await service.getMcpConnectors()).find(item => item.id === registered.id)
+  assert.equal(listed?.mcp?.authorizedUserCount, 2)
+
+  const updated = await service.updateMcpTokenInstructions({ connectorId: registered.id, tokenInstructions: ' 联系管理员 ', actor: adminId })
+  assert.equal(updated.mcp?.tokenInstructions, '联系管理员')
+  await assert.rejects(service.updateMcpTokenInstructions({ connectorId: registered.id, tokenInstructions: 'x'.repeat(2001), actor: adminId }), /不能超过 2000 字/)
+
+  await assert.rejects(service.registerMcpConnector({
+    name: '带共享 Token', endpoint: `${mcpBase}/mcp`, authType: 'user_token', bearerToken: 'shared', scopeDescription: '范围', actor: adminId,
+  }), /不能提交共享 Token/)
+  await assert.rejects(service.registerMcpConnector({
+    name: '无认证带方法', endpoint: `${mcpBase}/mcp`, authType: 'none', tokenInstructions: '方法', scopeDescription: '范围', actor: adminId,
+  }), /只有员工个人 Token/)
+
+  // 共享凭据的 Connector 没有获取方法可改，也不返回授权人数。
+  const shared = await seedPersonalConnector('共享')
+  await throwaway.client`update connectors set auth_type = 'none' where tenant_id = ${tenantId} and id = ${shared.id}`
+  await assert.rejects(service.updateMcpTokenInstructions({ connectorId: shared.id, tokenInstructions: '方法', actor: adminId }), /不是员工个人 Token/)
+  const sharedListed = (await service.getMcpConnectors()).find(item => item.id === shared.id)
+  assert.equal(sharedListed?.mcp?.authorizedUserCount, undefined)
+  assert.equal(sharedListed?.mcp?.tokenInstructions, undefined)
 })

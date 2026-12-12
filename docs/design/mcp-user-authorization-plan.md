@@ -1,6 +1,6 @@
 # MCP 员工个人授权方案
 
-**状态：** 第 3 节 UA1～UA13 全部已确认（2026-12-10）；UA-S0 已实施（2026-12-10，迁移 `0176_drop_mcp_employee_identity`）；UA-S1 原型已确认（[原型](https://claude.ai/artifact/5eTK7697PVVXDxHr6eRZGH)）；UA-S1a 已实施（2026-12-11，迁移 `0177_mcp_user_authorizations`），UA-S1b、UA-S1c、UA-S2 未实施。<br>
+**状态：** 第 3 节 UA1～UA13 全部已确认（2026-12-10）；UA-S0 已实施（2026-12-10，迁移 `0176_drop_mcp_employee_identity`）；UA-S1 原型已确认（[原型](https://claude.ai/artifact/5eTK7697PVVXDxHr6eRZGH)）；UA-S1a 已实施（2026-12-11，迁移 `0177_mcp_user_authorizations`）；UA-S1b 已实施（2026-12-12，无迁移）；UA-S1c、UA-S2 未实施。<br>
 **更新日期：** 2026-12-11（按 PR #292 评审修改：同源 307/308 跟随后判定、探测时限 5 秒、能力边界只列加载的服务、Task 接口运行、5.4 文字与实现对齐、启动时才失效与执行期复核的口径）；2026-12-11（实施 UA-S1a：UA-S1 拆为数据与运行时、管理端、员工端三个切片）；2026-12-10（按 PR #289 评审修改：认证判定只以 401/403 判无效，400 等其余响应视为通过；“全部检查”跳过个人授权的 Connector；获取方法可修改；连不上的跳过也列出；发布验证操作人可授权；移动端口径；验证补全）；2026-12-10（UA-S1 原型确认，新增 UA10～UA13：获取方法、保存时校验、授权人数位置、对话中就地授权）；2026-12-10（实施 UA-S0：删除“发送员工身份”与调用上下文，迁移 0176）；2026-12-10（按 PR #284 评审修改：个人授权连接启动失败不让 Attempt 失败、快照按发起人解析、UA-S0 删除清单补全、共享凭据写入授权的新口径、迁移不可回滚、全部放行改用单独变量）；2026-12-10（确认 UA5～UA9：个人授权的 Connector 不确认能力清单、全部放行；取消“发送员工身份”）；2026-12-10 首版<br>
 **依据：** MCP 连接器服务（`server/src/modules/tool/postgres-mcp-connector-service.ts`）、加密凭据存储（`postgres-encrypted-credential-store.ts`）、Attempt patch 生成（`server/src/modules/runtime/dsh-attempt-patch.ts`）、调用上下文（`server/src/domain/mcp-call-context.ts`，已由 UA-S0 删除）。<br>
 **关联：** [外部业务应用接入方案](external-app-integration-plan.md)（“发送员工身份”，由 UA9 取消）、[执行容器出站白名单方案](execution-egress-allowlist-plan.md)第 6 节（Ferry）、[功能规则](../development/feature-rules.md)第 13 节“能力授权”。
@@ -97,6 +97,8 @@
 
 注册页的“认证方式”增加“员工个人 Token”（UA-S1）与 OAuth（UA-S2）。选“员工个人 Token”时不测试连接、不发现工具，填写名称、地址、员工获取 Token 的方法（选填，UA10）与上游权限说明后直接登记，并提示员工授权后该员工能看到的全部工具都开放给 Agent、不逐个确认（UA5）。OAuth 显示回调地址，提供方不支持动态注册时要求填写 Client ID/Secret。列表中个人授权的 Connector 认证方式显示“员工个人 Token”，工具列显示“—”，操作只有“查看”与“更多”（停用、删除），没有“检查”与“轮换 Token”；工具栏“全部检查”跳过个人授权的 Connector，服务端检查（`checkMcpConnector`）对 `user_token`、`user_oauth` 直接拒绝，不写健康记录。详情页显示已授权人数（UA12）、工具“按员工各自授权开放，不确认清单”、获取方法（可修改）与最近调用，没有“认证凭据”、能力清单与“确认清单”。MCP 对账页对个人授权的 Connector 只显示调用记录。
 
+UA-S1b 实现对齐：获取方法选填、最长 2000 字，只能在登记“员工个人 Token”时填写，修改走 `PATCH /api/admin/v1/connectors/mcp/token-instructions`；已授权人数含需要重新授权的员工；登记即为已启用，不写健康记录，列表状态显示“已生效”、延迟显示“未检查”；“测试连接”与“轮换 Token”接口照旧只接受无认证与 Bearer；对账页原本就只列调用记录，无需改动；Agent 能力配置中个人授权的 Connector 不显示工具数。部署手册 12.9 节说明回退到 0177 之前的版本前须删除这类 Connector。
+
 ## 6. 风险
 
 | 风险 | 应对 |
@@ -127,5 +129,5 @@
 | 层次 | 内容 |
 | --- | --- |
 | 单元 | 共享凭据的 Connector 不再附带 `X-DSH-Work-*` 请求头；个人授权的 Connector 全部工具放行、共享凭据的照旧逐工具校验，`DSH_UNRESTRICTED_MCP_SERVERS_JSON` 格式错误时只拒绝个人授权的服务；启动前检查无效时标 `needs_reauth`、连不上时只跳过、通过时加载；个人授权连接 `failOnStartupError: false`；各类运行是否加载个人授权 Connector（个人空间、定时任务、项目空间、主动任务、发布验证、管理运行）；未授权与需要重新授权进入跳过清单；凭据只经环境变量注入；刷新的时间判断；认证判定（401/403 无效，无响应、超时、404、5xx 连不上，400 等其余响应通过），保存时无效与连不上都不保存、更换 Token 失败时原 Token 保留；“全部检查”跳过、检查接口拒绝个人授权的 Connector；连不上进入跳过清单且不给入口；管理端认证方式显示“员工个人 Token”、工具列“—”、没有“检查”与“轮换 Token”、详情可改获取方法；员工端授权窗口显示获取方法与校验失败提示，回答下方三种跳过文案（含定时任务“下次执行时使用”）与就地弹窗 |
-| P1 集成 | 一次性 PostgreSQL + 假 MCP 服务（按员工 Token 返回不同数据，OAuth 用假授权服务器）+ 受控 DSH：两名员工各自授权后拿到各自的数据；未授权员工的运行成功且回答下方有入口；员工在对方撤销 Token 后运行仍成功并提示重新授权；项目空间与主动任务不加载；断开授权后下一次运行不再加载；另起一个有状态的假 MCP 服务：有效 Token 能保存并在运行中加载，无效 Token 保存失败，服务不可达时保存提示连不上；发布验证操作人授权后验证运行加载该 Connector。UA-S1a 已覆盖运行时部分（`mcp-user-authorization.integration.test.ts`；受控 DSH 为 `test:ua:e2e`，个人授权的假服务为有状态服务；另核对检查通过后启动时被拒的连接不让 Attempt 失败、共享凭据的服务未确认的工具仍不可见、跳过的服务不进系统提示），回答下方入口与保存时校验随 UA-S1c 补充 |
+| P1 集成 | 一次性 PostgreSQL + 假 MCP 服务（按员工 Token 返回不同数据，OAuth 用假授权服务器）+ 受控 DSH：两名员工各自授权后拿到各自的数据；未授权员工的运行成功且回答下方有入口；员工在对方撤销 Token 后运行仍成功并提示重新授权；项目空间与主动任务不加载；断开授权后下一次运行不再加载；另起一个有状态的假 MCP 服务：有效 Token 能保存并在运行中加载，无效 Token 保存失败，服务不可达时保存提示连不上；发布验证操作人授权后验证运行加载该 Connector。UA-S1a 已覆盖运行时部分（`mcp-user-authorization.integration.test.ts`；受控 DSH 为 `test:ua:e2e`，个人授权的假服务为有状态服务；另核对检查通过后启动时被拒的连接不让 Attempt 失败、共享凭据的服务未确认的工具仍不可见、跳过的服务不进系统提示），回答下方入口与保存时校验随 UA-S1c 补充；UA-S1b 在同一文件补充管理端登记（不连接服务、无健康记录）、检查被拒、授权人数与获取方法的用例 |
 | P2 | 真实 OAuth 提供方（如 GitHub）在本机走通授权、调用、刷新与断开 |

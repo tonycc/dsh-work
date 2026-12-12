@@ -69,6 +69,13 @@ export function registerToolRoutes(router: Router, mcp: PostgresMcpConnectorServ
       actor: requireRequestIdentity(context, 'admin').userId,
     }), 'postgres')
   })
+  router.patch(`${basePath}/connectors/mcp/token-instructions`, async (request, context) => {
+    const input = await readJsonBody<{ connectorId: string; tokenInstructions: string }>(request)
+    return envelope('admin', await mcp.updateMcpTokenInstructions({
+      ...input,
+      actor: requireRequestIdentity(context, 'admin').userId,
+    }), 'postgres')
+  })
   router.post(`${basePath}/connectors/check`, async (request, context) => {
     const input = await readJsonBody<{ connectorId: string }>(request)
     return envelope('admin', await mcp.checkMcpConnector({
@@ -93,9 +100,9 @@ export function registerToolRoutes(router: Router, mcp: PostgresMcpConnectorServ
 }
 
 function connectorSelectorView(connector: ConnectorDefinition) {
-  const { id, name, system, status, toolCount, protocol, scopeDescription, mcp } = connector
+  const { id, name, system, status, toolCount, protocol, authType, scopeDescription, mcp } = connector
   return {
-    id, name, system, status, toolCount, protocol, scopeDescription,
+    id, name, system, status, toolCount, protocol, authType, scopeDescription,
     ...(mcp ? { mcp: { serverName: mcp.serverName, approvalStatus: mcp.approvalStatus, capabilityCount: mcp.capabilityCount, capabilities: mcp.capabilities } } : {}),
   }
 }

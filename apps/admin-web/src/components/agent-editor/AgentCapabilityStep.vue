@@ -234,7 +234,7 @@ function kebab(key: string) {
             <span class="cap-tag is-warning">待批准</span>
             <el-button v-if="!readonly" link type="primary" size="small" :loading="approving === `mcp:${value}`" @click="setApproval(`mcp:${value}`, true)">批准</el-button>
           </template>
-          <el-button v-if="mcpConnector(value)" link size="small" :aria-label="`查看 ${mcpConnector(value)!.name} 的工具`" @click="showMcpTools(value)">工具 {{ mcpConnector(value)!.mcp?.capabilityCount ?? 0 }}</el-button>
+          <el-button v-if="mcpConnector(value) && !['user_token', 'user_oauth'].includes(mcpConnector(value)!.authType)" link size="small" :aria-label="`查看 ${mcpConnector(value)!.name} 的工具`" @click="showMcpTools(value)">工具 {{ mcpConnector(value)!.mcp?.capabilityCount ?? 0 }}</el-button>
         </template>
       </CapabilityPicker>
     </div>
