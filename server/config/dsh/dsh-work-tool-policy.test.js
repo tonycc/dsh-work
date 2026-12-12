@@ -2,7 +2,7 @@ import { createPlatformToolBridge } from '../../src/modules/runtime/platform-too
 import { platformToolContracts, platformToolDefinitions } from '../../src/modules/runtime/platform-tool-contracts.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -701,7 +701,9 @@ test('while the execution container is still cleaning up, a tool call is refused
 
 /** 假的 Cordis 上下文：每个服务一个 MCP 客户端条目，`settle` 改变状态并触发状态事件。 */
 async function mcpStartup({ servers, unrestricted = [], timeoutMs = 60_000 }) {
-  const path = join(await mkdtemp(join(tmpdir(), 'dsh-work-mcp-startup-')), 'mcp-startup.json')
+  const directory = join(await mkdtemp(join(tmpdir(), 'dsh-work-mcp-startup-')), 'attempt')
+  await mkdir(directory)
+  const path = join(directory, 'mcp-startup.json')
   const tools = []
   const entries = servers.map(serverName => ({
     options: { name: '@deepseek-ai/dsh-mcp-client', config: { serverName } }, fiber: { state: 1 },
@@ -714,6 +716,7 @@ async function mcpStartup({ servers, unrestricted = [], timeoutMs = 60_000 }) {
     tools: { schemas: () => tools },
   }, { path, timeoutMs, servers: new Set(servers), unrestricted: unrestrictedServers })
   return {
+    directory,
     unrestricted: unrestrictedServers,
     results: () => readFile(path, 'utf8').then(content => JSON.parse(content).servers, () => undefined),
     settle: (serverName, state, toolNames = []) => {
@@ -736,6 +739,16 @@ test('MCP startup is reported per server as soon as DSH settles it', async () =>
   // 之后拆除插件不改变已有结果。
   startup.settle('mine', 4)
   assert.deepEqual(await startup.results(), { mine: 'ready', mine_down: 'failed', shared: 'failed' })
+})
+
+test('a failed write neither disturbs DSH nor loses the result', async () => {
+  const startup = await mcpStartup({ servers: ['shared'] })
+  await rm(startup.directory, { recursive: true })
+  startup.settle('shared', 2, ['list'])
+  assert.equal(await startup.results(), undefined)
+  await mkdir(startup.directory)
+  await new Promise(resolve => { globalThis.setTimeout(resolve, 700) })
+  assert.deepEqual(await startup.results(), { shared: 'ready' })
 })
 
 test('MCP startup times out per server and a late personal server stays closed for this Attempt', async () => {

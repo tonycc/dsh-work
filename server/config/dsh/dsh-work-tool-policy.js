@@ -116,6 +116,7 @@ const MCP_CLIENT_PLUGIN = '@deepseek-ai/dsh-mcp-client'
 // Cordis 的 FiberState 是 const enum，没有运行时对象（DSH 自己也用数值镜像）。
 const FIBER_ACTIVE = 2
 const FIBER_FAILED = 3
+const MCP_STARTUP_WRITE_RETRY_MS = 500
 
 /**
  * DSH 的 ACP 服务不等 MCP 连接就接受对话，连接较慢时首个模型请求里没有它的工具。这里把每个服务的启动结果
@@ -128,6 +129,7 @@ const FIBER_FAILED = 3
 export function watchMcpStartup(ctx, { path, timeoutMs, servers, unrestricted }) {
   if (!path || !isAbsolute(path) || !servers.size || !(timeoutMs > 0)) return
   const results = {}
+  let written = 0
   const inspect = (server) => {
     const loader = ctx.get('loader')
     const entry = loader && [...loader.entries()].find(candidate =>
@@ -139,7 +141,6 @@ export function watchMcpStartup(ctx, { path, timeoutMs, servers, unrestricted })
     return ctx.tools.schemas().some(schema => matchConfiguredMcpServer(schema.name, servers) === server) ? 'ready' : 'failed'
   }
   const report = (expired) => {
-    const settled = Object.keys(results).length
     for (const server of servers) {
       if (results[server]) continue
       const result = inspect(server) ?? (expired ? 'timeout' : undefined)
@@ -147,10 +148,17 @@ export function watchMcpStartup(ctx, { path, timeoutMs, servers, unrestricted })
       results[server] = result
       if (result === 'timeout') unrestricted.delete(server)
     }
-    if (Object.keys(results).length === settled) return
+    const settled = Object.keys(results).length
+    if (settled === written) return
     const temporary = `${path}.${process.pid}.tmp`
-    writeFileSync(temporary, `${JSON.stringify({ servers: results })}\n`, { encoding: 'utf8', mode: 0o600 })
-    renameSync(temporary, path)
+    try {
+      writeFileSync(temporary, `${JSON.stringify({ servers: results })}\n`, { encoding: 'utf8', mode: 0o600 })
+      renameSync(temporary, path)
+      written = settled
+    } catch {
+      // 写入失败（如磁盘满）不能影响 DSH：稍后重试，一直写不出时平台按超时处理。
+      globalThis.setTimeout(report, MCP_STARTUP_WRITE_RETRY_MS, false).unref()
+    }
   }
   ctx.on('internal/status', () => report(false), { global: true })
   globalThis.setTimeout(report, timeoutMs, true).unref()

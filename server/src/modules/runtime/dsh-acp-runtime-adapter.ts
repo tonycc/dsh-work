@@ -77,7 +77,7 @@ export const DEFAULT_SETUP_TIMEOUT_MS = 120_000
 /** 等 MCP 服务连上的上限，计入启动时限，不占用执行时限。 */
 export const DEFAULT_MCP_STARTUP_TIMEOUT_MS = 30_000
 /** DSH 内的策略插件按上限给出结果；它没有给出时（插件未生效），平台多等这么久后自行按超时处理。 */
-const MCP_STARTUP_REPORT_GRACE_MS = 5_000
+const DEFAULT_MCP_STARTUP_REPORT_GRACE_MS = 5_000
 /**
  * 终态 Attempt 的内存记录在收尾完成后再保留这么久（供稍晚的 status()/subscribe() 读取），之后删除。
  * 记录含 Manifest、全部事件、回答正文与 Skill 正文；不删除会随运行次数一直增长到服务重启。
@@ -202,6 +202,7 @@ export interface DshAcpRuntimeAdapterConfiguration {
    */
   setupTimeoutMs?: number
   mcpStartupTimeoutMs?: number
+  mcpStartupReportGraceMs?: number
   /** 终态记录在收尾完成后保留的毫秒数，默认 DEFAULT_TERMINAL_RECORD_RETENTION_MS。 */
   terminalRecordRetentionMs?: number
   /** Supplied by the production composition root; isolated adapter tests may omit it. */
@@ -1111,16 +1112,17 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
     connections: readonly McpRuntimeConnection[],
     path: string,
   ): Promise<void> {
-    const deadline = performance.now() + this.mcpStartupTimeoutMs + MCP_STARTUP_REPORT_GRACE_MS
+    const deadline = performance.now() + this.mcpStartupTimeoutMs
+      + (this.configuration.mcpStartupReportGraceMs ?? DEFAULT_MCP_STARTUP_REPORT_GRACE_MS)
     let results: Record<string, McpStartupResult> = {}
     while (!record.terminal && record.cancelCause === undefined) {
       // 先看进程是否已退出再读文件：退出前写出的结果不会漏掉。
-      const exited = client.hasExited
+      const exitError = client.exitError
       results = await readMcpStartupResults(path)
       const failure = mcpStartupFailure(connections, results)
       if (failure) throw failure
       if (connections.every(({ snapshot }) => results[snapshot.server_name])) break
-      if (exited) throw new AcpProtocolError('ACP process exited unexpectedly while connecting MCP servers')
+      if (exitError) throw exitError
       if (performance.now() >= deadline) {
         const pending = mcpStartupFailure(connections, results, 'timeout')
         if (pending) throw pending

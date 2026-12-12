@@ -197,7 +197,7 @@ const ENTRIES: Record<string, Entry> = {
   CONNECTOR_TIMEOUT: {
     name: '企业系统连接超时',
     cause: '任务启动时连接 MCP 连接器（企业系统）或调用它超时。',
-    advice: '检查该连接器的服务状态与网络；必要时调整连接器超时。',
+    advice: '检查该连接器的服务状态与网络。',
     links: [CONNECTORS],
   },
   CONNECTOR_UNAVAILABLE: {
