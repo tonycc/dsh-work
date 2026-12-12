@@ -1,6 +1,6 @@
 /**
- * MCP 员工个人授权方案 UA-S2a、S2b：员工 OAuth 的数据、运行时与授权流程。假授权服务器轮换刷新令牌，重复使用旧的即撤销整个授权，
- * 与真实提供方相同；MCP 服务只认它签发且仍有效的访问令牌。登记（S2c）的接口尚未实现，直接写表构造；UA-S2a 的用例也直接写入授权。
+ * MCP 员工个人授权方案 UA-S2：员工 OAuth 的数据、运行时、授权流程与管理端登记。假授权服务器轮换刷新令牌，重复使用旧的即撤销整个授权，
+ * 与真实提供方相同；MCP 服务只认它签发且仍有效的访问令牌。UA-S2a、S2b 的用例直接写表构造登记与授权；UA-S2c 的用例经管理端服务登记。
  */
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
@@ -12,6 +12,7 @@ import { loadIdentityConfiguration } from '../../modules/identity/config.ts'
 import { LocalAuthService } from '../../modules/identity/local-auth-service.ts'
 import type { McpConnectionSnapshot, RuntimeManifest } from '../../modules/runtime/runtime-types.ts'
 import { PostgresMcpOAuthAuthorizationService, mcpOAuthCallbackUrl } from '../../modules/tool/mcp-oauth-authorization-service.ts'
+import { PostgresMcpOAuthClientService } from '../../modules/tool/mcp-oauth-client-service.ts'
 import { PostgresMcpOAuthService, type McpOAuthFailure } from '../../modules/tool/mcp-oauth-service.ts'
 import { PostgresMcpUserConnectionService } from '../../modules/tool/mcp-user-connection-service.ts'
 import { PostgresEncryptedCredentialStore } from '../../modules/tool/postgres-encrypted-credential-store.ts'
@@ -35,6 +36,7 @@ const provider = {
   gate: undefined as Promise<void> | undefined,
   refreshes: [] as Array<{ token: string; authorization: string | undefined; resource: string | null }>,
   revoked: [] as string[],
+  revokedBy: [] as string[],
   probes: [] as string[],
   insufficient: new Set<string>(),
   /** 授权页签发的授权码及其 PKCE 质询；用一次即失效。 */
@@ -42,6 +44,15 @@ const provider = {
   /** 换取得到的令牌权限不足或不被 MCP 服务接受。 */
   issues: 'good' as 'good' | 'insufficient' | 'dead' | 'oversized' | 'unsupported',
   exchanges: [] as URLSearchParams[],
+  /** 元数据：是否支持自动注册、MCP 服务列出的权限、令牌端点接受的客户端认证方式；`missing` 表示没有授权信息。 */
+  metadata: 'manual' as 'dynamic' | 'manual' | 'missing' | 'down',
+  scopes: ['read', 'write'],
+  authMethods: ['client_secret_basic', 'none'],
+  /** 自动注册的请求；注册得到的 Client ID 依次为 auto-1、auto-2…… */
+  registrations: [] as Array<Record<string, unknown>>,
+  registerStatus: 201,
+  /** 设置后令牌端点只接受这个 Client Secret。 */
+  clientSecret: undefined as string | undefined,
 }
 /** 员工可用的 Agent 用到的 Connector。 */
 const usedConnectors: string[] = []
@@ -53,6 +64,7 @@ let service: PostgresMcpConnectorService
 let connections: PostgresMcpUserConnectionService
 let authorizations: PostgresMcpOAuthAuthorizationService
 let auth: LocalAuthService
+let clients: PostgresMcpOAuthClientService
 let adminId = ''
 let server: Server
 let base = ''
@@ -72,7 +84,8 @@ before(async () => {
   throwaway = await createThrowawayDatabase({ namePrefix: 'dsh_work_mcp_oauth', maxConnections: 8 })
   credentialSecrets = new PostgresEncryptedCredentialStore(throwaway.client, { masterKeyBase64: Buffer.alloc(32, 7).toString('base64') })
   oauth = createOAuth()
-  service = new PostgresMcpConnectorService(throwaway.client, undefined, audit, credentialSecrets, { timeoutMs: 2_000 }, oauth)
+  service = new PostgresMcpConnectorService(throwaway.client, undefined, audit, credentialSecrets, { timeoutMs: 2_000 }, oauth, callbackUrl)
+  clients = createClients(callbackUrl)
   connections = new PostgresMcpUserConnectionService(throwaway.client, async () => [{ name: '知识助手', connectorIds: usedConnectors }], credentialSecrets, audit, {}, oauth)
   authorizations = new PostgresMcpOAuthAuthorizationService(throwaway.client, connections, { workbenchOrigin, credentialSecrets, oauth, operations: audit })
   auth = new LocalAuthService(loadIdentityConfiguration({
@@ -99,10 +112,36 @@ before(async () => {
         if (provider.insufficient.has(token)) return send(403, {}, { 'WWW-Authenticate': 'Bearer error="insufficient_scope"' })
         return send(provider.grants.some(grant => grant.alive && grant.access === token) ? 200 : 401, {})
       }
+      if (request.method === 'GET') {
+        if (provider.metadata === 'down') return send(503, {})
+        if (provider.metadata === 'missing') return send(404, {})
+        if (request.url === '/.well-known/oauth-protected-resource/mcp') {
+          return send(200, { resource: `${base}/mcp`, authorization_servers: [base], scopes_supported: provider.scopes })
+        }
+        if (request.url === '/.well-known/oauth-authorization-server') {
+          return send(200, {
+            issuer: base, authorization_endpoint: `${base}/authorize`, token_endpoint: `${base}/token`, revocation_endpoint: `${base}/revoke`,
+            code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: provider.authMethods,
+            scopes_supported: ['read', 'offline_access'],
+            ...(provider.metadata === 'dynamic' ? { registration_endpoint: `${base}/register` } : {}),
+          })
+        }
+        return send(404, {})
+      }
+      if (request.url === '/register') {
+        provider.registrations.push(JSON.parse(body) as Record<string, unknown>)
+        await provider.gate
+        if (provider.registerStatus !== 201) return send(provider.registerStatus, {})
+        const number = provider.registrations.length
+        return send(201, { client_id: `auto-${number}`, client_secret: `auto-secret-${number}`, token_endpoint_auth_method: 'client_secret_basic' })
+      }
       if (request.url === '/revoke') {
+        provider.revokedBy.push(request.headers.authorization ?? '')
         provider.revoked.push(form.get('token') ?? '')
         return send(provider.revokeStatus, {})
       }
+      const secret = Buffer.from(request.headers.authorization?.replace(/^Basic /, '') ?? '', 'base64').toString().split(':')[1]
+      if (provider.clientSecret && secret !== provider.clientSecret) return send(401, { error: 'invalid_client' })
       if (form.get('grant_type') === 'authorization_code') {
         provider.exchanges.push(form)
         await provider.gate
@@ -149,7 +188,8 @@ after(async () => {
 })
 
 beforeEach(() => {
-  Object.assign(provider, { grants: [], mode: 'ok', revokeStatus: 200, gate: undefined, refreshes: [], revoked: [], probes: [], insufficient: new Set(), codes: new Map(), issues: 'good', exchanges: [] })
+  Object.assign(provider, { grants: [], mode: 'ok', revokeStatus: 200, gate: undefined, refreshes: [], revoked: [], probes: [], insufficient: new Set(), codes: new Map(), issues: 'good', exchanges: [],
+    revokedBy: [], metadata: 'manual', scopes: ['read', 'write'], authMethods: ['client_secret_basic', 'none'], registrations: [], registerStatus: 201, clientSecret: undefined })
   failures.length = 0
   audits.length = 0
   auditDetails.length = 0
@@ -159,6 +199,10 @@ function createOAuth(refreshWaitMs?: number, secrets = credentialSecrets) {
   return new PostgresMcpOAuthService(throwaway.client, secrets, {
     audit, reportFailure: failure => failures.push(failure), probe: { timeoutMs: 2_000 }, ...(refreshWaitMs ? { refreshWaitMs } : {}),
   })
+}
+
+function createClients(url: string) {
+  return new PostgresMcpOAuthClientService(throwaway.client, service, { callbackUrl: url, credentialSecrets, oauth, audit, timeoutMs: 2_000 })
 }
 
 async function createEmployee() {
@@ -805,4 +849,225 @@ test('UA-S2b 发起条件：回调地址与平台入口不一致、已停用、�
   const other = await newEmployeeAndConnector()
   usedConnectors.splice(usedConnectors.indexOf(other.id), 1)
   await assert.rejects(authorizations.create(other.userId, other.id), /没有你能用的 AI 同事/)
+})
+
+const basic = (clientId: string, secret: string) => `Basic ${Buffer.from(`${clientId}:${secret}`).toString('base64')}`
+
+/** 经管理端登记，并让员工可用的 Agent 选用它。 */
+async function register(registration: 'dynamic' | 'manual', scopes = ['read']) {
+  provider.metadata = registration
+  const connector = await clients.register({
+    name: 'Notion', endpoint: `${base}/mcp`, scopeDescription: '按员工本人', registration, scopes, actor: adminId,
+    ...(registration === 'manual' ? { clientId: ' manual-1 ', clientSecret: ' first-secret ' } : {}),
+  })
+  usedConnectors.push(connector.id)
+  const [pin] = await service.resolveConnections({ mode: 'selected', connectorIds: [connector.id] }, { personal: true })
+  return { id: connector.id, connector, pin: pin! }
+}
+
+async function connectorCount() {
+  return Number((await throwaway.client<{ count: string }[]>`select count(*) as count from connectors`)[0]!.count)
+}
+
+test('UA-S2c 检查授权方式：给出登记方式、权限与回调地址，不注册客户端；没有授权信息与暂时读不到分开说明；需要连接器修改权限', async () => {
+  const inspect = (endpoint = `${base}/mcp`, actor = adminId) => clients.inspect({ endpoint, actor })
+  assert.deepEqual(await inspect(), { registration: 'manual', scopes: ['read', 'write'], callbackUrl })
+  provider.metadata = 'dynamic'
+  assert.equal((await inspect()).registration, 'dynamic')
+  assert.equal(provider.registrations.length, 0)
+
+  provider.metadata = 'missing'
+  await assert.rejects(inspect(), { status: 422, code: 'MCP_OAUTH_UNSUPPORTED' })
+  provider.metadata = 'down'
+  await assert.rejects(inspect(), { status: 503, code: 'MCP_OAUTH_UNREACHABLE' })
+  // 只接受公开客户端、又不支持自动注册的，没有可用的登记方式。
+  Object.assign(provider, { metadata: 'manual', authMethods: ['none'] })
+  await assert.rejects(inspect(), { status: 422, code: 'MCP_OAUTH_UNSUPPORTED' })
+  await assert.rejects(inspect('ftp://example.invalid'), { status: 422, code: 'MCP_CONNECTION_INVALID' })
+  await assert.rejects(inspect(undefined, await createEmployee()), { status: 403 })
+})
+
+test('UA-S2c 手工填写客户端登记后员工可授权；更换 Client Secret 后刷新恢复，授权不受影响', async () => {
+  provider.clientSecret = 'first-secret'
+  const { id, connector, pin } = await register('manual')
+  assert.equal(connector.authType, 'user_oauth')
+  assert.equal(connector.status, 'healthy')
+  assert.deepEqual(connector.mcp?.oauth, { registration: 'manual', clientId: 'manual-1', scopes: ['read'], redirectUri: callbackUrl })
+  assert.equal(connector.mcp?.tokenInstructions, undefined)
+  assert.ok(!JSON.stringify(await service.getMcpConnectors()).includes('first-secret'))
+  assert.equal(provider.registrations.length, 0)
+
+  const userId = await createEmployee()
+  const flow = await beginAuthorization(id, userId)
+  assert.equal(flow.url.searchParams.get('client_id'), 'manual-1')
+  assert.equal(flow.url.searchParams.get('scope'), 'read offline_access')
+  assert.equal((await authorizations.callback(userId, flow.approve)).status, 'authorized')
+  assert.equal((await service.getMcpConnectors()).find(item => item.id === id)?.mcp?.authorizedUserCount, 1)
+
+  provider.clientSecret = 'second-secret'
+  await throwaway.client`update mcp_user_authorizations set token_expires_at = now() - interval '1 second' where connector_id = ${id}`
+  assert.equal(await start(userId, pin), 'unavailable')
+  assert.equal(failures.at(-1)?.code, 'MCP_OAUTH_CLIENT_REJECTED')
+  await assert.rejects(clients.replaceClientSecret({ connectorId: id, clientSecret: 'has space', actor: adminId }), { status: 422 })
+  await clients.replaceClientSecret({ connectorId: id, clientSecret: 'second-secret', actor: adminId })
+  assert.match(String(await start(userId, pin)), /^Bearer access-/)
+  assert.equal((await authorizationOf(id, userId))?.status, 'active')
+  assert.ok(audits.some(entry => entry.action === 'connector.mcp.oauth_secret_replace' && entry.objectId === id))
+  assert.ok(!auditDetails.some(detail => detail.includes('second-secret')))
+  await assert.rejects(clients.reregister({ connectorId: id, actor: adminId }), { status: 409 })
+})
+
+test('UA-S2c 登记被拒时不留下连接器，也不注册客户端；授权方式或权限改变须重新检查', async () => {
+  const before = await connectorCount()
+  const attempt = (changes: Record<string, unknown>) => clients.register({
+    name: 'Notion', endpoint: `${base}/mcp`, scopeDescription: '按员工本人', registration: 'dynamic', scopes: ['read'], actor: adminId, ...changes,
+  })
+  provider.metadata = 'dynamic'
+  await assert.rejects(attempt({ name: ' ' }), { status: 422 })
+  await assert.rejects(attempt({ scopeDescription: '' }), { status: 422 })
+  await assert.rejects(attempt({ scopes: [] }), { status: 422, message: /至少选择一项/ })
+  await assert.rejects(attempt({ scopes: ['read', 'admin'] }), { status: 409, code: 'MCP_OAUTH_DISCOVERY_CHANGED' })
+  await assert.rejects(attempt({ registration: 'manual', clientId: 'a', clientSecret: 'b' }), { status: 409, code: 'MCP_OAUTH_DISCOVERY_CHANGED' })
+  await assert.rejects(attempt({ registration: 'manual', clientId: 'a' }), { status: 422, message: /Client Secret/ })
+  await assert.rejects(attempt({ actor: await createEmployee() }), { status: 403 })
+  assert.equal(provider.registrations.length, 0)
+  provider.registerStatus = 400
+  await assert.rejects(attempt({}), { status: 422, code: 'MCP_OAUTH_UNSUPPORTED' })
+  provider.registerStatus = 503
+  await assert.rejects(attempt({}), { status: 503, code: 'MCP_OAUTH_UNREACHABLE' })
+  provider.metadata = 'manual'
+  await assert.rejects(attempt({}), { status: 409 })
+  assert.equal(await connectorCount(), before)
+  await assert.rejects(service.registerMcpConnector({
+    name: 'Notion', endpoint: `${base}/mcp`, authType: 'user_oauth' as 'none', scopeDescription: '按员工本人', actor: adminId,
+  }))
+  assert.equal(await connectorCount(), before)
+
+  // 服务没有列出权限时不指定。
+  Object.assign(provider, { registerStatus: 201, scopes: [] })
+  assert.deepEqual((await register('dynamic', [])).connector.mcp?.oauth?.scopes, [])
+})
+
+test('UA-S2c 自动注册：登记时才注册；重新注册成功后才作废原授权并用原客户端撤销，员工重新授权后恢复', async () => {
+  const { id, connector, pin } = await register('dynamic')
+  assert.equal(connector.mcp?.oauth?.registration, 'dynamic')
+  assert.equal(connector.mcp?.oauth?.clientId, 'auto-1')
+  assert.equal(provider.registrations[0]!['scope'], 'read offline_access')
+  assert.deepEqual(provider.registrations[0]!['redirect_uris'], [callbackUrl])
+  const userId = await createEmployee()
+  const first = await beginAuthorization(id, userId)
+  await authorizations.callback(userId, first.approve)
+  const grant = provider.grants.at(-1)!
+  const pending = await beginAuthorization(id, await createEmployee())
+
+  provider.registerStatus = 503
+  await assert.rejects(clients.reregister({ connectorId: id, actor: adminId }), { status: 503 })
+  assert.equal((await authorizationOf(id, userId))?.status, 'active')
+  assert.deepEqual(provider.revoked, [])
+  provider.registerStatus = 201
+  provider.metadata = 'down'
+
+  const [old] = await throwaway.client<{ ref: string }[]>`select client_secret_ref_id as ref from mcp_oauth_clients where connector_id = ${id}`
+  const next = await clients.reregister({ connectorId: id, actor: adminId })
+  const clientId = next.mcp!.oauth!.clientId
+  assert.equal(clientId, 'auto-3')
+  assert.deepEqual(provider.registrations[2], provider.registrations[0])
+  assert.equal(next.mcp?.authorizedUserCount, 0)
+  assert.equal(await authorizationOf(id, userId), undefined)
+  await until(() => provider.revoked.includes(grant.refresh!) && provider.revoked.includes(grant.access), '撤销原授权')
+  assert.deepEqual([...new Set(provider.revokedBy)], [basic('auto-1', 'auto-secret-1')])
+  assert.equal((await throwaway.client`select 1 from credential_refs where id = ${old!.ref}`).length, 0)
+  assert.equal(await start(userId, pin), 'not_authorized')
+
+  // 进行中的授权属于原客户端，不保存。
+  const [{ userId: waiting } = { userId: '' }] = await throwaway.client<{ userId: string }[]>`
+    select user_id as "userId" from mcp_oauth_authorization_requests where id = ${pending.id}
+  `
+  assert.equal((await authorizations.callback(waiting, pending.approve)).status, 'connector_changed')
+  assert.equal(await authorizationOf(id, waiting), undefined)
+
+  provider.clientSecret = 'auto-secret-3'
+  const again = await beginAuthorization(id, userId)
+  assert.equal(again.url.searchParams.get('client_id'), 'auto-3')
+  assert.equal((await authorizations.callback(userId, again.approve)).status, 'authorized')
+  assert.match(String(await start(userId, pin)), /^Bearer access-/)
+  await assert.rejects(clients.replaceClientSecret({ connectorId: id, clientSecret: 'x', actor: adminId }), { status: 409 })
+  await assert.rejects(clients.reregister({ connectorId: 'missing', actor: adminId }), { status: 404 })
+})
+
+test('UA-S2c 重新注册与员工授权的保存互斥：正在换取的令牌不会留给新客户端；同时重新注册只有一次生效', async () => {
+  const { id } = await register('dynamic')
+  const userId = await createEmployee()
+  const flow = await beginAuthorization(id, userId)
+  const release = hold()
+  const saving = authorizations.callback(userId, flow.approve)
+  await until(() => provider.exchanges.length === 1, '换取请求到达提供方')
+  const both = Promise.allSettled([clients.reregister({ connectorId: id, actor: adminId }), clients.reregister({ connectorId: id, actor: adminId })])
+  await until(() => provider.registrations.length === 3, '两次注册到达提供方')
+  release()
+  const results = await both
+  assert.deepEqual(results.map(item => item.status).sort(), ['fulfilled', 'rejected'])
+  await saving
+  // 谁先提交都一样：要么没有保存，要么保存后随重新注册一起作废；令牌都在提供方撤销。
+  assert.equal(await authorizationOf(id, userId), undefined)
+  const issued = provider.grants.at(-1)!
+  await until(() => provider.revoked.includes(issued.refresh!) && provider.revoked.includes(issued.access), '撤销')
+
+  // 保存的事务还没提交时（已锁住 Connector），重新注册等它提交后一并作废。
+  const colleague = await createEmployee()
+  let committed = () => {}
+  const held = new Promise<void>(resolve => { committed = resolve })
+  let locked = () => {}
+  const holding = new Promise<void>(resolve => { locked = resolve })
+  const writer = throwaway.client.begin(async transaction => {
+    await transaction`select 1 from connectors where id = ${id} for share`
+    locked()
+    await held
+  })
+  await holding
+  const grant = issue()
+  await authorize(id, colleague, grant, HOUR)
+  const waiting = clients.reregister({ connectorId: id, actor: adminId })
+  try {
+    await until(async () => (await throwaway.client`
+      select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query like '%from connectors%for update%'
+    `).length > 0, '重新注册等待保存提交')
+    assert.equal((await authorizationOf(id, colleague))?.status, 'active')
+  } finally {
+    committed()
+    await writer
+  }
+  await waiting
+  assert.equal(await authorizationOf(id, colleague), undefined)
+  await until(() => provider.revoked.includes(grant.refresh!), '撤销同事的令牌')
+})
+
+test('UA-S2c 平台入口改变：详情给出新的回调地址；手工填写的更新后保留授权，自动注册的须重新注册', async () => {
+  const manual = await register('manual')
+  const dynamic = await register('dynamic')
+  const userId = await createEmployee()
+  await authorize(manual.id, userId, issue(), HOUR)
+  const origin = 'https://new.example'
+  const moved = mcpOAuthCallbackUrl(origin)
+  const original = { service, clients }
+  service = new PostgresMcpConnectorService(throwaway.client, undefined, audit, credentialSecrets, { timeoutMs: 2_000 }, oauth, moved)
+  clients = createClients(moved)
+  const movedAuthorizations = new PostgresMcpOAuthAuthorizationService(throwaway.client, connections, { workbenchOrigin: origin, credentialSecrets, oauth })
+  try {
+    const find = async (id: string) => (await service.getMcpConnectors()).find(item => item.id === id)?.mcp?.oauth
+    assert.equal((await find(manual.id))?.nextRedirectUri, moved)
+    await assert.rejects(movedAuthorizations.create(userId, manual.id), { code: 'MCP_OAUTH_REDIRECT_CHANGED' })
+    const updated = await clients.updateRedirectUri({ connectorId: manual.id, actor: adminId })
+    assert.equal(updated.mcp?.oauth?.redirectUri, moved)
+    assert.equal(updated.mcp?.oauth?.nextRedirectUri, undefined)
+    assert.equal((await authorizationOf(manual.id, userId))?.status, 'active')
+    await movedAuthorizations.create(userId, manual.id)
+
+    await assert.rejects(clients.updateRedirectUri({ connectorId: dynamic.id, actor: adminId }), { status: 409 })
+    const registered = await clients.reregister({ connectorId: dynamic.id, actor: adminId })
+    assert.equal(registered.mcp?.oauth?.redirectUri, moved)
+    assert.deepEqual(provider.registrations.at(-1)!['redirect_uris'], [moved])
+  } finally {
+    ;({ service, clients } = original)
+  }
 })

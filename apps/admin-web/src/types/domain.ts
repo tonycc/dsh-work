@@ -792,11 +792,36 @@ export interface ConnectorDefinition {
     discoveredAt: string | null
     reviewedAt: string | null
     reviewedBy: string | null
-    /** 员工个人 Token 的 Connector：已授权的员工人数。 */
+    /** 员工个人授权的 Connector：已授权的员工人数。 */
     authorizedUserCount?: number
     /** 员工个人 Token 的 Connector：员工获取 Token 的方法。 */
     tokenInstructions?: string
+    /** 员工 OAuth 的 Connector：登记的客户端。 */
+    oauth?: {
+      registration: 'dynamic' | 'manual'
+      clientId: string
+      scopes: string[]
+      redirectUri: string
+      /** 平台的回调地址已改变：更新之前员工不能授权。 */
+      nextRedirectUri?: string
+    }
   }
+}
+
+export interface McpOAuthInspection {
+  registration: 'dynamic' | 'manual'
+  scopes: string[]
+  callbackUrl: string
+}
+
+export interface McpOAuthRegistrationInput {
+  name: string
+  endpoint: string
+  scopeDescription: string
+  registration: 'dynamic' | 'manual'
+  scopes: string[]
+  clientId?: string
+  clientSecret?: string
 }
 
 export interface McpConnectionTestResult {

@@ -129,7 +129,7 @@ export class McpOAuthProtocol {
 
   /** 动态注册（RFC 7591）：只在管理员点“登记”或“重新注册”时调用，检查时不注册。 */
   async register(
-    discovery: McpOAuthDiscovery,
+    discovery: Pick<McpOAuthDiscovery, 'registrationEndpoint' | 'tokenAuthMethods' | 'offlineAccess'>,
     input: { clientName: string; redirectUri: string; scopes: string[] },
   ): Promise<McpOAuthClientCredentials> {
     if (!discovery.registrationEndpoint) throw new McpOAuthDiscoveryError('unsupported', '授权服务器不支持自动注册')

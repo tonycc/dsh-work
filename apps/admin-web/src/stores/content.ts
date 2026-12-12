@@ -348,6 +348,30 @@ export const useContentStore = defineStore('admin-content', () => {
     return connector
   }
 
+  async function registerMcpOAuthConnector(input: Parameters<typeof adminApi.registerMcpOAuthConnector>[0]) {
+    const connector = await adminApi.registerMcpOAuthConnector(input)
+    connectors.value.push(connector)
+    return connector
+  }
+
+  async function replaceMcpOAuthSecret(connectorId: string, clientSecret: string) {
+    const connector = await adminApi.replaceMcpOAuthSecret(connectorId, clientSecret)
+    replaceById(connectors.value, connector)
+    return connector
+  }
+
+  async function reregisterMcpOAuthClient(connectorId: string) {
+    const connector = await adminApi.reregisterMcpOAuthClient(connectorId)
+    replaceById(connectors.value, connector)
+    return connector
+  }
+
+  async function updateMcpOAuthRedirect(connectorId: string) {
+    const connector = await adminApi.updateMcpOAuthRedirect(connectorId)
+    replaceById(connectors.value, connector)
+    return connector
+  }
+
   async function approveMcpCapabilities(connectorId: string, capabilityDigest: string) {
     const connector = await adminApi.approveMcpCapabilities({ connectorId, capabilityDigest })
     replaceById(connectors.value, connector)
@@ -427,6 +451,10 @@ export const useContentStore = defineStore('admin-content', () => {
     deleteMcpConnector,
     rotateMcpCredential,
     updateMcpTokenInstructions,
+    registerMcpOAuthConnector,
+    replaceMcpOAuthSecret,
+    reregisterMcpOAuthClient,
+    updateMcpOAuthRedirect,
     setMcpConnectorStatus,
     approveMcpCapabilities,
     getMcpInvocationAudits,

@@ -259,6 +259,66 @@ test('platform administrator reconciles an unknown MCP call and sees the conflic
   await expect(page.getByText('没有待核对的调用')).toBeVisible()
 })
 
+test('administrator registers OAuth MCP connectors and maintains their clients (UA-ADMIN-OAUTH-P0)', async ({ page }) => {
+  await page.goto(`${adminUrl}/connectors`)
+  const open = async (name: string, endpoint: string) => {
+    await page.getByRole('button', { name: '新增 MCP' }).click()
+    const dialog = page.getByRole('dialog', { name: '新增 MCP Connector' })
+    await dialog.getByLabel('连接器名称').fill(name)
+    await dialog.getByLabel('Streamable HTTP 地址').fill(endpoint)
+    await dialog.getByText('员工 OAuth', { exact: true }).click()
+    await dialog.getByLabel('上游权限说明').fill('按员工本人的权限')
+    return { dialog, inspect: dialog.getByRole('button', { name: '检查授权方式' }), submit: dialog.getByRole('button', { name: '添加 MCP' }) }
+  }
+
+  const notion = await open('Notion', 'https://no-oauth.example.invalid/mcp')
+  await notion.inspect.click()
+  await expect(notion.dialog.getByRole('alert').filter({ hasText: '没有提供 OAuth 授权信息' })).toContainText('员工个人 Token')
+  await expect(notion.submit).toBeDisabled()
+  await notion.dialog.getByLabel('Streamable HTTP 地址').fill('https://notion.example.invalid/mcp')
+  await notion.inspect.click()
+  await expect(notion.dialog.getByText('支持自动注册，登记时平台自动取得客户端。')).toBeVisible()
+  await notion.dialog.getByText('content:write', { exact: true }).click()
+  await notion.submit.click()
+  const notionRow = page.getByRole('row').filter({ hasText: 'Notion' })
+  await expect(notionRow).toContainText('员工 OAuth')
+  await expect(notionRow.getByRole('button', { name: '检查' })).toHaveCount(0)
+  await notionRow.getByRole('button', { name: '查看' }).click()
+  const notionDetail = page.getByRole('dialog', { name: 'Notion' })
+  await expect(notionDetail).toContainText('自动注册')
+  await expect(notionDetail).toContainText('content:read、comments:write')
+  await expect(notionDetail.getByText('员工获取 Token 的方法')).toHaveCount(0)
+  await notionDetail.getByRole('button', { name: '重新注册' }).click()
+  await page.getByRole('dialog', { name: '重新注册' }).getByRole('button', { name: '重新注册' }).click()
+  await expect(page.getByText('已重新注册')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(notionDetail).toBeHidden()
+
+  const linear = await open('Linear', 'https://manual.example.invalid/mcp')
+  await linear.inspect.click()
+  await expect(linear.dialog.getByText('https://work.example.invalid/oauth/mcp/callback')).toBeVisible()
+  await expect(linear.submit).toBeDisabled()
+  await linear.dialog.getByLabel('Client ID').fill('linear-client')
+  await linear.dialog.getByLabel('Client Secret').fill('fixture-only')
+  await linear.submit.click()
+  await expect(page.getByRole('row').filter({ hasText: 'Linear' })).toBeVisible()
+
+  // 平台地址改变过的连接器：更新回调地址后提示消失，已有授权保留。
+  await page.getByRole('row').filter({ hasText: 'GitHub' }).getByRole('button', { name: '查看' }).click()
+  const github = page.getByRole('dialog', { name: 'GitHub' })
+  await expect(github).toContainText('Client ID：example-client-id')
+  await expect(github.getByRole('alert')).toContainText('更新之前员工不能授权')
+  await github.getByRole('button', { name: '更新回调地址' }).click()
+  await page.getByRole('dialog', { name: '更新回调地址' }).getByRole('button', { name: '已改好，更新' }).click()
+  await expect(github.getByRole('alert')).toHaveCount(0)
+  await expect(github).toContainText('https://work.example.invalid/oauth/mcp/callback')
+  await expect(github).toContainText('5 人')
+  await github.getByRole('button', { name: '更换 Client Secret' }).click()
+  await github.getByLabel('新的 Client Secret').fill('fixture-next')
+  await github.getByRole('button', { name: '保存' }).click()
+  await expect(github.getByRole('status').filter({ hasText: '已更换' })).toBeVisible()
+})
+
 test('platform administrator can review one Agent experience iteration application', async ({ page }) => {
   const application = {
     id: 'memory-proposal-e2e', agentId: 'agent-quality', agentName: '质量分析 Agent',
