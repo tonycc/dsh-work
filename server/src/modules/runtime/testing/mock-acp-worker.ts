@@ -1,6 +1,6 @@
 import { request } from 'node:http'
 import { createHash } from 'node:crypto'
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { parse as parseYaml } from 'yaml'
 import { appendFile, mkdir, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -30,6 +30,20 @@ const initDelayMs = initDelayArg ? Number(initDelayArg.slice('--delay-init='.len
 
 // Lets tests read the system prompt the Adapter handed to this Worker.
 if (process.env.MOCK_SYSTEM_PROMPT_LOG) appendFileSync(process.env.MOCK_SYSTEM_PROMPT_LOG, `${process.env.DSH_AGENT_SYSTEM_PROMPT ?? ''}\n`)
+// The platform policy plugin reports how each MCP server started; the mock reports after an optional delay.
+// MOCK_MCP_STARTUP_RESULTS_JSON: server -> 'ready' | 'failed' | 'timeout'; `exit` then ends the process; `silent` reports nothing.
+if (process.env.DSH_WORK_MCP_STARTUP_PATH) {
+  const startupPath = process.env.DSH_WORK_MCP_STARTUP_PATH
+  const servers = JSON.parse(process.env.DSH_ALLOWED_MCP_SERVERS_JSON ?? '[]') as string[]
+  const { exit, silent, ...results } = JSON.parse(process.env.MOCK_MCP_STARTUP_RESULTS_JSON ?? '{}') as Record<string, string | boolean>
+  setTimeout(() => {
+    if (!silent) {
+      writeFileSync(`${startupPath}.tmp`, JSON.stringify({ servers: { ...Object.fromEntries(servers.map(server => [server, 'ready'])), ...results } }))
+      renameSync(`${startupPath}.tmp`, startupPath)
+    }
+    if (exit) process.exit(1)
+  }, Number(process.env.MOCK_MCP_STARTUP_DELAY_MS ?? 0))
+}
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
 
 lines.on('line', (line) => {

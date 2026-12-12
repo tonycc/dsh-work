@@ -57,7 +57,7 @@ import type {
   RuntimeToolDescriptor,
   RuntimeModelGatewayPort,
 } from './runtime-types.ts'
-import { isAdminRunPurpose } from './runtime-types.ts'
+import { isAdminRunPurpose, isPersonalMcpAuthType } from './runtime-types.ts'
 import { RequestError, dependencyTimeout, dependencyUnavailable, invalidRequest, stateConflict } from '../../domain/request-errors.ts'
 import { isDshBuiltinTool } from './builtin-tools.ts'
 import type { PlatformSettingsReader } from '../../domain/platform-settings.ts'
@@ -74,6 +74,10 @@ export {
 
 const execFileAsync = promisify(execFile)
 export const DEFAULT_SETUP_TIMEOUT_MS = 120_000
+/** 等 MCP 服务连上的上限，计入启动时限，不占用执行时限。 */
+export const DEFAULT_MCP_STARTUP_TIMEOUT_MS = 30_000
+/** DSH 内的策略插件按上限给出结果；它没有给出时（插件未生效），平台多等这么久后自行按超时处理。 */
+const DEFAULT_MCP_STARTUP_REPORT_GRACE_MS = 5_000
 /**
  * 终态 Attempt 的内存记录在收尾完成后再保留这么久（供稍晚的 status()/subscribe() 读取），之后删除。
  * 记录含 Manifest、全部事件、回答正文与 Skill 正文；不删除会随运行次数一直增长到服务重启。
@@ -94,6 +98,17 @@ class ModelRouteMissingError extends Error {
   constructor() {
     super('本次运行创建于模型路由生效之前，缺少模型路由快照，不能执行；请重新执行')
     this.name = 'ModelRouteMissingError'
+  }
+}
+
+/** 共享凭据的 Connector 在 DSH 启动时没有连上：整个 Attempt 失败，不带着缺失的工具继续。 */
+class McpStartupError extends Error {
+  readonly code: 'CONNECTOR_UNAVAILABLE' | 'CONNECTOR_TIMEOUT'
+
+  constructor(code: McpStartupError['code'], serverName: string) {
+    super(code === 'CONNECTOR_TIMEOUT' ? `连接 MCP 服务 ${serverName} 超时` : `MCP 服务 ${serverName} 没有连上`)
+    this.name = 'McpStartupError'
+    this.code = code
   }
 }
 
@@ -186,6 +201,8 @@ export interface DshAcpRuntimeAdapterConfiguration {
    * Loop deadline (and a hung spawn still fails fast).
    */
   setupTimeoutMs?: number
+  mcpStartupTimeoutMs?: number
+  mcpStartupReportGraceMs?: number
   /** 终态记录在收尾完成后保留的毫秒数，默认 DEFAULT_TERMINAL_RECORD_RETENTION_MS。 */
   terminalRecordRetentionMs?: number
   /** Supplied by the production composition root; isolated adapter tests may omit it. */
@@ -324,6 +341,8 @@ export interface DshAcpRuntimeAdapterConfiguration {
   operationLifecycle?: (manifest: RuntimeManifest) => PlatformToolOperationLifecycle
   /** Resolve current connector grants and credentials immediately before Worker spawn. */
   resolveMcpConnections?: (manifest: RuntimeManifest) => Promise<McpRuntimeConnection[]>
+  /** 员工个人授权的 Connector 通过了启动前检查，但 DSH 没有连上：记为本次没有使用。 */
+  recordMcpStartupSkips?: (manifest: RuntimeManifest, connectorIds: string[]) => Promise<void>
   /** Persist one settled MCP Tool call reconstructed from the DSH session log. */
   recordMcpInvocation?: (manifest: RuntimeManifest, invocation: McpInvocationEvidence) => Promise<void>
   /** Mark the MCP session audit complete only after the closed Worker log has been persisted. */
@@ -879,6 +898,9 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
         { connections: mcpConnections ?? [], modelRoute: this.issueModelGatewayToken(record) },
         join(record.snapshot.attemptDirectory, 'attempt.cordis.patch.yml'),
       )
+      const mcpStartupPath = join(record.snapshot.attemptDirectory, 'mcp-startup.json')
+      // 恢复的 Attempt 沿用同一目录：上一次启动的结果不算数。
+      await rm(mcpStartupPath, { force: true })
       const client = AcpJsonRpcClient.launch(
         {
           ...processConfiguration,
@@ -888,6 +910,10 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
             ...(record.bridge ? {
               DSH_PLATFORM_TOOL_SOCKET: record.bridge.socket,
               DSH_PLATFORM_TOOLS_JSON: JSON.stringify(platformToolDefinitions()),
+            } : {}),
+            ...(mcpConnections?.length ? {
+              DSH_WORK_MCP_STARTUP_PATH: mcpStartupPath,
+              DSH_WORK_MCP_STARTUP_TIMEOUT_MS: String(this.mcpStartupTimeoutMs),
             } : {}),
             DSH_REQUIRE_CURRENT_AUTHORIZATION: String(Boolean(this.configuration.authorizeExecution || this.configuration.remoteExecution)),
             DSH_PERMISSION_MODE: 'workspace-write',
@@ -921,12 +947,19 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
       record.client = client
       const spawnMono = performance.now()
       this.scheduleAuthorizationCheck(record)
-      await client.initialize()
+      // 共享凭据的 Connector 连接失败会让 DSH 在握手途中退出，只回笼统的错误：以策略插件写出的结果为准。
+      const explainStartupError = async (error: unknown): Promise<never> => {
+        throw mcpStartupFailure(mcpConnections ?? [], await readMcpStartupResults(mcpStartupPath)) ?? error
+      }
+      await client.initialize().catch(explainStartupError)
       if (record.terminal) return
       const initializedMono = performance.now()
-      record.acpSessionId = await client.newSession(workspaceDirectory)
+      record.acpSessionId = await client.newSession(workspaceDirectory).catch(explainStartupError)
       if (record.terminal) return
       const sessionReadyMono = performance.now()
+      if (mcpConnections?.length) await this.awaitMcpStartup(record, client, mcpConnections, mcpStartupPath)
+      if (record.terminal) return
+      const mcpReadyMono = performance.now()
       if (record.cancelCause !== undefined) {
         this.finishFromCancellationCause(record)
         return
@@ -943,6 +976,7 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
         worker_spawn_ms: Math.round(spawnMono - runStartMono),
         worker_init_ms: Math.round(initializedMono - spawnMono),
         session_ready_ms: Math.round(sessionReadyMono - initializedMono),
+        ...(mcpConnections?.length ? { mcp_ready_ms: Math.round(mcpReadyMono - sessionReadyMono) } : {}),
       })
 
       record.promptStartMono = performance.now()
@@ -1064,6 +1098,45 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
     }
   }
 
+  private get mcpStartupTimeoutMs(): number {
+    return this.configuration.mcpStartupTimeoutMs ?? DEFAULT_MCP_STARTUP_TIMEOUT_MS
+  }
+
+  /**
+   * 等本次加载的 MCP 服务都连上或有明确结果后再发出问题：DSH 不等连接就接受对话，较慢的服务会赶不上首个模型请求。
+   * 员工个人授权的没有连上时记为本次没有使用并继续；共享凭据的没有连上时 Attempt 失败。
+   */
+  private async awaitMcpStartup(
+    record: ExecutionRecord,
+    client: AcpJsonRpcClient,
+    connections: readonly McpRuntimeConnection[],
+    path: string,
+  ): Promise<void> {
+    const deadline = performance.now() + this.mcpStartupTimeoutMs
+      + (this.configuration.mcpStartupReportGraceMs ?? DEFAULT_MCP_STARTUP_REPORT_GRACE_MS)
+    let results: Record<string, McpStartupResult> = {}
+    while (!record.terminal && record.cancelCause === undefined) {
+      // 先看进程是否已退出再读文件：退出前写出的结果不会漏掉。
+      const exitError = client.exitError
+      results = await readMcpStartupResults(path)
+      const failure = mcpStartupFailure(connections, results)
+      if (failure) throw failure
+      if (connections.every(({ snapshot }) => results[snapshot.server_name])) break
+      if (exitError) throw exitError
+      if (performance.now() >= deadline) {
+        const pending = mcpStartupFailure(connections, results, 'timeout')
+        if (pending) throw pending
+        break
+      }
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+    if (record.terminal || record.cancelCause !== undefined) return
+    const missing = connections.filter(({ snapshot }) => results[snapshot.server_name] !== 'ready')
+    if (missing.length) {
+      await this.configuration.recordMcpStartupSkips?.(record.manifest, missing.map(({ snapshot }) => snapshot.connector_id))
+    }
+  }
+
   /**
    * 模型路由方案 4.2、4.5：正式执行签发 Attempt 令牌并生成带路由的 patch 输入。令牌有效期覆盖启动与执行时限，
    * Attempt 终态即吊销。未配置网关（Worker 替身测试）时不生成路由。
@@ -1105,6 +1178,7 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
    * 没有收到任何对话请求（如网关不可用）时按 Runtime 不可用处理。
    */
   private async classifyFailure(record: ExecutionRecord, error: unknown): Promise<{ code: string; message: string }> {
+    if (error instanceof McpStartupError) return { code: error.code, message: error.message }
     if (error instanceof ModelRouteMissingError) return { code: 'MODEL_ROUTE_UNAVAILABLE', message: error.message }
     const generic = classifyRuntimeFailure(error)
     const gateway = this.configuration.modelGateway
@@ -2140,6 +2214,35 @@ function parseMcpPublicToolName(name: string, serverNames: string[]): { serverNa
   if (!serverName) return undefined
   const capabilityName = name.slice(`mcp__${serverName}__`.length)
   return capabilityName ? { serverName, capabilityName } : undefined
+}
+
+type McpStartupResult = 'ready' | 'failed' | 'timeout'
+
+/** 共享凭据的 Connector 没有连上即为失败；`unreported` 是还没有结果的服务按什么处理（默认继续等）。 */
+function mcpStartupFailure(
+  connections: readonly McpRuntimeConnection[],
+  results: Record<string, McpStartupResult>,
+  unreported: McpStartupResult = 'ready',
+): McpStartupError | undefined {
+  for (const { snapshot } of connections) {
+    const result = results[snapshot.server_name] ?? unreported
+    if (result === 'ready' || isPersonalMcpAuthType(snapshot.auth_type)) continue
+    return new McpStartupError(result === 'timeout' ? 'CONNECTOR_TIMEOUT' : 'CONNECTOR_UNAVAILABLE', snapshot.server_name)
+  }
+  return undefined
+}
+
+/** 策略插件写出的各 MCP 服务启动结果（`watchMcpStartup`）；还没有写出时为空。 */
+async function readMcpStartupResults(path: string): Promise<Record<string, McpStartupResult>> {
+  let content: string
+  try {
+    content = await readFile(path, 'utf8')
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return {}
+    throw error
+  }
+  const parsed = JSON.parse(content) as { servers: Record<string, McpStartupResult> }
+  return parsed.servers
 }
 
 async function waitForRuntimeToolCatalog(

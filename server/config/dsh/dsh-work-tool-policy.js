@@ -37,6 +37,12 @@ export function apply(ctx) {
   const approvedMcpCapabilities = parseApprovedMcpCapabilities(process.env.DSH_APPROVED_MCP_CAPABILITIES_JSON)
   // 员工个人授权的服务（MCP 员工个人授权方案 UA5）：全部工具放行；格式错误时只拒绝这些服务。
   const unrestrictedMcpServers = parseUnrestrictedMcpServers(process.env.DSH_UNRESTRICTED_MCP_SERVERS_JSON, allowedMcpServers)
+  watchMcpStartup(ctx, {
+    path: process.env.DSH_WORK_MCP_STARTUP_PATH,
+    timeoutMs: Number(process.env.DSH_WORK_MCP_STARTUP_TIMEOUT_MS),
+    servers: allowedMcpServers,
+    unrestricted: unrestrictedMcpServers,
+  })
   const workspaceRoot = parseWorkspaceRoot(process.env.DSH_WORKSPACE_ROOT)
   const approvalMode = parseApprovalMode(process.env.DSH_TOOL_APPROVAL_MODE)
   const approvalLog = parseApprovalLog(process.env.DSH_TOOL_APPROVAL_LOG)
@@ -105,6 +111,59 @@ export function apply(ctx) {
 
 apply.inject = ['tools']
 export default apply
+
+const MCP_CLIENT_PLUGIN = '@deepseek-ai/dsh-mcp-client'
+// Cordis 的 FiberState 是 const enum，没有运行时对象（DSH 自己也用数值镜像）。
+const FIBER_ACTIVE = 2
+const FIBER_FAILED = 3
+const MCP_STARTUP_WRITE_RETRY_MS = 500
+
+/**
+ * DSH 的 ACP 服务不等 MCP 连接就接受对话，连接较慢时首个模型请求里没有它的工具。这里把每个服务的启动结果
+ * （`ready`、`failed`、`timeout`）写给平台，平台等全部有结果后才发出问题。
+ *
+ * 在状态变化事件中同步写出：共享凭据的服务启动失败时 DSH 随即拆除全部插件并退出，晚一步就读不到原因。
+ * 员工个人授权的服务以 `failOnStartupError: false` 加载，连接失败时插件同样是 ACTIVE，只能以有没有工具区分。
+ * 超时的个人授权服务本次不再放行：平台已按“没有连上”处理，迟到的工具不能再出现。
+ */
+export function watchMcpStartup(ctx, { path, timeoutMs, servers, unrestricted }) {
+  if (!path || !isAbsolute(path) || !servers.size || !(timeoutMs > 0)) return
+  const results = {}
+  let written = 0
+  const inspect = (server) => {
+    const loader = ctx.get('loader')
+    const entry = loader && [...loader.entries()].find(candidate =>
+      candidate.options?.name === MCP_CLIENT_PLUGIN && candidate.options.config?.serverName === server)
+    const state = entry?.fiber?.state
+    if (state === FIBER_FAILED) return 'failed'
+    if (state !== FIBER_ACTIVE) return undefined
+    if (!unrestricted.has(server)) return 'ready'
+    return ctx.tools.schemas().some(schema => matchConfiguredMcpServer(schema.name, servers) === server) ? 'ready' : 'failed'
+  }
+  const report = (expired) => {
+    for (const server of servers) {
+      if (results[server]) continue
+      const result = inspect(server) ?? (expired ? 'timeout' : undefined)
+      if (!result) continue
+      results[server] = result
+      if (result === 'timeout') unrestricted.delete(server)
+    }
+    const settled = Object.keys(results).length
+    if (settled === written) return
+    const temporary = `${path}.${process.pid}.tmp`
+    try {
+      writeFileSync(temporary, `${JSON.stringify({ servers: results })}\n`, { encoding: 'utf8', mode: 0o600 })
+      renameSync(temporary, path)
+      written = settled
+    } catch {
+      // 写入失败（如磁盘满）不能影响 DSH：稍后重试，一直写不出时平台按超时处理。
+      globalThis.setTimeout(report, MCP_STARTUP_WRITE_RETRY_MS, false).unref()
+    }
+  }
+  ctx.on('internal/status', () => report(false), { global: true })
+  globalThis.setTimeout(report, timeoutMs, true).unref()
+  report(false)
+}
 
 function publishRuntimeToolCatalog(ctx, path, mode) {
   if (!path || !isAbsolute(path) || (mode !== 'management' && mode !== 'mcp')) return

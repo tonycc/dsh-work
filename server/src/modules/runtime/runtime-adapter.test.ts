@@ -1775,6 +1775,111 @@ describe('DSH ACP Runtime Adapter', () => {
     assert.deepEqual(audited, [{ serverName: 'crm', capabilityName: 'customer__get' }])
   })
 
+  describe('waits for MCP servers before sending the question', () => {
+    const start = async (key: string, environment: Record<string, string>, options: Partial<ConstructorParameters<typeof DshAcpRuntimeAdapter>[0]> = {}) => {
+      const skipped: string[][] = []
+      const adapter = await createAdapter(500, undefined, undefined, {
+        process: {
+          command: process.execPath,
+          args: ['--experimental-strip-types', mockWorker, '--profile', 'test'],
+          cwd: process.cwd(),
+          env: environment,
+        },
+        resolveMcpConnections: async manifest => manifest.mcp_connections?.map(snapshot => ({ snapshot, headers: {} })) ?? [],
+        recordMcpInvocation: async () => undefined,
+        recordMcpStartupSkips: async (_manifest, connectorIds) => { skipped.push(connectorIds) },
+        ...options,
+      })
+      const input = manifest(`run-mcp-startup-${key}`, 'attempt-1', 'finish normally')
+      input.mcp_connections = (['shared', 'mine'] as const).map(serverName => ({
+        connector_id: `connector-${serverName}`, server_name: serverName, transport: 'streamable-http',
+        endpoint: 'https://mcp.example.test/rpc', auth_type: serverName === 'mine' ? 'user_token' : 'none', capability_digest: 'a'.repeat(64),
+      }))
+      input.permission_policy.network_policy = 'allowlist'
+      const events: RuntimeEvent[] = []
+      const handle = await adapter.execute(input)
+      adapter.subscribe(input.run_id, event => { events.push(event) })
+      return { adapter, input, events, skipped, handle }
+    }
+    const started = (events: RuntimeEvent[]) => events.find(event => event.event_type === 'run.started')
+
+    it('starts only after every server has settled', async () => {
+      const { handle, events, skipped } = await start('slow', { MOCK_MCP_STARTUP_DELAY_MS: '400' })
+      assert.equal((await handle.done).status, 'completed')
+      assert.ok(Number(started(events)?.safe_metadata['mcp_ready_ms']) >= 200)
+      assert.deepEqual(skipped, [])
+    })
+
+    it('continues without a personal server that did not connect and records it as unused', async () => {
+      for (const result of ['failed', 'timeout']) {
+        const { handle, skipped } = await start(`personal-${result}`, { MOCK_MCP_STARTUP_RESULTS_JSON: JSON.stringify({ mine: result }) })
+        assert.equal((await handle.done).status, 'completed')
+        assert.deepEqual(skipped, [['connector-mine']])
+      }
+    })
+
+    it('fails without sending the question when a shared server did not connect', async () => {
+      for (const [result, code] of [['failed', 'CONNECTOR_UNAVAILABLE'], ['timeout', 'CONNECTOR_TIMEOUT']] as const) {
+        const { handle, events } = await start(`shared-${result}`, { MOCK_MCP_STARTUP_RESULTS_JSON: JSON.stringify({ shared: result }) })
+        const finished = await handle.done
+        assert.equal(finished.status, 'failed')
+        assert.equal(finished.errorCode, code)
+        assert.equal(started(events), undefined)
+      }
+    })
+
+    it('reports the connector, not a worker crash, when DSH exits because a shared server was refused', async () => {
+      const { handle } = await start('shared-exit', { MOCK_MCP_STARTUP_RESULTS_JSON: JSON.stringify({ shared: 'failed', exit: true }) })
+      assert.equal((await handle.done).errorCode, 'CONNECTOR_UNAVAILABLE')
+    })
+
+    it('gives up on its own when nothing is reported: a shared server fails the run, personal ones are skipped', async () => {
+      const silent = { MOCK_MCP_STARTUP_RESULTS_JSON: JSON.stringify({ silent: true }) }
+      const limits = { mcpStartupTimeoutMs: 100, mcpStartupReportGraceMs: 100 }
+      const shared = await start('silent-shared', silent, limits)
+      assert.equal((await shared.handle.done).errorCode, 'CONNECTOR_TIMEOUT')
+      const personal = await start('silent-personal', silent, {
+        ...limits,
+        resolveMcpConnections: async manifest => manifest.mcp_connections!
+          .filter(snapshot => snapshot.auth_type === 'user_token').map(snapshot => ({ snapshot, headers: {} })),
+      })
+      assert.equal((await personal.handle.done).status, 'completed')
+      assert.deepEqual(personal.skipped, [['connector-mine']])
+    })
+
+    it('keeps the exit code when DSH crashes while waiting', async () => {
+      const failures: Array<{ errorCode: string; exitCode: number | null }> = []
+      const { adapter, handle } = await start('silent-exit', {
+        MOCK_MCP_STARTUP_RESULTS_JSON: JSON.stringify({ silent: true, exit: true }), MOCK_MCP_STARTUP_DELAY_MS: '600',
+      }, { onAttemptFailed: ({ errorCode, exitCode }) => { failures.push({ errorCode, exitCode }) } })
+      assert.equal((await handle.done).status, 'failed')
+      await adapter.close()
+      assert.deepEqual(failures, [{ errorCode: 'RUNTIME_WORKER_CRASH', exitCode: 1 }])
+    })
+
+    it('ignores results left in the Attempt directory by an earlier start', async () => {
+      const runtimeRoot = await mkdtemp(join(tmpdir(), 'dsh-work-runtime-test-'))
+      const { handle } = await start('stale', { MOCK_MCP_STARTUP_DELAY_MS: '300' }, {
+        runtimeRoot,
+        resolveMcpConnections: async manifest => {
+          const stored = (await readdir(runtimeRoot, { recursive: true })).find(path => path.endsWith('manifest.json'))
+          assert.ok(stored)
+          await writeFile(join(runtimeRoot, stored, '..', 'mcp-startup.json'), JSON.stringify({ servers: { shared: 'failed', mine: 'failed' } }))
+          return manifest.mcp_connections!.map(snapshot => ({ snapshot, headers: {} }))
+        },
+      })
+      assert.equal((await handle.done).status, 'completed')
+    })
+
+    it('can be cancelled while waiting', async () => {
+      const { adapter, input, handle, events } = await start('cancel', { MOCK_MCP_STARTUP_DELAY_MS: '60000' })
+      await new Promise(resolve => setTimeout(resolve, 600))
+      await adapter.cancel(input.run_id, 'user')
+      assert.equal((await handle.done).status, 'cancelled')
+      assert.equal(started(events), undefined)
+    })
+  })
+
   it('close waits for the post-run MCP audit wrap-up, not only for Attempts that are still running', async () => {
     let finalized = false
     const adapter = await createAdapter(500, undefined, undefined, {

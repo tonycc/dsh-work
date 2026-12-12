@@ -144,6 +144,7 @@ export class AcpJsonRpcClient {
   private nextId = 1
   private closing = false
   private exited = false
+  private unexpectedExit?: AcpProtocolError
   private readonly exitPromise: Promise<{ code: number | null; signal: NodeJS.Signals | null }>
   /** 进程的标准输出与错误流都已关闭（`exit` 之后诊断输出可能还没读完）。 */
   private readonly streamsClosed: Promise<void>
@@ -180,7 +181,8 @@ export class AcpJsonRpcClient {
         const suffix = this.decoder.end()
         if (suffix.length > 0) this.consumeText(suffix)
         if (!this.closing) {
-          this.failPending(new AcpProtocolError(`ACP process exited unexpectedly (code=${String(code)}, signal=${String(signal)})`, undefined, { exitCode: code, exitSignal: signal }))
+          this.unexpectedExit = new AcpProtocolError(`ACP process exited unexpectedly (code=${String(code)}, signal=${String(signal)})`, undefined, { exitCode: code, exitSignal: signal })
+          this.failPending(this.unexpectedExit)
         }
         resolve({ code, signal })
       })
@@ -194,6 +196,11 @@ export class AcpJsonRpcClient {
   /** Operating-system process id for resource observation of this ACP worker. */
   get pid(): number | undefined {
     return this.process.pid
+  }
+
+  /** 进程意外退出的错误（含退出码与信号）；没有请求在等待时由调用方自行查看。 */
+  get exitError(): AcpProtocolError | undefined {
+    return this.unexpectedExit
   }
 
   async initialize(): Promise<Record<string, unknown>> {

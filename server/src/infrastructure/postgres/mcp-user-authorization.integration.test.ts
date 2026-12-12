@@ -242,6 +242,13 @@ test('UA-S1 Worker 启动按员工解析个人 Token，认证判定不通过的�
   assert.ok((await authorizationOf(github.id, alice))?.lastUsedAt, '加载后记录最近使用时间')
   assert.equal((await authorizationOf(wiki.id, alice))?.lastUsedAt, null)
 
+  // 启动前检查通过、DSH 启动时却没有连上：记为本次没有使用，授权不变；重新启动后以新的结果为准。
+  await service.recordMcpStartupSkips(aliceManifest, [github.id])
+  assert.deepEqual(await skipsOf(aliceManifest.attempt_id), { [github.id]: 'unavailable', [wiki.id]: 'unavailable' })
+  assert.equal((await authorizationOf(github.id, alice))?.status, 'active')
+  await service.resolveRuntimeConnections(aliceManifest)
+  assert.deepEqual(await skipsOf(aliceManifest.attempt_id), { [wiki.id]: 'unavailable' })
+
   // 乙：对方已撤销 Jira 的 Token（401）→ 标为需要重新授权并跳过；没有授权 Wiki → 未授权。
   const bobManifest = await attemptFor(bob, pins)
   const bobConnections = await service.resolveRuntimeConnections(bobManifest)

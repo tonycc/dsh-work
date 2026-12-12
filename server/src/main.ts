@@ -509,6 +509,9 @@ async function start() {
     disabledBuiltinTools: async () => (await operations.getRuntimePolicy('runtime-local-01')).disabledTools ?? [],
     disabledBuiltinSkills: async () => (await operations.getRuntimePolicy('runtime-local-01')).disabledBuiltinSkills ?? [],
     resolveMcpConnections: async manifest => runtimePorts.require('mcp').resolveRuntimeConnections(manifest),
+    recordMcpStartupSkips: async (manifest, connectorIds) => {
+      await runtimePorts.require('mcp').recordMcpStartupSkips(manifest, connectorIds)
+    },
     recordMcpInvocation: async (manifest, invocation) => {
       await runtimePorts.require('mcp').recordMcpInvocation(manifest, invocation)
     },
