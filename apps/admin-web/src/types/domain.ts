@@ -1141,6 +1141,8 @@ export interface ValidationCase {
   verdictAt: string | null
   startedAt: string | null
   finishedAt: string | null
+  /** 没有加载的员工个人授权 MCP：验证按操作人自己的授权加载（UA7）。 */
+  mcpSkips: Array<{ connectorId: string; name: string; reason: 'not_authorized' | 'needs_reauth' | 'unavailable' }>
 }
 
 export interface AgentValidation {

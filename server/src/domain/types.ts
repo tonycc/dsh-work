@@ -52,6 +52,37 @@ export interface RunStep {
   startedAt?: string
 }
 
+/** 启动时没有加载个人授权 Connector 的原因。 */
+export type McpSkipReason = 'not_authorized' | 'needs_reauth' | 'unavailable'
+
+/** 一次运行没有加载的个人授权 Connector。 */
+export interface McpSkipView {
+  runId: string
+  connectorId: string
+  name: string
+  reason: McpSkipReason
+  /** 查看者在这次跳过之后是否已授权：已授权则改为“下次提问时使用”。 */
+  authorized: boolean
+  /** Connector 仍启用，可以授权。 */
+  authorizable: boolean
+  /** 定时任务的运行：写“下次执行时使用”。 */
+  scheduled: boolean
+}
+
+/** 用户中心 › 已连接的应用：员工对一个个人授权 Connector 的授权情况，不含凭据。 */
+export interface McpUserConnection {
+  connectorId: string
+  name: string
+  /** 用到它的 Agent 名称；为空时只能断开。 */
+  agents: string[]
+  status: 'not_authorized' | 'active' | 'needs_reauth'
+  /** 管理员是否启用。 */
+  enabled: boolean
+  authorizedAt: string | null
+  lastUsedAt: string | null
+  tokenInstructions: string
+}
+
 export interface TaskSource {
   id: string
   type: 'knowledge' | 'erp' | 'mes' | 'file'
@@ -173,6 +204,8 @@ export interface TaskRun {
   userQuestions?: AgentUserQuestionView[]
   /** 功能规则 2.6：各 Run 当前 Attempt 提出的执行计划，只给发起员工本人看。 */
   plans?: AgentPlanView[]
+  /** MCP 员工个人授权方案 5.2：各 Run 当前 Attempt 没有加载的个人授权 Connector，只给发起员工本人看。 */
+  mcpSkips?: McpSkipView[]
   attachments: string[]
   skill?: {
     id: string

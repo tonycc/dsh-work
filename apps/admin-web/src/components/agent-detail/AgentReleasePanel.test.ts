@@ -34,7 +34,7 @@ function validationCase(overrides: Partial<ValidationCase>): ValidationCase {
     status: 'succeeded', runId: 'run-1', attemptId: 'attempt-1', runCount: 1,
     checks: { runRecorded: true, executionSucceeded: true, outputNonEmpty: true },
     output: '本周完成三项工作。', error: null, verdict: null, verdictNote: null, verdictBy: null,
-    verdictAt: null, startedAt: '2026-10-16T00:00:00.000Z', finishedAt: '2026-10-16T00:00:05.000Z',
+    verdictAt: null, startedAt: '2026-10-16T00:00:00.000Z', finishedAt: '2026-10-16T00:00:05.000Z', mcpSkips: [],
     ...overrides,
   }
 }
@@ -201,6 +201,28 @@ it('自定义测试问题未保存时不能开始验证', async () => {
     await flushPromises()
     expect(start).toHaveBeenCalledWith(agentId)
     expect(wrapper.text()).toContain('正在运行，完成后自动刷新。')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('案例列出没有使用的个人授权 MCP，去授权在新标签页打开员工端', async () => {
+  vi.spyOn(adminApi, 'getAgentRelease').mockResolvedValue({ agent, release: overview(validation([validationCase({
+    mcpSkips: [
+      { connectorId: 'jira', name: 'Jira', reason: 'not_authorized' },
+      { connectorId: 'github', name: 'GitHub', reason: 'needs_reauth' },
+      { connectorId: 'wiki', name: 'Wiki', reason: 'unavailable' },
+    ],
+  })])) })
+  const wrapper = await mountView()
+  try {
+    const rows = wrapper.findAll('[aria-label="本次没有使用的 MCP"] li')
+    expect(rows.map(row => row.text().replace(/\s+/g, ' '))).toEqual([
+      'Jira 未授权，本次没有使用 去授权', 'GitHub 需要重新授权，本次没有使用 重新授权', 'Wiki 暂时连不上，本次没有使用',
+    ])
+    const link = rows[0]!.get('a')
+    expect(link.attributes('href')).toMatch(/\/settings\?section=connections$/)
+    expect(link.attributes('target')).toBe('_blank')
   } finally {
     wrapper.unmount()
   }

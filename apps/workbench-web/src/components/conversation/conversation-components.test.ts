@@ -9,11 +9,12 @@ import RunComposer from './RunComposer.vue'
 import RunMessageList from './RunMessageList.vue'
 import SessionDiscussionList from './SessionDiscussionList.vue'
 
-const { downloadArtifact, getArtifactText, submitSkillDraft, withdrawSkillDraft, getSkillDraftFile } = vi.hoisted(() => ({
+const { listMcpConnections, saveMcpConnection, downloadArtifact, getArtifactText, submitSkillDraft, withdrawSkillDraft, getSkillDraftFile } = vi.hoisted(() => ({
+  listMcpConnections: vi.fn(), saveMcpConnection: vi.fn(),
   downloadArtifact: vi.fn(), getArtifactText: vi.fn(),
   submitSkillDraft: vi.fn(), withdrawSkillDraft: vi.fn(), getSkillDraftFile: vi.fn(),
 }))
-vi.mock('@/api/client', () => ({ workbenchApi: { downloadArtifact, getArtifactText, submitSkillDraft, withdrawSkillDraft, getSkillDraftFile } }))
+vi.mock('@/api/client', () => ({ workbenchApi: { listMcpConnections, saveMcpConnection, downloadArtifact, getArtifactText, submitSkillDraft, withdrawSkillDraft, getSkillDraftFile } }))
 
 // S5b：从 ConversationView 拆出的消息组件，A 的对话详情与 B 的对话页共用。
 
@@ -316,6 +317,53 @@ describe('RunMessageList', () => {
       expect(readonly.find('[data-testid="agent-plans"]').exists()).toBe(true)
       expect(readonly.findAll('button').some(item => item.text() === '按此计划执行')).toBe(false)
     }
+  })
+
+  it('UA-S1c: lists unused personal apps under the answer; only the latest round offers to authorize in place', async () => {
+    const jira = { runId: 'run-1', connectorId: 'jira', name: 'Jira', reason: 'not_authorized' as const, authorized: false, authorizable: true, scheduled: false }
+    const connection = { connectorId: 'jira', name: 'Jira', agents: ['代码助手'], status: 'not_authorized' as const, enabled: true, authorizedAt: null, lastUsedAt: null, tokenInstructions: '' }
+    const mountList = (mcpSkips: TaskRun['mcpSkips'], overrides: Partial<TaskRun> = {}) => mount(RunMessageList, {
+      global: { ...global, stubs: { teleport: true } },
+      props: {
+        task: run({
+          messages: [
+            { id: 'u1', role: 'user', content: '有哪些问题？', createdAt: '10:00', runId: 'run-1' },
+            { id: 'a1', role: 'assistant', content: '查到三条。', createdAt: '10:01', runId: 'run-1' },
+          ],
+          mcpSkips, ...overrides,
+        }),
+        isOwn: (m: ChatMessage) => m.role === 'user',
+      },
+    })
+    const lines = (wrapper: ReturnType<typeof mountList>) => wrapper.findAll('[data-testid="mcp-skips"] .mcp-skips__text').map(item => item.text())
+    const buttons = (wrapper: ReturnType<typeof mountList>) => wrapper.findAll('[data-testid="mcp-skips"] button').map(item => item.text())
+
+    const wrapper = mountList([
+      jira,
+      { ...jira, connectorId: 'github', name: 'GitHub', reason: 'needs_reauth' },
+      { ...jira, connectorId: 'wiki', name: 'Wiki', reason: 'unavailable' },
+      { ...jira, connectorId: 'off', name: '旧系统', authorizable: false },
+    ])
+    expect(lines(wrapper)).toEqual(['Jira 未授权，本次没有使用', 'GitHub 需要重新授权，本次没有使用', 'Wiki 暂时连不上，本次没有使用', '旧系统 未授权，本次没有使用'])
+    expect(buttons(wrapper)).toEqual(['去授权', '重新授权'])
+
+    listMcpConnections.mockResolvedValue([connection])
+    saveMcpConnection.mockResolvedValue([{ ...connection, status: 'active' }])
+    await wrapper.findAll('[data-testid="mcp-skips"] button')[0]!.trigger('click')
+    await flushPromises()
+    await wrapper.get('input[aria-label="Token"]').setValue(' personal-token ')
+    await wrapper.get('form.mcp-authorize').trigger('submit')
+    await flushPromises()
+    expect(saveMcpConnection).toHaveBeenCalledWith('jira', 'personal-token')
+    expect(lines(wrapper)[0]).toBe('Jira 已授权，下次提问时使用')
+    expect(buttons(wrapper)).toEqual(['重新授权'])
+
+    expect(lines(mountList([{ ...jira, authorized: true, scheduled: true }]))).toEqual(['Jira 已授权，下次执行时使用'])
+    // 较早的轮次只说明当时的事实；本轮未结束时不显示。
+    const past = mountList([{ ...jira, authorized: true }], { id: 'run-2' })
+    expect(lines(past)).toEqual(['Jira 未授权，本次没有使用'])
+    expect(buttons(past)).toEqual([])
+    expect(lines(mountList([jira], { status: 'awaiting_approval' }))).toEqual([])
   })
 
   it('ASK-01: the question card sits under the run’s last reply and turns the answer into the next message', async () => {

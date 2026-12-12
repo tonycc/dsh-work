@@ -33,6 +33,9 @@ import { registerWorkspaceAgentMemberRoutes } from './http/workbench/workspace-a
 import { registerProjectRoutes } from './http/workbench/project-routes.ts'
 import { registerWorkbenchAgentRoutes } from './http/workbench/agent-routes.ts'
 import { registerDingTalkBindingRoutes } from './http/workbench/dingtalk-binding-routes.ts'
+import { registerMcpConnectionRoutes } from './http/workbench/mcp-connection-routes.ts'
+import { PostgresMcpUserConnectionService } from './modules/tool/mcp-user-connection-service.ts'
+import { listAgentMcpUsage } from './modules/agent/agent-workbench-directory.ts'
 import { PostgresDingTalkSelfBindingService } from './modules/identity/dingtalk/dingtalk-self-service.ts'
 import { registerConversationTargetRoutes } from './http/workbench/conversation-target-routes.ts'
 import { registerUserNotificationRoutes } from './http/workbench/user-notification-routes.ts'
@@ -676,6 +679,9 @@ async function start() {
   conversations.setRecommendationReader(runtimePorts.provide('agentRecommendations', new AgentRecommendationService(database, agents, authorization)))
   conversations.setUserQuestionReader(runtimePorts.provide('userQuestions', new AgentUserQuestionService(database)))
   conversations.setPlanReader(runtimePorts.provide('plans', new AgentPlanService(database)))
+  // MCP 员工个人授权：用户中心“已连接的应用”与回答下方的跳过列表。
+  const mcpUserConnections = new PostgresMcpUserConnectionService(database, userId => listAgentMcpUsage(database, userId), credentialSecrets, operations)
+  conversations.setMcpSkipReader(mcpUserConnections)
   // AG-03：仓库先建，orchestration 的执行前复核用它反查任务状态（暂停/停用兜底）。
   const automationRepository = new PostgresAutomationRepository(database)
   const orchestration = runtimePorts.provide('orchestration', new RunOrchestrationService(
@@ -805,6 +811,7 @@ async function start() {
   registerWorkspaceLifecycleRoutes(router, workspaceLifecycle, authorization)
   registerWorkspaceActivityRoutes(router, workspaceActivity, authorization)
   registerDingTalkBindingRoutes(router, new PostgresDingTalkSelfBindingService(database, dingtalkSettings))
+  registerMcpConnectionRoutes(router, mcpUserConnections)
   registerConversationTargetRoutes(router, new PostgresConversationTargetService(database, agents), authorization)
   const userNotifications = new PostgresUserNotificationService(database, { settings: platformSettings })
   registerUserNotificationRoutes(router, userNotifications, authorization)

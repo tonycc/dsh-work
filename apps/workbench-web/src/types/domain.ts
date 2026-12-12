@@ -353,6 +353,7 @@ export interface TaskRun {
   skillDrafts?: SkillDraft[]
   userQuestions?: AgentUserQuestion[]
   plans?: AgentPlan[]
+  mcpSkips?: McpSkip[]
   /**
    * EX-PROGRESS-01：客户端时钟减服务端事件时间（毫秒），收到实时事件时更新。进行中步骤的
    * 计时据此把服务端时间换算到本机，避免两边时钟不一致；只有快照时缺省，按 0 计。
@@ -1188,6 +1189,33 @@ export interface MentionSummary {
   sessionId: string
   count: number
   latestAt: string
+}
+
+/** 一次执行没有加载的个人授权应用（MCP 员工个人授权 UA-S1c），列在该 Run 的回答下方。 */
+export interface McpSkip {
+  runId: string
+  connectorId: string
+  name: string
+  reason: 'not_authorized' | 'needs_reauth' | 'unavailable'
+  /** 本人在这次跳过之后已授权。 */
+  authorized: boolean
+  /** 应用仍启用，可以授权。 */
+  authorizable: boolean
+  scheduled: boolean
+}
+
+/** 用户中心 › 已连接的应用（UA-S1c）；不含 Token。 */
+export interface McpUserConnection {
+  connectorId: string
+  name: string
+  /** 用到它的 AI 同事；为空时只能断开。 */
+  agents: string[]
+  status: 'not_authorized' | 'active' | 'needs_reauth'
+  /** 管理员是否启用。 */
+  enabled: boolean
+  authorizedAt: string | null
+  lastUsedAt: string | null
+  tokenInstructions: string
 }
 
 /** 用户中心 › 钉钉（钉钉接入 DT-S1）。`enabled` 为部署是否配置了钉钉应用。 */

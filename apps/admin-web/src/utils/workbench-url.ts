@@ -11,3 +11,8 @@ export function workbenchBaseUrl() {
 export function workbenchAgentUrl(agentId: string) {
   return `${workbenchBaseUrl()}/workbench?agent=${encodeURIComponent(agentId)}`
 }
+
+/** 员工端“用户中心 › 已连接的应用”：授权自己的个人 Token。 */
+export function workbenchConnectionsUrl() {
+  return `${workbenchBaseUrl()}/settings?section=connections`
+}

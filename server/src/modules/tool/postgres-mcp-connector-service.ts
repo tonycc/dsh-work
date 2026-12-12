@@ -1,7 +1,7 @@
 import { tenantId } from '../../domain/tenant.ts'
 import { createHash, randomUUID } from 'node:crypto'
 
-import type { AgentMcpScope, ConnectorDefinition, McpConnectionTestResult, McpConnectorDeletionResult, McpInvocationAudit, McpReconciliationItem, McpReconciliationPage, RegisterMcpConnectorInput, TestMcpConnectionInput } from '../../domain/types.ts'
+import type { AgentMcpScope, ConnectorDefinition, McpConnectionTestResult, McpConnectorDeletionResult, McpInvocationAudit, McpReconciliationItem, McpReconciliationPage, McpSkipReason, RegisterMcpConnectorInput, TestMcpConnectionInput } from '../../domain/types.ts'
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
 import type { AuditTrail } from '../../domain/audit-trail.ts'
 import { authorizationDenied } from '../../domain/authorization-errors.ts'
@@ -79,8 +79,6 @@ interface PersonalAuthorizationRow {
   status: 'active' | 'needs_reauth'
   credentialRefId: string
 }
-
-type McpSkipReason = 'not_authorized' | 'needs_reauth' | 'unavailable'
 
 export class PostgresMcpConnectorService implements McpScopePort {
   private readonly database: DatabaseClient
@@ -994,7 +992,7 @@ function normalizeMcpEndpoint(value: string) {
   return endpoint.toString()
 }
 
-function mcpCredentialStoreUnavailable() {
+export function mcpCredentialStoreUnavailable() {
   return Object.assign(
     new Error('MCP 加密凭据存储不可用：请配置 DSH_CREDENTIAL_MASTER_KEY 并重启服务'),
     { status: 503 as const, code: 'MCP_CREDENTIAL_STORE_UNAVAILABLE' },

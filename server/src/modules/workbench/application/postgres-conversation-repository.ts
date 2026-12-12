@@ -1,7 +1,7 @@
 import { tenantId } from '../../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
-import type { AgentPlanView, AgentRecommendationView, AgentUserQuestionView, ChatMessage, RunStep, SkillDraftView, TaskRun, TaskRunError } from '../../../domain/types.ts'
+import type { AgentPlanView, AgentRecommendationView, AgentUserQuestionView, ChatMessage, McpSkipView, RunStep, SkillDraftView, TaskRun, TaskRunError } from '../../../domain/types.ts'
 import { deriveTaskResult, type TaskResult, type TaskResultEvidence, type TaskResultOutcome } from '../../../domain/task-result.ts'
 import type { DatabaseClient, DatabaseTransaction } from '../../../infrastructure/postgres/database.ts'
 import type postgres from 'postgres'
@@ -210,6 +210,10 @@ export interface AgentPlanReader {
   loadForRuns(runIds: string[], viewerUserId: string): Promise<AgentPlanView[]>
 }
 
+export interface McpSkipReader {
+  loadForRuns(runIds: string[], viewerUserId: string): Promise<McpSkipView[]>
+}
+
 export class PostgresConversationRepository {
   private readonly database: DatabaseClient
   private readonly workspaces: PostgresWorkspaceService
@@ -217,6 +221,7 @@ export class PostgresConversationRepository {
   private skillDrafts?: SkillDraftReader
   private userQuestions?: AgentUserQuestionReader
   private plans?: AgentPlanReader
+  private mcpSkips?: McpSkipReader
 
   constructor(database: DatabaseClient, workspaces = new PostgresWorkspaceService(database)) {
     this.database = database
@@ -240,6 +245,11 @@ export class PostgresConversationRepository {
   /** 功能规则 2.6：会话详情装载计划卡片。生产组装时接入；测试替身未接时详情不含计划。 */
   setPlanReader(reader: AgentPlanReader) {
     this.plans = reader
+  }
+
+  /** MCP 员工个人授权方案 5.2：会话详情装载没有加载的个人授权 Connector。测试替身未接时详情不含。 */
+  setMcpSkipReader(reader: McpSkipReader) {
+    this.mcpSkips = reader
   }
 
   /**
@@ -1972,14 +1982,15 @@ export class PostgresConversationRepository {
       : undefined
     // 推荐只在个人对话中装配；列表不装载，只有查看单个会话详情时按查看者当前可用同事计算。
     const runIds = [...new Set([row.id, ...threadRunIds])]
-    const [recommendations, skillDrafts, userQuestions, plans] = viewerUserId && row.workspaceType === 'personal'
+    const [recommendations, skillDrafts, userQuestions, plans, mcpSkips] = viewerUserId && row.workspaceType === 'personal'
       ? await Promise.all([
           this.recommendations ? this.recommendations.loadForRuns(runIds, viewerUserId) : Promise.resolve([]),
           this.skillDrafts ? this.skillDrafts.loadForRuns(runIds, viewerUserId) : Promise.resolve([]),
           this.userQuestions ? this.userQuestions.loadForRuns(runIds, viewerUserId) : Promise.resolve([]),
           this.plans ? this.plans.loadForRuns(runIds, viewerUserId) : Promise.resolve([]),
+          this.mcpSkips ? this.mcpSkips.loadForRuns(runIds, viewerUserId) : Promise.resolve([]),
         ])
-      : [[], [], [], []]
+      : [[], [], [], [], []]
     const prompt = runMessages.find((message) => message.role === 'user')?.content ?? row.title
     return {
       id: row.id,
@@ -2006,6 +2017,7 @@ export class PostgresConversationRepository {
       ...(skillDrafts.length ? { skillDrafts } : {}),
       ...(userQuestions.length ? { userQuestions } : {}),
       ...(plans.length ? { plans } : {}),
+      ...(mcpSkips.length ? { mcpSkips } : {}),
       result: deriveTaskResult(evidence),
       attachments: attachmentsByRun.get(row.id) ?? [],
       skill: row.selectedSkillId && row.selectedSkillName && row.selectedSkillVersion
