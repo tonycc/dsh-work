@@ -85,6 +85,8 @@ export interface McpUserConnection {
   authorizedAt: string | null
   lastUsedAt: string | null
   tokenInstructions: string
+  /** 断开时平台能否通知对方撤销；OAuth 提供方没有撤销端点（如 GitHub）与个人 Token 为 false。 */
+  revocable: boolean
 }
 
 /** 一次员工 OAuth 授权没有完成的原因；过期没有完成的为 `expired`。 */

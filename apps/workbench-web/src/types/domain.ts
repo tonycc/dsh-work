@@ -1219,6 +1219,8 @@ export interface McpUserConnection {
   authorizedAt: string | null
   lastUsedAt: string | null
   tokenInstructions: string
+  /** 断开时平台能否通知对方撤销；OAuth 提供方没有撤销端点（如 GitHub）与个人 Token 为 false。 */
+  revocable: boolean
 }
 
 /** 提供方带回回调页的参数（UA-S2b）。 */
