@@ -206,6 +206,62 @@ describe('用户中心 › 员工 OAuth (UA-S2b)', () => {
     expect(wrapper.get('li').text()).toContain('已授权')
   })
 
+  it('ignores results that belong to an earlier attempt', async () => {
+    const { wrapper, tabs, create, status } = await openDialog()
+    const deferred = <T>() => {
+      let settle: { resolve: (value: T) => void; reject: (cause: Error) => void } | undefined
+      const promise = new Promise<T>((resolve, reject) => { settle = { resolve, reject } })
+      return { promise, ...settle! }
+    }
+    const reopen = async () => {
+      await button(wrapper, '取消')!.trigger('click')
+      await flushPromises()
+      await button(wrapper, '授权')!.trigger('click')
+      await flushPromises()
+      await button(wrapper, '前往 GitHub 授权')!.trigger('click')
+      await flushPromises()
+    }
+    // 取消后，前一次创建才失败：不显示旧错误，新的一次照常查询。
+    const slowCreate = deferred<{ id: string; startUrl: string }>()
+    create.mockReturnValueOnce(slowCreate.promise)
+    await button(wrapper, '前往 GitHub 授权')!.trigger('click')
+    await reopen()
+    slowCreate.reject(new Error('旧的创建失败'))
+    await flushPromises()
+    expect(wrapper.find('.mcp-oauth [role="alert"]').exists()).toBe(false)
+    expect(tabs[1]!.close).not.toHaveBeenCalled()
+
+    // 取消后，前一次查询才返回已授权：不关闭新的窗口。
+    const slowStatus = deferred<{ status: 'authorized' }>()
+    status.mockReturnValueOnce(slowStatus.promise)
+    vi.spyOn(workbenchApi, 'listMcpConnections').mockResolvedValue([github({ status: 'active' })])
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(status).toHaveBeenCalledTimes(1)
+    await reopen()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(status).toHaveBeenCalledTimes(2)
+    slowStatus.resolve({ status: 'authorized' })
+    await flushPromises()
+    expect(wrapper.get('li').text()).toContain('未授权')
+    expect(button(wrapper, '重新打开授权页')).toBeTruthy()
+
+    // 正在重新打开时，前一次返回拒绝：不显示。
+    const denied = deferred<{ status: 'denied' }>()
+    status.mockReturnValueOnce(denied.promise)
+    await vi.advanceTimersByTimeAsync(2_000)
+    const pendingCreate = deferred<{ id: string; startUrl: string }>()
+    create.mockReturnValueOnce(pendingCreate.promise)
+    await button(wrapper, '重新打开授权页')!.trigger('click')
+    denied.resolve({ status: 'denied' })
+    await flushPromises()
+    pendingCreate.resolve({ id: 'request-9', startUrl: 'https://work.example/oauth/mcp/start?request=request-9' })
+    await flushPromises()
+    expect(wrapper.find('.mcp-oauth [role="alert"]').exists()).toBe(false)
+    expect(wrapper.get('.mcp-oauth [role="status"]').text()).toBe('请在新标签页中完成授权。')
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(status).toHaveBeenLastCalledWith('request-9')
+  })
+
   it('says so when the browser blocks the tab or the request cannot be created', async () => {
     const { wrapper, tabs, open, create } = await openDialog()
     open.mockReturnValueOnce(null)

@@ -92,8 +92,17 @@ test('UA-EMP-OAUTH-P0: 员工 OAuth 在新标签页授权，原页面自动更�
   await expect(dialog.getByRole('alert')).toHaveText('你在 GitHub 拒绝了授权。')
   await expect(row).toContainText('未授权')
 
+  // 停在提供方页面时登录过期：先登录，回来后接着完成；授权码不随登录地址传递。
+  let loginUrl = ''
+  await context.route('**/me/mcp-authorizations/callback', route => route.fulfill({ status: 401, json: { error: { code: 'authentication_required', message: '请先登录' } } }), { times: 1 })
+  await context.route('**/auth/workbench/login?*', route => {
+    loginUrl = route.request().url()
+    return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<a href="${new URL(loginUrl).searchParams.get('return_to')}">登录</a>` })
+  })
   const tab = await openProvider()
   await tab.getByRole('link', { name: '同意' }).click()
+  await tab.getByRole('link', { name: '登录' }).click()
+  expect(loginUrl).not.toContain('smoke-code')
   await expect(tab.getByRole('heading')).toHaveText('已授权 GitHub')
   // 授权码不留在地址栏。
   expect(new URL(tab.url()).search).toBe('')

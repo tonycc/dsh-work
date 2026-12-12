@@ -19,7 +19,10 @@ async function open(path: string) {
   return { wrapper, router }
 }
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  window.sessionStorage.clear()
+})
 
 describe('员工 OAuth 的新标签页 (UA-S2b)', () => {
   it('drops the authorization code from the address before handing it to the server', async () => {
@@ -39,6 +42,22 @@ describe('员工 OAuth 的新标签页 (UA-S2b)', () => {
     expect(wrapper.text()).toContain('已授权 GitHub')
     expect(wrapper.text()).toContain('回到原来的页面继续。')
     expect(wrapper.text()).not.toContain('secret-code')
+  })
+
+  it('keeps the code through an expired sign-in and submits it once after signing in', async () => {
+    const complete = vi.spyOn(workbenchApi, 'completeMcpAuthorization')
+      .mockRejectedValueOnce(new WorkbenchApiError({}, 401, '请先登录'))
+      .mockResolvedValue({ status: 'authorized', name: 'GitHub' })
+    const signedOut = await open('/oauth/mcp/callback?state=s1&code=c1')
+    expect(signedOut.wrapper.text()).toBe('正在完成授权…')
+    expect(signedOut.router.currentRoute.value.fullPath).toBe('/oauth/mcp/callback')
+    // 登录后回到不带参数的回调页。
+    const signedIn = await open('/oauth/mcp/callback')
+    expect(complete).toHaveBeenLastCalledWith({ state: 's1', code: 'c1' })
+    expect(signedIn.wrapper.text()).toContain('已授权 GitHub')
+    expect(window.sessionStorage.length).toBe(0)
+    await open('/oauth/mcp/callback')
+    expect(complete).toHaveBeenLastCalledWith({})
   })
 
   it('shows each result with what to do next', async () => {

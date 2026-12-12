@@ -56,6 +56,7 @@ import type {
   DingTalkSelfBinding,
   McpAuthorizationFailure,
   McpAuthorizationOutcome,
+  McpOAuthCallbackParameters,
   McpUserConnection,
 } from '../types/domain'
 import type {
@@ -123,7 +124,7 @@ export const workbenchApi = {
     request<{ status: 'pending' | 'authorized' | McpAuthorizationFailure }>(`/me/mcp-authorizations/${encodeURIComponent(id)}`),
   startMcpAuthorization: (id: string) =>
     request<McpAuthorizationOutcome>(`/me/mcp-authorizations/${encodeURIComponent(id)}/start`, { method: 'POST' }),
-  completeMcpAuthorization: (parameters: { state?: string; code?: string; error?: string; iss?: string }) =>
+  completeMcpAuthorization: (parameters: McpOAuthCallbackParameters) =>
     request<McpAuthorizationOutcome>('/me/mcp-authorizations/callback', { method: 'POST', body: JSON.stringify(parameters) }),
   disconnectMcpConnection: (connectorId: string) =>
     request<McpUserConnection[]>(`/me/mcp-connections/${encodeURIComponent(connectorId)}`, { method: 'DELETE' }),

@@ -67,7 +67,10 @@ interface RequestRow {
   offlineAccess: boolean | null
 }
 
-const AUDIT_DETAILS: Record<McpAuthorizationFailure, string> = {
+/** 员工自己看不到停用后的结果：对外同 `connector_changed`，只在审计中区分。 */
+type SaveResult = 'authorized' | McpAuthorizationFailure | 'user_inactive'
+
+const AUDIT_DETAILS: Record<Exclude<SaveResult, 'authorized'>, string> = {
   denied: '员工在授权页拒绝了授权',
   wrong_account: '完成授权的不是发起授权的员工，没有保存',
   rejected: '提供方没有通过员工的 OAuth 授权，没有保存',
@@ -76,6 +79,7 @@ const AUDIT_DETAILS: Record<McpAuthorizationFailure, string> = {
   client_rejected: '授权服务器拒绝了平台的 OAuth 客户端，员工的授权没有保存',
   token_too_large: '提供方签发的令牌超过保存上限，员工的授权没有保存',
   connector_changed: 'Connector 在授权期间被修改、停用或删除，员工的授权没有保存',
+  user_inactive: '员工账号在授权期间被停用，授权没有保存',
 }
 
 /** MCP 员工个人授权方案 5.3“发起”“回调”“原页面更新”：一次员工 OAuth 授权从创建请求到保存令牌。 */
@@ -202,10 +206,10 @@ export class PostgresMcpOAuthAuthorizationService implements McpAuthorizationSto
     }
     const result = await this.exchangeAndSave(row, text(parameters.code)!)
     await this.audit(userId, row.connectorId, result)
-    return { status: result, name: row.name }
+    return { status: result === 'user_inactive' ? 'connector_changed' : result, name: row.name }
   }
 
-  private async exchangeAndSave(row: RequestRow, code: string): Promise<'authorized' | McpAuthorizationFailure> {
+  private async exchangeAndSave(row: RequestRow, code: string): Promise<SaveResult> {
     const { credentialSecrets, oauth } = this
     let revoke: (() => void) | undefined
     try {
@@ -229,20 +233,35 @@ export class PostgresMcpOAuthAuthorizationService implements McpAuthorizationSto
           writeSecret: (tx, credentialRefId) =>
             credentialSecrets.createOAuthTokens(tx, { tenantId, credentialRefId, tokens: grant, actorId: row.userId }),
         })
-        const saved = written === 'created' || written === 'replaced' ? 'authorized' : 'connector_changed'
-        await this.finish(transaction, row.id, saved)
+        const saved = written === 'created' || written === 'replaced' ? 'authorized' : written
+        await this.finish(transaction, row.id, saved === 'user_inactive' ? 'connector_changed' : saved)
         return saved
       })
       if (result !== 'authorized') revoke()
       return result
     } catch (cause) {
-      const [current] = await this.database<{ result: RequestRow['result'] }[]>`
-        select result from mcp_oauth_authorization_requests where tenant_id = ${tenantId} and id = ${row.id}
-      `
-      if (current?.result === 'authorized') return 'authorized'
-      revoke?.()
-      await this.finish(this.database, row.id, 'unreachable')
+      const current = await this.settle(row.id)
+      if (current === 'authorized') return current
+      // 查不到结果时不撤销：令牌可能已经保存。
+      if (current !== 'unknown') revoke?.()
       throw cause
+    }
+  }
+
+  /**
+   * 保存出错后确定结果。连接中断时提交可能还在进行：先写入失败结果，会等它放开请求所在的行，
+   * 写不进去说明已经提交，以提交的结果为准。
+   */
+  private async settle(requestId: string): Promise<RequestRow['result'] | 'unknown' | undefined> {
+    try {
+      await this.finish(this.database, requestId, 'unreachable')
+      const [current] = await this.database<{ result: RequestRow['result'] }[]>`
+        select result from mcp_oauth_authorization_requests where tenant_id = ${tenantId} and id = ${requestId}
+      `
+      return current?.result
+    } catch (error) {
+      console.warn('MCP OAuth authorization result unknown:', error instanceof Error ? error.message : 'unknown')
+      return 'unknown'
     }
   }
 
@@ -271,7 +290,7 @@ export class PostgresMcpOAuthAuthorizationService implements McpAuthorizationSto
     `
   }
 
-  private async audit(actorId: string, connectorId: string, result: 'authorized' | McpAuthorizationFailure) {
+  private async audit(actorId: string, connectorId: string, result: SaveResult) {
     await this.operations?.appendAudit(actorId, 'connector.mcp.user_authorize', connectorId, result === 'authorized' ? 'success' : 'failed',
       `trace-tool-${randomUUID()}`, result === 'authorized' ? '员工完成了 OAuth 授权' : AUDIT_DETAILS[result])
   }

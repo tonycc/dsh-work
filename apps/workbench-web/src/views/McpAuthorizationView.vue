@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { WorkbenchApiError, workbenchApi } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
-import type { McpAuthorizationOutcome } from '@/types/domain'
+import type { McpAuthorizationOutcome, McpOAuthCallbackParameters } from '@/types/domain'
 import { mcpAuthorizationReason } from '@/utils/mcp-authorization'
 
 /**
@@ -37,12 +37,41 @@ function parameter(name: string) {
   return typeof value === 'string' && value ? value : undefined
 }
 
+/**
+ * 登录已过期：登录后回到本页时地址里已没有授权码，暂存在本标签页，取出即删。
+ * 不随登录地址传递，否则授权码会留在访问日志里。
+ */
+const HELD_KEY = 'dsh-work:mcp-oauth-callback'
+
+function hold(parameters: McpOAuthCallbackParameters) {
+  try {
+    window.sessionStorage.setItem(HELD_KEY, JSON.stringify(parameters))
+  } catch { /* 浏览器禁用存储：登录后按链接失效处理。 */ }
+}
+
+function takeHeld(): McpOAuthCallbackParameters {
+  try {
+    const held = window.sessionStorage.getItem(HELD_KEY)
+    window.sessionStorage.removeItem(HELD_KEY)
+    return held ? JSON.parse(held) as McpOAuthCallbackParameters : {}
+  } catch {
+    return {}
+  }
+}
+
 async function run(): Promise<McpAuthorizationOutcome> {
   if (starting) return workbenchApi.startMcpAuthorization(parameter('request') ?? '-')
-  const parameters = { state: parameter('state'), code: parameter('code'), error: parameter('error'), iss: parameter('iss') }
+  const parameters = parameter('state')
+    ? { state: parameter('state'), code: parameter('code'), error: parameter('error'), iss: parameter('iss') }
+    : takeHeld()
   // 先从地址栏去掉授权码，再交给服务端。
   await router.replace({ path: route.path })
-  return workbenchApi.completeMcpAuthorization(parameters)
+  try {
+    return await workbenchApi.completeMcpAuthorization(parameters)
+  } catch (cause) {
+    if (cause instanceof WorkbenchApiError && cause.status === 401) hold(parameters)
+    throw cause
+  }
 }
 
 onMounted(async () => {

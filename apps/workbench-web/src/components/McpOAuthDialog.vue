@@ -23,8 +23,12 @@ let requests: string[] = []
 let tab: Window | null = null
 let timer: number | undefined
 let checking = false
+/** 每次打开、取消或结束后换一个：之前发出的创建与查询返回时不再影响窗口。 */
+let round = 0
 
 function reset() {
+  round += 1
+  checking = false
   window.clearTimeout(timer)
   requests = []
   opening.value = false
@@ -58,9 +62,10 @@ async function authorize() {
   tab?.close()
   tab = next
   opening.value = true
+  const current = round
   try {
     const request = await workbenchApi.createMcpAuthorization(props.connection.connectorId)
-    if (!visible.value || tab !== next) {
+    if (current !== round) {
       next.close()
       return
     }
@@ -70,10 +75,11 @@ async function authorize() {
     schedule()
   } catch (cause) {
     next.close()
+    if (current !== round) return
     waiting.value = false
     error.value = cause instanceof Error ? cause.message : '暂时不能授权，请稍后重试'
   } finally {
-    opening.value = false
+    if (current === round) opening.value = false
   }
 }
 
@@ -90,26 +96,31 @@ function schedule() {
 async function check() {
   if (!waiting.value || checking) return
   checking = true
-  const current = [...requests]
+  const current = round
+  const asked = [...requests]
+  // 正在重新打开授权页时，前一次的失败不再算数。
+  const failed = (reason: McpAuthorizationFailure) => {
+    if (current === round && waiting.value && !opening.value && asked.length === requests.length) fail(reason)
+  }
   try {
-    const statuses = (await Promise.all(current.map(id => workbenchApi.getMcpAuthorization(id)))).map(item => item.status)
+    const statuses = (await Promise.all(asked.map(id => workbenchApi.getMcpAuthorization(id)))).map(item => item.status)
     if (statuses.includes('authorized')) {
       const connections = await workbenchApi.listMcpConnections()
-      if (!waiting.value) return
+      if (current !== round) return
       visible.value = false
       emit('saved', connections)
       return
     }
     const latest = statuses.at(-1)
-    if (waiting.value && current.length === requests.length && latest && latest !== 'pending' && latest !== 'authorized') {
-      fail(latest)
-    }
+    if (latest && latest !== 'pending' && latest !== 'authorized') failed(latest)
   } catch (cause) {
     // 管理员删除了 Connector，授权请求随之删除；其他错误只是暂时查不到，下次再查。
-    if (waiting.value && cause instanceof WorkbenchApiError && cause.status === 404) fail('connector_changed')
+    if (cause instanceof WorkbenchApiError && cause.status === 404) failed('connector_changed')
   } finally {
-    checking = false
-    if (waiting.value) schedule()
+    if (current === round) {
+      checking = false
+      if (waiting.value) schedule()
+    }
   }
 }
 

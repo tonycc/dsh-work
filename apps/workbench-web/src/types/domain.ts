@@ -1221,6 +1221,14 @@ export interface McpUserConnection {
   tokenInstructions: string
 }
 
+/** 提供方带回回调页的参数（UA-S2b）。 */
+export interface McpOAuthCallbackParameters {
+  state?: string
+  code?: string
+  error?: string
+  iss?: string
+}
+
 /** 一次员工 OAuth 授权没有完成的原因（UA-S2b）。 */
 export type McpAuthorizationFailure =
   | 'expired' | 'denied' | 'wrong_account' | 'rejected' | 'insufficient_scope' | 'unreachable'

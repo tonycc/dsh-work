@@ -147,7 +147,7 @@ export class PostgresMcpOAuthService {
     return { skip: 'unavailable' }
   }
 
-  /** 5.3“回调”：换取令牌并用认证判定校验；没有通过的令牌随即撤销。 */
+  /** 5.3“回调”：换取令牌并用认证判定校验；没有通过或不能保存的令牌随即撤销。 */
   async exchangeCode(
     target: { connectorId: string; endpoint: string; clientId: string; userId: string },
     input: { code: string; codeVerifier: string; redirectUri: string },
@@ -157,13 +157,14 @@ export class PostgresMcpOAuthService {
     const client = await this.toClient(row)
     if (!client) return { status: 'client_rejected' }
     const result = await this.protocol(row.networkScope, EXCHANGE_TIMEOUT_MS).exchange(client, input)
+    const revokeTokens = (tokens: McpOAuthTokens) =>
+      void this.revokeGrants([{ connectorId: target.connectorId, networkScope: row.networkScope, client, tokens }], target.userId)
     if (result.status !== 'ok') {
+      if (result.unsaved) revokeTokens(result.unsaved)
       return { status: result.status === 'invalid_grant' ? 'rejected' : result.status === 'invalid_client' ? 'client_rejected' : result.status }
     }
     const { grant } = result
-    const revoke = () => {
-      void this.revokeGrants([{ connectorId: target.connectorId, networkScope: row.networkScope, client, tokens: grant }], target.userId)
-    }
+    const revoke = () => revokeTokens(grant)
     const probe = await this.probe(target.endpoint, grant)
     if (probe === 'valid') return { status: 'ok', grant, revoke }
     revoke()

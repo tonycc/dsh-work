@@ -16,6 +16,7 @@ import { PostgresMcpOAuthService, type McpOAuthFailure } from '../../modules/too
 import { PostgresMcpUserConnectionService } from '../../modules/tool/mcp-user-connection-service.ts'
 import { PostgresEncryptedCredentialStore } from '../../modules/tool/postgres-encrypted-credential-store.ts'
 import { PostgresMcpConnectorService } from '../../modules/tool/postgres-mcp-connector-service.ts'
+import type { DatabaseTransaction } from './database.ts'
 import { createThrowawayDatabase, type ThrowawayDatabase } from './test-database.ts'
 
 const tenantId = 'tenant-dsh-work'
@@ -39,7 +40,7 @@ const provider = {
   /** 授权页签发的授权码及其 PKCE 质询；用一次即失效。 */
   codes: new Map<string, string>(),
   /** 换取得到的令牌权限不足或不被 MCP 服务接受。 */
-  issues: 'good' as 'good' | 'insufficient' | 'dead',
+  issues: 'good' as 'good' | 'insufficient' | 'dead' | 'oversized' | 'unsupported',
   exchanges: [] as URLSearchParams[],
 }
 /** 员工可用的 Agent 用到的 Connector。 */
@@ -57,7 +58,8 @@ let server: Server
 let base = ''
 const failures: McpOAuthFailure[] = []
 const audits: Array<{ action: string; objectId: string; result: string }> = []
-const audit = { appendAudit: async (_actor: string, action: string, objectId: string, result: string) => { audits.push({ action, objectId, result }) } }
+const auditDetails: string[] = []
+const audit = { appendAudit: async (_actor: string, action: string, objectId: string, result: string, _trace: string, detail: string) => { audits.push({ action, objectId, result }); auditDetails.push(detail) } }
 
 function issue(withRefresh = true): Grant {
   const id = randomUUID().slice(0, 8)
@@ -115,7 +117,8 @@ before(async () => {
         const granted = issue()
         if (provider.issues === 'insufficient') provider.insufficient.add(granted.access)
         if (provider.issues === 'dead') granted.alive = false
-        return send(200, { access_token: granted.access, refresh_token: granted.refresh, token_type: 'Bearer', expires_in: 3600 })
+        if (provider.issues === 'oversized') granted.refresh = 'r'.repeat(8193)
+        return send(200, { access_token: granted.access, refresh_token: granted.refresh, token_type: provider.issues === 'unsupported' ? 'DPoP' : 'Bearer', expires_in: 3600 })
       }
       const refresh = form.get('refresh_token') ?? ''
       provider.refreshes.push({ token: refresh, authorization: request.headers.authorization, resource: form.get('resource') })
@@ -149,6 +152,7 @@ beforeEach(() => {
   Object.assign(provider, { grants: [], mode: 'ok', revokeStatus: 200, gate: undefined, refreshes: [], revoked: [], probes: [], insufficient: new Set(), codes: new Map(), issues: 'good', exchanges: [] })
   failures.length = 0
   audits.length = 0
+  auditDetails.length = 0
 })
 
 function createOAuth(refreshWaitMs?: number, secrets = credentialSecrets) {
@@ -661,7 +665,7 @@ test('UA-S2b 提供方拒绝、签发者不符与校验不通过都不保存，�
   provider.mode = 'invalid_client'
   assert.equal(await attempt(iss), 'client_rejected')
   provider.mode = 'ok'
-  for (const [issues, expected] of [['dead', 'rejected'], ['insufficient', 'insufficient_scope']] as const) {
+  for (const [issues, expected] of [['dead', 'rejected'], ['insufficient', 'insufficient_scope'], ['oversized', 'token_too_large'], ['unsupported', 'rejected']] as const) {
     provider.issues = issues
     assert.equal(await attempt(iss), expected)
     await until(() => provider.revoked.includes(provider.grants.at(-1)!.refresh!), `撤销（${issues}）`)
@@ -693,6 +697,7 @@ test('UA-S2b 换取期间停用 Connector、改地址、重新注册或停用员
     release()
     provider.gate = undefined
     assert.equal((await pending).status, 'connector_changed', name)
+    assert.match(auditDetails.filter(detail => detail.includes('授权期间')).at(-1) ?? '', name === '停用员工' ? /员工账号/ : /Connector/, name)
     const issued = provider.grants.at(-1)!
     await until(() => provider.revoked.includes(issued.refresh!) && provider.revoked.includes(issued.access), `${name}：撤销`)
     assert.equal(await authorizationOf(target.id, target.userId), undefined, name)
@@ -728,6 +733,50 @@ test('UA-S2b 保存失败时撤销新令牌并结束请求；提交后连接中�
   assert.equal((await failing(true).callback(userId, committed.approve)).status, 'authorized')
   assert.equal((await authorizationOf(id, userId))?.status, 'active')
   assert.ok(!provider.revoked.includes(provider.grants.at(-1)!.refresh!))
+})
+
+test('UA-S2b 连接中断时提交还在进行：等它结束再定，不撤销已保存的令牌；查不到结果时也不撤销', async () => {
+  const { id, userId } = await newEmployeeAndConnector()
+  const flow = await beginAuthorization(id, userId)
+  let commit = () => {}
+  const committing = new Promise<void>(resolve => { commit = resolve })
+  let saved: Promise<unknown> | undefined
+  const build = (get: (property: string | symbol) => unknown, apply?: () => unknown) => new PostgresMcpOAuthAuthorizationService(
+    new Proxy(throwaway.client, {
+      get: (target, property, receiver) => get(property) ?? (Reflect.get(target, property, receiver) as unknown),
+      apply: (target, self, args) => apply?.() ?? (Reflect.apply(target, self, args) as unknown),
+    }), connections, { workbenchOrigin, credentialSecrets, oauth, operations: audit })
+  const dropped = build(property => property !== 'begin' || provider.exchanges.length === 0 ? undefined
+    : (work: (transaction: DatabaseTransaction) => Promise<unknown>) => new Promise((_, reject) => {
+        saved = throwaway.client.begin(async transaction => {
+          await work(transaction)
+          reject(new Error('connection lost'))
+          await committing
+        })
+      }))
+  const outcome = dropped.callback(userId, flow.approve)
+  outcome.catch(() => undefined)
+  try {
+    await until(async () => (await throwaway.client`
+      select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query like '%update mcp_oauth_authorization_requests%'
+    `).length > 0, '写入失败结果时等待提交')
+    assert.deepEqual(provider.revoked, [])
+  } finally {
+    commit()
+    await saved
+  }
+  assert.deepEqual(await outcome, { status: 'authorized', name: 'Notion' })
+  assert.deepEqual(await authorizations.status(userId, flow.id), { status: 'authorized' })
+  assert.deepEqual(provider.revoked, [])
+
+  provider.exchanges = []
+  const colleague = await createEmployee()
+  const unknown = await beginAuthorization(id, colleague)
+  const offline = build(
+    property => property === 'begin' && provider.exchanges.length > 0 ? () => Promise.reject(new Error('connection lost')) : undefined,
+    () => provider.exchanges.length > 0 ? Promise.reject(new Error('still offline')) : undefined)
+  await assert.rejects(offline.callback(colleague, unknown.approve), /connection lost/)
+  assert.deepEqual(provider.revoked, [])
 })
 
 test('UA-S2b 发起条件：回调地址与平台入口不一致、已停用、没有可用 Agent 或不是 OAuth 时不创建请求；粘贴 Token 被拒', async () => {

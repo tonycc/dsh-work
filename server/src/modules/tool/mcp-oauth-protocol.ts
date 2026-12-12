@@ -51,11 +51,12 @@ export interface McpOAuthTokenGrant extends McpOAuthTokens {
 
 /**
  * `invalid_grant`：授权码或刷新令牌无效；`invalid_client`：客户端被拒；`unreachable`：连不上或提供方暂时出错；
- * `token_too_large`：令牌超过保存上限；`rejected`：其余拒绝与不符合规范的响应。
+ * `token_too_large`：令牌超过保存上限；`rejected`：其余拒绝与不符合规范的响应。已经签发、但平台不能保存的令牌在
+ * `unsaved`，供调用方撤销。
  */
 export type McpOAuthTokenResult =
   | { status: 'ok'; grant: McpOAuthTokenGrant }
-  | { status: 'invalid_grant' | 'invalid_client' | 'unreachable' | 'token_too_large' | 'rejected'; error: string }
+  | { status: 'invalid_grant' | 'invalid_client' | 'unreachable' | 'token_too_large' | 'rejected'; error: string; unsaved?: McpOAuthTokens }
 
 /** `unsupported`：服务没有可用的 OAuth；`unreachable`：暂时连不上，可以重试。 */
 export class McpOAuthDiscoveryError extends Error {
@@ -371,15 +372,18 @@ export function parseTokenResponse(
   const accessToken = body?.['access_token']
   const tokenType = body?.['token_type']
   const refreshToken = body?.['refresh_token'] || previousRefreshToken
-  if (typeof accessToken !== 'string' || !accessToken
-    || (tokenType !== undefined && (typeof tokenType !== 'string' || tokenType.toLowerCase() !== 'bearer'))
+  if (typeof accessToken !== 'string' || !accessToken) return { status: 'rejected', error: 'invalid_token_response' }
+  const unsaved = { accessToken, refreshToken: typeof refreshToken === 'string' ? refreshToken : null }
+  if ((tokenType !== undefined && (typeof tokenType !== 'string' || tokenType.toLowerCase() !== 'bearer'))
     || (refreshToken !== null && (typeof refreshToken !== 'string' || !refreshToken))) {
-    return { status: 'rejected', error: 'invalid_token_response' }
+    return { status: 'rejected', error: 'invalid_token_response', unsaved }
   }
   const tokens = refreshToken === null ? [accessToken] : [accessToken, refreshToken]
-  if (tokens.some(token => Buffer.byteLength(token, 'utf8') > MAX_TOKEN_BYTES)) return { status: 'token_too_large', error: 'token_too_large' }
+  if (tokens.some(token => Buffer.byteLength(token, 'utf8') > MAX_TOKEN_BYTES)) {
+    return { status: 'token_too_large', error: 'token_too_large', unsaved }
+  }
   // 令牌要放进请求头：只接受可见 ASCII 字符。
-  if (tokens.some(token => !/^[\x21-\x7e]+$/.test(token))) return { status: 'rejected', error: 'invalid_token_response' }
+  if (tokens.some(token => !/^[\x21-\x7e]+$/.test(token))) return { status: 'rejected', error: 'invalid_token_response', unsaved }
   const seconds = Number(body?.['expires_in'])
   // 有的提供方用 0 表示不过期，按没有给有效期处理：收到 401 时再刷新。
   const expiresAt = Number.isFinite(seconds) && seconds > 0
