@@ -267,18 +267,18 @@ export interface McpConnectionSnapshot {
   transport: 'streamable-http'
   endpoint: string
   /**
-   * `user_token`：员工个人授权（MCP 员工个人授权方案 5.4）。快照不含凭据，Worker 启动时按 Manifest 的员工解析；
+   * `user_token`、`user_oauth`：员工个人授权（MCP 员工个人授权方案 5.4）。快照不含凭据，Worker 启动时按 Manifest 的员工解析；
    * 没有能力清单，`capability_digest` 固定为全 0。
    */
   auth_type: McpAuthType
   capability_digest: string
 }
 
-export type McpAuthType = 'none' | 'bearer' | 'user_token'
+export type McpAuthType = 'none' | 'bearer' | 'user_token' | 'user_oauth'
 
 /** 员工个人授权的 Connector（MCP 员工个人授权方案 5.1）。 */
-export function isPersonalMcpAuthType(authType: string): authType is 'user_token' {
-  return authType === 'user_token'
+export function isPersonalMcpAuthType(authType: string): authType is 'user_token' | 'user_oauth' {
+  return authType === 'user_token' || authType === 'user_oauth'
 }
 
 /** Runtime Manifest 与租户当前可用 MCP Connector 共用的硬上限。 */

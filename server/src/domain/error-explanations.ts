@@ -327,6 +327,24 @@ const ENTRIES: Record<string, Entry> = {
     advice: '在 MCP 连接器页核对地址，确认平台服务器能直接访问该服务后，请员工重新授权。',
     links: [CONNECTORS],
   },
+  MCP_OAUTH_CLIENT_REJECTED: {
+    name: 'MCP 的 OAuth 客户端被拒',
+    cause: '运行启动前刷新员工的 OAuth 令牌时，提供方不接受平台的客户端：常见为 Client Secret 到期、被重置，或客户端在提供方被删除。令牌过期后，员工的运行会跳过该连接器。',
+    advice: '在提供方确认客户端仍然有效，并在 MCP 连接器页更新该连接器的客户端信息；员工不需要重新授权。',
+    links: [CONNECTORS],
+  },
+  MCP_OAUTH_REFRESH_REJECTED: {
+    name: 'MCP 的 OAuth 令牌无法刷新',
+    cause: '提供方拒绝了刷新请求，且原因不是员工的授权失效；常见为提供方调整了授权要求。',
+    advice: '按错误码核对提供方对该客户端的设置；持续出现时重新登记该连接器。',
+    links: [CONNECTORS],
+  },
+  MCP_OAUTH_INSUFFICIENT_SCOPE: {
+    name: 'MCP 服务要求更多权限',
+    cause: '员工的授权有效，但登记时选择的权限不够，服务拒绝访问，运行跳过了该连接器。员工重新授权得到的权限相同。',
+    advice: '登记后不能改权限：用需要的权限重新登记该连接器，再请员工授权。',
+    links: [CONNECTORS],
+  },
   SKILL_DEPENDENCIES_UNAVAILABLE: {
     name: 'Skill 依赖未就绪',
     cause: 'Skill 声明的 Python 依赖尚未配置并通过验证，因此不能发布。',

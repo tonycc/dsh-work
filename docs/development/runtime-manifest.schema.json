@@ -920,7 +920,7 @@
           "pattern": "^https?://"
         },
         "auth_type": {
-          "enum": ["none", "bearer", "user_token"]
+          "enum": ["none", "bearer", "user_token", "user_oauth"]
         },
         "capability_digest": {
           "type": "string",

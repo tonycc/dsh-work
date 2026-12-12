@@ -6,6 +6,7 @@ import { tenantId } from '../../domain/tenant.ts'
 import type { McpSkipView, McpUserConnection } from '../../domain/types.ts'
 import type { DatabaseClient } from '../../infrastructure/postgres/database.ts'
 import { probeMcpAuthentication, type McpProbeFetch } from './mcp-authentication-probe.ts'
+import type { PostgresMcpOAuthService } from './mcp-oauth-service.ts'
 import type { PostgresEncryptedCredentialStore } from './postgres-encrypted-credential-store.ts'
 import { mcpCredentialStoreUnavailable } from './postgres-mcp-connector-service.ts'
 
@@ -39,6 +40,7 @@ export class PostgresMcpUserConnectionService implements McpUserConnectionStore 
   private readonly credentialSecrets?: PostgresEncryptedCredentialStore
   private readonly operations?: AuditTrail
   private readonly probeOptions: { fetch?: McpProbeFetch; timeoutMs?: number }
+  private readonly oauth?: PostgresMcpOAuthService
 
   constructor(
     database: DatabaseClient,
@@ -47,12 +49,14 @@ export class PostgresMcpUserConnectionService implements McpUserConnectionStore 
     operations?: AuditTrail,
     /** 认证判定（5.4）的请求实现与超时；只有测试替换。 */
     probeOptions: { fetch?: McpProbeFetch; timeoutMs?: number } = {},
+    oauth?: PostgresMcpOAuthService,
   ) {
     this.database = database
     this.usage = usage
     this.credentialSecrets = credentialSecrets
     this.operations = operations
     this.probeOptions = probeOptions
+    this.oauth = oauth
   }
 
   /** 可用 Agent 用到的已启用 Connector；已经授权过的始终列出，Connector 停用或不再使用时仍可断开。 */
@@ -129,20 +133,23 @@ export class PostgresMcpUserConnectionService implements McpUserConnectionStore 
     return this.list(userId)
   }
 
-  /** 断开：删除凭据引用，级联删除密文与授权。没有授权时不报错。 */
+  /** 断开：删除凭据引用，级联删除密文与授权；OAuth 的令牌随后尽力在提供方撤销。没有授权时不报错。 */
   async disconnect(userId: string, connectorId: string): Promise<McpUserConnection[]> {
-    const deleted = await this.database.begin(async transaction => {
+    const { deleted, grants } = await this.database.begin(async transaction => {
       // 与保存先锁同一行：两者对授权与凭据引用的加锁顺序相反，不先排队会死锁。
       await transaction`select 1 from users where tenant_id = ${tenantId} and id = ${userId} for no key update`
-      return transaction<{ id: string }[]>`
+      const collected = await this.oauth?.collectGrants(transaction, { connectorId, userId }) ?? []
+      const rows = await transaction<{ id: string }[]>`
         delete from credential_refs cr
          using mcp_user_authorizations a
          where a.tenant_id = cr.tenant_id and a.credential_ref_id = cr.id
            and a.tenant_id = ${tenantId} and a.connector_id = ${connectorId} and a.user_id = ${userId}
         returning cr.id
       `
+      return { deleted: rows, grants: collected }
     })
-    if (deleted.length) await this.audit(userId, 'connector.mcp.user_disconnect', connectorId, 'success', '员工断开授权，已删除保存的个人 Token')
+    void this.oauth?.revokeGrants(grants, userId)
+    if (deleted.length) await this.audit(userId, 'connector.mcp.user_disconnect', connectorId, 'success', '员工断开授权，已删除保存的凭据')
     return this.list(userId)
   }
 
