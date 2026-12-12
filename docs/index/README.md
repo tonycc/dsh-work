@@ -16,7 +16,7 @@
 | 已实施（android-v0.1.0 已发布），正式服务器未部署：Android 固定签名发布、员工端下载页、App 内更新 | [Android 内部分发](../design/android-distribution.md) |
 | 已取消（由 UA9 取代，UA-S0 已删除）：外部业务应用的“发送员工身份”与调用上下文请求头 | [外部业务应用接入方案](../design/external-app-integration-plan.md) |
 | 已实现（EG-S1、EG-S2），待真实 DSH 验收：执行容器经平台出站代理访问出站白名单中的企业内部服务 | [执行容器出站白名单方案](../design/execution-egress-allowlist-plan.md) |
-| UA1～UA18 已确认，UA-S0 已实施（取消“发送员工身份”），UA-S1 原型已确认，UA-S1 已实施（个人 Token：数据与运行时、管理端、员工端），UA-S2（OAuth，分三个切片）原型已确认，UA-S2a（数据与运行时，迁移 0180）与 UA-S2b（员工端）已实施，S2c（管理端登记）未实施：MCP Connector 改为员工各自授权（个人 Token、OAuth） | [MCP 员工个人授权方案](../design/mcp-user-authorization-plan.md) |
+| UA1～UA18 已确认，UA-S0 已实施（取消“发送员工身份”），UA-S1 原型已确认，UA-S1 已实施（个人 Token：数据与运行时、管理端、员工端），UA-S2 已实施（OAuth：数据与运行时〔迁移 0180〕、员工端、管理端），真实提供方未验证：MCP Connector 改为员工各自授权（个人 Token、OAuth） | [MCP 员工个人授权方案](../design/mcp-user-authorization-plan.md) |
 | 原型与 SM1～SM8 已确认，SM-S1、SM-S2 均已实现：群组对话系统消息合并为一行、写明对象、修正顺序与重复分隔 | [群组对话系统消息优化方案](../design/group-timeline-system-messages-plan.md) |
 | 原型与 TK1～TK10 已确认，TK-S1～TK-S3 已实现：任务列表按状态分组、时间自述、操作收敛，人只决定“完成”，手动 Agent 任务由 Agent 自主完成，新增跟进人，新任务详情 | [项目任务优化方案](../design/project-task-optimization-plan.md) |
 | 平台基线真实验收（PF-07） | [PF-07 验收手册](../development/pf07-platform-acceptance.md) |

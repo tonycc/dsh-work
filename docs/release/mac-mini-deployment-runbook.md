@@ -1,6 +1,6 @@
 # Mac mini 部署手册
 
-更新时间：2026-12-12（新增 12.9 节员工个人 Token，迁移 0177，回退到 0177 之前的版本前须删除个人 Token 的连接器）；2026-12-11（新增 12.8 节 Agent 自主完成，迁移 0179；12.7 节项目任务跟进人，迁移 0178）；2026-12-10（新增 12.6 节取消“发送员工身份”，迁移 0176，不可回滚；12.3 节标为已取消）；2026-12-10（新增 12.5 节执行容器出站白名单，迁移 0175，执行镜像需加 curl）；2026-11-27（新增 12.4 节登录会话有效期改到平台配置，RP-S3）；2026-11-20（新增 12.3 节外部业务应用调用上下文，迁移 0131）；2026-11-16（删除 AI Hub 登录：第 5 节改为账号说明，首位管理员改由 `local-bootstrap.js` 初始化；新增 12.2 节升级步骤；删除已执行的模型路由升级步骤）
+更新时间：2026-12-12（新增 12.10 节员工 OAuth，迁移 0180，回退到 0180 之前的版本前须删除员工 OAuth 的连接器；14.3 的公网网关示例不记录授权回调的地址）；2026-12-12（新增 12.9 节员工个人 Token，迁移 0177，回退到 0177 之前的版本前须删除个人 Token 的连接器）；2026-12-11（新增 12.8 节 Agent 自主完成，迁移 0179；12.7 节项目任务跟进人，迁移 0178）；2026-12-10（新增 12.6 节取消“发送员工身份”，迁移 0176，不可回滚；12.3 节标为已取消）；2026-12-10（新增 12.5 节执行容器出站白名单，迁移 0175，执行镜像需加 curl）；2026-11-27（新增 12.4 节登录会话有效期改到平台配置，RP-S3）；2026-11-20（新增 12.3 节外部业务应用调用上下文，迁移 0131）；2026-11-16（删除 AI Hub 登录：第 5 节改为账号说明，首位管理员改由 `local-bootstrap.js` 初始化；新增 12.2 节升级步骤；删除已执行的模型路由升级步骤）
 
 本流程用于在**已经安装 DSH 的 Apple Silicon Mac mini** 上首次部署 dsh-work。
 所有 dsh-work 命令以本仓库现有部署脚本为准；本文统一维护首次安装、升级、恢复和地址变更。
@@ -800,6 +800,31 @@ docker compose --env-file "${DWP_ROOT}/runtime.env" \
 1. 按第 12 节常规升级。
 2. **升级后检查：** “新增 MCP”中选“员工个人 Token”时没有“测试连接”按钮；登记后列表认证方式为“员工个人 Token”、工具数量为“—”，没有“检查”；“全部检查”不检查它；详情显示“已授权 0 人”，可修改获取 Token 的方法。让一个 Agent 选用它并发布后，能用该 Agent 的员工在“用户中心 › 已连接的应用”看到它，授权后状态为“已授权”；没有授权时对话照常完成，回答下方列出“未授权，本次没有使用”。保存 Token 时由平台服务直接连接该服务，连不上时先确认 Mac mini 能访问其地址。
 
+### 12.10 员工 OAuth（UA-S2，迁移 0180）
+
+适用于升级到包含迁移 `0180_mcp_oauth` 的版本（[MCP 员工个人授权方案](../design/mcp-user-authorization-plan.md) 5.3～5.5）。迁移随服务启动自动执行，不需要改 `runtime.env`；只新建表与加列、放宽取值。
+
+**影响：** 管理端“新增 MCP”的认证方式多出“员工 OAuth”。员工在提供方的页面授权，令牌加密保存，运行启动前自动刷新。
+
+**回调地址：** 由员工端默认入口决定，为 `DSH_WORK_WORKBENCH_DEFAULT_ORIGIN` 加 `/oauth/mcp/callback`。不支持或拒绝自动注册的提供方，须先在对方创建 OAuth 应用并填入这个地址，管理端会显示。之后改了默认入口（第 13 节），员工不能再授权，直到在每个员工 OAuth 连接器的详情中“更新回调地址”：手工填写客户端的先在提供方改好，已有授权保留；自动注册的会重新注册，员工须重新授权。
+
+**网络：** 登记、授权与刷新由平台服务直接连接 MCP 服务与它的授权服务器，不经 DSH 的代理，只走 HTTPS。Mac mini 须能直接解析并访问这些域名；使用假 IP 的代理会把域名解析到保留地址，检查时提示指向不允许访问的地址。
+
+**访问日志：** 授权回调的地址带一次性授权码。平台自带的 Nginx 不记录它；前面另有网关的（14.3），网关也不能记录。
+
+**回退限制：** 0180 之前的版本不认识员工 OAuth 的连接器。回退前先在管理端删除所有认证方式为“员工 OAuth”的连接器（同时删除员工的授权，并在提供方撤销），并确认为 0；回退到 0177 之前的另按 12.9 节：
+
+```bash
+docker compose --env-file "${DWP_ROOT}/runtime.env" \
+  -f "${DWP_ROOT}/current/deploy/compose.yaml" \
+  -f "${DWP_ROOT}/generated/compose.endpoints.yaml" \
+  exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "
+    select count(*) from connectors where protocol = '\''mcp'\'' and auth_type = '\''user_oauth'\'' and deleted_at is null;"'
+```
+
+1. 按第 12 节常规升级。
+2. **升级后检查：** “新增 MCP”中选“员工 OAuth”，填地址后“检查授权方式”能得出结果，登记后列表认证方式为“员工 OAuth”。让一个 Agent 选用它并发布后，员工在电脑浏览器的“用户中心 › 已连接的应用”授权：新标签页打开提供方页面，同意后原页面变为“已授权”，对话能使用该服务。检查员工端 Nginx 的访问日志中没有 `/oauth/mcp/callback?`。
+
 ## 13. 多 IP、固定域名与证书
 
 入口配置由 dsh-work 自己管理，不改写同机其他应用的配置、数据库或网络；同机维护仍需协调共同的 Docker Desktop 和宿主机故障域。
@@ -888,7 +913,8 @@ bash current/scripts/deploy/set-macmini-endpoints.sh plan \
 - **保留原始 Host（`m.example.com:4174`）：** 4174 Nginx 按它匹配 `server_name` 并写入 `X-Forwarded-Host`，后端据此确认请求来自已登记的公网 origin；改写成内网地址会让登录与写请求的来源校验失败（403），未登记的 Host 返回 421；
 - 只转发员工端页面、`/api/workbench/`，以及 `/auth/workbench/` 下**显式列出**的路径；不转发 `/api/admin/`、`/auth/admin/`、`/health*`，也不整段转发 `/auth/`；
 - 对登录与免登接口按真实客户端 IP 限流（应用内不按连接地址限流：反向代理后所有请求共享一个地址）。同一办公网出口或运营商 NAT 后的员工共用一个 IP，额度按“整个办公室”估算：钉钉会话 12 小时过期后，早上上班时会集中免登。下例给免登单独的宽松额度，密码登录额度稍紧；上线后按访问日志调整，账号级的连续失败锁定仍由应用负责；
-- `/api/workbench/` 关闭缓冲（事件流需要）。
+- `/api/workbench/` 关闭缓冲（事件流需要）；
+- 不在访问日志中记录 `/oauth/mcp/callback?…`（员工 OAuth 的一次性授权码，12.10 节），该页面的 `Referrer-Policy` 只发来源，否则它加载的文件会把完整地址带进日志。
 
 Nginx 示例（域名、证书路径与上游地址按实际替换；上游证书由企业根 CA 签发，含公网域名的 DNS SAN）：
 
@@ -899,6 +925,9 @@ limit_req_zone $binary_remote_addr zone=dsh_work_dingtalk:10m rate=300r/m;
 limit_req_zone $binary_remote_addr zone=dsh_work_telemetry:10m rate=120r/m;
 # 每个客户端 IP 的并发连接上限：事件流是长连接，按办公室规模留余量。
 limit_conn_zone $binary_remote_addr zone=dsh_work_conn:10m;
+# 授权回调的地址带一次性授权码：不写访问日志，页面加载的文件只带来源。
+map $request_uri $dsh_work_access_log      { default 1; ~^/oauth/mcp/callback\? 0; }
+map $request_uri $dsh_work_referrer_policy { default "same-origin"; ~^/oauth/mcp/callback\? "strict-origin"; }
 
 upstream dsh_work_workbench {
   server 192.168.1.99:4174;
@@ -913,7 +942,8 @@ server {
 
   add_header Strict-Transport-Security "max-age=31536000" always;
   add_header X-Content-Type-Options "nosniff" always;
-  add_header Referrer-Policy "same-origin" always;
+  add_header Referrer-Policy $dsh_work_referrer_policy always;
+  access_log /var/log/nginx/dsh-work.access.log combined if=$dsh_work_access_log;
   client_max_body_size 50m;
   limit_conn dsh_work_conn 200;
 

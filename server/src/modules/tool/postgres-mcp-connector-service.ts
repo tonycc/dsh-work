@@ -8,6 +8,7 @@ import { authorizationDenied } from '../../domain/authorization-errors.ts'
 import { RequestError, invalidRequest, notFound, stateConflict } from '../../domain/request-errors.ts'
 import { isPersonalMcpAuthType, type AgentRuntimePort, type McpAuthType, type McpConnectionSnapshot, type McpRuntimeConnection, type RuntimeManifest } from '../runtime/runtime-types.ts'
 import { probeMcpAuthentication, type McpProbeFetch } from './mcp-authentication-probe.ts'
+import { createMcpServerName, insertPersonalMcpConnector, invalidMcpConnectionInput, requireMcpEndpoint, requirePersonalMcpConnector } from './mcp-personal-connector.ts'
 import { normalizeAgentMcpScope } from './agent-mcp-scope.ts'
 import { mcpCapabilityDigest, mergeMcpCapabilities, normalizeMcpCapabilities, pendingMcpCapabilities, type McpCapability } from './mcp-capabilities.ts'
 import type { McpOAuthAuthorization, McpOAuthGrantToRevoke, PostgresMcpOAuthService } from './mcp-oauth-service.ts'
@@ -53,6 +54,7 @@ interface McpConnectorRow {
   reviewedBy: string | null
   tokenInstructions: string
   authorizedUserCount: number
+  oauth: { registration: 'dynamic' | 'manual'; clientId: string; scopes: string[]; redirectUri: string } | null
 }
 
 interface CredentialRevision {
@@ -87,6 +89,7 @@ export class PostgresMcpConnectorService implements McpScopePort {
   private readonly credentialSecrets?: PostgresEncryptedCredentialStore
   private readonly probeOptions: { fetch?: McpProbeFetch; timeoutMs?: number }
   private readonly oauth?: PostgresMcpOAuthService
+  private readonly oauthCallbackUrl?: string
 
   constructor(
     database: DatabaseClient,
@@ -97,6 +100,8 @@ export class PostgresMcpConnectorService implements McpScopePort {
     probeOptions: { fetch?: McpProbeFetch; timeoutMs?: number } = {},
     /** 员工 OAuth（5.3）；未配置凭据主密钥时没有。 */
     oauth?: PostgresMcpOAuthService,
+    /** 当前的 OAuth 回调地址（UA18）；与登记时不同的，提示管理员更新。 */
+    oauthCallbackUrl?: string,
   ) {
     this.database = database
     this.runtime = runtime
@@ -104,6 +109,7 @@ export class PostgresMcpConnectorService implements McpScopePort {
     this.credentialSecrets = credentialSecrets
     this.probeOptions = probeOptions
     this.oauth = oauth
+    this.oauthCallbackUrl = oauthCallbackUrl
   }
 
   /* ---------- 管理端 ---------- */
@@ -120,12 +126,16 @@ export class PostgresMcpConnectorService implements McpScopePort {
              p.discovered_at as "discoveredAt", p.reviewed_at as "reviewedAt", reviewer.display_name as "reviewedBy",
              p.token_instructions as "tokenInstructions",
              (select count(*)::int from mcp_user_authorizations ua
-               where ua.tenant_id = c.tenant_id and ua.connector_id = c.id) as "authorizedUserCount"
+               where ua.tenant_id = c.tenant_id and ua.connector_id = c.id) as "authorizedUserCount",
+             case when o.connector_id is not null then jsonb_build_object(
+               'registration', o.registration, 'clientId', o.client_id, 'scopes', to_jsonb(o.scopes), 'redirectUri', o.redirect_uri
+             ) end as oauth
         from connectors c
         join mcp_connector_profiles p on p.tenant_id = c.tenant_id and p.connector_id = c.id
         join users creator on creator.tenant_id = c.tenant_id and creator.id = c.created_by
         left join users reviewer on reviewer.tenant_id = p.tenant_id and reviewer.id = p.reviewed_by
         left join credential_refs cr on cr.tenant_id = c.tenant_id and cr.id = c.credential_ref_id
+        left join mcp_oauth_clients o on o.tenant_id = c.tenant_id and o.connector_id = c.id
         left join lateral (
           select message, checked_at from connector_health_checks
            where tenant_id = c.tenant_id and connector_id = c.id
@@ -134,7 +144,7 @@ export class PostgresMcpConnectorService implements McpScopePort {
        where c.tenant_id = ${tenantId} and c.protocol = 'mcp' and c.deleted_at is null
        order by c.name
     `
-    return rows.map(toConnectorDefinition)
+    return rows.map(row => toConnectorDefinition(row, this.oauthCallbackUrl))
   }
 
   async testMcpConnection(input: TestMcpConnectionInput): Promise<McpConnectionTestResult> {
@@ -168,7 +178,7 @@ export class PostgresMcpConnectorService implements McpScopePort {
     const actor = await requireAdminModuleActor(this.database, input.actor, 'connector', 'write')
     const id = `connector-mcp-${randomUUID()}`
     if (!input.scopeDescription.trim()) throw stateConflict('整体权限范围不能为空')
-    if (input.authType === 'user_token') return this.registerPersonalMcpConnector(input, id, actor.id)
+    if (input.authType === 'user_token') return this.registerUserTokenConnector(input, actor.id)
     if (input.tokenInstructions) throw invalidMcpConnectionInput('只有员工个人 Token 的 MCP 可以填写获取 Token 的方法')
     const inspected = await this.inspectRegistrationInput({ ...input, authType: input.authType }, id)
     const digest = mcpCapabilityDigest(inspected.capabilities)
@@ -215,41 +225,15 @@ export class PostgresMcpConnectorService implements McpScopePort {
     return this.requireConnector(id)
   }
 
-  /**
-   * 员工个人 Token（方案 5.5）：不连接服务、不发现工具，直接登记为已启用。员工授权后，
-   * 服务向该员工列出的全部工具都开放给 Agent（UA5），因此没有能力清单，也不写健康记录。
-   */
-  private async registerPersonalMcpConnector(input: RegisterMcpConnectorInput, id: string, actorId: string): Promise<ConnectorDefinition> {
-    const name = input.name.trim()
-    if (!name) throw invalidMcpConnectionInput('连接器名称不能为空')
-    let endpoint: string
-    try { endpoint = normalizeMcpEndpoint(input.endpoint) }
-    catch (cause) { throw invalidMcpConnectionInput(cause instanceof Error ? cause.message : 'MCP 服务地址无效') }
+  /** 员工个人 Token（方案 5.5）：不连接服务，直接登记。员工 OAuth 的登记见 `PostgresMcpOAuthClientService`。 */
+  private async registerUserTokenConnector(input: RegisterMcpConnectorInput, actorId: string): Promise<ConnectorDefinition> {
+    const connector = requirePersonalMcpConnector(input)
     if (input.bearerToken) throw invalidMcpConnectionInput('员工个人 Token 的 MCP 不能提交共享 Token')
     const tokenInstructions = normalizeTokenInstructions(input.tokenInstructions ?? '')
-    const serverName = createMcpServerName(name, id)
-    await this.database.begin(async transaction => {
-      await transaction`
-        insert into connectors (
-          id, tenant_id, key, name, connector_type, credential_ref_id, status, created_by,
-          system, protocol, endpoint, auth_type, scope_description, updated_at
-        ) values (
-          ${id}, ${tenantId}, ${serverName}, ${name}, 'mcp', null, 'healthy', ${actorId},
-          'MCP', 'mcp', ${endpoint}, 'user_token', ${input.scopeDescription.trim()}, now()
-        )
-      `
-      await transaction`
-        insert into mcp_connector_profiles (
-          tenant_id, connector_id, server_name, approval_status, token_instructions,
-          reviewed_by, reviewed_at, updated_at
-        ) values (
-          ${tenantId}, ${id}, ${serverName}, 'approved', ${tokenInstructions},
-          ${actorId}, now(), now()
-        )
-      `
-    })
-    await this.audit(actorId, 'connector.mcp.register', id, 'success', '登记员工个人 Token 的 MCP Connector；员工各自授权后开放其全部工具')
-    return this.requireConnector(id)
+    await this.database.begin(transaction =>
+      insertPersonalMcpConnector(transaction, connector, { authType: 'user_token', tokenInstructions, actorId }))
+    await this.audit(actorId, 'connector.mcp.register', connector.id, 'success', '登记员工个人 Token 的 MCP Connector；员工各自授权后开放其全部工具')
+    return this.requireConnector(connector.id)
   }
 
   /** 修改员工获取 Token 的方法（UA10）；只对员工个人 Token 的 Connector 有效。 */
@@ -839,9 +823,7 @@ export class PostgresMcpConnectorService implements McpScopePort {
   ): Promise<{ endpoint: string; serverName: string; latencyMs: number; capabilities: McpCapability[] }> {
     const name = input.name.trim()
     if (!name) throw invalidMcpConnectionInput('连接器名称不能为空')
-    let endpoint: string
-    try { endpoint = normalizeMcpEndpoint(input.endpoint) }
-    catch (cause) { throw invalidMcpConnectionInput(cause instanceof Error ? cause.message : 'MCP 服务地址无效') }
+    const endpoint = requireMcpEndpoint(input.endpoint)
     if (!['none', 'bearer'].includes(input.authType)) throw invalidMcpConnectionInput('MCP 仅支持 none 或 bearer 认证')
     if (input.authType === 'bearer' && !input.bearerToken) throw invalidMcpConnectionInput('Bearer MCP 必须提供 Token')
     if (input.authType === 'none' && input.bearerToken) throw invalidMcpConnectionInput('无认证 MCP 不能提交 Bearer Token')
@@ -895,7 +877,7 @@ export class PostgresMcpConnectorService implements McpScopePort {
     `
   }
 
-  private async requireConnector(connectorId: string): Promise<ConnectorDefinition> {
+  async requireConnector(connectorId: string): Promise<ConnectorDefinition> {
     const connector = (await this.getMcpConnectors()).find(item => item.id === connectorId)
     if (!connector) throw notFound(`MCP Connector 不存在：${connectorId}`)
     return connector
@@ -948,7 +930,7 @@ function sameCredentialRevision(left: CredentialRevision, right: CredentialRevis
     && left.credentialVersion === right.credentialVersion
 }
 
-function toConnectorDefinition(row: McpConnectorRow): ConnectorDefinition {
+function toConnectorDefinition(row: McpConnectorRow, oauthCallbackUrl: string | undefined): ConnectorDefinition {
   return {
     id: row.id,
     name: row.name,
@@ -981,8 +963,15 @@ function toConnectorDefinition(row: McpConnectorRow): ConnectorDefinition {
       reviewedAt: row.reviewedAt?.toISOString() ?? null,
       reviewedBy: row.reviewedBy,
       ...(isPersonalMcpAuthType(row.authType)
-        ? { authorizedUserCount: row.authorizedUserCount, tokenInstructions: row.tokenInstructions }
+        ? { authorizedUserCount: row.authorizedUserCount }
         : {}),
+      ...(row.authType === 'user_token' ? { tokenInstructions: row.tokenInstructions } : {}),
+      ...(row.oauth ? {
+        oauth: {
+          ...row.oauth,
+          ...(oauthCallbackUrl && oauthCallbackUrl !== row.oauth.redirectUri ? { nextRedirectUri: oauthCallbackUrl } : {}),
+        },
+      } : {}),
     },
   }
 }
@@ -998,35 +987,11 @@ function normalizeTokenInstructions(value: unknown) {
   return text
 }
 
-function createMcpServerName(name: string, connectorId: string) {
-  const slug = name.trim().toLowerCase()
-    .normalize('NFKD')
-    .replace(/[^a-z0-9_-]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 20) || 'mcp'
-  const suffix = connectorId.replace(/[^a-f0-9]/gi, '').slice(-8).toLowerCase()
-  return `${slug}_${suffix}`
-}
-
-function normalizeMcpEndpoint(value: string) {
-  let endpoint: URL
-  try { endpoint = new URL(value.trim()) }
-  catch { throw invalidRequest('MCP 服务地址必须是有效的 HTTP(S) URL') }
-  if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.hash || endpoint.search) {
-    throw invalidRequest('MCP 服务地址只能使用 HTTP(S)，且不得包含账号、密码、查询参数或片段')
-  }
-  return endpoint.toString()
-}
-
 export function mcpCredentialStoreUnavailable() {
   return Object.assign(
     new Error('MCP 加密凭据存储不可用：请配置 DSH_CREDENTIAL_MASTER_KEY 并重启服务'),
     { status: 503 as const, code: 'MCP_CREDENTIAL_STORE_UNAVAILABLE' },
   )
-}
-
-function invalidMcpConnectionInput(message: string) {
-  return new RequestError(422, 'MCP_CONNECTION_INVALID', message)
 }
 
 function isTypedServiceError(error: unknown): error is Error & { status: number; code: string } {

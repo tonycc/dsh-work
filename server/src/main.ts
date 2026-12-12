@@ -8,6 +8,7 @@ import { resolve } from 'node:path'
 import { registerAgentRoutes } from './http/admin/agent-routes.ts'
 import { PostgresAgentAccessService } from './modules/agent/agent-access-service.ts'
 import { registerSkillRoutes } from './http/admin/skill-routes.ts'
+import { registerMcpOAuthClientRoutes } from './http/admin/mcp-oauth-client-routes.ts'
 import { registerToolRoutes } from './http/admin/tool-routes.ts'
 import { registerModelGovernanceRoutes } from './http/admin/model-routes.ts'
 import { HttpProviderModelCatalog } from './modules/model/provider-model-catalog.ts'
@@ -117,7 +118,8 @@ import { PostgresSkillService } from './modules/skill/postgres-skill-service.ts'
 import { SkillArtifactStore } from './modules/skill/skill-artifact-store.ts'
 import { migrateSkillFilesToFileSystem } from './modules/skill/skill-file-storage-migration.ts'
 import { builtinToolsWithParameters, missingDshBuiltinTools, type BuiltinToolStatus } from './modules/runtime/builtin-tools.ts'
-import { PostgresMcpOAuthAuthorizationService } from './modules/tool/mcp-oauth-authorization-service.ts'
+import { PostgresMcpOAuthAuthorizationService, mcpOAuthCallbackUrl } from './modules/tool/mcp-oauth-authorization-service.ts'
+import { PostgresMcpOAuthClientService } from './modules/tool/mcp-oauth-client-service.ts'
 import { PostgresMcpOAuthService } from './modules/tool/mcp-oauth-service.ts'
 import { PostgresMcpConnectorService } from './modules/tool/postgres-mcp-connector-service.ts'
 import { PostgresEncryptedCredentialStore } from './modules/tool/postgres-encrypted-credential-store.ts'
@@ -624,7 +626,14 @@ async function start() {
   )
   const runtimePolicy = await operations.getRuntimePolicy('runtime-local-01')
   await runtime.configureScheduling(runtimePolicy.schedulingStatus)
-  const mcpService = runtimePorts.provide('mcp', new PostgresMcpConnectorService(database, runtime, operations, credentialSecrets, {}, mcpOAuth))
+  const mcpOAuthCallback = mcpOAuthCallbackUrl(identityConfiguration.audiences.workbench.defaultOrigin)
+  const mcpService = runtimePorts.provide('mcp', new PostgresMcpConnectorService(
+    database, runtime, operations, credentialSecrets, {}, mcpOAuth, mcpOAuthCallback,
+  ))
+  const mcpOAuthClients = new PostgresMcpOAuthClientService(database, mcpService, {
+    callbackUrl: mcpOAuthCallback, audit: operations,
+    ...(credentialSecrets ? { credentialSecrets } : {}), ...(mcpOAuth ? { oauth: mcpOAuth } : {}),
+  })
   // 内置工具由代码注册表管理；启动时尽力比对 DSH 当前工具目录，结果只用于 Runtime 详情展示，
   // 执行能力不可用不阻止核心 API 启动。
   let builtinCatalog: BuiltinToolStatus['catalog'] = null
@@ -874,6 +883,7 @@ async function start() {
   registerAgentValidationRoutes(router, agents, agentValidation, new PostgresAgentRunHistory(database))
   registerSkillRoutes(router, skills, async () => builtinSkills.status((await operations.getRuntimePolicy('runtime-local-01')).disabledBuiltinSkills))
   registerToolRoutes(router, mcpService, builtinToolStatus)
+  registerMcpOAuthClientRoutes(router, mcpOAuthClients)
   registerWorkbenchAgentRoutes(router, agents, authorization)
   // 添加模型时的厂商模型下拉：用平台加密保存的密钥请求厂商 /models，密钥不出后端；未配置主密钥时接口明确拒绝。
   const providerModelCatalog = credentialSecrets

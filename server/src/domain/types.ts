@@ -659,8 +659,18 @@ export interface ConnectorDefinition {
     reviewedBy: string | null
     /** 员工个人授权的 Connector（UA12）：已授权的员工人数，含需要重新授权的。 */
     authorizedUserCount?: number
-    /** 员工个人授权的 Connector（UA10）：员工获取 Token 的方法。 */
+    /** 员工个人 Token 的 Connector（UA10）：员工获取 Token 的方法。 */
     tokenInstructions?: string
+    /** 员工 OAuth 的 Connector（方案 5.5）：登记的客户端，不含密钥。 */
+    oauth?: {
+      registration: 'dynamic' | 'manual'
+      clientId: string
+      /** 向员工请求的权限（UA15）；空表示服务没有列出。 */
+      scopes: string[]
+      redirectUri: string
+      /** 平台的回调地址已改变：更新之前员工不能授权。 */
+      nextRedirectUri?: string
+    }
   }
 }
 
@@ -684,6 +694,26 @@ export interface RegisterMcpConnectorInput {
   /** 员工获取 Token 的方法（UA10，选填），只对 `user_token` 有意义。 */
   tokenInstructions?: string
   scopeDescription: string
+  actor: string
+}
+
+/** 员工 OAuth 的检查结果（方案 5.5）；不注册客户端，也不保存。 */
+export interface McpOAuthInspection {
+  /** `dynamic`：登记时平台自动注册客户端；`manual`：管理员填写 Client ID 与 Client Secret（UA6）。 */
+  registration: 'dynamic' | 'manual'
+  scopes: string[]
+  callbackUrl: string
+}
+
+export interface RegisterMcpOAuthConnectorInput {
+  name: string
+  endpoint: string
+  scopeDescription: string
+  /** 检查时看到的方式，登记时已改变的须重新检查；自动注册被拒后可改为 `manual`。 */
+  registration: 'dynamic' | 'manual'
+  scopes: string[]
+  clientId?: string
+  clientSecret?: string
   actor: string
 }
 

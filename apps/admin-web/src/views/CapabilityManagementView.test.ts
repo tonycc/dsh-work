@@ -8,6 +8,7 @@ import CapabilityManagementView from './CapabilityManagementView.vue'
 import { useAuthStore } from '../stores/auth'
 import { useContentStore } from '../stores/content'
 import { adminApi } from '../api/client'
+import type { McpOAuthInspection } from '../types/domain'
 
 const wrappers: VueWrapper[] = []
 afterEach(() => {
@@ -100,6 +101,15 @@ function personalMcp(): import('../types/domain').ConnectorDefinition {
       discoveredAt: null, reviewedAt: '2026-12-10T02:30:00.000Z', reviewedBy: '陈默',
       authorizedUserCount: 12, tokenInstructions: '在 Jira 个人设置中创建',
     },
+  }
+}
+
+function oauthMcp(registration: 'dynamic' | 'manual'): import('../types/domain').ConnectorDefinition {
+  const mcp = personalMcp().mcp!
+  delete mcp.tokenInstructions
+  return {
+    ...personalMcp(), id: 'connector-mcp-oauth', name: 'Notion', authType: 'user_oauth',
+    mcp: { ...mcp, authorizedUserCount: 5, oauth: { registration, clientId: 'client-1', scopes: ['read', 'write'], redirectUri: 'https://work.example/cb' } },
   }
 }
 
@@ -436,6 +446,219 @@ describe('Skill installation sibling tab', () => {
       name: 'Jira', endpoint: 'https://jira.example.invalid/mcp', authType: 'user_token',
       scopeDescription: '按员工本人的 Jira 权限', tokenInstructions: '在 Jira 个人设置中创建',
     })
+  })
+
+  async function openOAuthForm(wrapper: Awaited<ReturnType<typeof render>>['wrapper'], endpoint = 'https://notion.example.invalid/mcp') {
+    await wrapper.get('[data-action="add-mcp-connector"]').trigger('click')
+    await flushPromises()
+    const dialog = wrapper.get('.el-dialog')
+    const inputs = dialog.findAll('input:not([type="radio"])')
+    await inputs[0]!.setValue('Notion')
+    await inputs[1]!.setValue(endpoint)
+    await dialog.get('input[type="radio"][value="user_oauth"]').setValue(true)
+    await dialog.get('textarea').setValue('按员工本人')
+    await flushPromises()
+    return {
+      dialog, endpoint: inputs[1]!, inspect: dialog.get('[data-action="inspect-mcp-oauth"]'),
+      confirm: dialog.get('[data-action="confirm-add-mcp-connector"]'),
+    }
+  }
+
+  it('registers an OAuth connector with automatic client registration after inspecting it (UA-S2c)', async () => {
+    const { wrapper, content } = await render(true, '/connectors')
+    vi.spyOn(adminApi, 'inspectMcpOAuth').mockResolvedValue({ registration: 'dynamic', scopes: ['read', 'write'], callbackUrl: 'https://work.example/cb' })
+    const register = vi.spyOn(content, 'registerMcpOAuthConnector').mockResolvedValue(oauthMcp('dynamic'))
+    const { dialog, endpoint, inspect, confirm } = await openOAuthForm(wrapper)
+    expect(dialog.find('[data-action="test-mcp-connection"]').exists()).toBe(false)
+    expect(dialog.text()).not.toContain('员工获取 Token 的方法')
+    expect(confirm.attributes('disabled')).toBeDefined()
+
+    await inspect.trigger('click')
+    await flushPromises()
+    expect(dialog.text()).toContain('支持自动注册')
+    expect(dialog.text()).not.toContain('Client ID')
+    expect(confirm.attributes('disabled')).toBeUndefined()
+    // 改地址后须重新检查。
+    await endpoint.setValue('https://other.example.invalid/mcp')
+    await flushPromises()
+    expect(confirm.attributes('disabled')).toBeDefined()
+    await inspect.trigger('click')
+    await flushPromises()
+
+    const scopes = dialog.findAll('input[type="checkbox"]')
+    expect(scopes.map(item => (item.element as HTMLInputElement).checked)).toEqual([true, true])
+    await scopes[0]!.setValue(false)
+    await scopes[1]!.setValue(false)
+    expect(confirm.attributes('disabled')).toBeDefined()
+    await scopes[0]!.setValue(true)
+    await confirm.trigger('click')
+    await flushPromises()
+    expect(register).toHaveBeenCalledWith({
+      name: 'Notion', endpoint: 'https://other.example.invalid/mcp', scopeDescription: '按员工本人', registration: 'dynamic', scopes: ['read'],
+    })
+  })
+
+  it('requires Client ID and Client Secret without automatic registration, and inspects again when the service changed (UA-S2c)', async () => {
+    const { wrapper, content } = await render(true, '/connectors')
+    vi.spyOn(adminApi, 'inspectMcpOAuth').mockResolvedValue({ registration: 'manual', scopes: [], callbackUrl: 'https://work.example/cb' })
+    const register = vi.spyOn(content, 'registerMcpOAuthConnector')
+      .mockRejectedValue(Object.assign(new Error('服务的授权方式已改变，请重新检查'), { code: 'MCP_OAUTH_DISCOVERY_CHANGED' }))
+    const { dialog, inspect, confirm } = await openOAuthForm(wrapper)
+    await inspect.trigger('click')
+    await flushPromises()
+    expect(dialog.text()).toContain('https://work.example/cb')
+    expect(dialog.text()).not.toContain('向员工请求的权限')
+    expect(confirm.attributes('disabled')).toBeDefined()
+    const fields = dialog.get('.mcp-oauth-manual').findAll('input')
+    await fields[0]!.setValue(' client-1 ')
+    expect(confirm.attributes('disabled')).toBeDefined()
+    await fields[1]!.setValue(' secret-1 ')
+    await confirm.trigger('click')
+    await flushPromises()
+    expect(register.mock.calls[0]![0]).toMatchObject({ registration: 'manual', scopes: [], clientId: 'client-1', clientSecret: 'secret-1' })
+    expect(dialog.find('.mcp-oauth-manual').exists()).toBe(false)
+    expect(confirm.attributes('disabled')).toBeDefined()
+  })
+
+  it('offers Client ID and Client Secret after the service rejected automatic registration (UA-S2c)', async () => {
+    const { wrapper, content } = await render(true, '/connectors')
+    vi.spyOn(adminApi, 'inspectMcpOAuth').mockResolvedValue({ registration: 'dynamic', scopes: ['read', 'write'], callbackUrl: 'https://work.example/cb' })
+    const register = vi.spyOn(content, 'registerMcpOAuthConnector')
+      .mockRejectedValueOnce(Object.assign(new Error('授权服务器拒绝了自动注册'), { code: 'MCP_OAUTH_REGISTRATION_REJECTED' }))
+      .mockResolvedValue(oauthMcp('manual'))
+    const { dialog, inspect, confirm } = await openOAuthForm(wrapper)
+    await inspect.trigger('click')
+    await flushPromises()
+    await dialog.findAll('input[type="checkbox"]')[1]!.setValue(false)
+    await confirm.trigger('click')
+    await flushPromises()
+    expect(dialog.get('.mcp-oauth-manual').text()).toContain('服务拒绝了自动注册')
+    expect(dialog.text()).toContain('https://work.example/cb')
+    expect(confirm.attributes('disabled')).toBeDefined()
+    const fields = dialog.get('.mcp-oauth-manual').findAll('input')
+    await fields[0]!.setValue('client-1')
+    await fields[1]!.setValue('secret-1')
+    await confirm.trigger('click')
+    await flushPromises()
+    expect(register.mock.calls[1]![0]).toMatchObject({ registration: 'manual', scopes: ['read'], clientId: 'client-1', clientSecret: 'secret-1' })
+  })
+
+  it('forgets an unsaved Client Secret when the detail is closed (UA-S2c)', async () => {
+    const { wrapper, content } = await render(true, '/connectors')
+    content.connectors.push(oauthMcp('manual'))
+    vi.spyOn(content, 'getMcpInvocationAudits').mockResolvedValue([])
+    await flushPromises()
+    await wrapper.get('[data-action="view-connector"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-action="replace-oauth-secret"]').trigger('click')
+    await wrapper.get('.oauth-client__secret input').setValue('unsaved')
+    wrapper.findAllComponents(ElDrawer)[0]!.vm.$emit('update:modelValue', false)
+    await flushPromises()
+    await wrapper.get('[data-action="view-connector"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.oauth-client__secret').exists()).toBe(false)
+    await wrapper.get('[data-action="replace-oauth-secret"]').trigger('click')
+    expect((wrapper.get('.oauth-client__secret input').element as HTMLInputElement).value).toBe('')
+  })
+
+  it('explains a missing authorization service and ignores a result for an address changed meanwhile (UA-S2c)', async () => {
+    const { wrapper } = await render(true, '/connectors')
+    const inspectApi = vi.spyOn(adminApi, 'inspectMcpOAuth')
+      .mockRejectedValueOnce(Object.assign(new Error('服务没有提供 OAuth 授权信息'), { code: 'MCP_OAUTH_UNSUPPORTED' }))
+    const { dialog, endpoint, inspect, confirm } = await openOAuthForm(wrapper)
+    await inspect.trigger('click')
+    await flushPromises()
+    expect(dialog.text()).toContain('服务没有提供 OAuth 授权信息')
+    expect(dialog.text()).toContain('服务不支持 OAuth 时选“员工个人 Token”')
+
+    let finish: (value: McpOAuthInspection) => void = () => {}
+    inspectApi.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    await inspect.trigger('click')
+    await endpoint.setValue('https://other.example.invalid/mcp')
+    finish({ registration: 'dynamic', scopes: ['read'], callbackUrl: 'https://work.example/cb' })
+    await flushPromises()
+    expect(dialog.text()).not.toContain('支持自动注册')
+    expect(confirm.attributes('disabled')).toBeDefined()
+  })
+
+  it('shows the OAuth client and replaces its secret without the token instructions editor (UA-S2c)', async () => {
+    const { wrapper, content } = await render(true, '/connectors')
+    content.connectors.push(oauthMcp('manual'))
+    vi.spyOn(content, 'getMcpInvocationAudits').mockResolvedValue([])
+    const replace = vi.spyOn(content, 'replaceMcpOAuthSecret').mockResolvedValue(oauthMcp('manual'))
+    await flushPromises()
+    expect(wrapper.get('.el-table__row').text()).toContain('员工 OAuth')
+    await wrapper.get('[data-action="view-connector"]').trigger('click')
+    await flushPromises()
+    const text = wrapper.get('.capability-detail__rows').text()
+    expect(text).toContain('Client ID：client-1')
+    expect(text).toContain('read、write')
+    expect(text).toContain('https://work.example/cb')
+    expect(text).toContain('5 人')
+    expect(wrapper.find('[data-action="save-token-instructions"]').exists()).toBe(false)
+    expect(wrapper.find('[data-action="reregister-oauth-client"]').exists()).toBe(false)
+    expect(wrapper.find('[data-action="update-oauth-redirect"]').exists()).toBe(false)
+
+    await wrapper.get('[data-action="replace-oauth-secret"]').trigger('click')
+    await wrapper.get('.oauth-client__secret input').setValue(' second ')
+    await wrapper.get('.oauth-client__secret').trigger('submit')
+    await flushPromises()
+    expect(replace).toHaveBeenCalledWith('connector-mcp-oauth', 'second')
+    expect(wrapper.get('.oauth-client').text()).toContain('已更换')
+    expect(wrapper.find('.oauth-client__secret').exists()).toBe(false)
+  })
+
+  it('shows a reader that the callback URL changed, without any client action (UA-S2c)', async () => {
+    const { wrapper, content } = await render(false, '/connectors')
+    const manual = oauthMcp('manual')
+    manual.mcp!.oauth!.nextRedirectUri = 'https://new.example/cb'
+    content.connectors.push(manual)
+    vi.spyOn(content, 'getMcpInvocationAudits').mockResolvedValue([])
+    await flushPromises()
+    await wrapper.get('[data-action="view-connector"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.oauth-client__notice').text()).toContain('https://new.example/cb')
+    expect(wrapper.find('[data-action="update-oauth-redirect"]').exists()).toBe(false)
+    expect(wrapper.find('[data-action="replace-oauth-secret"]').exists()).toBe(false)
+  })
+
+  it('re-registers an automatically registered client, or updates the callback URL, only after confirmation (UA-S2c)', async () => {
+    const { wrapper, content } = await render(true, '/connectors')
+    content.connectors.push(oauthMcp('dynamic'))
+    vi.spyOn(content, 'getMcpInvocationAudits').mockResolvedValue([])
+    const reregister = vi.spyOn(content, 'reregisterMcpOAuthClient').mockImplementation(async () => {
+      const next = oauthMcp('dynamic')
+      next.mcp!.authorizedUserCount = 0
+      content.connectors.splice(0, 1, next)
+      return next
+    })
+    const updateRedirect = vi.spyOn(content, 'updateMcpOAuthRedirect').mockResolvedValue(oauthMcp('manual'))
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel').mockResolvedValue('confirm' as never)
+    await flushPromises()
+    await wrapper.get('[data-action="view-connector"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.capability-detail__rows').text()).toContain('自动注册')
+    expect(wrapper.find('[data-action="replace-oauth-secret"]').exists()).toBe(false)
+    const button = wrapper.get('[data-action="reregister-oauth-client"]')
+    await button.trigger('click')
+    await flushPromises()
+    expect(confirm.mock.calls[0]![0]).toContain('已有授权全部作废，员工须重新授权')
+    expect(reregister).not.toHaveBeenCalled()
+    await button.trigger('click')
+    await flushPromises()
+    expect(reregister).toHaveBeenCalledWith('connector-mcp-oauth')
+    expect(wrapper.get('.capability-detail__rows').text()).toContain('0 人')
+
+    const manual = oauthMcp('manual')
+    manual.mcp!.oauth!.nextRedirectUri = 'https://new.example/cb'
+    content.connectors.splice(0, 1, manual)
+    await flushPromises()
+    expect(wrapper.get('.oauth-client__notice').text()).toContain('https://new.example/cb')
+    await wrapper.get('[data-action="update-oauth-redirect"]').trigger('click')
+    await flushPromises()
+    expect(confirm.mock.calls.at(-1)![0]).toContain('已有授权保留')
+    expect(updateRedirect).toHaveBeenCalledWith('connector-mcp-oauth')
+    expect(reregister).toHaveBeenCalledTimes(1)
   })
 
   it('does not expose the DSH Runtime internal connector in MCP management', async () => {

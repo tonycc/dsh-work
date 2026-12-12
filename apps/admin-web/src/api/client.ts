@@ -34,6 +34,8 @@ import type {
   McpConnectionTestResult,
   McpConnectorDeletionResult,
   McpInvocationAudit,
+  McpOAuthInspection,
+  McpOAuthRegistrationInput,
   McpReconciliationPage,
   DingTalkBindingView,
   DingTalkBoundEmployee,
@@ -408,6 +410,16 @@ export const adminApi = {
     request<ConnectorDefinition>('/connectors/mcp/credential', { method: 'PATCH', body: JSON.stringify(input) }),
   updateMcpTokenInstructions: (input: { connectorId: string; tokenInstructions: string }) =>
     request<ConnectorDefinition>('/connectors/mcp/token-instructions', { method: 'PATCH', body: JSON.stringify(input) }),
+  inspectMcpOAuth: (endpoint: string) =>
+    request<McpOAuthInspection>('/connectors/mcp/oauth/inspect', { method: 'POST', body: JSON.stringify({ endpoint }) }),
+  registerMcpOAuthConnector: (input: McpOAuthRegistrationInput) =>
+    request<ConnectorDefinition>('/connectors/mcp/oauth', { method: 'POST', body: JSON.stringify(input) }),
+  replaceMcpOAuthSecret: (connectorId: string, clientSecret: string) =>
+    request<ConnectorDefinition>(`/connectors/mcp/oauth/${encodeURIComponent(connectorId)}/client-secret`, { method: 'PUT', body: JSON.stringify({ clientSecret }) }),
+  reregisterMcpOAuthClient: (connectorId: string) =>
+    request<ConnectorDefinition>(`/connectors/mcp/oauth/${encodeURIComponent(connectorId)}/reregister`, { method: 'POST' }),
+  updateMcpOAuthRedirect: (connectorId: string) =>
+    request<ConnectorDefinition>(`/connectors/mcp/oauth/${encodeURIComponent(connectorId)}/redirect-uri`, { method: 'POST' }),
   checkConnector: (input: { connectorId: string }) =>
     request<ConnectorDefinition>('/connectors/check', { method: 'POST', body: JSON.stringify(input) }),
   approveMcpCapabilities: (input: { connectorId: string; capabilityDigest: string }) =>

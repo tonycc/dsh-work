@@ -28,6 +28,8 @@ import { MemoryUserNotificationStore } from './memory-user-notifications.ts'
 import { MemoryKnowledgeBaseStore } from './memory-knowledge.ts'
 import { MemoryKnowledgeAdminStore } from './memory-knowledge-admin.ts'
 import { MemoryWorkspaceTimeline } from './memory-workspace-timeline.ts'
+import { MemoryMcpOAuthClientStore } from './memory-mcp-oauth-clients.ts'
+import { registerMcpOAuthClientRoutes } from '../../http/admin/mcp-oauth-client-routes.ts'
 import { registerAdminRoutes } from './admin-routes.ts'
 import { registerModelUsageRoutes } from '../../http/admin/model-usage-routes.ts'
 import { registerDataProtectionRoutes } from '../../http/admin/data-protection-routes.ts'
@@ -83,6 +85,7 @@ export function createSmokeRouter() {
   registerWorkspaceTimelineRoutes(router, new MemoryWorkspaceTimeline(repository), { authorizeWorkbench: async () => undefined as never }, 'prototype-memory')
   const modelUsage = new SmokeModelUsageService()
   registerAdminRoutes(router, new AdminQueryService(repository, modelUsage))
+  registerMcpOAuthClientRoutes(router, new MemoryMcpOAuthClientStore(repository), 'prototype-memory')
   registerModelUsageRoutes(router, modelUsage, 'prototype-memory')
   registerErrorRecordsRoutes(router, new SmokeErrorRecordsService(), {
     adapter: 'prototype-memory',
