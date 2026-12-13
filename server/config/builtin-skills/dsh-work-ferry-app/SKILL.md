@@ -26,13 +26,13 @@ allowed-tools: [read, glob, grep]
 2. 在应用目录里打包，`app.yaml` 要在压缩包根目录。先删掉 `node_modules`、`dist`、`.git` 和 `.env`：
    `python3 -c "import shutil; shutil.make_archive('../app', 'zip', '.')"`
 3. 上传：`curl -sS -T ../app.zip "<uploadUrl>"`。返回里有 `version` 才算成功；返回错误就按提示改好，重新打包上传。
-4. 调用 `publish_app`，参数为应用名和 `version`。
+4. 调用 `publish_app`，参数为应用名和 `version`。返回后先在回复里写出 `releaseId`（“发布编号：…”），再继续：中途中断时，下一轮要靠它查询结果。
 5. 每次先执行 `sleep 15`，再调用 `get_publish_status`，直到 `done` 为 `true`，一般一到三分钟。
 6. 按返回的 `nextAction` 处理。返回里有 `confirmUrl` 时，连同访问地址一起发给员工，说明确认后同事才能打开。
 
 ## 修改已有应用
 
-用 `download_app` 取得下载地址（10 分钟内有效），用 `curl` 下载，用 `python3` 解压到新目录，再在上面修改。这次处理中取回或写过的代码继续用，不要重复下载：线上的是旧版本，会丢掉还没发布的修改。
+用 `download_app` 取得下载地址（10 分钟内有效），用 `curl` 下载，用 `python3` 解压到新目录，再在上面修改。本轮取回或写过的代码继续用，不要重复下载：线上的是旧版本，会丢掉还没发布的修改。回复结束后代码不保留，所以要问员工的事在动手前问清，改完在同一轮里发布。
 
 ## 下线、回滚和可见范围
 
