@@ -702,3 +702,76 @@ test('UA-S0 Bearer Connectors carry only their credential; new audits have no ca
   `
   assert.deepEqual(schema, { column: 0, contexts: 0 })
 })
+
+test('UA-S3 editing changes only name and description; credentials, capabilities and runtime snapshots stay', async () => {
+  const suffix = randomUUID().slice(0, 8)
+  const audits: Array<{ action: string; objectId: string; detail: string }> = []
+  const editor = new PostgresMcpConnectorService(database, runtime, {
+    async appendAudit(_actor: string, action: string, objectId: string, _result: string, _traceId: string, detail: string) {
+      audits.push({ action, objectId, detail })
+    },
+  } as never, credentialSecrets)
+  discovered = [{ name: 'edit_read', description: 'Read edit fixture.', inputSchema: { type: 'object', properties: {} } }]
+  const bearer = await service.registerMcpConnector({
+    name: `编辑前 ${suffix}`, endpoint: 'https://edit-mcp.example.test/rpc', authType: 'bearer',
+    bearerToken: `edit-token-${suffix}`, scopeDescription: '编辑前说明', actor: 'U00008',
+  })
+  const personal = await service.registerMcpConnector({
+    name: `个人 ${suffix}`, endpoint: 'https://edit-personal.example.test/mcp', authType: 'user_token',
+    scopeDescription: '按员工本人权限', actor: 'U00008',
+  })
+  const selected = { mode: 'selected' as const, connectorIds: [bearer.id] }
+  const pinned = await service.resolveConnections(selected)
+  const readRow = async (id: string) => (await database<{
+    name: string; scopeDescription: string; endpoint: string; authType: string; status: string; credentialRefId: string | null;
+    serverName: string; approvedDigest: string | null; healthCount: number; capabilityDigest: string | null; approvedSnapshot: string | null; approvalStatus: string
+  }[]>`
+    select c.name, c.scope_description as "scopeDescription", c.endpoint, c.auth_type as "authType", c.status,
+           c.credential_ref_id as "credentialRefId", p.server_name as "serverName", p.approved_digest as "approvedDigest",
+           (select count(*)::int from connector_health_checks h where h.tenant_id = c.tenant_id and h.connector_id = c.id) as "healthCount",
+           p.capability_digest as "capabilityDigest", p.approved_snapshot::text as "approvedSnapshot", p.approval_status as "approvalStatus"
+      from connectors c join mcp_connector_profiles p on p.tenant_id = c.tenant_id and p.connector_id = c.id
+     where c.tenant_id = 'tenant-dsh-work' and c.id = ${id}
+  `)[0]!
+  const before = await readRow(bearer.id)
+
+  const updated = await editor.updateMcpConnector({
+    connectorId: bearer.id, changes: { name: `  编辑后 ${suffix} `, scopeDescription: ' 编辑后说明 ' }, actor: 'U00008',
+  })
+  assert.equal(updated.name, `编辑后 ${suffix}`)
+  assert.equal(updated.scopeDescription, '编辑后说明')
+  const after = await readRow(bearer.id)
+  assert.deepEqual({ ...after, name: before.name, scopeDescription: before.scopeDescription }, before)
+  assert.equal(after.name, `编辑后 ${suffix}`)
+  // 运行快照不含名称与说明：已固定的 Attempt 复核照常通过。
+  await service.assertPinnedConnections(pinned)
+  assert.deepEqual(await service.resolveConnections(selected), pinned)
+  assert.deepEqual(audits, [{ action: 'connector.mcp.update', objectId: bearer.id, detail: `编辑 MCP Connector；名称：编辑前 ${suffix} → 编辑后 ${suffix}；上游权限说明已修改` }])
+
+  // 未改动时不写审计；个人授权的 Connector 同样可改。
+  await editor.updateMcpConnector({ connectorId: bearer.id, changes: { name: `编辑后 ${suffix}`, scopeDescription: '编辑后说明' }, actor: 'U00008' })
+  assert.equal(audits.length, 1)
+  const personalBefore = await readRow(personal.id)
+  await editor.updateMcpConnector({ connectorId: personal.id, changes: { name: `个人改名 ${suffix}`, scopeDescription: '按员工本人权限' }, actor: 'U00008' })
+  assert.deepEqual({ ...(await readRow(personal.id)), name: personalBefore.name }, personalBefore)
+  assert.match(audits[1]!.detail, /名称：/)
+  assert.doesNotMatch(audits[1]!.detail, /说明已修改/)
+  const open = await service.registerMcpConnector({
+    name: `无认证 ${suffix}`, endpoint: 'https://edit-open.example.test/rpc', authType: 'none',
+    scopeDescription: '只读公开数据', actor: 'U00008',
+  })
+  const openBefore = await readRow(open.id)
+  await editor.updateMcpConnector({ connectorId: open.id, changes: { name: `无认证 ${suffix}`, scopeDescription: '只读公开数据（已核对）' }, actor: 'U00008' })
+  assert.deepEqual({ ...(await readRow(open.id)), scopeDescription: openBefore.scopeDescription }, openBefore)
+  assert.equal(audits[2]!.detail, '编辑 MCP Connector；上游权限说明已修改')
+
+  await assert.rejects(editor.updateMcpConnector({ connectorId: bearer.id, changes: { name: 'x', scopeDescription: 'y', endpoint: 'https://other.example.test/mcp' }, actor: 'U00008' }), /只能修改名称与上游权限说明/)
+  await assert.rejects(editor.updateMcpConnector({ connectorId: bearer.id, changes: { name: 'x', scopeDescription: 'y', authType: 'none' }, actor: 'U00008' }), /只能修改名称与上游权限说明/)
+  await assert.rejects(editor.updateMcpConnector({ connectorId: bearer.id, changes: { name: '  ', scopeDescription: 'y' }, actor: 'U00008' }), /名称不能为空/)
+  await assert.rejects(editor.updateMcpConnector({ connectorId: bearer.id, changes: { name: 'x', scopeDescription: '' }, actor: 'U00008' }), /说明不能为空/)
+  await assert.rejects(editor.updateMcpConnector({ connectorId: bearer.id, changes: { name: 'x', scopeDescription: 'y' }, actor: 'U00001' }), { code: 'permission_denied' })
+  await service.deleteMcpConnector({ connectorId: personal.id, actor: 'U00008' })
+  await assert.rejects(editor.updateMcpConnector({ connectorId: personal.id, changes: { name: 'x', scopeDescription: 'y' }, actor: 'U00008' }), /不存在或已删除/)
+  assert.equal(audits.length, 3)
+  assert.equal((await readRow(bearer.id)).name, `编辑后 ${suffix}`)
+})

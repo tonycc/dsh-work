@@ -54,6 +54,14 @@ export function registerToolRoutes(router: Router, mcp: PostgresMcpConnectorServ
       actor: requireRequestIdentity(context, 'admin').userId,
     }), 'postgres')
   })
+  router.patch(`${basePath}/connectors/mcp/:connectorId`, async (request, context) => {
+    const input = await readJsonBody<Record<string, unknown>>(request)
+    return envelope('admin', await mcp.updateMcpConnector({
+      connectorId: context.params['connectorId'] ?? '',
+      changes: input,
+      actor: requireRequestIdentity(context, 'admin').userId,
+    }), 'postgres')
+  })
   router.delete(`${basePath}/connectors/mcp/:connectorId`, async (_request, context) => envelope(
     'admin',
     await mcp.deleteMcpConnector({
