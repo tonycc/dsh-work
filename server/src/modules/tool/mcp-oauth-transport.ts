@@ -124,6 +124,27 @@ export function checkAuthorizationPageUrl(value: unknown, policy: McpOAuthNetwor
   return policy.internalHttp === 'allowed' ? 'ok' : 'blocked_http'
 }
 
+/**
+ * 登记时校验元数据中服务端要请求的地址（UA22）：在 `checkOAuthRequestUrl` 之外，开关开启时写成主机名的 HTTP 地址
+ * 先解析，全部地址在内网才算可用；解析不到或有任一地址不在内网的按不允许，必填的报不支持、可选的按没有。
+ */
+export async function checkOAuthRequestAddresses(
+  value: unknown, policy: McpOAuthNetworkPolicy, options: { timeoutMs: number } & McpOAuthNetworkOverrides,
+): Promise<McpOAuthUrlVerdict> {
+  const verdict = checkOAuthRequestUrl(value, policy)
+  if (verdict !== 'ok') return verdict
+  const url = new URL(value as string)
+  const host = hostOf(url)
+  if (url.protocol !== 'http:' || isIP(host) || isLoopbackHttp(host, policy)) return 'ok'
+  let timer: NodeJS.Timeout | undefined
+  const timeout = new Promise<[]>(resolve => { timer = setTimeout(() => resolve([]), options.timeoutMs) })
+  const addresses = await Promise.race([
+    timeout, resolveAddresses(url, options.resolve ?? resolveHost).catch(() => []),
+  ]).finally(() => clearTimeout(timer))
+  const classify = options.classify ?? addressScope
+  return addresses.length > 0 && addresses.every(item => classify(item.address) === 'internal') ? 'ok' : 'blocked'
+}
+
 export async function sendMcpOAuthRequest(
   input: McpOAuthRequest,
   options: { policy: McpOAuthNetworkPolicy; timeoutMs: number } & McpOAuthNetworkOverrides,

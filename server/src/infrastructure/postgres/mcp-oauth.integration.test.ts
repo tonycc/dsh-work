@@ -1224,3 +1224,40 @@ test('UA-S4 内网 HTTP 开关关闭：不跳转到 HTTP 登录页，管理端�
   assert.equal((await authorizationOf(connector.id, userId))?.status, 'active')
   assert.deepEqual(failures, [])
 })
+
+test('UA-S4 开关在授权途中关闭：回调不换取令牌、按连不上；断开时不向提供方撤销但照常删除；开启时其他主机的 HTTP 授权页不跳转', async () => {
+  const on = lanServices(true)
+  const off = lanServices(false)
+  const lan = `http://ferry.lan:${new URL(base).port}`
+  provider.metadata = 'dynamic'
+  const connector = await on.clients.register({
+    name: 'Ferry', endpoint: `${lan}/mcp`, scopeDescription: '按员工本人', registration: 'dynamic', scopes: ['read'], actor: adminId,
+  })
+  usedConnectors.push(connector.id)
+  const userId = await createEmployee()
+
+  // 开启时打开了授权页，回调到达前开关被关闭并重启。
+  const request = await on.authorizations.create(userId, connector.id)
+  const started = await on.authorizations.start(userId, request.id)
+  assert.equal(started.status, 'redirect')
+  const url = new URL(started.url!)
+  const code = `code-${randomUUID()}`
+  provider.codes.set(code, url.searchParams.get('code_challenge')!)
+  assert.deepEqual(await off.authorizations.callback(userId, { state: url.searchParams.get('state')!, code }), { status: 'unreachable', name: 'Ferry' })
+  assert.equal(provider.exchanges.length, 0)
+  assert.equal(await authorizationOf(connector.id, userId), undefined)
+
+  // 已授权的员工在开关关闭后断开：撤销请求被拦下，授权照常删除。
+  const grant = issue()
+  await authorize(connector.id, userId, grant, HOUR)
+  await off.connections.disconnect(userId, connector.id)
+  assert.equal(await authorizationOf(connector.id, userId), undefined)
+  await until(() => audits.some(entry => entry.action === 'connector.mcp.oauth_revoke' && entry.objectId === connector.id), '撤销结果写入审计')
+  assert.deepEqual(audits.filter(entry => entry.action === 'connector.mcp.oauth_revoke'), [{ action: 'connector.mcp.oauth_revoke', objectId: connector.id, result: 'failed' }])
+  assert.deepEqual(provider.revoked, [])
+
+  // 开关开启，但授权页换成了与登记地址不同、又不是内网 IP 的 HTTP 主机：不跳转。
+  await throwaway.client`update mcp_oauth_clients set authorization_endpoint = 'http://login.example/authorize' where connector_id = ${connector.id}`
+  const foreign = await on.authorizations.create(userId, connector.id)
+  assert.deepEqual(await on.authorizations.start(userId, foreign.id), { status: 'unreachable', name: 'Ferry' })
+})

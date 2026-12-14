@@ -287,6 +287,42 @@ async function withServer(handler: Parameters<typeof createServer>[1], run: (bas
   }
 }
 
+test('内网 HTTP 开关（UA22）：发现时写成主机名的 HTTP 地址按解析结果判断；多个授权服务器时优先报开关未开启', async () => {
+  const lan = 'http://10.0.0.5:18081'
+  const corp = 'http://auth.corp'
+  const table = (server: object = {}, issuers = [lan]): Record<string, Reply> => ({
+    [`POST ${lan}/mcp`]: { status: 401, headers: { 'www-authenticate': `Bearer resource_metadata="${lan}/meta"` } },
+    [`GET ${lan}/meta`]: { status: 200, body: { resource: `${lan}/mcp`, authorization_servers: issuers } },
+    [`GET ${lan}/.well-known/oauth-authorization-server`]: { status: 200, body: {
+      issuer: lan, authorization_endpoint: `${lan}/authorize`, token_endpoint: `${lan}/token`,
+      code_challenge_methods_supported: ['S256'], ...server,
+    } },
+  })
+  // auth.corp 解析到哪里由各用例给出。
+  const discoverWith = (replies: Record<string, Reply>, addresses: string[], allowInternalHttp = true) => McpOAuthProtocol.discover(`${lan}/mcp`, {
+    transport: fakeTransport(replies).transport, allowInternalHttp,
+    network: { resolve: async () => addresses.map(address => ({ address, family: 4 })) },
+  })
+  const internal = await discoverWith(table({ token_endpoint: `${corp}/token`, revocation_endpoint: `${corp}/revoke` }), ['10.0.0.7'])
+  assert.deepEqual([internal.tokenEndpoint, internal.revocationEndpoint], [`${corp}/token`, `${corp}/revoke`])
+  // 解析到公网、混有公网或解析不到：必填的令牌地址报不支持，可选的撤销地址按没有。
+  for (const addresses of [['8.8.8.8'], ['10.0.0.7', '8.8.8.8'], []]) {
+    await assert.rejects(discoverWith(table({ token_endpoint: `${corp}/token` }), addresses), rejectsAs('unsupported'), addresses.join(','))
+    const withoutRevoke = await discoverWith(table({ revocation_endpoint: `${corp}/revoke` }), addresses)
+    assert.equal(withoutRevoke.revocationEndpoint, null, addresses.join(','))
+  }
+
+  // 第一个授权服务器不支持 PKCE，第二个只因开关未开启：报开关。
+  const other = 'https://10.0.0.6'
+  const twoServers = {
+    ...table({}, [other, lan]),
+    [`GET ${other}/.well-known/oauth-authorization-server`]: { status: 200, body: {
+      issuer: other, authorization_endpoint: `${other}/authorize`, token_endpoint: `${other}/token`, code_challenge_methods_supported: ['plain'],
+    } },
+  }
+  await assert.rejects(discoverWith(twoServers, [], false), (error: unknown) => error instanceof McpOAuthDiscoveryError && error.kind === 'blocked_http')
+})
+
 test('OAuth 传输：不跟随重定向；域名解析到不允许的地址时不发请求；超时与响应过大视为连不上', async () => {
   const policy = oauthNetworkPolicy('loopback')
   const kind = (expected: string) => (error: unknown) => error instanceof McpOAuthTransportError && error.kind === expected

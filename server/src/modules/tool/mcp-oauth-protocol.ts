@@ -2,7 +2,8 @@ import { createHash, randomBytes } from 'node:crypto'
 
 import type { McpOAuthTokens } from './postgres-encrypted-credential-store.ts'
 import {
-  MCP_OAUTH_HTTP_BLOCKED_MESSAGE, McpOAuthTransportError, checkAuthorizationPageUrl, checkOAuthRequestUrl, detectOAuthNetworkScope,
+  MCP_OAUTH_HTTP_BLOCKED_MESSAGE, McpOAuthTransportError, checkAuthorizationPageUrl, checkOAuthRequestAddresses, checkOAuthRequestUrl,
+  detectOAuthNetworkScope,
   oauthNetworkPolicy, sendMcpOAuthRequest,
   type McpOAuthNetworkOverrides, type McpOAuthNetworkPolicy, type McpOAuthNetworkScope, type McpOAuthRequest, type McpOAuthResponse,
   type McpOAuthUrlVerdict,
@@ -131,7 +132,10 @@ export class McpOAuthProtocol {
           offlineAccess: server.offlineAccess || listed.includes('offline_access'),
         }
       } catch (cause) {
-        failure ??= cause
+        // 只因开关未开启的优先报出：否则管理员只看到“不支持”，不知道开启开关即可。
+        const blockedHttp = cause instanceof McpOAuthDiscoveryError && cause.kind === 'blocked_http'
+        if (blockedHttp && !(failure instanceof McpOAuthDiscoveryError && failure.kind === 'blocked_http')) failure = cause
+        else failure ??= cause
       }
     }
     throw failure
@@ -249,11 +253,12 @@ export class McpOAuthProtocol {
     const tokenEndpoint = metadata['token_endpoint']
     const invalidEndpoint = '授权服务器的授权或令牌地址无效'
     requireAllowed(checkAuthorizationPageUrl(authorizationEndpoint, this.policy, registeredHost), invalidEndpoint)
-    requireAllowed(checkOAuthRequestUrl(tokenEndpoint, this.policy), invalidEndpoint)
+    const addressOptions = { timeoutMs: this.timeoutMs, ...this.network }
+    requireAllowed(await checkOAuthRequestAddresses(tokenEndpoint, this.policy, addressOptions), invalidEndpoint)
     // 无效的可选地址按没有处理；只因开关未开启的照实报错，否则断开时会误显示提供方没有撤销地址。
-    const optional = (name: string) => {
+    const optional = async (name: string) => {
       const value = metadata[name]
-      const verdict = checkOAuthRequestUrl(value, this.policy)
+      const verdict = await checkOAuthRequestAddresses(value, this.policy, addressOptions)
       if (verdict === 'blocked_http') throw new McpOAuthDiscoveryError('blocked_http', MCP_OAUTH_HTTP_BLOCKED_MESSAGE)
       return verdict === 'ok' ? value as string : null
     }
@@ -268,8 +273,8 @@ export class McpOAuthProtocol {
         issuer: declared,
         authorizationEndpoint: authorizationEndpoint as string,
         tokenEndpoint: tokenEndpoint as string,
-        registrationEndpoint: optional('registration_endpoint'),
-        revocationEndpoint: optional('revocation_endpoint'),
+        registrationEndpoint: await optional('registration_endpoint'),
+        revocationEndpoint: await optional('revocation_endpoint'),
         issParameterSupported: metadata['authorization_response_iss_parameter_supported'] === true,
         tokenAuthMethods,
       },
