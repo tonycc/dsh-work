@@ -502,6 +502,7 @@ export class AdminQueryService {
     if (!input.actor.trim()) throw stateConflict('操作人不能为空')
     const connector = (await this.getMcpConnectors()).find(item => item.id === input.connectorId)
     if (!connector) throw notFound(`MCP Connector 不存在：${input.connectorId}`)
+    if (!input.changes || typeof input.changes !== 'object' || Array.isArray(input.changes)) throw invalidRequest('请求体必须是对象')
     if (Object.keys(input.changes).some(key => key !== 'name' && key !== 'scopeDescription')) {
       throw invalidRequest('只能修改名称与上游权限说明；服务地址或认证方式变了请新增连接器')
     }

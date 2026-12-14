@@ -260,7 +260,7 @@ export class PostgresMcpConnectorService implements McpScopePort {
    */
   async updateMcpConnector(input: { connectorId: string; changes: Record<string, unknown>; actor: string }): Promise<ConnectorDefinition> {
     const actor = await requireAdminModuleActor(this.database, input.actor, 'connector', 'write')
-    const changes = input.changes && typeof input.changes === 'object' ? input.changes : {}
+    const changes = input.changes && typeof input.changes === 'object' && !Array.isArray(input.changes) ? input.changes : {}
     const unsupported = Object.keys(changes).filter(key => key !== 'name' && key !== 'scopeDescription')
     if (unsupported.length) throw invalidMcpConnectionInput('只能修改名称与上游权限说明；服务地址或认证方式变了请新增连接器')
     const name = typeof changes['name'] === 'string' ? changes['name'].trim() : ''

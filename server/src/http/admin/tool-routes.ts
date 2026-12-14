@@ -54,14 +54,6 @@ export function registerToolRoutes(router: Router, mcp: PostgresMcpConnectorServ
       actor: requireRequestIdentity(context, 'admin').userId,
     }), 'postgres')
   })
-  router.patch(`${basePath}/connectors/mcp/:connectorId`, async (request, context) => {
-    const input = await readJsonBody<Record<string, unknown>>(request)
-    return envelope('admin', await mcp.updateMcpConnector({
-      connectorId: context.params['connectorId'] ?? '',
-      changes: input,
-      actor: requireRequestIdentity(context, 'admin').userId,
-    }), 'postgres')
-  })
   router.delete(`${basePath}/connectors/mcp/:connectorId`, async (_request, context) => envelope(
     'admin',
     await mcp.deleteMcpConnector({
@@ -102,6 +94,15 @@ export function registerToolRoutes(router: Router, mcp: PostgresMcpConnectorServ
     const input = await readJsonBody<{ connectorId: string; status: 'enabled' | 'disabled' }>(request)
     return envelope('admin', await mcp.setMcpConnectorStatus({
       ...input,
+      actor: requireRequestIdentity(context, 'admin').userId,
+    }), 'postgres')
+  })
+  // 动态路径必须排在 `/connectors/mcp/credential`、`/token-instructions`、`/status` 等静态 PATCH 之后，否则会遮蔽它们。
+  router.patch(`${basePath}/connectors/mcp/:connectorId`, async (request, context) => {
+    const input = await readJsonBody<Record<string, unknown>>(request)
+    return envelope('admin', await mcp.updateMcpConnector({
+      connectorId: context.params['connectorId'] ?? '',
+      changes: input,
       actor: requireRequestIdentity(context, 'admin').userId,
     }), 'postgres')
   })
