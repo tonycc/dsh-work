@@ -15,6 +15,7 @@ const routes = ref<ModelRoute[]>([])
 const activeTab = ref<'providers' | 'routes' | 'speech'>('providers')
 const speechSettings = ref<SpeechAdminSettings | null>(null)
 const speechUsage = ref<SpeechUsageSummary | null>(null)
+const speechError = ref('')
 const loading = ref(false)
 const error = ref('')
 const providerDialogOpen = ref(false)
@@ -93,7 +94,11 @@ async function load() {
   error.value = ''
   try {
     // 语音识别单独加载：失败时只影响“语音识别”标签页，不影响 Provider 与路由。
-    const speech = Promise.all([adminApi.getSpeechSettings(), adminApi.getSpeechUsage()]).catch(() => null)
+    speechError.value = ''
+    const speech = Promise.all([adminApi.getSpeechSettings(), adminApi.getSpeechUsage()]).catch((cause: unknown) => {
+      speechError.value = cause instanceof Error ? cause.message : '语音识别设置加载失败'
+      return null
+    })
     ;[providers.value, routes.value] = await Promise.all([
       adminApi.getModelProviders(),
       adminApi.getModelRoutes(),
@@ -445,7 +450,7 @@ onMounted(() => void load())
         <el-table-column label="更新于" min-width="180"><template #default="scope">{{ new Date(scope.row.updatedAt).toLocaleString('zh-CN') }}</template></el-table-column>
         <el-table-column v-if="authStore.canWrite('model')" label="操作" width="180" fixed="right"><template #default="scope"><el-button link type="primary" @click="openRouteDialog(scope.row)">编辑</el-button><el-button link :type="scope.row.enabled ? 'danger' : 'primary'" @click="toggleRoute(scope.row)">{{ scope.row.enabled ? '停用' : '设为默认' }}</el-button></template></el-table-column>
       </el-table>
-      <SpeechSettingsPanel v-else v-loading="loading" :settings="speechSettings" :usage="speechUsage" @saved="speechSettings = $event" />
+      <SpeechSettingsPanel v-else v-loading="loading" :settings="speechSettings" :usage="speechUsage" :error="speechError" @saved="speechSettings = $event" />
       <div v-if="activeTab !== 'speech'" class="table-footer table-footer--pager"><el-pagination v-if="activeTab === 'providers'" v-model:current-page="providerPage" background layout="prev, pager, next" :total="providers.length" :page-size="10" /><el-pagination v-else v-model:current-page="routePage" background layout="prev, pager, next" :total="routes.length" :page-size="10" /></div>
     </section>
 

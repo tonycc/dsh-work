@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 
 import type { AuditTrail } from '../../domain/audit-trail.ts'
 import type { PlatformSettingChange, PlatformSettingView } from '../../domain/platform-settings.ts'
-import { invalidRequest, stateConflict } from '../../domain/request-errors.ts'
+import { isAuthorizationDenial } from '../../domain/authorization-errors.ts'
+import { accessDenied, invalidRequest, stateConflict } from '../../domain/request-errors.ts'
 import { tenantId } from '../../domain/tenant.ts'
 import type { DatabaseClient } from '../../infrastructure/postgres/database.ts'
 import { requireAdminModuleActor, requirePlatformAdminOnly } from '../authorization/admin-actor.ts'
@@ -104,40 +105,45 @@ export class PostgresSpeechAdminService {
     return this.usageStore.summary()
   }
 
+  /**
+   * 保存（PR #324 评审 1、3）：先校验输入与权限、预检最长时长，再在事务内锁住设置行，按锁住时的值重新判定
+   * “敏感项”与“更换地址须填 Key”，避免两个同时进行的保存把 Key 与另一个地址配在一起。最长时长最后经平台配置服务保存。
+   */
   async update(actorId: string, input: SpeechAdminUpdate): Promise<SpeechAdminSettings> {
     await requireAdminModuleActor(this.database, actorId, 'model', 'write')
-    const existing = await this.settings.row()
-    const current = {
-      enabled: existing?.enabled ?? true,
-      provider: existing?.provider ?? 'dashscope' as SpeechProvider,
-      model: existing?.model ?? DEFAULT_SPEECH_MODEL,
-      wsUrl: existing?.wsUrl ?? DEFAULT_SPEECH_WS_URL,
-    }
-    const next = {
-      enabled: input.enabled ?? current.enabled,
-      provider: input.provider === undefined ? current.provider : normalizeSpeechProvider(input.provider),
-      model: input.model === undefined ? current.model : normalizeSpeechModel(input.model),
-      wsUrl: input.wsUrl === undefined ? current.wsUrl : normalizeSpeechWsUrl(input.wsUrl),
-    }
+    const provider = input.provider === undefined ? undefined : normalizeSpeechProvider(input.provider)
+    const model = input.model === undefined ? undefined : normalizeSpeechModel(input.model)
+    const wsUrl = input.wsUrl === undefined ? undefined : normalizeSpeechWsUrl(input.wsUrl)
     const apiKey = normalizeSpeechApiKey(input.apiKey)
-    const urlChanged = next.wsUrl !== current.wsUrl
-    const sensitive = Boolean(apiKey) || urlChanged || next.provider !== current.provider
-    const changed = sensitive || next.enabled !== current.enabled || next.model !== current.model
-      || (!existing && (input.enabled !== undefined || input.model !== undefined))
-
-    if (sensitive) await requirePlatformAdminOnly(this.database, actorId, '只有平台管理员可以修改语音识别的服务商、上游地址与 API Key')
-    // 已有的 Key（管理端保存的或部署配置的）只发往原地址：更换地址必须同时填写 Key，避免把 Key 带到新主机。
-    const hasKey = Boolean(existing?.credentialRef) || (existing ? await this.settings.credentialReadable(existing) : false)
-    if (urlChanged && !apiKey && hasKey) throw invalidRequest('更换上游地址时须重新填写 API Key')
     if (apiKey && !this.credentials) throw stateConflict('服务未配置 DSH_CREDENTIAL_MASTER_KEY，不能保存 API Key')
+    const duration = input.maxDuration ? await this.checkDuration(actorId, input.maxDuration) : undefined
 
-    // 单次最长时长先保存：平台配置服务在事务内复核“平台配置”修改权限与版本，不通过时其余设置也不写。
-    if (input.maxDuration) {
-      await this.duration.save([{ key: SPEECH_MAX_DURATION_KEY, value: input.maxDuration.value, revision: input.maxDuration.revision }], actorId)
-    }
-    if (!changed) return this.overview()
+    const result = await this.database.begin(async transaction => {
+      await transaction`
+        insert into speech_settings (tenant_id, ws_url, updated_by)
+        values (${tenantId}, ${DEFAULT_SPEECH_WS_URL}, ${actorId})
+        on conflict (tenant_id) do nothing
+      `
+      const [locked] = await transaction<{ enabled: boolean; provider: SpeechProvider; model: string; wsUrl: string; credentialRef: string | null; credentialHint: string | null }[]>`
+        select enabled, provider, model, ws_url as "wsUrl", credential_ref_id as "credentialRef", credential_hint as "credentialHint"
+          from speech_settings where tenant_id = ${tenantId} for update
+      `
+      const current = locked!
+      const next = {
+        enabled: input.enabled ?? current.enabled,
+        provider: provider ?? current.provider,
+        model: model ?? current.model,
+        wsUrl: wsUrl ?? current.wsUrl,
+      }
+      const urlChanged = next.wsUrl !== current.wsUrl
+      const sensitive = Boolean(apiKey) || urlChanged || next.provider !== current.provider
+      if (sensitive) await requirePlatformAdminOnly(transaction, actorId, '只有平台管理员可以修改语音识别的服务商、上游地址与 API Key')
+      // 已有的 Key（管理端保存的或部署配置的）只发往原地址：更换地址必须同时填写 Key，避免把 Key 带到新主机。
+      const hasKey = Boolean(current.credentialRef) || this.settings.hasDeploymentKey()
+      if (urlChanged && !apiKey && hasKey) throw invalidRequest('更换上游地址时须重新填写 API Key')
+      const changed = sensitive || next.enabled !== current.enabled || next.model !== current.model
+      if (!changed) return { current, next, changed, urlChanged }
 
-    await this.database.begin(async transaction => {
       if (apiKey) {
         await transaction`
           insert into credential_refs (id, tenant_id, backend, external_ref, status, last_verified_at, updated_by)
@@ -153,27 +159,46 @@ export class PostgresSpeechAdminService {
         if (secret?.exists) await this.credentials!.rotate(transaction, write)
         else await this.credentials!.create(transaction, write)
       }
-      const credentialRef = apiKey ? speechCredentialRefId : existing?.credentialRef ?? null
-      const hint = apiKey ? credentialHint(apiKey) : existing?.credentialHint ?? null
       await transaction`
-        insert into speech_settings (tenant_id, enabled, provider, model, ws_url, credential_ref_id, credential_hint, updated_by)
-        values (${tenantId}, ${next.enabled}, ${next.provider}, ${next.model}, ${next.wsUrl}, ${credentialRef}, ${hint}, ${actorId})
-        on conflict (tenant_id) do update
-           set enabled = excluded.enabled, provider = excluded.provider, model = excluded.model, ws_url = excluded.ws_url,
-               credential_ref_id = excluded.credential_ref_id, credential_hint = excluded.credential_hint,
-               updated_by = excluded.updated_by, updated_at = now()
+        update speech_settings
+           set enabled = ${next.enabled}, provider = ${next.provider}, model = ${next.model}, ws_url = ${next.wsUrl},
+               credential_ref_id = ${apiKey ? speechCredentialRefId : current.credentialRef},
+               credential_hint = ${apiKey ? credentialHint(apiKey) : current.credentialHint},
+               updated_by = ${actorId}, updated_at = now()
+         where tenant_id = ${tenantId}
       `
+      return { current, next, changed, urlChanged }
     })
 
-    const parts = [
-      next.enabled !== current.enabled || !existing ? (next.enabled ? '开启' : '关闭') : null,
-      next.provider !== current.provider ? `服务商 ${next.provider}` : null,
-      next.model !== current.model ? `模型 ${next.model}` : null,
-      urlChanged ? `上游地址 ${next.wsUrl}` : null,
-      apiKey ? '已更换 API Key' : null,
-    ].filter(Boolean)
-    await this.audit.appendAudit(actorId, 'speech.settings.update', tenantId, 'success', `trace-speech-${randomUUID()}`,
-      `更新语音识别设置：${parts.join('，') || '无变化'}`, 'speech_settings')
+    if (result.changed) {
+      const { current, next, urlChanged } = result
+      const parts = [
+        next.enabled !== current.enabled ? (next.enabled ? '开启' : '关闭') : null,
+        next.provider !== current.provider ? `服务商 ${next.provider}` : null,
+        next.model !== current.model ? `模型 ${next.model}` : null,
+        urlChanged ? `上游地址 ${next.wsUrl}` : null,
+        apiKey ? '已更换 API Key' : null,
+      ].filter(Boolean)
+      await this.audit.appendAudit(actorId, 'speech.settings.update', tenantId, 'success', `trace-speech-${randomUUID()}`,
+        `更新语音识别设置：${parts.join('，')}`, 'speech_settings')
+    }
+    // 最长时长最后保存：权限、取值与版本已预检；平台配置服务在自己的事务内再次复核，只有并发修改时才会在这里返回冲突。
+    if (duration) await this.duration.save([duration], actorId)
     return this.overview()
+  }
+
+  /** 预检最长时长：“平台配置”修改权限、取值范围与版本号，不通过时不保存任何设置。 */
+  private async checkDuration(actorId: string, input: { value: unknown; revision: unknown }) {
+    await requireAdminModuleActor(this.database, actorId, 'config', 'write').catch(error => {
+      throw isAuthorizationDenial(error) ? accessDenied('当前用户没有平台配置的修改权限') : error
+    })
+    const view = (await this.duration.list()).find(item => item.key === SPEECH_MAX_DURATION_KEY)
+    if (!view) throw new Error(`平台配置缺少 ${SPEECH_MAX_DURATION_KEY}`)
+    const { value, revision } = input
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < view.min || value > view.max) {
+      throw invalidRequest(`“${view.label}”必须是 ${view.min}～${view.max} 之间的整数`)
+    }
+    if (revision !== view.revision) throw stateConflict(`“${view.label}”已被其他管理员修改，请刷新后重试`)
+    return { key: SPEECH_MAX_DURATION_KEY, value, revision } as PlatformSettingChange
   }
 }

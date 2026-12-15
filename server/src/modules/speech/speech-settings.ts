@@ -44,12 +44,18 @@ export interface SpeechUpstream {
 export class PostgresSpeechSettings {
   private readonly database: DatabaseClient
   private readonly credentials: PostgresEncryptedCredentialStore | undefined
-  private readonly bootstrap: SpeechBootstrap | undefined
+  /** 校验通过的部署配置；任何一项不合法时整组不用，部署配置的 Key 不会发往任何地址。 */
+  private readonly bootstrap: Required<SpeechBootstrap> | undefined
 
   constructor(database: DatabaseClient, options: { credentials?: PostgresEncryptedCredentialStore; bootstrap?: SpeechBootstrap } = {}) {
     this.database = database
     this.credentials = options.credentials
-    this.bootstrap = options.bootstrap
+    this.bootstrap = options.bootstrap ? validBootstrap(options.bootstrap) : undefined
+  }
+
+  /** 部署配置提供了可用的 Key（且通过校验）。 */
+  hasDeploymentKey(): boolean {
+    return Boolean(this.bootstrap)
   }
 
   /**
@@ -58,20 +64,10 @@ export class PostgresSpeechSettings {
    */
   async ensureBootstrap(): Promise<void> {
     if (!this.bootstrap) return
-    let wsUrl: string
-    let model: string
-    try {
-      wsUrl = normalizeSpeechWsUrl(this.bootstrap.wsUrl ?? DEFAULT_SPEECH_WS_URL)
-      model = normalizeSpeechModel(this.bootstrap.model ?? DEFAULT_SPEECH_MODEL)
-      normalizeSpeechApiKey(this.bootstrap.apiKey)
-    } catch (error) {
-      console.warn(`DSH_WORK_SPEECH_* is invalid; speech settings bootstrap skipped: ${(error as Error).message}`)
-      return
-    }
-    const hint = credentialHint(this.bootstrap.apiKey)
+    const { wsUrl, model, apiKey } = this.bootstrap
     await this.database`
       insert into speech_settings (tenant_id, model, ws_url, credential_hint, updated_by)
-      values (${tenantId}, ${model}, ${wsUrl}, ${hint}, 'deployment-config')
+      values (${tenantId}, ${model}, ${wsUrl}, ${credentialHint(apiKey)}, 'deployment-config')
       on conflict (tenant_id) do update
          set ws_url = excluded.ws_url, credential_hint = excluded.credential_hint, updated_at = now()
        where speech_settings.credential_ref_id is null
@@ -113,6 +109,21 @@ export class PostgresSpeechSettings {
       console.warn('Speech API Key cannot be read from the credential store')
       return undefined
     }
+  }
+}
+
+function validBootstrap(input: SpeechBootstrap): Required<SpeechBootstrap> | undefined {
+  try {
+    const apiKey = normalizeSpeechApiKey(input.apiKey)
+    if (!apiKey) return undefined
+    return {
+      apiKey,
+      wsUrl: normalizeSpeechWsUrl(input.wsUrl ?? DEFAULT_SPEECH_WS_URL),
+      model: normalizeSpeechModel(input.model ?? DEFAULT_SPEECH_MODEL),
+    }
+  } catch (error) {
+    console.warn(`DSH_WORK_SPEECH_* is invalid and ignored; speech input stays unavailable until fixed or a key is saved in the admin console: ${(error as Error).message}`)
+    return undefined
   }
 }
 

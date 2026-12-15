@@ -7,7 +7,7 @@ import { useAuthStore } from '@/stores/auth'
 import type { SpeechAdminSettings, SpeechAdminUpdate, SpeechUsageSummary } from '@/types/domain'
 
 /** 模型治理 → 语音识别（语音输入方案 4.2）：服务商、上游地址与 API Key 只限平台管理员；单次最长时长属“平台配置”。 */
-const props = defineProps<{ settings: SpeechAdminSettings | null; usage: SpeechUsageSummary | null }>()
+const props = defineProps<{ settings: SpeechAdminSettings | null; usage: SpeechUsageSummary | null; error?: string }>()
 const emit = defineEmits<{ saved: [settings: SpeechAdminSettings] }>()
 
 const authStore = useAuthStore()
@@ -68,6 +68,7 @@ async function save() {
 
 <template>
   <div class="speech-settings">
+    <el-alert v-if="error" class="speech-settings__error" type="error" :closable="false" show-icon :title="error" />
     <el-form label-position="top" class="speech-settings__form" :disabled="!canEdit || !settings" @submit.prevent="save">
       <el-form-item>
         <div class="speech-settings__switch">
@@ -100,7 +101,6 @@ async function save() {
             :disabled="!canEditConnection" placeholder="粘贴百炼 API Key" aria-label="API Key" />
           <div v-else class="speech-settings__key">
             <code>•••• {{ settings?.credentialHint ?? '????' }}</code>
-            <span v-if="settings?.credentialSource === 'deployment'" class="speech-settings__hint">来自部署配置</span>
             <el-button v-if="canEditConnection" size="small" @click="form.editingKey = true">更换</el-button>
           </div>
         </el-form-item>
@@ -124,6 +124,7 @@ async function save() {
 
 <style scoped>
 .speech-settings { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; padding: var(--spacing-card); }
+.speech-settings__error { flex: 1 1 100%; }
 .speech-settings__form { display: flex; flex: 2 1 420px; flex-direction: column; gap: 4px; max-width: 640px; }
 .speech-settings__form :deep(.el-form-item__content) { flex-direction: column; align-items: flex-start; gap: 4px; }
 .speech-settings__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }

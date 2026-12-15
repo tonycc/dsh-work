@@ -149,6 +149,13 @@ test('max duration saves through platform config: revision checked and the snaps
   assert.equal(platform.get('speech.max_duration_seconds'), 30)
   await assert.rejects(admin.update(configAndModel, { maxDuration: { value: 40, revision: 0 } }), status(409))
   await assert.rejects(admin.update(configAndModel, { maxDuration: { value: 500, revision: 1 } }), status(422))
+
+  // 最长时长预检不通过时其余设置也不保存（PR #324 评审 3）。
+  await assert.rejects(admin.update(configAndModel, { enabled: false, maxDuration: { value: 40, revision: 0 } }), status(409))
+  assert.equal((await admin.overview()).enabled, true)
+  const modelOnly = await adminWith('admin:model:write')
+  await assert.rejects(admin.update(modelOnly, { model: 'fun-asr-realtime', maxDuration: { value: 40, revision: 1 } }), status(403))
+  assert.equal((await admin.overview()).model, 'paraformer-realtime-v2')
 })
 
 test('deployment key: used until an administrator saves one; address follows deployment config meanwhile', async () => {
@@ -190,6 +197,35 @@ test('deployment key: used until an administrator saves one; address follows dep
   const invalid = await services({ bootstrap: { apiKey: 'sk-deploy-key-abcd', wsUrl: 'wss://evil.example/x' } })
   await invalid.settings.ensureBootstrap()
   assert.equal(await invalid.settings.row(), undefined)
+
+  // 部署配置任何一项不合法（这里是模型）时整组不用：Key 不会发往管理员设的地址（PR #324 评审 2）。
+  await reset()
+  const noKey = await services()
+  await noKey.admin.update(platformAdmin, { wsUrl: workspaceUrl })
+  const badModel = await services({ bootstrap: { apiKey: 'sk-deploy-key-abcd', model: 'typo-model' } })
+  await badModel.settings.ensureBootstrap()
+  assert.equal(await badModel.settings.upstream(), null)
+  assert.equal(badModel.settings.hasDeploymentKey(), false)
+  assert.equal((await badModel.admin.overview()).wsUrl, workspaceUrl)
+  const spacedKey = await services({ bootstrap: { apiKey: 'sk deploy' } })
+  assert.equal(await spacedKey.settings.upstream(), null)
+})
+
+test('concurrent saves: the address check uses the locked row, so a key never pairs with another address', async () => {
+  await reset()
+  const platformAdmin = await adminWith('admin:*')
+  const modelAdmin = await adminWith('admin:model:write')
+  const { admin, settings } = await services()
+  await admin.update(platformAdmin, { apiKey: 'sk-speech-secret-aaaa' })
+  const workspaceUrl = 'wss://ws-abc.cn-beijing.aliyuncs.com/api-ws/v1/inference'
+  await Promise.all([
+    admin.update(platformAdmin, { wsUrl: workspaceUrl, apiKey: 'sk-speech-secret-bbbb' }),
+    admin.update(modelAdmin, { enabled: false }),
+    admin.update(modelAdmin, { model: 'fun-asr-realtime' }),
+  ])
+  const row = (await settings.row())!
+  assert.deepEqual({ wsUrl: row.wsUrl, enabled: row.enabled, model: row.model, hint: row.credentialHint },
+    { wsUrl: workspaceUrl, enabled: false, model: 'fun-asr-realtime', hint: 'bbbb' })
 })
 
 test('unreadable key (master key changed): not available, no error', async () => {

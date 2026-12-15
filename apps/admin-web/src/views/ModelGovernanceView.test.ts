@@ -442,5 +442,25 @@ describe('ModelGovernanceView', () => {
       await flushPromises()
       expect(update).toHaveBeenCalledWith({ wsUrl: workspaceUrl, apiKey: 'sk-new-key-0000' })
     })
+
+    it('shows the error when speech settings fail to load, keeping providers and routes', async () => {
+      const pinia = createPinia()
+      setActivePinia(pinia)
+      useAuthStore().$patch({ permissions: ['admin:write'] })
+      vi.spyOn(adminApi, 'getModelProviders').mockResolvedValue([provider])
+      vi.spyOn(adminApi, 'getModelRoutes').mockResolvedValue([route])
+      vi.spyOn(adminApi, 'getSpeechSettings').mockRejectedValue(new Error('语音识别设置读取失败'))
+      vi.spyOn(adminApi, 'getSpeechUsage').mockResolvedValue({ calls: 0, audioSeconds: 0, failures: 0, failureRate: 0 })
+      const wrapper = mount(ModelGovernanceView, {
+        attachTo: document.body,
+        global: { plugins: [pinia, ElementPlus], stubs: { teleport: true, ElSelect: { template: '<div><slot /></div>' }, ElOption: true } },
+      })
+      wrappers.push(wrapper)
+      await flushPromises()
+      expect(wrapper.text()).toContain('DeepSeek 官方')
+      await wrapper.findAll('.el-tabs__item').find(item => item.text() === '语音识别')!.trigger('click')
+      await flushPromises()
+      expect(wrapper.find('.speech-settings__error').text()).toContain('语音识别设置读取失败')
+    })
   })
 })
