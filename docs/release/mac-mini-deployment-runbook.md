@@ -854,7 +854,7 @@ DSH_WORK_MCP_OAUTH_ALLOW_INTERNAL_HTTP=true
 
 **影响：** 管理端“模型治理”多出“语音识别”标签页；“平台配置”多出“语音输入单次最长时长”（默认 60 秒）与“语音用量记录保留天数”（默认 180 天）。服务商、上游地址与 API Key 只有平台管理员能改；API Key 以 `DSH_CREDENTIAL_MASTER_KEY` 加密保存。
 
-**总开关默认开启：** `runtime.env` 里设了 `DSH_WORK_SPEECH_API_KEY` 的，升级后语音输入即可用（地址与模型可用 `DSH_WORK_SPEECH_WS_URL`、`DSH_WORK_SPEECH_MODEL` 指定，地址只接受 `wss://` 且主机为 `dashscope.aliyuncs.com` 或 `*.aliyuncs.com`，否则启动日志提示并忽略）。不想开放的，升级后在“语音识别”中关闭；没有设 Key 也没在页面保存 Key 的，员工端不显示语音入口。在页面保存过 Key 后，`DSH_WORK_SPEECH_*` 不再生效。
+**总开关默认开启：** `runtime.env` 里设了 `DSH_WORK_SPEECH_API_KEY` 的，升级后语音输入即可用（地址与模型可用 `DSH_WORK_SPEECH_WS_URL`、`DSH_WORK_SPEECH_MODEL` 指定，地址只接受 `wss://`、主机为 `dashscope.aliyuncs.com` 或 `*.aliyuncs.com`、路径为 `/api-ws/v1/inference`（不是对话接口的 `/compatible-mode/v1`），否则启动日志提示并忽略）。不想开放的，升级后在“语音识别”中关闭；没有设 Key 也没在页面保存 Key 的，员工端不显示语音入口。在页面保存过 Key 后，`DSH_WORK_SPEECH_*` 不再生效。
 
 **数据：** 音频实时发往阿里云百炼识别，不经数据防护遮盖；平台只记每次的时长与结束原因，不存音频或识别文字。
 
