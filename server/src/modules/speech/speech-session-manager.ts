@@ -45,6 +45,12 @@ export interface SpeechSessionDependencies {
   idleTimeoutMs?: number
   /** 上游就绪前最多缓存的音频字节数，超过视为格式错误。 */
   preReadyBufferBytes?: number
+  /**
+   * 就绪前就收到 `stop` 时：浏览器在收到 `ready` 后才补发它缓存的音频（方案 3.2），
+   * 所以就绪后继续收音频，这么久没有新音频（或累计到上限）再收尾。
+   */
+  stopDrainIdleMs?: number
+  stopDrainMaxMs?: number
 }
 
 /**
@@ -94,6 +100,9 @@ class ActiveSpeechSession implements SpeechConnection {
   private committedText = ''
   private pendingText = ''
   private idleTimer: NodeJS.Timeout | undefined
+  private stopRequested = false
+  private drainIdleTimer: NodeJS.Timeout | undefined
+  private drainMaxTimer: NodeJS.Timeout | undefined
   private usageWrite: Promise<void> = Promise.resolve()
   private readonly maxBytes: number
   private readonly userId: string
@@ -145,6 +154,7 @@ class ActiveSpeechSession implements SpeechConnection {
       return
     }
     this.forward(data)
+    if (this.stopRequested) this.armDrainIdle()
   }
 
   onClose() {
@@ -175,12 +185,31 @@ class ActiveSpeechSession implements SpeechConnection {
       if (this.currentState() === 'ended') return
       return this.upstreamFailed(error instanceof Error ? error.message : String(error))
     }
-    const wasFinishing = this.currentState() === 'finishing'
     this.state = 'streaming'
     this.client.send({ type: 'ready' })
     for (const chunk of this.buffered.splice(0)) this.forward(chunk)
     this.bufferedBytes = 0
-    if (wasFinishing) void this.finish('user_stop')
+    if (this.stopRequested && this.currentState() === 'streaming') this.startDrain()
+  }
+
+  /** 就绪前已松手：收完浏览器补发的音频再收尾。 */
+  private startDrain() {
+    this.armDrainIdle()
+    this.drainMaxTimer = setTimeout(() => void this.finish('user_stop'), this.deps.stopDrainMaxMs ?? 1_500)
+    this.drainMaxTimer.unref?.()
+  }
+
+  private armDrainIdle() {
+    if (this.drainIdleTimer) clearTimeout(this.drainIdleTimer)
+    this.drainIdleTimer = setTimeout(() => void this.finish('user_stop'), this.deps.stopDrainIdleMs ?? 300)
+    this.drainIdleTimer.unref?.()
+  }
+
+  private clearDrain() {
+    if (this.drainIdleTimer) clearTimeout(this.drainIdleTimer)
+    if (this.drainMaxTimer) clearTimeout(this.drainMaxTimer)
+    this.drainIdleTimer = undefined
+    this.drainMaxTimer = undefined
   }
 
   private forward(data: Uint8Array) {
@@ -208,13 +237,14 @@ class ActiveSpeechSession implements SpeechConnection {
 
   private async finish(reason: 'user_stop' | 'max_duration') {
     if (this.state === 'connecting') {
-      // 上游还没就绪：就绪后再收尾（缓存的音频照常发出）。
-      this.state = 'finishing'
+      // 上游还没就绪：记下松手，就绪后收完浏览器补发的音频再收尾。
+      this.stopRequested = true
       return
     }
     if (this.state !== 'streaming') return
     this.state = 'finishing'
     this.clearIdle()
+    this.clearDrain()
     await this.upstreamSession?.finish()
     if (this.currentState() !== 'finishing') return
     // 上游在时限内没有给出最后一句的定稿时，用最近的未定稿文字补上。
@@ -257,6 +287,7 @@ class ActiveSpeechSession implements SpeechConnection {
     if (this.state === 'ended') return
     this.state = 'ended'
     this.clearIdle()
+    this.clearDrain()
     this.abort.abort()
     this.upstreamSession?.close()
     this.release()

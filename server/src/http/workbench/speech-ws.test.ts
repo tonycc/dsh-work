@@ -234,3 +234,13 @@ test('shutdown: closing speech sessions first lets server.close() call back whil
   assert.equal(h.usage[0]!.outcome, 'canceled')
   assert.equal(h.manager.activeCount, 0)
 })
+
+test('shutdown: new speech handshakes are refused once closing starts', async () => {
+  const h = await harness()
+  await h.stream.closeAll()
+  try {
+    assert.equal(await connect(h.url, { Origin: h.origin, Cookie: 'session=ok' }), 503)
+  } finally {
+    await new Promise(resolve => h.server.close(resolve))
+  }
+})

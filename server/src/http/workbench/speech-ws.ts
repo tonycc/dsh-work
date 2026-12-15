@@ -39,9 +39,13 @@ export function attachSpeechStream(server: Server, deps: SpeechStreamDependencie
     })
   }
 
+  // 停机开始后不再接受新的语音连接：已升级的 WebSocket 不受 closeAllConnections() 管，会让 server.close() 一直等。
+  let closing = false
+
   const handleUpgrade = async (request: IncomingMessage, socket: Duplex, head: Buffer) => {
     const path = new URL(request.url ?? '/', 'http://localhost').pathname
     if (path !== SPEECH_STREAM_PATH || request.method !== 'GET') return reject(socket, 404)
+    if (closing) return reject(socket, 503)
     let identity: RequestIdentity
     try {
       validateWebSocketOrigin(request, deps.audience)
@@ -51,13 +55,14 @@ export function attachSpeechStream(server: Server, deps: SpeechStreamDependencie
       return reject(socket, statusOf(error))
     }
     const upstream = await deps.upstream()
-    if (!upstream) return reject(socket, 503)
+    if (!upstream || closing) return reject(socket, 503)
     if (socket.destroyed) return
     sockets.handleUpgrade(request, socket, head, browser => bind(browser, identity.userId, upstream))
   }
 
   const bind = (browser: WebSocket, userId: string, upstream: SpeechUpstream) => {
     browser.on('error', () => browser.terminate())
+    if (closing) return browser.close(1001, 'server_shutdown')
     const connection = deps.sessions.start(userId, upstream, {
       send: message => {
         if (browser.readyState === browser.OPEN) browser.send(JSON.stringify(message))
@@ -78,6 +83,7 @@ export function attachSpeechStream(server: Server, deps: SpeechStreamDependencie
   server.on('upgrade', onUpgrade)
   return {
     async closeAll() {
+      closing = true
       await deps.sessions.closeAll()
       for (const client of sockets.clients) client.terminate()
     },

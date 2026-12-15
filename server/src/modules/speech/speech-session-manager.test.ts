@@ -135,19 +135,40 @@ test('max duration: audio beyond the limit is dropped and the session completes 
   assert.equal(usage[0]!.outcome, 'completed')
 })
 
-test('audio before ready is buffered and sent once the upstream starts; stop while connecting completes after ready', async () => {
-  const { provider, manager } = setup()
+test('stop before ready (browser behaviour): audio the browser sends after ready still reaches the upstream, then completes', async () => {
+  const { provider, manager, usage } = setup({ stopDrainIdleMs: 30 })
+  provider.holdOpen = true
+  provider.onFinish = () => provider.emit({ type: 'final', text: '好的。' })
+  const client = new FakeClient()
+  const connection = manager.start('U1', upstream, client)!
+  connection.onText(JSON.stringify({ type: 'start' }))
+  connection.onText(JSON.stringify({ type: 'stop' }))
+  provider.resolveOpen()
+  await flush()
+  await flush()
+  assert.deepEqual(client.types(), ['ready'])
+  // 浏览器收到 ready 后补发缓存的音频。
+  for (const frame of frames(0.5)) connection.onBinary(frame)
+  assert.equal(provider.finishes, 0)
+  await new Promise(resolve => setTimeout(resolve, 60))
+  assert.equal(provider.audioBytes, 16_000)
+  assert.deepEqual(client.messages.at(-1), { type: 'completed', text: '好的。', reason: 'user_stop' })
+  assert.equal(usage[0]!.audioSeconds, 0.5)
+})
+
+test('stop before ready: audio sent before ready is also kept, and the drain is capped', async () => {
+  const { provider, manager } = setup({ stopDrainIdleMs: 1_000, stopDrainMaxMs: 40 })
   provider.holdOpen = true
   const client = new FakeClient()
   const connection = manager.start('U1', upstream, client)!
   connection.onText(JSON.stringify({ type: 'start' }))
-  for (const frame of frames(0.5)) connection.onBinary(frame)
+  for (const frame of frames(0.2)) connection.onBinary(frame)
   connection.onText(JSON.stringify({ type: 'stop' }))
-  assert.equal(provider.audioBytes, 0)
   provider.resolveOpen()
   await flush()
   await flush()
-  assert.equal(provider.audioBytes, 16_000)
+  assert.equal(provider.audioBytes, 6_400)
+  await new Promise(resolve => setTimeout(resolve, 80))
   assert.deepEqual(client.types(), ['ready', 'completed'])
 })
 
