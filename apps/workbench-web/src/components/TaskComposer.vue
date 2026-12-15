@@ -124,12 +124,15 @@ const mustStayOpen = computed(() => files.value.length > 0 || !!props.selectedSk
 const INPUT_MODE_KEY = 'dsh-work.composer.input-mode'
 const inputMode = ref<'text' | 'voice'>(readInputMode())
 const modeSwitchable = computed(() => pillCapable.value && props.voiceAvailable && !props.running)
-const voiceMode = computed(() => modeSwitchable.value && inputMode.value === 'voice')
+// 页面预填草稿（setDraft）时本次改用文字，让员工看得到、发得出；不改记住的选择，发送或收起后恢复。
+const textForNow = ref(false)
+const voiceMode = computed(() => modeSwitchable.value && inputMode.value === 'voice' && !textForNow.value)
 const collapsed = computed(() => pillCapable.value && !expanded.value && !mustStayOpen.value && !voiceMode.value)
 // 添加了文件或选中 Skill 即视为展开：之后移除它们时，正在输入的卡片不会突然收起。
 watch(mustStayOpen, open => { if (open) expanded.value = true }, { immediate: true })
 
 function expandComposer() {
+  if (voiceMode.value) textForNow.value = true
   expanded.value = true
   void nextTick(() => {
     autosize()
@@ -146,9 +149,16 @@ function readInputMode(): 'text' | 'voice' {
 }
 
 function toggleInputMode() {
-  inputMode.value = inputMode.value === 'voice' ? 'text' : 'voice'
+  inputMode.value = voiceMode.value ? 'text' : 'voice'
+  textForNow.value = false
   try { window.localStorage.setItem(INPUT_MODE_KEY, inputMode.value) } catch { /* 隐私模式下只在本页记住 */ }
-  if (inputMode.value === 'text') return expandComposer()
+  if (inputMode.value === 'text') {
+    expanded.value = true
+    return void nextTick(() => {
+      autosize()
+      inputRef.value?.focus()
+    })
+  }
   expanded.value = false
   mentionQuery.value = null
   inputRef.value?.blur()
@@ -156,6 +166,7 @@ function toggleInputMode() {
 
 function collapseComposer() {
   expanded.value = false
+  textForNow.value = false
   mentionQuery.value = null
   inputRef.value?.blur()
 }
@@ -378,6 +389,7 @@ function submit() {
 
 function clearComposer() {
   expanded.value = false
+  textForNow.value = false
   prompt.value = ''
   files.value = []
   mentionQuery.value = null
@@ -490,6 +502,18 @@ defineExpose({ setDraft })
         @click="refreshMentionState"
       ></textarea>
 
+      <!-- 语音模式没有展开的卡片：已选 AI 同事与不能发送的原因放在“按住说话”上方。 -->
+      <div v-if="voiceMode && (selectedAgentName || blockedReason)" class="composer__voice-context">
+        <span v-if="selectedAgentName" class="composer__agent-reference" aria-label="已选择 AI 同事">
+          <span class="composer__agent-avatar" aria-hidden="true"><el-icon><Cpu /></el-icon></span>
+          <span class="composer__agent-name">{{ selectedAgentName }}</span>
+          <button type="button" aria-label="移除已选择 AI 同事" @click="emit('clear-agent')">
+            <el-icon><Close /></el-icon>
+          </button>
+        </span>
+        <p v-if="blockedReason" data-testid="composer-blocked" class="composer__blocked">{{ blockedReason }}</p>
+      </div>
+
       <div class="composer__action-row">
         <div class="composer__leading-actions">
           <input
@@ -511,7 +535,7 @@ defineExpose({ setDraft })
           </button>
           <!-- 调用方附加的左侧操作（如“添加知识库”）。 -->
           <slot name="leading-actions" />
-          <span v-if="selectedAgentName" class="composer__agent-reference" aria-label="已选择 AI 同事">
+          <span v-if="selectedAgentName && !voiceMode" class="composer__agent-reference" aria-label="已选择 AI 同事">
             <span class="composer__agent-avatar" aria-hidden="true"><el-icon><Cpu /></el-icon></span>
             <span class="composer__agent-name">{{ selectedAgentName }}</span>
             <button type="button" aria-label="移除已选择 AI 同事" @click="emit('clear-agent')">
@@ -524,11 +548,11 @@ defineExpose({ setDraft })
         <!-- 语音模式：整条胶囊按住说话（录音在 PR 4 接入）。 -->
         <button v-if="voiceMode" class="composer__hold" type="button" aria-label="按住说话">按住说话</button>
 
-        <p v-if="blockedReason" data-testid="composer-blocked" class="composer__blocked">
+        <p v-if="blockedReason && !voiceMode" data-testid="composer-blocked" class="composer__blocked">
           {{ blockedReason }}
         </p>
 
-        <div class="composer__trailing-actions">
+        <div class="composer__trailing-actions" :class="{ 'composer__trailing-actions--switch': modeSwitchable }">
           <button
             v-if="modeSwitchable"
             class="composer__icon-action composer__mode-toggle"
@@ -1157,8 +1181,12 @@ defineExpose({ setDraft })
     display: none;
   }
 
+  .composer--pill:not(.composer--running) .composer__trailing-actions:not(.composer__trailing-actions--switch) {
+    display: none;
+  }
+
   /* 收起且未执行时右侧只留模式切换（语音可用时）。 */
-  .composer--pill:not(.composer--running) .composer__trailing-actions > :not(.composer__mode-toggle) {
+  .composer--pill:not(.composer--running) .composer__trailing-actions--switch > :not(.composer__mode-toggle) {
     display: none;
   }
 
@@ -1168,9 +1196,20 @@ defineExpose({ setDraft })
   }
 
   .composer--voice .composer__input,
-  .composer--voice .composer__leading-actions > :not(.composer__upload),
-  .composer--voice .composer__blocked {
+  .composer--voice .composer__leading-actions > :not(.composer__upload) {
     display: none;
+  }
+
+  .composer__voice-context {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    padding: 10px 14px 0;
+  }
+
+  .composer__voice-context .composer__blocked {
+    margin: 0;
   }
 
   .composer--compact.composer--voice .composer__action-row {
