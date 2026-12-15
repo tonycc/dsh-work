@@ -25,8 +25,12 @@ test.beforeEach(async ({ page }) => {
       return destination.stream
     }
     const query = navigator.permissions.query.bind(navigator.permissions)
-    navigator.permissions.query = (descriptor: PermissionDescriptor) =>
-      (descriptor.name === ('microphone' as PermissionName) ? Promise.resolve({ state: 'granted' } as PermissionStatus) : query(descriptor))
+    navigator.permissions.query = (descriptor: PermissionDescriptor) => {
+      if (descriptor.name !== ('microphone' as PermissionName)) return query(descriptor)
+      // 页面预查授权后才记为已授权；用例等这个标记，避免首次按下只申请权限。
+      ;(window as unknown as { __micChecked?: boolean }).__micChecked = true
+      return Promise.resolve({ state: 'granted' } as PermissionStatus)
+    }
   })
 })
 
@@ -39,8 +43,17 @@ interface SpeechStream {
   controls: string[]
 }
 
-/** 模拟语音流：收到 start 后稍等再就绪、给出中间结果；收到 stop 时下发终稿。 */
-async function mockSpeechStream(page: Page, finalText: string, readyDelayMs = 300): Promise<SpeechStream> {
+/** 等语音入口出现且页面已预查麦克风授权（首次按下才会直接录音）。 */
+async function voiceReady(page: Page, entry: ReturnType<Page['getByRole']>) {
+  await expect(entry).toBeVisible()
+  await page.waitForFunction(() => (window as unknown as { __micChecked?: boolean }).__micChecked === true)
+}
+
+/**
+ * 模拟语音流：收到 start 后稍等再就绪、给出中间结果；收到 stop 时下发终稿。
+ * 就绪晚于 500ms：用例看到中间结果再点结束时，离按下一定已超过短按门槛（桌面两次点击不足 500ms 按取消）。
+ */
+async function mockSpeechStream(page: Page, finalText: string, readyDelayMs = 600): Promise<SpeechStream> {
   const stream: SpeechStream = { connections: 0, started: [], bytesBeforeReady: 0, bytes: 0, controls: [] }
   await page.routeWebSocket(/\/api\/workbench\/v1\/speech\/stream$/, (ws: WebSocketRoute) => {
     stream.connections += 1
@@ -80,13 +93,15 @@ test('SPEECH-E2E-01: desktop click to talk, live text in the overlay, auto-send 
   const stream = await mockSpeechStream(page, '帮我查一下上周的订单。')
   await page.goto(chat)
   const mic = page.getByRole('button', { name: '语音输入', exact: true })
-  await expect(mic).toBeVisible()
+  await voiceReady(page, mic)
   await mic.click()
 
   const overlay = page.getByTestId('voice-overlay')
   await expect(overlay).toBeVisible()
-  await expect(overlay).toContainText('01:00')
+  await expect(overlay).toContainText(/\d{2}:\d{2} \/ 01:00/)
   await expect(overlay).toContainText('帮我查')
+  // 员工端不显示服务商或模型名。
+  await expect(page.getByText(/paraformer|fun-asr|百炼|DashScope|阿里云/)).toHaveCount(0)
   await expect.poll(() => stream.bytes).toBeGreaterThan(0)
 
   const created = page.waitForRequest(isCreate)
@@ -101,6 +116,7 @@ test('SPEECH-E2E-01: desktop click to talk, live text in the overlay, auto-send 
 test('SPEECH-E2E-02: with a draft the text is appended and not sent; Esc cancels a recording', async ({ page }) => {
   const stream = await mockSpeechStream(page, '再查一下库存')
   await page.goto(chat)
+  await voiceReady(page, page.getByRole('button', { name: '语音输入', exact: true }))
   const input = page.getByLabel('对话输入')
   await input.fill('先看订单')
   let sent = false
@@ -114,7 +130,8 @@ test('SPEECH-E2E-02: with a draft the text is appended and not sent; Esc cancels
   expect(sent).toBe(false)
 
   await page.getByRole('button', { name: '语音输入', exact: true }).click()
-  await expect(page.getByTestId('voice-overlay')).toBeVisible()
+  // 等连接就绪（出现中间结果）再按 Esc：连接打开后取消才会通知服务端。
+  await expect(page.getByTestId('voice-overlay')).toContainText('再查一')
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('voice-overlay')).toBeHidden()
   await expect.poll(() => stream.controls).toEqual(['stop', 'cancel'])
@@ -131,7 +148,7 @@ test.describe('narrow capsule', () => {
     await page.goto(chat)
     await page.getByRole('button', { name: '切换到语音输入' }).click()
     const hold = page.getByRole('button', { name: '按住说话' })
-    await expect(hold).toBeVisible()
+    await voiceReady(page, hold)
     const box = (await hold.boundingBox())!
     return { hold, x: box.x + box.width / 2, y: box.y + box.height / 2 }
   }
@@ -142,6 +159,9 @@ test.describe('narrow capsule', () => {
     await page.mouse.move(x, y)
     await page.mouse.down()
     await expect(hold).toHaveText('正在说话')
+    // 按下即采集，按住满 500ms 才建连。
+    expect(stream.connections).toBe(0)
+    await expect.poll(() => stream.connections).toBe(1)
     await expect(page.getByTestId('voice-overlay')).toContainText('帮我看')
     const created = page.waitForRequest(isCreate)
     await page.mouse.up()
@@ -196,7 +216,10 @@ test('SPEECH-E2E-05: switching voice off in model governance hides the employee 
   await expect(toggle).not.toBeChecked()
   await save()
 
+  // 等员工端拿到语音能力再断言：刷新后配置返回前入口本来就是隐藏的。
+  const config = page.waitForResponse(response => response.url().endsWith('/api/workbench/v1/speech/config'))
   await page.reload()
+  expect(((await (await config).json()) as { data: { enabled: boolean } }).data.enabled).toBe(false)
   await expect(page.getByLabel('对话输入')).toBeVisible()
   await expect(page.getByRole('button', { name: '语音输入', exact: true })).toHaveCount(0)
 
