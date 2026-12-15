@@ -125,7 +125,15 @@ const inputMode = ref<'text' | 'voice'>(readInputMode())
 /** 语音输入：管理端已开启且浏览器能录音（安全上下文、有 getUserMedia）才出现入口；执行中不显示。 */
 const speech = useSpeechConfig()
 const voiceAvailable = computed(() => speech.available.value)
-const modeSwitchable = computed(() => pillCapable.value && voiceAvailable.value && !props.running)
+const voice = useVoiceInput({
+  maxDurationSeconds: () => speech.maxDurationSeconds.value,
+  onResult: applyVoiceResult,
+  onError: message => { ElMessage.error(message) },
+  onUnavailable: () => { void speech.refresh() },
+})
+const { state: voiceState, active: voiceActive, committedText: voiceCommitted, partialText: voicePartial, elapsedMs: voiceElapsed } = voice
+// 录音进行中入口不消失（否则按住的按钮收不到松手）；管理员关掉语音时由下方 watch 取消。
+const modeSwitchable = computed(() => pillCapable.value && !props.running && (voiceAvailable.value || voiceActive.value))
 // 页面预填草稿（setDraft）时本次改用文字，让员工看得到、发得出；不改记住的选择，发送或收起后恢复。
 const textForNow = ref(false)
 const voiceMode = computed(() => modeSwitchable.value && inputMode.value === 'voice' && !textForNow.value)
@@ -405,18 +413,13 @@ function clearComposer() {
  */
 const SHORT_PRESS_MS = 500
 const CANCEL_SWIPE_PX = 56
-const desktopVoice = computed(() => voiceAvailable.value && !pillCapable.value && !props.running)
+const desktopVoice = computed(() => !pillCapable.value && (voiceActive.value || (voiceAvailable.value && !props.running)))
 const startedWithContent = ref(false)
 const holdCanceling = ref(false)
 let holdStartY = 0
+// 只认第一根按下的手指：第二根手指的抬起不能结束或改变这次录音。
+let holdPointer: number | null = null
 let holdTimer: ReturnType<typeof setTimeout> | undefined
-const voice = useVoiceInput({
-  maxDurationSeconds: () => speech.maxDurationSeconds.value,
-  onResult: applyVoiceResult,
-  onError: message => { ElMessage.error(message) },
-  onUnavailable: () => { void speech.refresh() },
-})
-const { state: voiceState, active: voiceActive, committedText: voiceCommitted, partialText: voicePartial, elapsedMs: voiceElapsed } = voice
 const voiceTimer = computed(() => {
   const elapsed = formatVoiceTime(voiceElapsed.value)
   return pillCapable.value ? elapsed : `${elapsed} / ${formatVoiceTime(speech.maxDurationSeconds.value * 1000)}`
@@ -449,20 +452,25 @@ function toggleDesktopVoice() {
 
 function onHoldDown(event: PointerEvent) {
   if (event.pointerType === 'mouse' && event.button !== 0) return
+  if (holdPointer !== null) return
   holdCanceling.value = false
   const target = event.currentTarget as HTMLElement | null
   if (!beginVoice()) return
   // 手指移出按钮仍算按住；拿不到指针捕获（已抬起等）时照常继续。
+  holdPointer = event.pointerId
   try { target?.setPointerCapture?.(event.pointerId) } catch { /* 无需捕获 */ }
   holdStartY = event.clientY
   holdTimer = setTimeout(() => voice.connect(), SHORT_PRESS_MS)
 }
 
 function onHoldMove(event: PointerEvent) {
+  if (event.pointerId !== holdPointer) return
   if (voiceActive.value && voiceState.value !== 'finalizing') holdCanceling.value = holdStartY - event.clientY > CANCEL_SWIPE_PX
 }
 
-function onHoldUp() {
+function onHoldUp(event: PointerEvent) {
+  if (event.pointerId !== holdPointer) return
+  holdPointer = null
   if (holdTimer) clearTimeout(holdTimer)
   holdTimer = undefined
   if (!voiceActive.value || voiceState.value === 'finalizing') return
@@ -478,7 +486,9 @@ function onHoldUp() {
   }
 }
 
-function onHoldCancel() {
+function onHoldCancel(event?: PointerEvent) {
+  if (event && event.pointerId !== holdPointer) return
+  holdPointer = null
   if (holdTimer) clearTimeout(holdTimer)
   holdTimer = undefined
   holdCanceling.value = false
@@ -486,7 +496,9 @@ function onHoldCancel() {
 }
 
 function applyVoiceResult(result: { text: string; complete: boolean }) {
-  const automatic = result.complete && !startedWithContent.value && !props.blockedReason && !props.running && !props.submitting
+  // 开始时与此刻都没有草稿和文件（桌面录音中仍可打字、加文件）才自动发送，不覆盖员工后来写的内容。
+  const untouched = !startedWithContent.value && !prompt.value.trim() && files.value.length === 0
+  const automatic = result.complete && untouched && !props.blockedReason && !props.running && !props.submitting
   if (automatic) {
     prompt.value = result.text
     submit()
@@ -513,6 +525,8 @@ function onVisibilityChange() {
 }
 
 watch(() => props.running, running => { if (running && voiceActive.value) voice.cancel() })
+// 管理员关掉语音（配置刷新为不可用）时取消正在进行的录音。
+watch(voiceAvailable, available => { if (!available && voiceActive.value) onHoldCancel() })
 watch(voiceAvailable, available => { if (available) void voice.prepare() }, { immediate: true })
 onMounted(() => {
   void speech.refresh()

@@ -77,11 +77,39 @@ registerProcessor('dsh-pcm-capture', DshPcmCapture)
 
 type AudioContextConstructor = typeof AudioContext
 
+function audioContextConstructor(): AudioContextConstructor | undefined {
+  if (typeof window === 'undefined') return undefined
+  return window.AudioContext ?? (window as unknown as { webkitAudioContext?: AudioContextConstructor }).webkitAudioContext
+}
+
+export function audioCaptureSupported(): boolean {
+  return Boolean(audioContextConstructor())
+}
+
+/** 音频图没有运行（iOS 上手势外恢复失败等）：照常报错，不静默交出空结果。 */
+export class AudioNotRunningError extends Error {
+  constructor() {
+    super('音频没有开始运行')
+    this.name = 'AudioNotRunningError'
+  }
+}
+
+/**
+ * 同步部分抛出的错误（没有 AudioContext、创建失败）直接从这里抛出，由调用方复位；
+ * 之后的失败（授权、设备、音频图）由 `started` reject。
+ */
 export function startPcmCapture(onFrame: (frame: Uint8Array) => void): PcmCapture {
-  const Context = (window.AudioContext ?? (window as unknown as { webkitAudioContext?: AudioContextConstructor }).webkitAudioContext)!
+  const Context = audioContextConstructor()
+  if (!Context) throw new Error('浏览器不支持 AudioContext')
   const context = new Context()
-  void context.resume()
-  const media = navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+  const resumed = context.resume().catch(() => undefined)
+  let media: Promise<MediaStream>
+  try {
+    media = navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+  } catch (error) {
+    void context.close().catch(() => undefined)
+    throw error
+  }
   let stopped = false
   let stream: MediaStream | undefined
   const nodes: AudioNode[] = []
@@ -92,6 +120,25 @@ export function startPcmCapture(onFrame: (frame: Uint8Array) => void): PcmCaptur
     for (const node of nodes) node.disconnect()
     stream?.getTracks().forEach(track => track.stop())
     void context.close().catch(() => undefined)
+  }
+
+  const connectWorklet = async (source: MediaStreamAudioSourceNode, mute: GainNode, framer: PcmFramer) => {
+    if (!context.audioWorklet || typeof AudioWorkletNode === 'undefined') return false
+    const url = URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: 'text/javascript' }))
+    try {
+      await context.audioWorklet.addModule(url)
+      if (stopped) return true
+      const worklet = new AudioWorkletNode(context, 'dsh-pcm-capture', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 })
+      worklet.port.onmessage = event => { if (!stopped) framer.push(event.data as Float32Array) }
+      source.connect(worklet).connect(mute)
+      nodes.push(worklet)
+      return true
+    } catch {
+      // 加载不了 worklet（策略或内核限制）：退回 ScriptProcessorNode。
+      return false
+    } finally {
+      URL.revokeObjectURL(url)
+    }
   }
 
   const started = (async () => {
@@ -105,29 +152,24 @@ export function startPcmCapture(onFrame: (frame: Uint8Array) => void): PcmCaptur
       stream.getTracks().forEach(track => track.stop())
       return
     }
-    const framer = new PcmFramer(context.sampleRate, onFrame)
-    const source = context.createMediaStreamSource(stream)
-    const mute = context.createGain()
-    mute.gain.value = 0
-    mute.connect(context.destination)
-    nodes.push(source, mute)
-    if (context.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
-      const url = URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: 'text/javascript' }))
-      try {
-        await context.audioWorklet.addModule(url)
-      } finally {
-        URL.revokeObjectURL(url)
+    try {
+      const framer = new PcmFramer(context.sampleRate, onFrame)
+      const source = context.createMediaStreamSource(stream)
+      const mute = context.createGain()
+      mute.gain.value = 0
+      mute.connect(context.destination)
+      nodes.push(source, mute)
+      if (!await connectWorklet(source, mute, framer) && !stopped) {
+        const processor = context.createScriptProcessor(4096, 1, 1)
+        processor.onaudioprocess = event => { if (!stopped) framer.push(event.inputBuffer.getChannelData(0)) }
+        source.connect(processor).connect(mute)
+        nodes.push(processor)
       }
-      if (stopped) return
-      const worklet = new AudioWorkletNode(context, 'dsh-pcm-capture', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 })
-      worklet.port.onmessage = event => { if (!stopped) framer.push(event.data as Float32Array) }
-      source.connect(worklet).connect(mute)
-      nodes.push(worklet)
-    } else {
-      const processor = context.createScriptProcessor(4096, 1, 1)
-      processor.onaudioprocess = event => { if (!stopped) framer.push(event.inputBuffer.getChannelData(0)) }
-      source.connect(processor).connect(mute)
-      nodes.push(processor)
+      await resumed
+      if (!stopped && context.state !== 'running') throw new AudioNotRunningError()
+    } catch (error) {
+      stop()
+      throw error
     }
   })()
 

@@ -54,12 +54,15 @@ export interface VoiceInputOptions {
 }
 
 export const FINISH_FALLBACK_MS = 4_500
+/** 建连后等上游就绪的上限（服务端连上游最多等 8 秒）；超时按服务不可用结束，不会一直停在“识别中”。 */
+export const READY_TIMEOUT_MS = 10_000
 const BYTES_PER_SECOND = PCM_SAMPLE_RATE * 2
 const SOCKET_OPEN = 1
 
 const UNAVAILABLE_MESSAGE = '语音识别服务暂时不可用，请稍后重试'
 const DENIED_MESSAGE = '麦克风权限已被拒绝，请在系统设置中开启'
 const NO_DEVICE_MESSAGE = '没有找到可用的麦克风'
+const START_FAILED_MESSAGE = '无法启动麦克风'
 
 // 本页已拿到麦克风授权：不支持 permissions.query 的旧版 Safari / WebView 不会每次都先弹授权。
 let micGranted = false
@@ -108,6 +111,7 @@ export function useVoiceInput(options: VoiceInputOptions) {
   let pressedAt = 0
   let ticker: ReturnType<typeof setInterval> | undefined
   let fallback: ReturnType<typeof setTimeout> | undefined
+  let readyTimer: ReturnType<typeof setTimeout> | undefined
   let session = 0
 
   const maxBytes = () => Math.floor(options.maxDurationSeconds()) * BYTES_PER_SECOND
@@ -136,7 +140,13 @@ export function useVoiceInput(options: VoiceInputOptions) {
     reset()
     pressedAt = deps.now()
     state.value = 'capturing'
-    capture = deps.capture(frame => onFrame(current, frame))
+    try {
+      capture = deps.capture(frame => onFrame(current, frame))
+    } catch (error) {
+      cleanup()
+      options.onError(micErrorMessage(error))
+      return false
+    }
     capture.started.catch((error: unknown) => {
       if (current !== session) return
       if (isPermissionError(error)) micGranted = false
@@ -159,6 +169,7 @@ export function useVoiceInput(options: VoiceInputOptions) {
       return failBeforeReady(current)
     }
     socket = ws
+    readyTimer = setTimeout(() => failBeforeReady(current), READY_TIMEOUT_MS)
     ws.binaryType = 'arraybuffer'
     ws.onopen = () => {
       if (current !== session) return
@@ -215,6 +226,8 @@ export function useVoiceInput(options: VoiceInputOptions) {
     }
     if (message.type === 'ready') {
       ready = true
+      if (readyTimer) clearTimeout(readyTimer)
+      readyTimer = undefined
       if (state.value === 'connecting') state.value = 'recording'
       for (const chunk of buffered.splice(0)) {
         for (let offset = 0; offset < chunk.byteLength; offset += PCM_FRAME_BYTES) socket!.send(chunk.subarray(offset, offset + PCM_FRAME_BYTES))
@@ -277,6 +290,8 @@ export function useVoiceInput(options: VoiceInputOptions) {
     stopTicker()
     if (fallback) clearTimeout(fallback)
     fallback = undefined
+    if (readyTimer) clearTimeout(readyTimer)
+    readyTimer = undefined
     capture?.stop()
     capture = null
     if (socket) {
@@ -325,7 +340,7 @@ function isPermissionError(error: unknown) {
 function micErrorMessage(error: unknown) {
   if (isPermissionError(error)) return DENIED_MESSAGE
   if (error instanceof Error && (error.name === 'NotFoundError' || error.name === 'NotReadableError' || error.name === 'OverconstrainedError')) return NO_DEVICE_MESSAGE
-  return DENIED_MESSAGE
+  return START_FAILED_MESSAGE
 }
 
 /** 仅供测试：重置本页的麦克风授权记忆。 */

@@ -557,6 +557,27 @@ describe('TaskComposer', () => {
       expect(voiceHarness.voice.cancel).toHaveBeenCalledTimes(1)
     })
 
+    it('text typed during a desktop recording is kept: the result is appended, not sent over it', async () => {
+      vi.spyOn(ElMessage, 'success').mockImplementation(() => ({ close: vi.fn() }) as never)
+      const wrapper = mountComposer({ voiceAvailable: true })
+      await wrapper.get('[aria-label="语音输入"]').trigger('click')
+      await wrapper.get('[aria-label="对话输入"]').setValue('另外')
+      voiceHarness.voice.options.onResult({ text: '查订单', complete: true })
+      await wrapper.vm.$nextTick()
+      expect(wrapper.emitted('submit')).toBeUndefined()
+      expect(wrapper.get<HTMLTextAreaElement>('[aria-label="对话输入"]').element.value).toBe('另外 查订单')
+    })
+
+    it('voice switched off by the administrator mid-recording cancels it; the entry stays while recording', async () => {
+      const wrapper = mountComposer({ voiceAvailable: true })
+      await wrapper.get('[aria-label="语音输入"]').trigger('click')
+      voiceHarness.voice.state.value = 'recording'
+      voiceHarness.available.value = false
+      await wrapper.vm.$nextTick()
+      expect(voiceHarness.voice.cancel).toHaveBeenCalledTimes(1)
+      expect(wrapper.find('[aria-label="语音输入"]').exists()).toBe(false)
+    })
+
     it('completed with an empty composer sends automatically through submit', async () => {
       const wrapper = mountComposer({ voiceAvailable: true })
       await wrapper.get('[aria-label="语音输入"]').trigger('click')
@@ -623,7 +644,7 @@ describe('TaskComposer', () => {
         else Reflect.deleteProperty(window, 'localStorage')
       })
 
-      const pointer = (type: string, clientY = 400) => Object.assign(new Event(type, { bubbles: true }), { pointerType: 'touch', button: 0, pointerId: 1, clientY })
+      const pointer = (type: string, clientY = 400, pointerId = 1) => Object.assign(new Event(type, { bubbles: true }), { pointerType: 'touch', button: 0, pointerId, clientY })
 
       it('press captures at once; the connection opens only after 500 ms; release finishes', async () => {
         const wrapper = mountComposer({ compact: true, voiceAvailable: true })
@@ -667,6 +688,42 @@ describe('TaskComposer', () => {
         hold.element.dispatchEvent(pointer('pointerup', 330))
         expect(voiceHarness.voice.cancel).toHaveBeenCalledTimes(1)
         expect(voiceHarness.voice.release).not.toHaveBeenCalled()
+      })
+
+      it('only the first finger counts: a second finger can neither start, finish nor cancel', async () => {
+        const wrapper = mountComposer({ compact: true, voiceAvailable: true })
+        const hold = wrapper.get('[aria-label="按住说话"]')
+        hold.element.dispatchEvent(pointer('pointerdown', 400, 1))
+        hold.element.dispatchEvent(pointer('pointerdown', 400, 2))
+        expect(voiceHarness.voice.press).toHaveBeenCalledTimes(1)
+        vi.advanceTimersByTime(600)
+        voiceHarness.voice.state.value = 'recording'
+        hold.element.dispatchEvent(pointer('pointermove', 300, 1))
+        voiceHarness.voice.held = 1_200
+        hold.element.dispatchEvent(pointer('pointerup', 300, 2))
+        hold.element.dispatchEvent(pointer('pointercancel', 300, 2))
+        expect(voiceHarness.voice.release).not.toHaveBeenCalled()
+        expect(voiceHarness.voice.cancel).not.toHaveBeenCalled()
+        hold.element.dispatchEvent(pointer('pointerup', 300, 1))
+        expect(voiceHarness.voice.cancel).toHaveBeenCalledTimes(1)
+        expect(voiceHarness.voice.release).not.toHaveBeenCalled()
+      })
+
+      it('pointercancel (system gesture) and the page going to the background cancel the recording', async () => {
+        const wrapper = mountComposer({ compact: true, voiceAvailable: true })
+        const hold = wrapper.get('[aria-label="按住说话"]')
+        hold.element.dispatchEvent(pointer('pointerdown'))
+        vi.advanceTimersByTime(600)
+        hold.element.dispatchEvent(pointer('pointercancel'))
+        expect(voiceHarness.voice.cancel).toHaveBeenCalledTimes(1)
+
+        hold.element.dispatchEvent(pointer('pointerdown'))
+        vi.advanceTimersByTime(600)
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+        document.dispatchEvent(new Event('visibilitychange'))
+        Reflect.deleteProperty(document, 'visibilityState')
+        expect(voiceHarness.voice.cancel).toHaveBeenCalledTimes(2)
+        wrapper.unmount()
       })
 
       it('a result that is only filled in shows the text box for now', async () => {

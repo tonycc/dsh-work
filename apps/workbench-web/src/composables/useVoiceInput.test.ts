@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope } from 'vue'
 
 import { PcmFramer } from '@/audio/pcm-capture'
-import { FINISH_FALLBACK_MS, joinSpeechText, resetMicGrantForTests, useVoiceInput, type VoiceResult, type VoiceSocket } from '@/composables/useVoiceInput'
+import { FINISH_FALLBACK_MS, READY_TIMEOUT_MS, joinSpeechText, resetMicGrantForTests, useVoiceInput, type VoiceResult, type VoiceSocket } from '@/composables/useVoiceInput'
 
 class FakeSocket implements VoiceSocket {
   binaryType = 'blob'
@@ -25,7 +25,7 @@ class FakeSocket implements VoiceSocket {
   audioFrames() { return this.sent.filter((item): item is Uint8Array => typeof item !== 'string') }
 }
 
-function setup(overrides: { permission?: 'granted' | 'prompt' | 'unknown'; maxSeconds?: number; captureError?: Error; requestError?: Error } = {}) {
+function setup(overrides: { permission?: 'granted' | 'prompt' | 'unknown'; maxSeconds?: number; captureError?: Error; captureThrows?: Error; requestError?: Error } = {}) {
   let clock = 0
   const sockets: FakeSocket[] = []
   const captures: Array<{ emit: (bytes: number) => void; stopped: boolean }> = []
@@ -41,6 +41,7 @@ function setup(overrides: { permission?: 'granted' | 'prompt' | 'unknown'; maxSe
     onUnavailable: unavailable,
     dependencies: {
       capture(onFrame) {
+        if (overrides.captureThrows) throw overrides.captureThrows
         const handle = { stopped: false, emit: (bytes: number) => { if (!handle.stopped) onFrame(new Uint8Array(bytes)) } }
         captures.push(handle)
         return { started: overrides.captureError ? Promise.reject(overrides.captureError) : Promise.resolve(), stop: () => { handle.stopped = true } }
@@ -163,8 +164,38 @@ describe('useVoiceInput', () => {
     socket.receive({ type: 'ready' })
     expect(socket.audioBytes()).toBe(3200)
     expect(socket.texts().map(item => item.type)).toEqual(['start', 'stop'])
-    socket.receive({ type: 'completed', text: '好的。', reason: 'user_stop' })
-    expect(h.results).toEqual([{ text: '好的。', complete: true }])
+    socket.receive({ type: 'partial', text: '好的' })
+    // 兜底从发出 stop 起算：就绪前等的 3 秒不计入。
+    h.advance(FINISH_FALLBACK_MS - 1)
+    expect(h.results).toEqual([])
+    h.advance(1)
+    expect(h.results).toEqual([{ text: '好的', complete: false }])
+  })
+
+  it('no ready within the limit: ends as unavailable instead of staying on 识别中', async () => {
+    const h = setup()
+    await h.voice.prepare()
+    h.voice.press()
+    h.voice.connect()
+    h.sockets[0]!.open()
+    h.advance(600)
+    h.voice.release()
+    expect(h.voice.state.value).toBe('finalizing')
+    h.advance(READY_TIMEOUT_MS)
+    expect(h.voice.state.value).toBe('idle')
+    expect(h.errors).toEqual(['语音识别服务暂时不可用，请稍后重试'])
+    expect(h.unavailable).toHaveBeenCalledTimes(1)
+    expect(h.sockets[0]!.closed).toBe(true)
+  })
+
+  it('a capture that throws synchronously (no AudioContext) resets with a start-failure message; voice keeps working', async () => {
+    const h = setup({ captureThrows: new Error('浏览器不支持 AudioContext') })
+    await h.voice.prepare()
+    expect(h.voice.press()).toBe(false)
+    expect(h.voice.state.value).toBe('idle')
+    expect(h.errors).toEqual(['无法启动麦克风'])
+    expect(h.voice.press()).toBe(false)
+    expect(h.errors).toHaveLength(2)
   })
 
   it('no completed within 4.5 s: committed text plus the last partial is handed over, not complete', async () => {
@@ -289,6 +320,20 @@ describe('useVoiceInput', () => {
 })
 
 describe('PcmFramer', () => {
+  it('interpolates a ramp correctly across batch boundaries (48 kHz → 16 kHz picks every third sample)', () => {
+    const frames: Uint8Array[] = []
+    const framer = new PcmFramer(48_000, frame => frames.push(frame))
+    const total = 4_800 * 3
+    const ramp = Float32Array.from({ length: total }, (_, index) => index / total)
+    // 不整齐的批次，跨批次处要用上一批的最后一个样本。
+    for (let offset = 0, size = 127; offset < total; offset += size, size = size === 127 ? 333 : 127) framer.push(ramp.slice(offset, offset + size))
+    const samples = new Int16Array(frames.flatMap(frame => [...new Int16Array(frame.buffer)]))
+    expect(samples.length).toBeGreaterThanOrEqual(3_200)
+    for (let index = 0; index < 3_200; index += 1) {
+      expect(Math.abs(samples[index]! - (index * 3 / total) * 0x7fff)).toBeLessThanOrEqual(1)
+    }
+  })
+
   it('resamples 48 kHz to 16 kHz Int16 frames of 3200 bytes across batches', () => {
     const frames: Uint8Array[] = []
     const framer = new PcmFramer(48_000, frame => frames.push(frame))
