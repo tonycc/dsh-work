@@ -4,6 +4,7 @@ import { ElMessageBox } from 'element-plus'
 import { Delete, EditPen, Loading, Plus, TopRight } from '@element-plus/icons-vue'
 
 import PageHeader from '@/components/PageHeader.vue'
+import { useMediaQuery } from '@/composables/useMediaQuery'
 import { useOpenAgentChat } from '@/composables/useOpenRecommendedAgent'
 import { APP_DEVELOPER_AGENT_ID, useAppShortcutsStore } from '@/stores/app-shortcuts'
 import { useContentStore } from '@/stores/content'
@@ -15,6 +16,7 @@ const contentStore = useContentStore()
 const openAgentChat = useOpenAgentChat()
 
 const removingId = ref<string | null>(null)
+const noHover = useMediaQuery('(hover: none)')
 
 const canUseAppDeveloper = computed(() =>
   contentStore.agents.some(agent => agent.id === APP_DEVELOPER_AGENT_ID),
@@ -47,7 +49,7 @@ function createApp() {
 }
 
 function modifyApp(item: AppShortcutItem) {
-  if (!canUseAppDeveloper.value) return
+  if (!canUseAppDeveloper.value || removingId.value === item.id) return
   const prompt = `请帮我修改应用「${item.name}」（标识：${item.appKey}，地址：${item.url}）：`
   void openAgentChat(APP_DEVELOPER_AGENT_ID, prompt)
 }
@@ -125,17 +127,24 @@ onMounted(() => {
         </div>
         <p v-if="item.description" class="app-card__description">{{ item.description }}</p>
         <div class="app-card__footer">
-          <el-tooltip v-if="canUseAppDeveloper" content="修改" placement="top" :show-after="300">
-            <button type="button" class="app-card__tool" :aria-label="`修改 ${item.name}`" @click="modifyApp(item)">
+          <el-tooltip v-if="canUseAppDeveloper" content="修改" placement="top" :show-after="300" :disabled="noHover">
+            <button
+              type="button"
+              class="app-card__tool"
+              :aria-label="`修改 ${item.name}`"
+              :aria-disabled="removingId === item.id ? 'true' : undefined"
+              @click="modifyApp(item)"
+            >
               <el-icon aria-hidden="true"><EditPen /></el-icon>
             </button>
           </el-tooltip>
-          <el-tooltip content="移除" placement="top" :show-after="300">
+          <el-tooltip content="移除" placement="top" :show-after="300" :disabled="noHover">
             <button
               type="button"
               class="app-card__tool app-card__tool--danger"
               :aria-label="`移除 ${item.name}`"
-              :disabled="Boolean(removingId)"
+              :aria-disabled="removingId ? 'true' : undefined"
+              :aria-busy="removingId === item.id ? 'true' : undefined"
               @click="removeApp(item)"
             >
               <el-icon aria-hidden="true" :class="{ 'is-loading': removingId === item.id }">
@@ -173,11 +182,6 @@ onMounted(() => {
   transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
 }
 
-.app-card:hover {
-  border-color: #c7e0d4;
-  box-shadow: 0 12px 28px rgb(35 80 60 / 9%);
-  transform: translateY(-2px);
-}
 
 .app-card--skeleton {
   pointer-events: none;
@@ -234,10 +238,6 @@ onMounted(() => {
   transition: background 140ms ease, transform 140ms ease;
 }
 
-.app-card__open:hover {
-  background: #e4eee9;
-  transform: scale(1.04);
-}
 
 .app-card__open:focus-visible,
 .app-card__tool:focus-visible {
@@ -280,19 +280,39 @@ onMounted(() => {
   transition: color 140ms ease, background 140ms ease;
 }
 
-.app-card__tool:hover:not(:disabled) {
-  color: #222522;
-  background: #f1f2f0;
-}
-
-.app-card__tool--danger:hover:not(:disabled) {
-  color: var(--dsh-color-danger);
-  background: #fdeeee;
-}
-
-.app-card__tool:disabled {
+.app-card__tool[aria-disabled='true'] {
   cursor: not-allowed;
   opacity: 0.5;
+}
+
+@media (hover: hover) {
+  .app-card:hover {
+    border-color: #c7e0d4;
+    box-shadow: 0 12px 28px rgb(35 80 60 / 9%);
+    transform: translateY(-2px);
+  }
+
+  .app-card__open:hover {
+    background: #e4eee9;
+    transform: scale(1.04);
+  }
+
+  .app-card__tool:not([aria-disabled='true']):hover {
+    color: #222522;
+    background: #f1f2f0;
+  }
+
+  .app-card__tool--danger:not([aria-disabled='true']):hover {
+    color: var(--dsh-color-danger);
+    background: #fdeeee;
+  }
+}
+
+@media (hover: none) {
+  .app-card__tool {
+    width: 36px;
+    height: 36px;
+  }
 }
 
 @media (max-width: 1120px) {
@@ -310,10 +330,6 @@ onMounted(() => {
   .app-card {
     min-height: 0;
     padding: 16px;
-  }
-
-  .app-card:hover {
-    transform: none;
   }
 
   .app-card__description {
