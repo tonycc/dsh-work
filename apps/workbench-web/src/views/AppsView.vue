@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
-import { Delete, EditPen, Link, Plus } from '@element-plus/icons-vue'
+import { Delete, EditPen, Loading, Plus, TopRight } from '@element-plus/icons-vue'
 
 import PageHeader from '@/components/PageHeader.vue'
 import { useOpenAgentChat } from '@/composables/useOpenRecommendedAgent'
@@ -27,6 +27,18 @@ function safeExternalUrl(raw: string): string | undefined {
   } catch {
     return undefined
   }
+}
+
+const ICON_TONES = ['green', 'blue', 'amber', 'violet', 'rose'] as const
+
+function toneOf(key: string): (typeof ICON_TONES)[number] {
+  let hash = 0
+  for (const char of key) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
+  return ICON_TONES[hash % ICON_TONES.length]
+}
+
+function initialOf(name: string): string {
+  return Array.from(name.trim())[0]?.toUpperCase() ?? '?'
 }
 
 function createApp() {
@@ -85,8 +97,8 @@ onMounted(() => {
 
   <div class="page-container page-container--wide apps-page">
     <div v-if="(!appShortcuts.loaded || appShortcuts.loading) && !appShortcuts.hasItems" class="apps-grid" aria-label="正在加载应用">
-      <div v-for="index in 3" :key="index" class="app-card panel app-card--skeleton">
-        <el-skeleton :rows="3" animated />
+      <div v-for="index in 3" :key="index" class="app-card app-card--skeleton">
+        <el-skeleton :rows="2" animated />
       </div>
     </div>
 
@@ -95,47 +107,43 @@ onMounted(() => {
     </el-empty>
 
     <div v-else-if="appShortcuts.hasItems" class="apps-grid" aria-label="应用列表">
-      <article v-for="item in appShortcuts.items" :key="item.id" class="app-card panel" :data-app-key="item.appKey">
-        <div class="app-card__body">
-          <h2>{{ item.name }}</h2>
-          <p v-if="item.description" class="app-card__description">{{ item.description }}</p>
+      <article v-for="item in appShortcuts.items" :key="item.id" class="app-card" :data-app-key="item.appKey">
+        <div class="app-card__heading">
+          <span class="app-card__icon" :class="`app-card__icon--${toneOf(item.appKey)}`" aria-hidden="true">{{ initialOf(item.name) }}</span>
+          <h2 :title="item.name">{{ item.name }}</h2>
+          <a
+            v-if="safeExternalUrl(item.url)"
+            class="app-card__open"
+            :href="safeExternalUrl(item.url)"
+            target="_blank"
+            rel="noopener noreferrer"
+            :aria-label="`打开 ${item.name}`"
+          >
+            <span>打开</span>
+            <el-icon aria-hidden="true"><TopRight /></el-icon>
+          </a>
         </div>
+        <p v-if="item.description" class="app-card__description">{{ item.description }}</p>
         <div class="app-card__footer">
-          <div class="app-card__actions">
-            <a
-              v-if="safeExternalUrl(item.url)"
-              class="app-card__open"
-              :href="safeExternalUrl(item.url)"
-              target="_blank"
-              rel="noopener noreferrer"
-              :aria-label="`打开 ${item.name}`"
-            >
-              <el-icon aria-hidden="true"><Link /></el-icon>
-              <span>打开</span>
-            </a>
-            <el-button
-              v-if="canUseAppDeveloper"
-              size="small"
-              text
-              :icon="EditPen"
-              :aria-label="`修改 ${item.name}`"
-              @click="modifyApp(item)"
-            >
-              修改
-            </el-button>
-            <el-button
-              size="small"
-              text
-              type="danger"
-              :icon="Delete"
-              :loading="removingId === item.id"
-              :disabled="Boolean(removingId && removingId !== item.id)"
+          <el-tooltip v-if="canUseAppDeveloper" content="修改" placement="top" :show-after="300">
+            <button type="button" class="app-card__tool" :aria-label="`修改 ${item.name}`" @click="modifyApp(item)">
+              <el-icon aria-hidden="true"><EditPen /></el-icon>
+            </button>
+          </el-tooltip>
+          <el-tooltip content="移除" placement="top" :show-after="300">
+            <button
+              type="button"
+              class="app-card__tool app-card__tool--danger"
               :aria-label="`移除 ${item.name}`"
+              :disabled="Boolean(removingId)"
               @click="removeApp(item)"
             >
-              移除
-            </el-button>
-          </div>
+              <el-icon aria-hidden="true" :class="{ 'is-loading': removingId === item.id }">
+                <Loading v-if="removingId === item.id" />
+                <Delete v-else />
+              </el-icon>
+            </button>
+          </el-tooltip>
         </div>
       </article>
     </div>
@@ -155,15 +163,19 @@ onMounted(() => {
 
 .app-card {
   display: flex;
-  min-height: 152px;
+  min-height: 160px;
   flex-direction: column;
   padding: 20px;
-  transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+  border: 1px solid #e8eae8;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgb(35 48 40 / 4%);
+  transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
 }
 
 .app-card:hover {
   border-color: #c7e0d4;
-  box-shadow: 0 10px 28px rgb(35 80 60 / 8%);
+  box-shadow: 0 12px 28px rgb(35 80 60 / 9%);
   transform: translateY(-2px);
 }
 
@@ -171,28 +183,76 @@ onMounted(() => {
   pointer-events: none;
 }
 
-.app-card__body {
-  min-width: 0;
-  flex: 1;
+.app-card__heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
+.app-card__icon {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 11px;
+  font-size: var(--dsh-font-size-body);
+  font-weight: 700;
+}
+
+.app-card__icon--green { color: #19765a; background: #e5f5ed; }
+.app-card__icon--blue { color: #2a55c9; background: #e8efff; }
+.app-card__icon--amber { color: #9a5b0b; background: #fbf0dc; }
+.app-card__icon--violet { color: #6a3fc1; background: #f0eafd; }
+.app-card__icon--rose { color: #b23a5a; background: #fcebef; }
+
 .app-card h2 {
+  min-width: 0;
+  flex: 1;
   margin: 0;
   overflow: hidden;
-  color: var(--dsh-color-ink);
-  font-size: var(--dsh-font-size-section);
-  font-weight: 650;
+  color: #222522;
+  font-size: var(--dsh-font-size-body);
+  font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.app-card__open {
+  display: inline-flex;
+  height: 36px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px;
+  border-radius: 9px;
+  color: #242624;
+  background: #f1f2f0;
+  font-size: var(--dsh-font-size-caption);
+  font-weight: 620;
+  text-decoration: none;
+  transition: background 140ms ease, transform 140ms ease;
+}
+
+.app-card__open:hover {
+  background: #e4eee9;
+  transform: scale(1.04);
+}
+
+.app-card__open:focus-visible,
+.app-card__tool:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 2px;
+}
+
 .app-card__description {
   display: -webkit-box;
-  margin: 8px 0 0;
+  min-height: 44px;
+  margin: 15px 0 10px;
   overflow: hidden;
-  color: var(--dsh-color-muted);
+  color: #666c67;
   font-size: var(--dsh-font-size-caption);
-  line-height: 1.6;
+  line-height: 1.65;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
@@ -201,44 +261,38 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid #eef0f2;
+  gap: 2px;
+  margin-top: auto;
 }
 
-.app-card__actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+.app-card__tool {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  color: #8a918c;
+  background: transparent;
+  cursor: pointer;
+  font-size: var(--dsh-font-size-body);
+  transition: color 140ms ease, background 140ms ease;
 }
 
-.app-card__actions :deep(.el-button + .el-button) {
-  margin-left: 0;
+.app-card__tool:hover:not(:disabled) {
+  color: #222522;
+  background: #f1f2f0;
 }
 
-.app-card__open {
-  display: inline-flex;
-  height: 28px;
-  align-items: center;
-  gap: 4px;
-  padding: 0 10px;
-  border-radius: var(--dsh-radius-sm);
-  color: #1f5a49;
-  background: #eaf4f0;
-  font-size: var(--dsh-font-size-caption);
-  font-weight: 600;
-  text-decoration: none;
-  transition: background 140ms ease;
+.app-card__tool--danger:hover:not(:disabled) {
+  color: var(--dsh-color-danger);
+  background: #fdeeee;
 }
 
-.app-card__open:hover {
-  background: #dceee7;
-}
-
-.app-card__open:focus-visible {
-  outline: 2px solid var(--el-color-primary);
-  outline-offset: 2px;
+.app-card__tool:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 @media (max-width: 1120px) {
@@ -256,6 +310,14 @@ onMounted(() => {
   .app-card {
     min-height: 0;
     padding: 16px;
+  }
+
+  .app-card:hover {
+    transform: none;
+  }
+
+  .app-card__description {
+    min-height: 0;
   }
 }
 </style>
