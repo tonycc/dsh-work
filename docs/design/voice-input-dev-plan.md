@@ -72,6 +72,14 @@
 
 ### PR 2（M1a）：后端 WebSocket 流式服务与阿里云百炼适配（2 天）
 
+> 实施记录（2026-12-15）：
+> - 协议按百炼官方文档核对：`run-task` 的 `task_id` 用 32 位十六进制；跳过 `heartbeat` 结果；不传 `X-DashScope-DataInspection`。
+> - 不跟随重定向，API Key 只发往已校验的地址。
+> - 空闲超时按取消结束，不下发 `completed`。
+> - 就绪前的音频最多缓存 3 秒。
+> - 公网网关示例（部署手册 14.3）为语音路径单独转发 `Upgrade`。
+> - 平台自带的 Nginx 已支持 WebSocket；发布包随 `pnpm deploy --prod` 带上 `ws`，两者都不用改。
+
 #### 依赖与安全基础
 - `server/package.json`：新增 `ws` 与 `@types/ws`。
 - `server/src/modules/identity/request-security.ts`：新增独立 `validateWebSocketOrigin(request, settings)`——强制 `request.headers.origin` 存在、经 `normalizeHeaderOrigin` 合法化，且匹配 `resolveRequestOrigin`；缺失或与请求入口不一致返回 `403`；请求入口本身不在 `allowedOrigins` 内时沿用 `resolveRequestOrigin` 的 `421`（与现有 HTTP 接口一致）（不复用跳过 `GET` 的 `validateRequestOrigin`）。
