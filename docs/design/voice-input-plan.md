@@ -12,7 +12,7 @@
   - 桌面端浏览器：点击开始录音、再次点击结束并自动发送（按 `Esc` 取消）。
 - **传输协议**：前后端全双工 WebSocket 流式传输（前端实时采集 16kHz PCM 推送，服务端流式转发至云端 ASR 并回传实时字幕与终稿）。
 - **ASR 引擎**：服务端抽象 `RealtimeAsrProvider` 适配器，一期默认对接 **阿里云百炼实时语音识别**（`paraformer-realtime-v2` / `fun-asr-realtime`），预留火山引擎豆包流式大模型 2.0 扩展口。
-- **配置与治理**：管理端入口整合进现有「模型治理」页面（`ModelGovernanceView.vue`）作为第 3 个标签页「语音识别」，不新增左侧菜单；底层保持独立 `speech_settings` / `speech_sessions` 存储（不混入对话模型路由表），API Key 复用 `DSH_CREDENTIAL_MASTER_KEY` 加密入库，**总开关默认开启**（配置有效 API Key 后自动生效，管理员可随时手动关闭）；「平台配置」只收“单次最长时长”一个数值项，并在总览中列出“在模型治理 → 语音识别查看”。接入用量统计与错误记录。
+- **配置与治理**：管理端入口整合进现有「模型治理」页面（`ModelGovernanceView.vue`）作为第 3 个标签页「语音识别」，不新增左侧菜单；底层保持独立 `speech_settings` / `speech_sessions` 存储（不混入对话模型路由表），API Key 复用 `DSH_CREDENTIAL_MASTER_KEY` 加密入库，**总开关默认开启**（配置有效 API Key 后自动生效，管理员可随时手动关闭）；「平台配置」新增“单次最长时长”和“语音用量记录保留天数”两个数值项，并在总览中列出“在模型治理 → 语音识别查看”。接入用量统计与错误记录。
 
 ### 明确不纳入一期
 
@@ -72,7 +72,7 @@ sequenceDiagram
 1. **不绕过 DSH 执行链路**：语音转写仅做输入前处理，产出纯文本后走 `TaskComposer.vue` 既有 `submit()` → `Run/Attempt → Runtime Adapter → DSH`，符合 `AGENTS.md`。
 2. **修复 WebSocket 跨站劫持（CSWSH）校验**：
    - `server/src/modules/identity/request-security.ts` 中的 `validateRequestOrigin` 对 `GET` 请求会直接跳过，**不得直接复用**于 WebSocket 握手。
-   - 新增独立的 `validateWebSocketOrigin(request, identityConfiguration.audiences.workbench)`：在 `upgrade` 阶段强制要求 `request.headers.origin` 存在、经 `normalizeHeaderOrigin` 合法化，且精确匹配 `resolveRequestOrigin(request, settings)` 并位于 `allowedOrigins` 白名单内；缺失或不匹配一律返回 `403` 拒绝升级。
+   - 新增独立的 `validateWebSocketOrigin(request, identityConfiguration.audiences.workbench)`：在 `upgrade` 阶段强制要求 `request.headers.origin` 存在、经 `normalizeHeaderOrigin` 合法化，且精确匹配 `resolveRequestOrigin(request, settings)`；缺失或与请求入口不一致返回 `403`；请求入口本身不在 `allowedOrigins` 内时沿用 `resolveRequestOrigin` 的 `421`（与现有 HTTP 接口一致）。
    - 同时复用 `portalAuthenticator(localAuthentication)` 校验 `workbench` 会话 Cookie，未登录返回 `401`。
 3. **模块分层与依赖约束（`pnpm check:architecture`）**：
    - 领域、配置与上游适配位于 `server/src/modules/speech/`，**不依赖 `http/` 或 `main.ts`**，不新增模块循环依赖。
@@ -82,7 +82,7 @@ sequenceDiagram
    - 单用户同时最多 **1 路**活跃语音会话。
    - 单次会话默认最长 **60 秒**（平台配置可调），到达上限后服务端主动发送 `finish-task`，按正常流程返回 `completed`（不视为错误）。
    - 音频空闲超时 **15 秒**自动收尾关闭；单帧二进制大小限制 **32 KB**。
-   - 服务停机（`shutdown()`）时主动关闭全部活跃语音 WebSocket 连接。
+   - 服务停机时，在调用 `server.close()` **之前**同步关闭全部活跃语音会话（先发 `finish-task`/断开上游，再以 1001 关闭浏览器 WebSocket）。现有收尾都写在 `server.close()` 回调里，而该回调要等所有连接结束；已升级的 WebSocket 不会被 `closeAllConnections()` 断开，若写进回调，录音中停机会一直挂到被强杀。
 
 ---
 
@@ -114,7 +114,7 @@ sequenceDiagram
 ### 3.2 流式转写接口（WebSocket）
 
 - **路径**：`wss://<host>/api/workbench/v1/speech/stream`
-- **握手校验**：升级阶段执行 `validateWebSocketOrigin` + `portalAuthenticator` + 服务启用检查；不通过直接返回 HTTP `401` / `403` / `503`。
+- **握手校验**：升级阶段执行 `validateWebSocketOrigin` + `portalAuthenticator` + 服务启用检查；不通过直接返回 HTTP `401` / `403` / `421` / `503`。
 
 #### 客户端 → 服务端消息
 
@@ -162,12 +162,12 @@ server/
     │   ├── dashscope-asr-provider.ts       # 阿里云百炼 WSS 协议适配实现
     │   ├── speech-session-manager.ts       # 并发控制、时长自动收尾、空闲超时、白名单校验、用量与错误上报
     │   └── speech-session-manager.test.ts  # 单元测试（基于 FakeAsrProvider）
-    ├── modules/platform-settings/          # 新增数值项 speech.max_duration_seconds；总览加一行“在模型治理 → 语音识别查看”
+    ├── modules/platform-settings/          # 新增数值项 speech.max_duration_seconds、speech_sessions.retention_days；总览加一行“在模型治理 → 语音识别查看”
     ├── modules/observability/postgres-data-retention-service.ts  # 纳入 speech_sessions 过期清理
     ├── http/workbench/
     │   ├── speech-routes.ts                # 注册 GET /api/workbench/v1/speech/config
     │   ├── speech-ws.ts                    # 处理 /api/workbench/v1/speech/stream 的 upgrade（含独立 CSWSH Origin 校验）
-    │   └── speech-ws.test.ts               # 覆盖 GET 握手非法/缺失 Origin 403、未登录 401、流式收发与时长收尾
+    │   └── speech-ws.test.ts               # 覆盖 GET 握手非法/缺失 Origin 403、入口不在允许列表 421、未登录 401、流式收发与时长收尾
     └── http/admin/
         └── speech-admin-routes.ts          # 语音识别设置的查看与保存、用量汇总（归口 model 模块权限）
 
@@ -185,13 +185,16 @@ apps/admin-web/src/
   - 模型：默认 `paraformer-realtime-v2`。
   - 上游地址：默认 `wss://dashscope.aliyuncs.com/api-ws/v1/inference`；只接受 `wss://` 且主机为 `dashscope.aliyuncs.com` 或 `*.aliyuncs.com`（业务空间专属域名），其他一律拒绝保存。
   - API Key：通过 `DSH_CREDENTIAL_MASTER_KEY` 加密保存，页面只回显配置状态/掩码，绝不回传明文。
-- **「平台配置」数值项**：`speech.max_duration_seconds`，单次最长时长（默认 `60`，范围 `10–120`）。
+- **「平台配置」数值项**（`savePermission: 'config'`）：
+  - `speech.max_duration_seconds`：单次最长时长（默认 `60`，范围 `10–120`）。
+  - `speech_sessions.retention_days`：语音用量记录保留天数（默认 `180`，范围 `30–730`，与模型请求明细一致），数据保留清理按此计算到期时间。
+- **单次最长时长在语音识别标签页的读写**：`GET /api/admin/v1/speech/settings` 一并返回当前值（只需 `model` 查看权限，标签页加载不调用平台配置接口，避免没有平台配置权限的管理员 403）；在标签页修改时随 `PUT /api/admin/v1/speech/settings` 提交，服务端对这一项单独要求「平台配置」修改权限（`requireAdminModuleActor(..., 'config', 'write')`），没有该权限时字段只读。也可在「平台配置」页修改，两处读写同一个值。
 - **权限**：归口「模型治理」（`model` 模块）权限——查看需 `model` 查看权限；开关与模型可由 `model` 修改权限保存；服务商、上游地址与 API Key 只允许平台管理员修改。
 - **环境变量回退（仅首次未保存时生效）**：`DSH_WORK_SPEECH_API_KEY`、`DSH_WORK_SPEECH_MODEL`、`DSH_WORK_SPEECH_WS_URL` 仅在管理端从未保存过语音设置时作为初始值；`.env` 中的地址同样按白名单校验，不合规则视为未配置。页面保存后始终以数据库为准。
 
 ### 4.3 用量统计与错误记录
 
-- **用量统计**：每次语音会话结束时写入 `speech_sessions`：`userId`、有效音频时长（秒，按实际推送的 PCM 字节数 / 32000 计算）、结束原因（`completed` / `canceled` / `error`）。一期不估算费用。语音输入页展示调用次数、累计时长与失败率；记录纳入数据保留清理。
+- **用量统计**：每次语音会话结束时写入 `speech_sessions`：`userId`、有效音频时长（秒，按实际推送的 PCM 字节数 / 32000 计算）、结束原因（`completed` / `canceled` / `error`）。一期不估算费用。语音输入页展示调用次数、累计时长与失败率；记录按 `speech_sessions.retention_days` 纳入数据保留清理。
 - **错误记录**：上游建连失败、鉴权拒绝（401/403）、上游异常断开及未预期异常，统一写入既有 `PostgresErrorRecordsService`，便于管理员在错误记录页定位问题（不记录音频内容或用户语音原文）。
 
 ### 4.4 代理与基础设施核查
@@ -218,7 +221,7 @@ apps/workbench-web/src/
 
 - **可用性门控**：仅在 `config.enabled && window.isSecureContext && Boolean(navigator.mediaDevices?.getUserMedia)` 全满足时展示语音入口。
 - **首次权限预检**：在用户触发录音前用 try/catch 调用 `navigator.permissions?.query({ name: 'microphone' })`（旧版 iOS Safari 与部分 WebView 不支持，会抛错）；查询失败或状态为 `prompt` 时，首次按下只调用 `getUserMedia` 弹出系统授权、不开始录音，授权后下一次按下才开始录音，避免系统弹窗打断长按手势；`denied` 时轻提示去系统设置开启。
-- **同步唤醒 `AudioContext`**：必须在用户点击/按下手势的同步阶段创建并 `resume()` `AudioContext`，经静音 `GainNode(gain = 0)` 连接至 `destination` 保活音频图，避免 WebKit/Safari/钉钉容器下 `AudioContext` 停在 `suspended` 导致 0 帧。
+- **同步唤醒 `AudioContext`**：必须在用户点击/按下手势的同步阶段创建并 `resume()` `AudioContext`、调用 `getUserMedia`，经静音 `GainNode(gain = 0)` 连接至 `destination` 保活音频图，避免 WebKit/Safari/钉钉容器下 `AudioContext` 停在 `suspended` 导致 0 帧。只有 WebSocket 可以推迟建立。
 - **重采样与首包缓冲**：`AudioWorkletProcessor` 将硬件采样率（44.1k/48k）线性重采样为 16kHz / 16-bit / 单声道 PCM，每 100ms（3200B）发送一帧；不支持 `AudioWorklet` 时降级 `ScriptProcessorNode`。建连至 `ready` 期间缓存最多 2 秒 PCM，就绪后顺序刷出，防止吞掉开头两字。
 - **彻底释放资源**：结束、取消、出错或页面卸载时，立即停止所有 `MediaStreamTrack`、关闭 `AudioContext` 与 `WebSocket`。
 
@@ -230,12 +233,12 @@ apps/workbench-web/src/
   - 发送按钮左侧提供麦克风图标按钮，**点击一次开始录音**（按钮切换为录音态/停止图标），**再次点击结束并自动发送**；录音中按 `Esc` 取消。
 - **移动端 / 钉钉 H5 交互（窄屏）**：
   - **文字/语音双模式**：胶囊右侧为模式切换图标与 `+`。默认文字模式，记住员工上次选择（本地存储）。文字模式完全保持 #212 胶囊行为（点按展开卡片，工作空间、@ 提及、Skill 等不变）；语音模式下整条胶囊变为“按住说话”按钮（Pointer Events，`touch-action: none`、`user-select: none`、`contextmenu.prevent`）。
-  - 按住超过 **300ms** 才建立 WebSocket 与上游会话；不足 300ms 松手只提示“说话时间太短”，不建连。
+  - **两个时刻都从按下（`pointerdown`）起算**：按下的同步阶段创建并 `resume()` `AudioContext`、调用 `getUserMedia` 开始采集并缓冲 PCM（不能放进计时器回调，iOS 钉钉会让计时器里创建的 `AudioContext` 停在暂停状态）；按住满 **500ms** 才建立 WebSocket 与上游会话，并把缓冲的 PCM 依次刷出。不足 500ms 松手：停止音轨、关闭 `AudioContext`，只提示“说话时间太短”，不建连、不记用量。
   - 手指上滑超过 `56px` 切为红色取消态，松手即发 `cancel` 取消本次录音。
   - **界面精简**：浮层只呈现实时识别文字、声波/时长反馈与取消态视觉变化，不堆砌“松开发送 · 上滑取消”等说明性副文字。
 - **两端共同**：员工端不显示识别服务商或模型名；语音发出的消息与手动发送的消息外观一致，不加“语音发送”标记；占位文字沿用现有文案，不追加语音说明；轻提示只说结果（如“已追加到输入框”）。
 - **尾字定稿与自动提交**：
-  - 录音 `< 500ms` 视为误触，发 `cancel` 不提交。
+  - 短按判定统一从按下起算：移动端不足 500ms 不建连（见上）；桌面端两次点击间隔不足 500ms 时发 `cancel`、不提交。
   - 正常结束进入 `finalizing`，发送 `{ type: 'stop' }` 并等待 `completed`，超时兜底 **4.5 秒**；若超时仍未收到 `completed`，取已定稿文本拼上最后的非空中间态填进输入框，**不自动发送**，并关闭连接。
   - 收到 `completed` 且开始录音时输入框为空、无附件：调用 `submit()` 自动发送。
   - 开始录音时已有草稿或附件：文字追加到草稿末尾，**不自动发送**。
@@ -250,15 +253,16 @@ apps/workbench-web/src/
 | --- | --- | --- | --- |
 | **P0：原型确认（前置关卡）** | 0.5 天 | 桌面端点击启停、移动端长按/上滑取消、实时字幕浮层及自动发送拦截兜底的可交互原型 | 确认交互形态与自动发送风险边界后再进入开发 |
 | **M0：多端真机预检（Go/No-Go 关卡）** | 0.5 天 | 在 HTTPS 环境下验证 **iOS 钉钉**、Android 钉钉（已通过）、手机浏览器（已通过）及桌面浏览器麦克风采集与 WSS 连通性（临时测试页不放 `public/`） | **iOS 钉钉内置浏览器必须实测通过**，否则评估手机钉钉降级策略 |
-| **M1a：后端流式服务** | 2 天 | `modules/speech/` 会话与上游适配、`speech-routes.ts`、`speech-ws.ts`（独立 CSWSH Origin 校验）、错误记录、`vite.config.ts` `ws: true` | 服务端单测与 WS 集成测试全过（含 GET 非法/缺失 Origin 403、未登录 401、语言白名单、并发限流、达时长正常 `completed`、错误入库） |
-| **M1b：语音设置与用量** | 1.5 天 | 迁移 `0182`、`speech-settings.ts`（默认开启）、用量记录与数据保留、「模型治理」新增语音识别标签页与平台配置数值项 | 上游地址白名单、平台管理员才能改地址/服务商/密钥、密钥不回传明文、用量入库与清理均有测试 |
+| **M1a：后端流式服务** | 2 天 | `modules/speech/` 会话与上游适配、`speech-routes.ts`、`speech-ws.ts`（独立 CSWSH Origin 校验）、错误记录、`vite.config.ts` `ws: true` | 服务端单测与 WS 集成测试全过（含 GET 非法/缺失 Origin 403、入口不在允许列表 421、未登录 401、语言白名单、并发限流、达时长正常 `completed`、错误入库） |
+| **M1b：语音设置与用量** | 1.5 天 | 迁移 `0182`、`speech-settings.ts`（默认开启）、用量记录与数据保留、「模型治理」新增语音识别标签页与两个平台配置数值项、`RuntimeParameterOwner` 增加 `model` 模块 | 上游地址白名单、平台管理员才能改地址/服务商/密钥、没有平台配置修改权限不能改最长时长、密钥不回传明文、用量入库与按保留天数清理均有测试 |
 | **M2a：移动端胶囊双模式** | 1 天 | `TaskComposer.vue` 胶囊文字/语音模式切换（默认文字、记住选择），文字模式保持 #212 行为 | 胶囊展开、@ 提及、Skill、附件回归测试通过；更新 `TaskComposer.test.ts` 中“不存在语音输入按钮”的旧断言 |
-| **M2b：前端采集与交互** | 1.5 天 | `useVoiceInput.ts`、PCM Worklet、桌面点击 + 移动按住交互、非 HTTPS 自动隐藏 | Vitest 覆盖状态机、桌面点击发送/Esc 取消、移动按住 300ms 内不建连/上滑取消、超时兜底只填不发、有草稿或附件只追加不发、执行中隐藏按钮、权限查询失败回退、非 HTTPS 隐藏及音轨释放 |
+| **M2b：前端采集与交互** | 1.5 天 | `useVoiceInput.ts`、PCM Worklet、桌面点击 + 移动按住交互、非 HTTPS 自动隐藏 | Vitest 覆盖状态机、桌面点击发送/Esc 取消、移动按下即采集、不足 500ms 不建连/上滑取消、超时兜底只填不发、有草稿或附件只追加不发、执行中隐藏按钮、权限查询失败回退、非 HTTPS 隐藏及音轨释放 |
 | **M3：联调、验收与门禁** | 1 天 | 真实百炼 API Key 端到端联调、iOS/Android 钉钉真机回归、Playwright E2E（Mock WS） | 通过 `pnpm verify`、`pnpm lint`（含 `check:architecture` / `validate:ui`）、`pnpm typecheck` 与新增 E2E 用例 |
 
 ### 上线前必查项
 
-- [ ] GET 升级 WebSocket 握手缺失或携带非法 `Origin` 时返回 `403`（单测覆盖）。
+- [ ] GET 升级 WebSocket 握手缺失或携带非法 `Origin` 时返回 `403`，入口不在允许列表时返回 `421`（单测覆盖）。
+- [ ] 录音中停机，进程能在收尾超时内正常退出，不被强杀。
 - [ ] 管理端关闭开关或未录入密钥时，员工端无报错且语音按钮不可见；内网 HTTP 环境下同样自动隐藏。
 - [ ] 录音结束后等待最长 4.5 秒收尾，尾字不截断；达到最长时长自动收尾走正常 `completed` 发送，不报错；超时兜底只填进输入框不发送。
 - [ ] 输入框已有草稿或附件时，语音文字只追加不自动发送；Agent 执行中不显示语音按钮。

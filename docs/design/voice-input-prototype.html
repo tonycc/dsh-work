@@ -1663,7 +1663,7 @@
         }, 1800)
       }
 
-      function startVoice() {
+      function startVoice(pressedAt = performance.now()) {
         if (!voiceAvailable() || state.voiceStatus !== 'idle') return
 
         // Check first-time permission flow (§5.2)
@@ -1683,6 +1683,7 @@
         state.voiceStatus = 'connecting'
         state.canceling = false
         state.startedAt = performance.now()
+        state.pressedAt = pressedAt // 短按判定从按下起算
         state.elapsedSec = state.scenario === 'max_duration' ? Math.max(0, state.maxDuration - 3) : 0
         state.committedText = ''
         state.partialText = ''
@@ -1747,7 +1748,7 @@
 
       function stopVoice(reason = 'user_stop') {
         if (state.voiceStatus !== 'recording' && state.voiceStatus !== 'connecting') return
-        const heldMs = performance.now() - state.startedAt
+        const heldMs = performance.now() - (state.pressedAt || state.startedAt)
         clearTimers()
 
         if (state.canceling) {
@@ -1879,13 +1880,17 @@
       let pointerStartY = 0
       const mHold = $('mobileHoldBtn')
       mHold.addEventListener('contextmenu', (e) => e.preventDefault())
-      // 按住超过 300ms 才建连，轻点不打开上游会话
+      // 按下即同步创建 AudioContext 并采集（iOS 钉钉要求在手势同步阶段）；按住满 500ms 才建 WebSocket
       let holdTimer = null
       mHold.addEventListener('pointerdown', (e) => {
         e.preventDefault()
         pointerStartY = e.clientY
         try { mHold.setPointerCapture(e.pointerId) } catch {}
-        holdTimer = setTimeout(() => { holdTimer = null; startVoice() }, 300)
+        const needsPermission = state.micPermission === 'prompt' && !state.micGrantedInSession
+        if (needsPermission || !voiceAvailable() || state.voiceStatus !== 'idle') { startVoice(); return }
+        const pressedAt = performance.now()
+        addTrace('MIC', '按下：同步创建并 resume() AudioContext、getUserMedia，开始缓冲 PCM')
+        holdTimer = setTimeout(() => { holdTimer = null; startVoice(pressedAt) }, 500)
       })
       mHold.addEventListener('pointermove', (e) => {
         if (state.voiceStatus !== 'recording' && state.voiceStatus !== 'connecting') return
@@ -1899,14 +1904,14 @@
         if (holdTimer) {
           clearTimeout(holdTimer)
           holdTimer = null
-          addTrace('UI', '轻点未达 300ms，不建连')
+          addTrace('MIC', '不足 500ms：停止音轨、关闭 AudioContext，不建连、不记用量')
           toast('说话时间太短', 'warn')
           return
         }
         if (state.voiceStatus === 'recording' || state.voiceStatus === 'connecting') stopVoice('user_stop')
       })
       mHold.addEventListener('pointercancel', () => {
-        if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; return }
+        if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; addTrace('MIC', '手势中断：停止音轨、关闭 AudioContext'); return }
         cancelVoice('手势中断')
       })
 
