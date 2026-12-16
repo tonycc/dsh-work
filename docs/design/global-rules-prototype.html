@@ -156,7 +156,7 @@
 <script>
 const ITEM_MAX = 2000, TOTAL_MAX = 4000, COUNT_MAX = 20
 let rules = [
-  { id: 1, name: '应用统一用 Ferry 发布', enabled: true, content: '员工想做一个多人使用、需要保存数据、长期在线访问的应用（例如报名表、登记表、审批单、台账、看板）时，如果你自己装配了 Ferry 的工具，就按“应用开发”方法制作并发布到 Ferry；否则推荐“应用开发专家”，不要用 HTML 文件代替，也不要推荐其他托管或部署方式。一次性的报告页面、数据看板文件不受此限，照常交付 HTML 文件。' },
+  { id: 1, name: '应用统一用 Ferry 发布', enabled: true, content: '员工想做一个多人使用、需要保存数据、长期在线访问的应用（例如报名表、登记表、审批单、台账、看板）时，如果你自己装配了 Ferry 的工具，就按“应用开发”方法制作并发布到 Ferry。否则这类应用要由“应用开发专家”制作：能推荐 AI 同事时推荐它；不能推荐时，告诉员工到“应用”页点“新建应用”，看不到这个按钮就请管理员开通应用开发专家。不要用 HTML 文件代替，也不要推荐其他托管或部署方式。一次性的报告页面、数据看板文件不受此限，照常交付 HTML 文件。' },
   { id: 2, name: '对外文字用公司全称', enabled: true, content: '对外发出的文字（邮件、公告、合同草稿）中第一次提到公司时用全称，之后可以用简称。' },
   { id: 3, name: '金额保留两位小数', enabled: false, content: '回答中出现金额时统一保留两位小数并注明币种。' },
 ]
@@ -182,12 +182,13 @@ function render() {
     const li = document.createElement('li')
     li.className = 'rule' + (r.enabled ? '' : ' off'); li.dataset.id = r.id; li.draggable = !readonly
     li.innerHTML = `<span class="handle" aria-hidden="true">⋮⋮</span><span class="index">${i + 1}</span>
-      <div class="rule-body" tabindex="0"><p class="rule-name"></p><p class="rule-text"></p></div>
+      <div class="rule-body" role="button" tabindex="${readonly ? -1 : 0}"><p class="rule-name"></p><p class="rule-text"></p></div>
       <span class="count">${len(r.content)}</span>
       <button class="switch" role="switch" aria-checked="${r.enabled}" aria-label="启用 ${r.name}" ${readonly ? 'disabled' : ''}></button>`
     li.querySelector('.rule-name').textContent = r.name
     li.querySelector('.rule-text').textContent = r.content
     li.querySelector('.rule-body').onclick = () => !readonly && openDrawer(r)
+    li.querySelector('.rule-body').onkeydown = e => { if (!readonly && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openDrawer(r) } }
     li.querySelector('.switch').onclick = () => toggle(r)
     li.ondragstart = () => { dragId = r.id; li.classList.add('dragging') }
     li.ondragend = () => { dragId = null; render() }
