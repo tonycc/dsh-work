@@ -15,11 +15,17 @@ self.addEventListener('install', () => {
 })
 
 self.addEventListener('activate', (event) => {
+  // 三步各自兜住失败：先注销（最要紧，之后不再接管页面），清缓存失败也照样重新加载页面。
+  // 重新加载会丢掉这些旧页面里还没发出的输入；它们运行的是旧版前端，不重新加载会继续出错。
   event.waitUntil((async () => {
-    const keys = await caches.keys()
-    await Promise.all(keys.map((key) => caches.delete(key)))
-    await self.registration.unregister()
-    const windows = await self.clients.matchAll({ type: 'window' })
+    await self.registration.unregister().catch(() => undefined)
+    try {
+      const keys = await caches.keys()
+      await Promise.all(keys.map((key) => caches.delete(key).catch(() => undefined)))
+    } catch {
+      // 缓存留着也不再被使用：Worker 已注销，没有谁再读它。
+    }
+    const windows = await self.clients.matchAll({ type: 'window' }).catch(() => [])
     await Promise.all(windows.map((client) => client.navigate(client.url).catch(() => undefined)))
   })())
 })
