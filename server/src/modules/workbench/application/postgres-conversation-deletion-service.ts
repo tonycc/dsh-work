@@ -16,8 +16,8 @@ export class PostgresConversationDeletionService implements ConversationDeletion
   }
 
   async removeRound(input: { userId: string; sessionId: string; messageId: string }): Promise<RemovedRoundResult> {
-    const { sessionId, removedMessageIds, title, sessionArchived } = await this.conversations.removeRound(input)
-    return { sessionId, removedMessageIds, title, sessionArchived }
+    const { sessionId, runId, removedMessageIds, title, sessionArchived } = await this.conversations.removeRound(input)
+    return { sessionId, runId, removedMessageIds, title, sessionArchived }
   }
 
   async removeAgentConversations(input: { userId: string; agentId: string }) {

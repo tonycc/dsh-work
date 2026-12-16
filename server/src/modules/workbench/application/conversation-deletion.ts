@@ -4,6 +4,8 @@
  */
 export interface RemovedRoundResult {
   sessionId: string
+  /** 这一轮的 Run；数据防护拦下、没有 Run 的提问为 null。 */
+  runId: string | null
   /** 本次标记删除的消息；为空表示这一轮此前已删除或对话已归档（幂等）。 */
   removedMessageIds: string[]
   /** 删除后的对话标题（删的是标题来源那一轮时换成剩下最早一轮的提问）。 */

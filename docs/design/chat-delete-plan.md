@@ -109,6 +109,7 @@
 
 - 写 `conversation_read_states.hidden_at = now()`（没有记录时新建，`last_read_at` 取 `now()`，移除视为已读）。
 - 对话列表：群组的最后一条消息时间（群内未删除的提问与回答）晚于 `hidden_at` 时照常显示，否则不显示；回来时按现有规则显示未读与“有人@我”。
+- 已知边界：消息时间与 `hidden_at` 都取事务开始时间，与移除同时提交的一条消息可能早于 `hidden_at`，这一条不会让群回来，也不计未读；之后的消息或本人打开群时照常回来。不为此加锁。
 - 本人打开这个群时回到列表（CD6）：不能依赖 `markRead`，前端只在列表里有这一行、且有未读或 @ 时才调用它，而移除的群不在列表里、移除时又已标为已读。改为前端打开群聊页面时，若对话列表里没有这一行，调用 `DELETE /api/workbench/v1/me/conversation-targets/group/:workspaceId/hide` 清除 `hidden_at`（幂等），再刷新列表。
 - 不影响成员身份、通知、@ 提醒与静音；被移出群组或群组归档后照现有规则不再出现。
 - 审计 `conversation_target.hide`。

@@ -51,7 +51,7 @@ export function registerConversationDeletionRoutes(
     const result = await store.removeRound({ userId: identity.userId, sessionId, messageId })
     if (result.removedMessageIds.length) {
       await audit(identity.userId, 'session.round.remove', sessionId,
-        `员工删除对话中的一轮（${result.removedMessageIds.length} 条消息）${result.sessionArchived ? '，对话随之移除' : ''}；逻辑删除，排障记录保留`,
+        `员工删除对话中的一轮（${result.runId ? `Run ${result.runId}` : `消息 ${messageId}`}，${result.removedMessageIds.length} 条消息）${result.sessionArchived ? '，对话随之移除' : ''}；逻辑删除，排障记录保留`,
         'session')
     }
     return envelope('workbench', result, adapter)

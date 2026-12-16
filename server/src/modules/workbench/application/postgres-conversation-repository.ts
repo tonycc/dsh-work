@@ -535,11 +535,11 @@ export class PostgresConversationRepository {
       if (!message) throw notFound('消息不存在')
       if (message.removed) return { ...unchanged, runId: message.runId }
 
-      // 标题来源：删除前最早一条未删除的提问。
+      // 标题来源：删除前最早一条未删除、未被拦下的提问（被拦下的提问从不做标题）。
       const [titleSource] = await transaction<{ id: string; content: string }[]>`
         select id, content from messages
          where tenant_id = ${tenantId} and session_id = ${sessionId}
-           and role = 'user' and removed_at is null
+           and role = 'user' and removed_at is null and not not_sent_to_model
          order by created_at, id limit 1
       `
 
@@ -619,6 +619,7 @@ export class PostgresConversationRepository {
       const workspaces = await transaction<{ id: string }[]>`
         select w.id from workspaces w
          where w.tenant_id = ${tenantId} and w.workspace_type = 'personal' and w.created_by = ${userId}
+           and w.status = 'active'
          order by w.id
          for update
       `

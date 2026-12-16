@@ -13,6 +13,8 @@ import type { SmokeRepository } from './smoke-repository.ts'
 export class MemoryConversationDeletionStore implements ConversationDeletionStore {
   private readonly repository: SmokeRepository
   private readonly targets: MemoryConversationTargetStore
+  /** 已删除的消息（进程内），再删同一轮按幂等成功。 */
+  private readonly removedMessageIds = new Set<string>()
 
   constructor(repository: SmokeRepository, targets: MemoryConversationTargetStore) {
     this.repository = repository
@@ -22,15 +24,21 @@ export class MemoryConversationDeletionStore implements ConversationDeletionStor
   async removeRound(input: { sessionId: string; messageId: string }): Promise<RemovedRoundResult> {
     const tasks = await this.repository.read('tasks')
     const session = tasks.filter(task => task.sessionId === input.sessionId)
-    if (!session.length) return { sessionId: input.sessionId, removedMessageIds: [], title: '', sessionArchived: true }
+    if (!session.length) return { sessionId: input.sessionId, runId: null, removedMessageIds: [], title: '', sessionArchived: true }
     const personal = new Set((await this.repository.read('workspaces')).filter(item => item.type === 'personal').map(item => item.id))
     if (!personal.has(session[0]!.workspaceId)) throw authorizationDenied('群组里的对话不能删除单轮')
     const round = session.find(task => task.messages.some(message => message.id === input.messageId))
-    if (!round) throw notFound('消息不存在')
+    if (!round) {
+      if (!this.removedMessageIds.has(input.messageId)) throw notFound('消息不存在')
+      return { sessionId: input.sessionId, runId: null, removedMessageIds: [], title: session.at(-1)!.title, sessionArchived: false }
+    }
     await this.repository.removeTasks(task => task.id === round.id)
+    for (const message of round.messages) this.removedMessageIds.add(message.id)
+    // 夹具按最近在前排列，剩下最早的一轮在末尾。
     const remaining = session.filter(task => task.id !== round.id)
     return {
       sessionId: input.sessionId,
+      runId: round.id,
       removedMessageIds: round.messages.map(message => message.id),
       title: remaining.at(-1)?.title ?? round.title,
       sessionArchived: remaining.length === 0,

@@ -119,6 +119,17 @@ test('被拦下的提问不拿来做标题；只剩被拦下的提问时不归�
   assert.equal(response.body.data.sessionArchived, false)
 })
 
+test('标题来源跳过被拦下的提问：删到只剩被拦下的提问前，标题不会停在已删除的提问上', async () => {
+  const s = await session('第一轮')
+  const first = await round(s.id, '第一轮')
+  await round(s.id, '被拦下 sk-xxxx', { blocked: true })
+  const third = await round(s.id, '第三轮')
+  assert.equal((await del(`/sessions/${s.id}/messages/${first.promptId}`)).body.data.title, '第三轮')
+  const response = await del(`/sessions/${s.id}/messages/${third.answerId}`)
+  assert.equal(response.body.data.title, '未发送的对话')
+  assert.equal((await sessionRow(s.id)).title, '未发送的对话')
+})
+
 test('没有 Run 的提问只删它自己；运行中的一轮拒绝；群组对话与他人对话拒绝', async () => {
   const s = await session('拦截')
   const kept = await round(s.id, '拦截')
