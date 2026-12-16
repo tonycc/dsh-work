@@ -218,6 +218,15 @@ describe('CollabAgentChat (S5c 单聊)', () => {
     expect((list(wrapper, 's-new').props('task') as TaskRun).id).toBe('r-earlier')
   })
 
+  it('rereads the conversation when the newest round goes and no earlier round is listed', async () => {
+    api.getAgentConversation.mockResolvedValue(conversation())
+    api.removeConversationRound.mockResolvedValue({ sessionId: 's-new', runId: 'r-new', removedMessageIds: ['r-new-q'], title: '本周库存', sessionArchived: false })
+    const wrapper = await mountChat()
+    api.getAgentConversation.mockClear()
+    await removeRound(wrapper, 's-new', 'r-new-q')
+    expect(api.getAgentConversation).toHaveBeenCalledTimes(1)
+  })
+
   it('removes the session once its last round is deleted and stops continuing it', async () => {
     api.getAgentConversation
       .mockResolvedValueOnce(conversation())

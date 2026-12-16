@@ -222,6 +222,29 @@ describe('CollabChatsView: 对话删除（CD-S2）', () => {
     wrapper.unmount()
   })
 
+  it('keeps the open chat when the deletion fails', async () => {
+    vi.mocked(workbenchApi.removeAgentConversations).mockRejectedValue(new Error('有一段对话还在运行，请先停止'))
+    const { wrapper, router } = await mountAt('/c/chats/agent/a1')
+    await remove(wrapper, targets[1]!)
+    expect(router.currentRoute.value.name).toBe('collab-agent-chat')
+    wrapper.unmount()
+  })
+
+  it('checks an opened group against the list again once the search is cleared', async () => {
+    const { wrapper, router } = await mountAt('/c/chats')
+    const { useCollabConversationStore } = await import('@/stores/collab-conversations')
+    const store = useCollabConversationStore()
+    vi.mocked(workbenchApi.listConversationTargets).mockResolvedValue({ items: [], nextCursor: null })
+    await store.load('采购')
+    await router.push('/c/chats/group/g-hidden')
+    await flushPromises()
+    expect(workbenchApi.setGroupHidden).not.toHaveBeenCalled()
+    await store.load('')
+    await flushPromises()
+    expect(workbenchApi.setGroupHidden).toHaveBeenCalledWith('g-hidden', false)
+    wrapper.unmount()
+  })
+
   it('greys out deleting an AI colleague that has a run in progress', async () => {
     vi.mocked(workbenchApi.listConversationTargets).mockResolvedValue({
       items: [structuredClone(targets[0]!), { ...structuredClone(targets[1]!), hasActiveRun: true }], nextCursor: null,

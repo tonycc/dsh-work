@@ -315,7 +315,8 @@ export const useTaskStore = defineStore('tasks', () => {
   async function removeRound(sessionId: string, messageId: string) {
     const current = generation
     const result = await workbenchApi.removeConversationRound(sessionId, messageId)
-    requireGeneration(current)
+    // 服务端已删除：账号在途中切换时不再改动新账号的列表，也不把成功报成失败。
+    if (current !== generation) return result
     const gone = (task: TaskRun) => task.sessionId === sessionId && (result.sessionArchived || task.id === result.runId)
     for (const task of tasks.value.filter(gone)) closeStream(task.id)
     tasks.value = tasks.value.filter(task => !gone(task))

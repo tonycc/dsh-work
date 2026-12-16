@@ -86,7 +86,6 @@ async function removeTarget(target: ConversationTarget) {
   } catch {
     return
   }
-  if (activeKey.value === `${target.type}:${target.id}`) await router.push({ name: 'collab-chats' })
   if (target.type === 'group') {
     restoredGroups.delete(target.id)
     if (pendingGroup.value === target.id) pendingGroup.value = ''
@@ -97,6 +96,8 @@ async function removeTarget(target: ConversationTarget) {
     notifyActionFailure(agent ? '删除' : '移除', agent ? `与“${target.name}”的对话` : `群组“${target.name}”`, cause)
     return
   }
+  // 成功后再关闭：失败时打开中的对话保持不动。打开中的群组已在核对之外（pendingGroup 只随打开变化）。
+  if (activeKey.value === `${target.type}:${target.id}`) await router.push({ name: 'collab-chats' })
   ElMessage.success(agent ? '已删除' : '已从对话列表移除')
 }
 
@@ -109,15 +110,16 @@ const restoredGroups = new Set<string>()
 /** 打开过、尚待与列表核对的群组：列表加载完之前就离开也照样核对。 */
 const pendingGroup = ref('')
 watch(groupId, (id) => { if (id) pendingGroup.value = id }, { immediate: true })
-watch([pendingGroup, () => conversations.loaded, () => conversations.loading], ([id, loaded, loading]) => {
+watch([pendingGroup, () => conversations.loaded, () => conversations.loading, () => conversations.query.trim()], ([id, loaded, loading, query]) => {
   if (!id || loading) return
   // 窄屏打开群组时列表不在页面上、可能尚未加载：先加载第一页再核对（启动时列表会被重置，所以跟着加载状态走）。
   if (!loaded) {
     if (!conversations.error) void conversations.load('')
     return
   }
+  // 搜索中的列表不全：清空搜索后再核对。
+  if (query) return
   pendingGroup.value = ''
-  if (conversations.query.trim()) return
   if (restoredGroups.has(id) || conversations.targets.some(item => item.type === 'group' && item.id === id)) return
   restoredGroups.add(id)
   void conversations.restoreGroup(id).catch(() => undefined)

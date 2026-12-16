@@ -230,8 +230,11 @@ async function removeRound(segment: AgentConversationSegment, message: ChatMessa
       : item)
   }
   const latestRunId = segments.value.find(item => item.sessionId === segment.sessionId)?.latestRun?.id
+  // 只有多轮对话带各轮列表：找不到剩下的一轮时（如只剩被拦下的提问）按服务端重取这一段。
+  const lostLatest = !result.sessionArchived && result.runId && segment.latestRun?.id === result.runId && !latestRunId
   try {
-    if (latestRunId) {
+    if (lostLatest) await reloadNewest()
+    else if (latestRunId) {
       detailedRuns.delete(latestRunId)
       await taskStore.refreshRun(latestRunId)
     }
