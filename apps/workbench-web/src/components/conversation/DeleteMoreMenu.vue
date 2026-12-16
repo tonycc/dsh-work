@@ -25,6 +25,7 @@ function onVisibleChange(visible: boolean) {
     trigger="click"
     placement="bottom-end"
     popper-class="delete-more-menu"
+    :persistent="false"
     @command="emit('delete')"
     @visible-change="onVisibleChange"
   >
