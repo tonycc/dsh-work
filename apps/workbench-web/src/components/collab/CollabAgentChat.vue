@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { ArrowLeft } from '@element-plus/icons-vue'
+import { ArrowLeft, Delete } from '@element-plus/icons-vue'
+import { ElMessageBox } from 'element-plus'
 
 import ArtifactPreviewPanel from '@/components/conversation/ArtifactPreviewPanel.vue'
 import RunComposer from '@/components/conversation/RunComposer.vue'
@@ -17,7 +18,9 @@ import { useCollabConversationStore } from '@/stores/collab-conversations'
 import { useContentStore } from '@/stores/content'
 import { useTaskStore } from '@/stores/tasks'
 import type { Artifact, AgentConversation, AgentConversationSegment, ChatMessage, TaskRun } from '@/types/domain'
+import { conversationRemovalNotice } from '@/utils/content-lifecycle'
 import { notifyActionFailure } from '@/utils/feedback'
+import { ACTIVE_RUN_STATUSES } from '@/utils/task-conversation-timeline'
 import '@/styles/conversation-thread.css'
 import KnowledgeBaseChips from '@/components/knowledge/KnowledgeBaseChips.vue'
 import KnowledgeBasePicker from '@/components/knowledge/KnowledgeBasePicker.vue'
@@ -37,7 +40,7 @@ const props = defineProps<{
   /** 从 Skill 广场“去对话”带来的 Skill（MODE-E2E-18）：发送时随新会话一起选用。 */
   skillId?: string
 }>()
-const emit = defineEmits<{ back: []; 'skill-cleared': []; 'open-agent': [agentId: string, sessionId: string] }>()
+const emit = defineEmits<{ back: []; 'skill-cleared': []; 'open-agent': [agentId: string, sessionId: string]; 'session-removed': [sessionId: string] }>()
 
 const taskStore = useTaskStore()
 const authStore = useAuthStore()
@@ -156,6 +159,8 @@ async function answerQuestions(prompt: string) {
   }
 }
 
+/** 预览中成果所在的会话：移除那段对话时一并关闭预览。 */
+const previewSessionId = ref<string | null>(null)
 watch(() => props.agentId, () => { previewArtifact.value = null })
 
 /** 只有续写目标那一段可以“继续修改”：引用只在同一会话内有效。 */
@@ -174,6 +179,44 @@ function canRetry(segment: AgentConversationSegment) {
 /** 复制的链接沿用 A 的对话地址（与模式无关，12.5），协作模式打开时再映射回单聊。 */
 function segmentLink(segment: AgentConversationSegment) {
   return new URL(`/conversations/${segment.latestRun?.id ?? segment.sessionId}`, window.location.origin).toString()
+}
+
+/** 仍有运行在途的会话不能移除（服务端同样拒绝）：先停止当前运行。 */
+function canRemove(segment: AgentConversationSegment) {
+  const status = segmentTask(segment)?.status ?? segment.latestRun?.status
+  return !removingSessionId.value && !(status && ACTIVE_RUN_STATUSES.includes(status))
+}
+
+const removingSessionId = ref<string | null>(null)
+
+/** 移除一段对话：与“历史对话”相同的逻辑移除（会话归档，文件与成果独立保留）。 */
+async function removeSegment(segment: AgentConversationSegment) {
+  try {
+    await ElMessageBox.confirm(conversationRemovalNotice, '移除对话？', { confirmButtonText: '移除对话', cancelButtonText: '取消' })
+  } catch {
+    return
+  }
+  const current = generation
+  removingSessionId.value = segment.sessionId
+  try {
+    await taskStore.deleteConversation(segment.sessionId)
+  } catch (cause) {
+    notifyActionFailure('移除对话', segment.title, cause)
+    return
+  } finally {
+    removingSessionId.value = null
+  }
+  if (current !== generation) return
+  segments.value = segments.value.filter(item => item.sessionId !== segment.sessionId)
+  if (previewSessionId.value === segment.sessionId) previewArtifact.value = null
+  emit('session-removed', segment.sessionId)
+  void conversations.refresh()
+  // 续写目标由服务端按仍有效的会话重新给出：移除的若是最近一段，下一条消息不能再续写它。
+  try {
+    await reloadNewest()
+  } catch (cause) {
+    notifyActionFailure('刷新对话', `与“${agent.value?.name ?? 'AI 同事'}”的对话`, cause, '稍后重试。')
+  }
 }
 
 function isOwn(message: ChatMessage) {
@@ -453,6 +496,16 @@ watch(() => latestTask.value?.messages.at(-1)?.content.length, (length, previous
                 <span aria-hidden="true"></span>
                 <span>{{ segmentLabel(segment) }}</span>
                 <span aria-hidden="true"></span>
+                <button
+                  type="button"
+                  class="collab-segment__remove"
+                  :aria-label="`移除对话：${segment.title}`"
+                  :title="canRemove(segment) ? '移除对话' : '运行中，停止后可移除'"
+                  :disabled="!canRemove(segment)"
+                  @click="removeSegment(segment)"
+                >
+                  <el-icon><Delete /></el-icon>
+                </button>
               </p>
               <RunMessageList
                 v-if="segmentTask(segment)"
@@ -463,7 +516,7 @@ watch(() => latestTask.value?.messages.at(-1)?.content.length, (length, previous
                 :can-retry="canRetry(segment)"
                 :referenced-file-ids="referencedArtifactFileIds"
                 :preview-key="previewKey"
-                @preview="previewArtifact = $event"
+                @preview="previewArtifact = $event; previewSessionId = segment.sessionId"
                 @download="download"
                 @continue-editing="continueEditing"
                 @copy-answer="copyAnswer"
@@ -669,6 +722,32 @@ watch(() => latestTask.value?.messages.at(-1)?.content.length, (length, previous
   height: 1px;
   flex: 1;
   background: var(--dsh-color-border);
+}
+
+.collab-segment__remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-left: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsh-color-muted);
+  cursor: pointer;
+}
+
+.collab-segment__remove:hover:not(:disabled),
+.collab-segment__remove:focus-visible {
+  background: var(--dsh-color-canvas);
+  color: var(--dsh-color-danger);
+}
+
+.collab-segment__remove:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
 }
 
 .collab-segment__empty {
