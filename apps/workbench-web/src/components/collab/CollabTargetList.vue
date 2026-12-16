@@ -96,7 +96,7 @@ function onPick(agentId: string) {
  * 删除时服务端仍会拒绝真正在运行的对话。
  */
 function recheckActiveRun(target: ConversationTarget) {
-  if (target.type === 'agent' && target.hasActiveRun) void store.refresh()
+  if (target.type === 'agent' && target.hasActiveRun) void store.recheckActiveRun(target.id)
 }
 </script>
 
