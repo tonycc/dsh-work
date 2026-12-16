@@ -189,7 +189,7 @@
 
   <script>
     const roundNotice = '提问和回答会一起删除，AI 同事之后也不再参考这轮内容。生成的文件仍在“我的文件”中。当前不提供恢复。'
-    const allNotice = count => `将删除与它的全部 ${count} 段对话，AI 同事之后也不再参考这些内容。生成的文件仍在“我的文件”中。当前不提供恢复。`
+    const allNotice = () => '与它的全部对话都会删除，AI 同事之后也不再参考这些内容。生成的文件仍在“我的文件”中。当前不提供恢复。'
 
     const initial = () => [
       { id: 'g-1', type: 'group', name: '供应链经营分析', avatar: '周林', preview: '[有人@我] 正在核对订单、生产工单和库存…', time: '08-28' },
@@ -375,7 +375,7 @@
           const agent = targets.find(target => target.id === item.dataset.deleteAgent)
           pending = { kind: 'agent', id: agent.id }
           document.getElementById('dialog-title').textContent = `删除与“${agent.name}”的全部对话？`
-          document.getElementById('dialog-text').textContent = allNotice(agent.segments.length)
+          document.getElementById('dialog-text').textContent = allNotice()
         }
         document.getElementById('confirm').textContent = pending.kind === 'group' ? '移除' : '删除'
         setTarget(selectorFor(item), true)
