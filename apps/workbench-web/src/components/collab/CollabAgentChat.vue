@@ -63,6 +63,7 @@ const loading = ref(false)
 const loadError = ref('')
 const loadingEarlier = ref(false)
 const segmentErrors = ref<Record<string, string>>({})
+const removingSessionId = ref<string | null>(null)
 const scroller = ref<HTMLElement>()
 let generation = 0
 
@@ -72,7 +73,14 @@ const agentProfile = computed(() => contentStore.agents.find(item => item.id ===
 useContainerPageTitle(() => agent.value?.name ?? agentProfile.value?.name)
 const displaySegments = computed(() => [...segments.value].reverse())
 const newestSegment = computed(() => segments.value[0])
-const continueSessionId = computed(() => conversation.value?.continueSessionId ?? null)
+/** 本页移除过的会话：先于服务端刷新生效，较早发出的刷新晚到时也不会把它们带回来或当作续写目标。 */
+const removedSessionIds = ref(new Set<string>())
+const continueSessionId = computed(() => {
+  const sessionId = conversation.value?.continueSessionId ?? null
+  return sessionId && !removedSessionIds.value.has(sessionId) ? sessionId : null
+})
+/** 发送请求在途：新运行尚未进入列表，这时不允许移除（否则可能续写到正在归档的会话）。 */
+const sending = ref(false)
 /**
  * 选用的 Skill 只在新会话创建时固定（与工作模式“新对话”同一入口），所以选用后发送总是开始新会话；
  * 员工可见的 Skill 中找不到时视为未选用。
@@ -184,10 +192,8 @@ function segmentLink(segment: AgentConversationSegment) {
 /** 仍有运行在途的会话不能移除（服务端同样拒绝）：先停止当前运行。 */
 function canRemove(segment: AgentConversationSegment) {
   const status = segmentTask(segment)?.status ?? segment.latestRun?.status
-  return !removingSessionId.value && !(status && ACTIVE_RUN_STATUSES.includes(status))
+  return !removingSessionId.value && !sending.value && !(status && ACTIVE_RUN_STATUSES.includes(status))
 }
-
-const removingSessionId = ref<string | null>(null)
 
 /** 移除一段对话：与“历史对话”相同的逻辑移除（会话归档，文件与成果独立保留）。 */
 async function removeSegment(segment: AgentConversationSegment) {
@@ -207,6 +213,7 @@ async function removeSegment(segment: AgentConversationSegment) {
     removingSessionId.value = null
   }
   if (current !== generation) return
+  removedSessionIds.value = new Set([...removedSessionIds.value, segment.sessionId])
   segments.value = segments.value.filter(item => item.sessionId !== segment.sessionId)
   if (previewSessionId.value === segment.sessionId) previewArtifact.value = null
   emit('session-removed', segment.sessionId)
@@ -297,10 +304,16 @@ async function load() {
   }
 }
 
+/** 去掉本页已移除的会话：移除前发出的请求可能晚到。 */
+function withoutRemoved(page: AgentConversation): AgentConversation {
+  if (!removedSessionIds.value.size) return page
+  return { ...page, items: page.items.filter(item => !removedSessionIds.value.has(item.sessionId)) }
+}
+
 /** 发送或重试后重取第一页：新会话与新执行出现在末尾，已展开的更早分段保留。 */
 async function reloadNewest() {
   const current = generation
-  const page = await workbenchApi.getAgentConversation(props.agentId)
+  const page = withoutRemoved(await workbenchApi.getAgentConversation(props.agentId))
   if (current !== generation) return
   const fresh = new Set(page.items.map(item => item.sessionId))
   const oldestFresh = page.items.at(-1)
@@ -320,7 +333,7 @@ async function loadEarlier() {
   const previousHeight = target?.scrollHeight ?? 0
   loadingEarlier.value = true
   try {
-    const page = await workbenchApi.getAgentConversation(props.agentId, nextCursor.value)
+    const page = withoutRemoved(await workbenchApi.getAgentConversation(props.agentId, nextCursor.value))
     if (current !== generation) return
     const known = new Set(segments.value.map(item => item.sessionId))
     const added = page.items.filter(item => !known.has(item.sessionId))
@@ -365,9 +378,11 @@ async function submit(payload: { prompt: string; files: File[]; workspaceId: str
   recommendationPrefill.value = ''
   skillPrefill.value = ''
   const references = referencedArtifacts.value.map(item => item.fileId)
+  sending.value = true
   try {
     const skill = selectedSkill.value
-    const sessionId = skill ? null : continueSessionId.value
+    // 正在移除的会话不再续写：移除确认后发送，开启新会话。
+    const sessionId = skill || continueSessionId.value === removingSessionId.value ? null : continueSessionId.value
     if (sessionId) {
       // 续写最近一段会话：与 A 的续写同一入口（POST /sessions/:id/runs）。
       const task = await taskStore.startRunWithSessionFiles(sessionId, {
@@ -406,6 +421,8 @@ async function submit(payload: { prompt: string; files: File[]; workspaceId: str
   } catch (cause) {
     if ((cause as { code?: string }).code === 'DATA_POLICY_BLOCKED') await reloadNewest().catch(() => undefined)
     notifyActionFailure('发送消息', `与“${agent.value?.name ?? 'AI 同事'}”的对话`, cause, '检查输入和附件后重试；已有对话内容不会丢失。')
+  } finally {
+    sending.value = false
   }
 }
 
