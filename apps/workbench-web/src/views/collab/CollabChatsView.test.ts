@@ -253,6 +253,11 @@ describe('CollabChatsView: 对话删除（CD-S2）', () => {
     const menus = wrapper.findAllComponents(DeleteMoreMenu)
     expect(menus.map(menu => menu.props('disabled'))).toEqual([false, true])
     expect(menus[1]!.props('label')).toBe('更多：库存助手')
+    // 运行结束后列表可能还标着运行中：打开“⋯”时重新核对。
+    vi.mocked(workbenchApi.listConversationTargets).mockResolvedValue({ items: structuredClone(targets), nextCursor: null })
+    menus[1]!.vm.$emit('open')
+    await flushPromises()
+    expect(wrapper.findAllComponents(DeleteMoreMenu).map(menu => menu.props('disabled'))).toEqual([false, false])
     wrapper.unmount()
   })
 })
