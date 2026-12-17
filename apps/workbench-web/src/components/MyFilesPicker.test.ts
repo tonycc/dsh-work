@@ -53,11 +53,43 @@ describe('对话中“从我的文件选择”', () => {
     await box(1).trigger('change')
     // 只剩 1 个名额：选中一个后，其余可引用文件也不能再选。
     expect(box(0).element.disabled).toBe(true)
-    expect(wrapper.text()).toContain('2 / 2')
+    expect(wrapper.text()).toContain('5 / 5')
 
     await wrapper.findAll('button').find(item => item.text() === '添加')!.trigger('click')
     expect(wrapper.emitted('confirm')).toEqual([[[{ fileId: '成果', name: '分析.xlsx', version: 2 }]]])
     expect(wrapper.emitted('update:open')).toEqual([[false]])
+  })
+
+  it('counts local uploads in the total, and lets binary results without extracted text be picked', async () => {
+    const { wrapper } = await mountPicker([
+      file('图表', { source: 'artifact', version: 1, name: '图表.png', parseStatus: 'not_parsed', canReference: true }),
+    ], { remaining: 3, referencedIds: [] })
+    expect(wrapper.text()).toContain('2 / 5')
+    const row = wrapper.get('li')
+    expect(row.text()).not.toContain('解析')
+    expect(row.get<HTMLInputElement>('input[type="checkbox"]').element.disabled).toBe(false)
+  })
+
+  it('keeps loaded files when 加载更多 fails and retries only the next page', async () => {
+    const list = vi.spyOn(workbenchApi, 'listPersonalFiles')
+      .mockResolvedValueOnce({ items: [file('a')], nextCursor: 'c2' })
+      .mockRejectedValueOnce(new Error('网络异常'))
+      .mockResolvedValueOnce({ items: [file('b')], nextCursor: null })
+    const wrapper = mount(MyFilesPicker, {
+      props: { open: true, remaining: 5, referencedIds: [] },
+      global: { plugins: [ElementPlus], stubs: { teleport: true } },
+    })
+    await flushPromises()
+    await wrapper.findAll('button').find(item => item.text() === '加载更多')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('li')).toHaveLength(1)
+    expect(wrapper.get('[role="alert"]').text()).toContain('网络异常')
+
+    await wrapper.findAll('button').find(item => item.text() === '重试')!.trigger('click')
+    await flushPromises()
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: 'c2' }))
+    expect(wrapper.findAll('li').map(item => item.text())).toEqual([expect.stringContaining('a.pdf'), expect.stringContaining('b.pdf')])
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 
   it('filters by source and keyword', async () => {

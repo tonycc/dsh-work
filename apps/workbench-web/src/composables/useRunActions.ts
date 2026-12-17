@@ -104,8 +104,9 @@ export function useRunActions(task: Ref<TaskRun | undefined>, options: {
   }
 
   // 引用只在当前会话内有效：切到其他会话时清空，避免把成果带进无关对话。
+  // 首次加载出会话（之前没有）不算切换：单聊输入框先于最近一轮出现，此时选的文件要保留。
   watch(() => task.value?.sessionId, (sessionId, previous) => {
-    if (sessionId !== previous) referencedArtifacts.value = []
+    if (previous !== undefined && sessionId !== previous) referencedArtifacts.value = []
   })
 
   return {

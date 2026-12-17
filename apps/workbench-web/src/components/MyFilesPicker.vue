@@ -12,7 +12,7 @@ import { personalFileSourceNames } from '@/utils/personal-files'
  * 只有可引用（安全检查通过且解析成功）的文件能选；数量受本轮剩余名额限制（与上传文件合计 5 个）。
  */
 const props = defineProps<{
-  /** 本轮还能再引用几个文件。 */
+  /** 本轮还能再引用几个文件（已扣除本机上传与已引用的文件）。 */
   remaining: number
   /** 已引用的文件，列表中显示为已选且不能取消。 */
   referencedIds: string[]
@@ -21,6 +21,7 @@ const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ confirm: [items: ReferencedArtifact[]] }>()
 
 type Source = PersonalFile['source'] | 'all'
+const maxFilesPerRound = 5
 const sources: Array<[Source, string]> = [['all', '全部'], ['material', '个人材料'], ['attachment', '对话附件'], ['artifact', '生成成果']]
 
 const source = ref<Source>('all')
@@ -29,6 +30,8 @@ const items = ref<PersonalFile[]>([])
 const nextCursor = ref<string | null>(null)
 const loading = ref(false)
 const error = ref('')
+/** 出错的是“加载更多”：保留已加载的文件，重试只重新加载下一页。 */
+const moreFailed = ref(false)
 const checked = ref<PersonalFile[]>([])
 let generation = 0
 let searchTimer: ReturnType<typeof setTimeout> | undefined
@@ -40,6 +43,7 @@ async function load(more = false) {
   const current = ++generation
   loading.value = true
   error.value = ''
+  moreFailed.value = false
   try {
     const page = await workbenchApi.listPersonalFiles({
       source: source.value, query: keyword.value.trim() || undefined, cursor: more ? nextCursor.value ?? undefined : undefined, limit: 30,
@@ -50,6 +54,7 @@ async function load(more = false) {
   } catch (cause) {
     if (current !== generation) return
     if (!more) items.value = []
+    moreFailed.value = more
     error.value = cause instanceof Error ? cause.message : '暂时无法读取我的文件，请重试'
   } finally {
     if (current === generation) loading.value = false
@@ -82,6 +87,7 @@ function toggle(file: PersonalFile) {
     : [...checked.value, file]
 }
 function note(file: PersonalFile) {
+  if (file.canReference) return ''
   if (file.scanStatus !== 'clean') return file.scanStatus === 'blocked' ? '未通过安全检查' : '安全检查中'
   if (file.parseStatus === 'failed') return '解析失败'
   if (!file.canReference) return '不支持引用'
@@ -101,7 +107,7 @@ function confirm() {
         <button v-for="[value, label] in sources" :key="value" type="button" :aria-pressed="source === value" @click="source = value">{{ label }}</button>
       </span>
     </div>
-    <p v-if="error" class="my-files-picker__error" role="alert">{{ error }} <el-button link type="primary" @click="load()">重试</el-button></p>
+    <p v-if="error && !moreFailed" class="my-files-picker__error" role="alert">{{ error }} <el-button link type="primary" @click="load()">重试</el-button></p>
     <el-skeleton v-else-if="loading && !items.length" :rows="4" animated />
     <el-empty v-else-if="!items.length" :description="keyword.trim() || source !== 'all' ? '没有匹配的文件' : '我的文件中还没有文件'" :image-size="64" />
     <ul v-else class="my-files-picker__list" aria-label="我的文件">
@@ -115,9 +121,10 @@ function confirm() {
         </label>
       </li>
     </ul>
-    <el-button v-if="nextCursor && items.length" class="my-files-picker__more" :loading="loading" @click="load(true)">加载更多</el-button>
+    <p v-if="error && moreFailed" class="my-files-picker__error" role="alert">{{ error }} <el-button link type="primary" @click="load(true)">重试</el-button></p>
+    <el-button v-else-if="nextCursor && items.length" class="my-files-picker__more" :loading="loading" @click="load(true)">加载更多</el-button>
     <template #footer>
-      <span class="my-files-picker__count">{{ referencedIds.length + checked.length }} / {{ referencedIds.length + remaining }}</span>
+      <span class="my-files-picker__count">{{ maxFilesPerRound - remaining + checked.length }} / {{ maxFilesPerRound }}</span>
       <el-button @click="open = false">取消</el-button>
       <el-button type="primary" :disabled="!checked.length" @click="confirm">添加</el-button>
     </template>
