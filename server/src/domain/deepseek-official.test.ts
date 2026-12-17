@@ -10,9 +10,10 @@ describe('联网搜索判定与搜索接口地址（数据防护方案 D12 补�
     assert.equal(supportsDeepSeekWebSearch({ baseUrl: 'not a url', modelKey: 'deepseek-v4-pro' }), false)
   })
 
-  it('路由地址去掉末尾 /v1 后接 /anthropic/v1/messages', () => {
+  it('官方地址固定；中转站地址去掉末尾 /v1 后接 /anthropic/v1/messages', () => {
     assert.equal(deepSeekSearchEndpoint('https://api.deepseek.com'), 'https://api.deepseek.com/anthropic/v1/messages')
     assert.equal(deepSeekSearchEndpoint('https://api.deepseek.com/v1'), 'https://api.deepseek.com/anthropic/v1/messages')
+    assert.equal(deepSeekSearchEndpoint('https://api.deepseek.com/beta'), 'https://api.deepseek.com/anthropic/v1/messages', '官方地址不随路径变化')
     assert.equal(deepSeekSearchEndpoint('http://relay.corp.example:8000/v1/'), 'http://relay.corp.example:8000/anthropic/v1/messages')
     assert.equal(deepSeekSearchEndpoint('https://relay.corp.example/deepseek'), 'https://relay.corp.example/deepseek/anthropic/v1/messages')
   })

@@ -34,11 +34,12 @@ export function supportsDeepSeekWebSearch(route: { baseUrl: string; modelKey: st
 }
 
 /**
- * Anthropic 兼容搜索接口地址：路由地址去掉末尾的 `/v1` 后接 `/anthropic/v1/messages`。
- * DeepSeek 官方为 `https://api.deepseek.com/anthropic/v1/messages`（DSH 插件默认值）。
+ * Anthropic 兼容搜索接口地址。DeepSeek 官方固定为 `https://api.deepseek.com/anthropic/v1/messages`
+ * （DSH 插件默认值，不随路由地址的路径变化）；其他（中转站）为路由地址去掉末尾的 `/v1` 后接 `/anthropic/v1/messages`。
  */
 export function deepSeekSearchEndpoint(baseUrl: string): string {
   const url = new URL(baseUrl)
+  if (isDeepSeekOfficialBaseUrl(baseUrl)) return `${url.protocol}//${url.host}/anthropic/v1/messages`
   const path = url.pathname.replace(/\/+$/, '').replace(/\/v1$/i, '')
   return `${url.protocol}//${url.host}${path}/anthropic/v1/messages`
 }
