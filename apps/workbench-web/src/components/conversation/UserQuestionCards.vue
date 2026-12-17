@@ -130,7 +130,7 @@ function submit() {
 .user-question__header { padding: 0 6px; border-radius: var(--dsh-radius-sm); background: var(--dsh-color-canvas); color: var(--dsh-color-muted); font-size: var(--dsh-font-size-badge); font-weight: 500; line-height: 20px; }
 .user-question__options { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 8px; }
 .user-question__option { position: relative; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; min-width: 0; min-height: 44px; padding: 10px 36px 10px 12px; border: 1px solid var(--dsh-color-border); border-radius: var(--dsh-radius-sm); background: var(--dsh-color-panel); color: var(--dsh-color-ink); font: inherit; text-align: left; cursor: pointer; transition: border-color 0.15s, background-color 0.15s; }
-.user-question__option:hover:not(:disabled) { border-color: var(--dsh-color-brand); background: var(--dsh-color-canvas); }
+.user-question__option:hover:not(:disabled, .is-selected) { border-color: var(--dsh-color-brand); background: var(--dsh-color-canvas); }
 .user-question__option:focus-visible { outline: 2px solid var(--dsh-color-brand-dark); outline-offset: 2px; }
 .user-question__option.is-selected { border-color: var(--dsh-color-brand); background: var(--dsh-color-brand-soft); }
 .user-question__option:disabled { cursor: default; }
@@ -144,6 +144,5 @@ function submit() {
 .user-question__option:disabled .user-question__mark { display: none; }
 .user-question__option.is-selected .user-question__mark { border-color: var(--dsh-color-brand); box-shadow: inset 0 0 0 3px var(--dsh-color-panel); background: var(--dsh-color-brand); }
 .user-question__option.is-selected .user-question__mark.is-multi { box-shadow: none; background: var(--dsh-color-brand) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.2 6.8 11 12 5.5' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px no-repeat; }
-.user-question__custom :deep(.el-input__wrapper) { box-shadow: 0 0 0 1px var(--dsh-color-border) inset; }
-.user-questions__submit { align-self: flex-end; min-height: 36px; }
+.user-questions__submit { align-self: flex-end; min-height: 40px; }
 </style>
