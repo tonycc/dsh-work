@@ -34,9 +34,6 @@ import type { ObjectStorage } from '../../../domain/object-storage.ts'
 import { assertRealWorkspaceDirectory } from '../../../infrastructure/storage/workspace-directory.ts'
 import { formatMonthDayTimeZh } from '../../../domain/date-format.ts'
 
-/** 执行容器可直接挂载原件的成果类型（运行时挂载与成果 canReference 同一口径，见 runtime-input-files）。 */
-const runtimeMountableArtifactTypes: readonly string[] = ['xlsx', 'docx', 'pptx', 'pdf', 'png', 'jpg']
-
 const allowedExtensions = new Set(['.pdf', '.docx', '.xlsx', '.csv', '.txt', '.md'])
 
 interface FileRow {
@@ -672,19 +669,19 @@ export class PostgresContentService {
     const rows = await this.database<Array<{
       id: string; name: string; mimeType: string; sizeBytes: number; createdAt: Date; cursorAt: string;
       source: PersonalFileSource; sessionId: string | null; sourceSessionState: 'active' | 'removed' | null;
-      artifactId: string | null; artifactType: string | null; version: number | null; scanStatus: string; parseStatus: string
+      artifactId: string | null; version: number | null; scanStatus: string; parseStatus: string
     }>>`
       select f.id, f.original_name as name, f.mime_type as "mimeType", f.size_bytes as "sizeBytes",
              f.created_at as "createdAt", to_char(f.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "cursorAt",
              case when result.id is not null then 'artifact' when f.session_id is not null then 'attachment' else 'material' end as source,
              f.session_id as "sessionId", case when s.status = 'active' then 'active' when s.id is not null then 'removed' else null end as "sourceSessionState",
-             result.id as "artifactId", result.artifact_type as "artifactType", result.version_no as version, f.scan_status as "scanStatus",
+             result.id as "artifactId", result.version_no as version, f.scan_status as "scanStatus",
              coalesce(extraction.status, 'not_parsed') as "parseStatus"
         from file_objects f
         join workspaces w on w.tenant_id = f.tenant_id and w.id = f.workspace_id
         left join sessions s on s.tenant_id = f.tenant_id and s.id = f.session_id and s.workspace_id = f.workspace_id
         left join lateral (
-          select a.id, a.artifact_type, av.version_no from artifact_versions av
+          select a.id, av.version_no from artifact_versions av
           join artifacts a on a.tenant_id = av.tenant_id and a.id = av.artifact_id
            where av.tenant_id = f.tenant_id and av.file_object_id = f.id
              and a.workspace_id = w.id and a.session_id = f.session_id
@@ -708,11 +705,7 @@ export class PostgresContentService {
       id: row.id, name: row.name, type: extname(row.name).slice(1).toUpperCase() || 'FILE', size: formatSize(Number(row.sizeBytes)),
       createdAt: row.createdAt.toISOString(), source: row.source, sessionId: row.sessionId, sourceSessionState: row.sourceSessionState,
       artifactId: row.artifactId, version: row.version, scanStatus: row.scanStatus, parseStatus: row.parseStatus,
-      canDownload: row.scanStatus === 'clean',
-      // 与对话中成果的 canReference、运行时挂载同一口径：执行容器可挂载原件的二进制成果不要求解析文本。
-      canReference: row.scanStatus === 'clean' && (row.parseStatus === 'succeeded'
-        || (row.artifactType !== null && runtimeMountableArtifactTypes.includes(row.artifactType))),
-      removable: true,
+      canDownload: row.scanStatus === 'clean', canReference: row.scanStatus === 'clean' && row.parseStatus === 'succeeded', removable: true,
     }))
     const last = rows[Math.min(rows.length, limit) - 1]
     return { items, nextCursor: rows.length > limit && last ? Buffer.from(JSON.stringify({ at: last.cursorAt, id: last.id })).toString('base64url') : null }

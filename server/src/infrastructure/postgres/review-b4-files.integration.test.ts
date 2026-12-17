@@ -99,23 +99,3 @@ test('file pagination keeps distinct objects inside one millisecond', async () =
   } while (cursor)
   assert.deepEqual(seen, ids.reverse())
 })
-test('binary results the runtime can mount stay referable without extracted text, like 继续修改', async () => {
-  const s = await f.conversations.createSession({userId:'U00001',title:'B4二进制成果'})
-  const runId = await f.run(s.id)
-  async function result(name: string, type: string) {
-    const file = await f.content.storeSessionFile(s.id,name,'text/plain',Buffer.from('binary result fixture'),'U00001')
-    await f.db.client`delete from file_extractions where file_id=${file.id}`
-    const artifactId='artifact-'+randomUUID()
-    await f.db.client`insert into artifacts(id,tenant_id,workspace_id,session_id,name,artifact_type,created_by)
-      values(${artifactId},${testTenant},${s.workspaceId},${s.id},${name},${type},'U00001')`
-    await f.db.client`insert into artifact_versions(id,tenant_id,artifact_id,version_no,file_object_id,source_run_id)
-      values(${randomUUID()},${testTenant},${artifactId},1,${file.id},${runId})`
-    return file.id
-  }
-  const chart = await result('B4-图表.txt','png'), note = await result('B4-说明.txt','text')
-  const page = await f.api('/files?query=B4-'+encodeURIComponent('图表'))
-  const items = [...page.body.data.items, ...(await f.api('/files?query='+encodeURIComponent('B4-说明'))).body.data.items]
-  const byId = new Map(items.map((x:{id:string;canReference:boolean;parseStatus:string})=>[x.id,x]))
-  assert.equal(byId.get(chart)?.parseStatus,'not_parsed');assert.equal(byId.get(chart)?.canReference,true)
-  assert.equal(byId.get(note)?.canReference,false)
-})
