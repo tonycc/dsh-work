@@ -9,5 +9,5 @@ export const personalContentPolicy = Object.freeze({
   restoreRemovedConversation: false,
   physicalDeletion: false,
   retentionDays: null,
-  notice: '移除的对话不再显示，生成的文件仍在“我的文件”中；移除的文件不能再下载或使用。移除后不能恢复。账号停用后无法访问，内容不自动转交。',
+  notice: '移除的对话不再显示，其中的文件仍在“我的文件”或群组中；移除的文件不能再下载或使用。移除后不能恢复。账号停用后无法访问，内容不自动转交。',
 })

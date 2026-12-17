@@ -54,3 +54,17 @@ it('history uses Session identity, preserves team labels, and does not expose a 
   expect(state.push).toHaveBeenCalledWith('/sessions/s');expect(wrapper.findAll('button[aria-label^="移除对话："]')).toHaveLength(1)
   wrapper.unmount()
 })
+it('files distinguish parse failure, pending scan and blocked scan', async () => {
+  const base={type:'TXT',size:'1 KB',source:'material',canDownload:true,removable:true,createdAt:'2026-09-18T00:00:00Z'}
+  vi.mocked(workbenchApi.listPersonalFiles).mockResolvedValue({items:[
+    {...base,id:'p',name:'解析.txt',scanStatus:'clean',parseStatus:'failed'},
+    {...base,id:'w',name:'检查中.txt',scanStatus:'pending',parseStatus:'not_parsed',canDownload:false},
+    {...base,id:'b',name:'拦截.txt',scanStatus:'blocked',parseStatus:'not_parsed',canDownload:false},
+  ] as never,nextCursor:null})
+  const wrapper=render(MyFilesView);await flushPromises()
+  const rows=wrapper.findAll('li')
+  expect(rows[0]!.text()).toContain('解析失败');expect(rows[0]!.text()).not.toContain('安全检查')
+  expect(rows[1]!.text()).toContain('安全检查中');expect(rows[1]!.find('.file-copy__warning').exists()).toBe(false)
+  expect(rows[2]!.get('.file-copy__warning').text()).toBe('未通过安全检查');expect(rows[2]!.text()).not.toContain('解析失败')
+  wrapper.unmount()
+})
