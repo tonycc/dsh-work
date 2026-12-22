@@ -166,6 +166,7 @@ import { RequestError, invalidRequest } from './domain/request-errors.ts'
 import { LocalObjectStorage } from './infrastructure/storage/local-object-storage.ts'
 import { validateRequestOrigin } from './modules/identity/request-security.ts'
 import { PostgresErrorRecordsService } from './modules/observability/postgres-error-records-service.ts'
+import { closeInOrder, startShutdownDeadlines } from './shutdown.ts'
 import { installProcessFailureHandlers, mcpOAuthFailureRecord, serverFailureRecord, speechFailureRecord } from './modules/observability/server-failure-records.ts'
 import { runtimeFailureRecord } from './modules/observability/runtime-failure-records.ts'
 import { createSourceMapStackResolver } from './modules/observability/source-map-resolver.ts'
@@ -192,7 +193,7 @@ const releaseVersion = serverPackage.releaseVersion ?? null
 const host = process.env.DSH_WORK_SERVER_HOST ?? '127.0.0.1'
 /** 停机时进行中的普通请求的宽限；之后强制断开剩余连接（主要是 SSE 长连接），让收尾得以执行。 */
 const SHUTDOWN_CONNECTION_GRACE_MS = 2_000
-/** 停机时等待数据库连接池结束的上限；之后强制断开。数据库无响应或有连接未归还时，end() 不限时会一直等。 */
+/** 最后一步等待连接池结束的上限；之后强制断开。仍有查询未完成或连接未归还时，end() 不限时会一直等。 */
 const SHUTDOWN_DATABASE_TIMEOUT_SECONDS = 5
 
 async function start() {
@@ -1029,29 +1030,26 @@ async function start() {
   })
 
   const shutdown = async () => {
+    startShutdownDeadlines(database)
     // 已升级的 WebSocket 不会被 closeAllConnections() 断开，也会让 server.close() 的回调一直等：先关语音会话（最多 1 秒）。
     await Promise.race([speechStream.closeAll(), new Promise(resolve => setTimeout(resolve, 1_000).unref())])
       .catch(error => console.error('speech shutdown failed', error instanceof Error ? error.message : 'unknown'))
     server.close(() => {
-      void (async () => {
-        if (dingtalkDepartureTimer) clearInterval(dingtalkDepartureTimer)
-        if (memoryProposalSweep) clearInterval(memoryProposalSweep)
-        if (notificationRetentionSweep) clearInterval(notificationRetentionSweep)
-        await notificationRetentionRun
-        clearInterval(errorRetentionSweep)
-        if (androidReleaseSync) clearInterval(androidReleaseSync)
-        await errorRetentionRun
-        if (workspaceSweep) clearInterval(workspaceSweep)
-        if (automationSweep) await automationSweep.close()
-        if (revocationSweep) await revocationSweep.close()
-        persistentWait?.close()
-        await orchestration.close()
-        await modelGateway?.stop()
-        extractionExecutor?.close()
-        attemptContainers?.close()
-        await database.end({ timeout: SHUTDOWN_DATABASE_TIMEOUT_SECONDS })
-        process.exit(0)
-      })()
+      for (const timer of [
+        dingtalkDepartureTimer, memoryProposalSweep, notificationRetentionSweep, errorRetentionSweep, androidReleaseSync, workspaceSweep,
+      ]) if (timer) clearInterval(timer)
+      void closeInOrder([
+        ['notification retention', () => notificationRetentionRun],
+        ['error record retention', () => errorRetentionRun],
+        ['automation sweep', () => automationSweep?.close()],
+        ['revocation sweep', () => revocationSweep?.close()],
+        ['persistent wait', () => persistentWait?.close()],
+        ['orchestration', () => orchestration.close()],
+        ['model gateway', () => modelGateway?.stop()],
+        ['extraction executor', () => extractionExecutor?.close()],
+        ['attempt containers', () => attemptContainers?.close()],
+        ['database', () => database.end({ timeout: SHUTDOWN_DATABASE_TIMEOUT_SECONDS })],
+      ]).then(() => process.exit(0))
     })
     // server.close() 只在所有连接结束后回调，而实时推送（SSE）长连接不会自己结束：只要有人开着页面，
     // 上面的收尾就不会执行，直到 launchd 超时强杀。空闲连接立即关闭，给进行中的普通请求留宽限后强制断开。
