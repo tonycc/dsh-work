@@ -4,6 +4,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  postgres@3.4.9: 7d930ae181def52521ab564db3ded2203b40d8b9d0259bf7d0c556da55d74e09
+
 importers:
 
   .:
@@ -192,7 +195,7 @@ importers:
         version: 0.8.3
       postgres:
         specifier: ^3.4.9
-        version: 3.4.9
+        version: 3.4.9(patch_hash=7d930ae181def52521ab564db3ded2203b40d8b9d0259bf7d0c556da55d74e09)
       ws:
         specifier: 8.21.3
         version: 8.21.3
@@ -3546,7 +3549,7 @@ snapshots:
       picocolors: 1.1.1
       source-map-js: 1.2.1
 
-  postgres@3.4.9: {}
+  postgres@3.4.9(patch_hash=7d930ae181def52521ab564db3ded2203b40d8b9d0259bf7d0c556da55d74e09): {}
 
   prelude-ls@1.2.1: {}
 
