@@ -20,9 +20,10 @@
   </dict>
   <key>ProcessType</key>
   <string>Background</string>
-  <!-- Without it launchd kills the server 5 seconds after SIGTERM, before its shutdown can finish. -->
+  <!-- Seconds from SIGTERM to SIGKILL. The system default is only a few seconds, less than the server's
+       shutdown can take. Keep it below DSH_WORK_LAUNCHD_UNLOAD_WAIT_SECONDS (default 30). -->
   <key>ExitTimeOut</key>
-  <integer>20</integer>
+  <integer>25</integer>
   <key>ThrottleInterval</key>
   <integer>10</integer>
   <key>StandardOutPath</key>

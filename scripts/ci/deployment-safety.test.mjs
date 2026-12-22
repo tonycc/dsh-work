@@ -281,12 +281,13 @@ exit 0
   assert.equal(launchctlCalled, false, 'backup entered maintenance before validating off-host storage')
 }
 
-// launchd kills a stopping job after 5 seconds unless the plist says otherwise; the server's own shutdown
-// limits add up to more than that. The scripts must in turn wait longer than launchd does.
+// Without ExitTimeOut launchd kills a stopping job after a system default (5 seconds where checked). The
+// server's own shutdown limits add up to about 17: speech sessions 1, open requests 2, scheduler lock 3,
+// running tasks 6 and the database pool 5. The scripts must in turn wait longer than launchd does.
 {
   const plist = await readFile(join(projectRoot, 'deploy/launchd/com.company.dsh-work.server.plist.template'), 'utf8')
   const exitTimeout = Number(plist.match(/<key>ExitTimeOut<\/key>\s*<integer>(\d+)<\/integer>/)?.[1])
-  assert.ok(exitTimeout >= 15, 'the server needs time to finish its shutdown before launchd kills it')
+  assert.ok(exitTimeout >= 18, 'the server needs time to finish its shutdown before launchd kills it')
   for (const script of ['install-launchd.sh', 'launchd-job.sh']) {
     const source = await readFile(join(projectRoot, 'scripts/deploy', script), 'utf8')
     const unloadWait = Number(source.match(/DSH_WORK_LAUNCHD_UNLOAD_WAIT_SECONDS:-(\d+)/)?.[1])
