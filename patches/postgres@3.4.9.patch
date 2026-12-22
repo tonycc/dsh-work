@@ -93,7 +93,7 @@ index 1b1cccde43b4570d5d071d6ffaab2669b3c2065a..fd2d67b9f1f380db6284edc64b4cddce
  
        initial && !initial.reserve && execute(initial)
 diff --git a/src/index.js b/src/index.js
-index c7fba3dace20173f4cb13f3f138bb6d213b43683..101b34068d5cb6074cbf55ddd7038a76b9a8eb55 100644
+index c7fba3dace20173f4cb13f3f138bb6d213b43683..91f0a42ef6c7e2185a52ebb0b14ec3993d360563 100644
 --- a/src/index.js
 +++ b/src/index.js
 @@ -205,26 +205,42 @@ function Postgres(a, b) {
@@ -173,7 +173,21 @@ index c7fba3dace20173f4cb13f3f138bb6d213b43683..101b34068d5cb6074cbf55ddd7038a76
          c.queue === full
            ? queries.push(q)
            : c.execute(q) || move(c, full)
-@@ -420,10 +447,16 @@ function Postgres(a, b) {
+@@ -383,6 +410,13 @@ function Postgres(a, b) {
+ 
+   async function destroy(resolve) {
+     await Promise.all(connections.map(c => c.terminate()))
++    // dsh-work: a peer that never answers does not close the socket either, so transactions and
++    // reservations (with the statements they still queue) must end here, not in onclose()
++    const destroyed = Errors.connection('CONNECTION_DESTROYED', options)
++    connections.forEach(c => {
++      c.reserved && c.reserved.closed && c.reserved.closed(destroyed)
++      c.onclose && (c.onclose(destroyed), c.onclose = null)
++    })
+     while (queries.length)
+       queries.shift().reject(Errors.connection('CONNECTION_DESTROYED', options))
+     resolve()
+@@ -420,10 +454,16 @@ function Postgres(a, b) {
  
    function onclose(c, e) {
      move(c, closed)
