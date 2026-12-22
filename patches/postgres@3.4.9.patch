@@ -1,8 +1,16 @@
 diff --git a/src/connection.js b/src/connection.js
-index 1b1cccde43b4570d5d071d6ffaab2669b3c2065a..df32f25dcb15fe2922c867f534a617cc0af86fe3 100644
+index 1b1cccde43b4570d5d071d6ffaab2669b3c2065a..fd2d67b9f1f380db6284edc64b4cddce088986ba 100644
 --- a/src/connection.js
 +++ b/src/connection.js
-@@ -252,6 +252,11 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
+@@ -118,6 +118,7 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
+     execute,
+     cancel,
+     end,
++    release,
+     count: 0,
+     id
+   }
+@@ -252,6 +253,11 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
    }
  
    function nextWrite(fn) {
@@ -14,7 +22,25 @@ index 1b1cccde43b4570d5d071d6ffaab2669b3c2065a..df32f25dcb15fe2922c867f534a617cc
      const x = socket.write(chunk, fn)
      nextWriteTimer !== null && clearImmediate(nextWriteTimer)
      chunk = nextWriteTimer = null
-@@ -438,6 +443,8 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
+@@ -419,6 +425,17 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
+     )
+   }
+ 
++  // dsh-work: end() only takes note while the connection is reserved (max_lifetime, or the pool is
++  // closing), so it has to be finished on release. A statement in flight ends it in ReadyForQuery.
++  function release() {
++    if (!ending)
++      return false
++
++    onend(connection)
++    !initial && !query && sent.length === 0 && terminate()
++    return true
++  }
++
+   function terminate() {
+     terminated = true
+     if (stream || query || initial || sent.length)
+@@ -438,6 +455,8 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
      remaining = 0
      incomings = null
      clearImmediate(nextWriteTimer)
@@ -23,7 +49,7 @@ index 1b1cccde43b4570d5d071d6ffaab2669b3c2065a..df32f25dcb15fe2922c867f534a617cc
      socket.removeListener('data', data)
      socket.removeListener('connect', connected)
      idleTimer.cancel()
-@@ -447,14 +454,29 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
+@@ -447,14 +466,29 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
      socket.removeAllListeners()
      socket = null
  
@@ -55,7 +81,7 @@ index 1b1cccde43b4570d5d071d6ffaab2669b3c2065a..df32f25dcb15fe2922c867f534a617cc
    }
  
    /* Handlers */
-@@ -561,7 +583,9 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
+@@ -561,7 +595,9 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
  
        if (needsTypes) {
          initial.reserve && (initial = null)
@@ -67,10 +93,10 @@ index 1b1cccde43b4570d5d071d6ffaab2669b3c2065a..df32f25dcb15fe2922c867f534a617cc
  
        initial && !initial.reserve && execute(initial)
 diff --git a/src/index.js b/src/index.js
-index c7fba3dace20173f4cb13f3f138bb6d213b43683..794bf912828e56230c221f80e88f603d352822c8 100644
+index c7fba3dace20173f4cb13f3f138bb6d213b43683..101b34068d5cb6074cbf55ddd7038a76b9a8eb55 100644
 --- a/src/index.js
 +++ b/src/index.js
-@@ -205,19 +205,31 @@ function Postgres(a, b) {
+@@ -205,26 +205,42 @@ function Postgres(a, b) {
      const c = open.length
        ? open.shift()
        : await new Promise((resolve, reject) => {
@@ -100,10 +126,13 @@ index c7fba3dace20173f4cb13f3f138bb6d213b43683..794bf912828e56230c221f80e88f603d
      sql.release = () => {
 +      if (closedError)
 +        return
++      // dsh-work: from here on the connection belongs to the pool, or is being finished
++      closedError = Errors.generic('CONNECTION_RELEASED', 'a reserved connection cannot be used after release()')
        c.reserved = null
-       onopen(c)
+-      onopen(c)
++      c.release() || onopen(c)
      }
-@@ -225,6 +237,8 @@ function Postgres(a, b) {
+ 
      return sql
  
      function handler(q) {
@@ -112,7 +141,7 @@ index c7fba3dace20173f4cb13f3f138bb6d213b43683..794bf912828e56230c221f80e88f603d
        c.queue === full
          ? queue.push(q)
          : c.execute(q) || move(c, full)
-@@ -237,12 +251,21 @@ function Postgres(a, b) {
+@@ -237,12 +253,21 @@ function Postgres(a, b) {
      let savepoints = 0
        , connection
        , prepare = null
@@ -135,7 +164,7 @@ index c7fba3dace20173f4cb13f3f138bb6d213b43683..794bf912828e56230c221f80e88f603d
        ])
      } catch (error) {
        throw error
-@@ -290,6 +313,8 @@ function Postgres(a, b) {
+@@ -290,6 +315,8 @@ function Postgres(a, b) {
  
        function handler(q) {
          q.catch(e => uncaughtError || (uncaughtError = e))
@@ -144,7 +173,7 @@ index c7fba3dace20173f4cb13f3f138bb6d213b43683..794bf912828e56230c221f80e88f603d
          c.queue === full
            ? queries.push(q)
            : c.execute(q) || move(c, full)
-@@ -420,10 +445,16 @@ function Postgres(a, b) {
+@@ -420,10 +447,16 @@ function Postgres(a, b) {
  
    function onclose(c, e) {
      move(c, closed)

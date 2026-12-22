@@ -276,8 +276,9 @@ export class AutomationTriggerSweep {
    * 释放调度锁并把连接归还连接池。直接在锁连接上解锁，不先经连接池确认是否仍持锁：连接池占满或数据库
    * 短暂不可用时确认不了，而保留连接不归还，database.end() 就会一直等它。
    * - 解锁成功才归还：一次释放本会话累计持有的全部 advisory lock，防止任何重入计数残留把锁泄漏给池化会话。
-   * - 解锁失败或超时都不归还：会话已断开时锁随之消亡，连接由 postgres.js 收回；会话仍在时锁可能还在，
-   *   由停机流程限时结束连接池（main.ts）来断开会话。
+   * - 解锁失败不归还：会话已断开时锁随之消亡，连接由 postgres.js 收回；会话仍在时锁可能还在，由停机流程
+   *   限时结束连接池（main.ts）来断开会话。
+   * - 超时只是不再等待：之后若解锁成功，连接仍会归还；一直没有回应时，同样由停机流程断开会话。
    */
   private async releaseOwnerLock({ connection }: OwnerSession): Promise<void> {
     let timer: NodeJS.Timeout | undefined

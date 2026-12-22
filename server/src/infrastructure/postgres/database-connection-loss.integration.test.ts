@@ -10,6 +10,8 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 
+import postgres, { type ReservedSql } from 'postgres'
+
 import { createDatabase, type DatabaseClient } from './database.ts'
 import { DroppableProxy, lostSession, proxiedDatabaseUrl } from './test-connection-proxy.ts'
 import { createThrowawayDatabase, type ThrowawayDatabase } from './test-database.ts'
@@ -184,6 +186,69 @@ describe('数据库断线时只影响当前语句，不影响进程', () => {
     })
     const rows = await throwaway.client`select note from connection_loss where note in ('first-half', 'second-half')`
     assert.deepEqual(rows.map(row => row.note), [])
+  })
+
+  /** 保留连接达到使用寿命（max_lifetime）：驱动要等它归还后才能关闭。 */
+  async function withAgedReservation(run: (database: DatabaseClient, connection: ReservedSql, pid: number) => Promise<void>) {
+    const database = postgres(proxiedUrl, { max: 1, max_lifetime: 1, onnotice: () => undefined })
+    try {
+      const connection = await database.reserve()
+      const [session] = await connection<{ pid: number }[]>`select pg_backend_pid() as pid`
+      await sleep(1_100)
+      await run(database, connection, session!.pid)
+    } finally {
+      await within('关闭连接池', database.end())
+    }
+  }
+
+  test('保留连接超过使用寿命后归还：随即关闭，end() 不会一直等', async () => {
+    await withAgedReservation(async (_database, connection) => {
+      await connection`select 1`
+      connection.release()
+    })
+  })
+
+  test('保留连接超过使用寿命后归还：之后与排队的查询改用新连接', async () => {
+    await withAgedReservation(async (database, connection, pid) => {
+      const queued = database<{ pid: number }[]>`select pg_backend_pid() as pid`.then(rows => rows[0]!.pid)
+      // 查询在下一个微任务才交给连接池；等它排上队再归还。
+      await sleep(20)
+      connection.release()
+      assert.notEqual(await within('排队的查询', queued), pid)
+      const [next] = await within('之后的查询', database<{ pid: number }[]>`select pg_backend_pid() as pid`)
+      assert.notEqual(next!.pid, pid)
+    })
+  })
+
+  test('保留连接超过使用寿命、归还时语句仍在执行：语句完成后才关闭', async () => {
+    await withAgedReservation(async (_database, connection) => {
+      const running = connection<{ ok: number }[]>`select 1 as ok from pg_sleep(0.2)`.then(rows => rows[0]!.ok)
+      await sleep(50)
+      connection.release()
+      assert.equal(await within('执行中的语句', running), 1)
+    })
+  })
+
+  test('保留连接归还后再使用或重复归还：语句报错，不影响连接池', async () => {
+    const misuse = async (database: DatabaseClient, connection: ReservedSql) => {
+      connection.release()
+      await sleep(50)
+      await assert.rejects(within('归还后的语句', Promise.resolve(connection`select 1`)), { code: 'CONNECTION_RELEASED' })
+      connection.release()
+      for (const label of ['下一条查询', '再下一条查询']) await within(label, Promise.resolve(database`select 1`), 2_000)
+    }
+    await withAgedReservation(misuse)
+    await withPool(1, async database => { await misuse(database, await database.reserve()) })
+  })
+
+  test('停机开始后才归还保留连接：end() 随即结束', async () => {
+    const database = createDatabase({ url: proxiedUrl, maxConnections: 2 })
+    const connection = await database.reserve()
+    const closing = database.end()
+    await sleep(50)
+    await connection`select 1`
+    connection.release()
+    await within('关闭连接池', closing, 2_000)
   })
 
   test('停机等待期间断线：end() 随连接中断结束，不会一直等', async () => {

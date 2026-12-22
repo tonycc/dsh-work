@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  postgres@3.4.9: 87067b676890a104acc9ee19ec16479ba62c8a006ef34731741f2d092e6e6e1d
+  postgres@3.4.9: 22b9fe9871f2fcf2cc7a0e0f6e7b6945f1d4c5e6f8cb9bfcd8e3b0c8f31fb3fc
 
 importers:
 
@@ -195,7 +195,7 @@ importers:
         version: 0.8.3
       postgres:
         specifier: ^3.4.9
-        version: 3.4.9(patch_hash=87067b676890a104acc9ee19ec16479ba62c8a006ef34731741f2d092e6e6e1d)
+        version: 3.4.9(patch_hash=22b9fe9871f2fcf2cc7a0e0f6e7b6945f1d4c5e6f8cb9bfcd8e3b0c8f31fb3fc)
       ws:
         specifier: 8.21.3
         version: 8.21.3
@@ -3550,7 +3550,7 @@ snapshots:
       picocolors: 1.1.1
       source-map-js: 1.2.1
 
-  postgres@3.4.9(patch_hash=87067b676890a104acc9ee19ec16479ba62c8a006ef34731741f2d092e6e6e1d): {}
+  postgres@3.4.9(patch_hash=22b9fe9871f2fcf2cc7a0e0f6e7b6945f1d4c5e6f8cb9bfcd8e3b0c8f31fb3fc): {}
 
   prelude-ls@1.2.1: {}
 
