@@ -9,6 +9,7 @@ export class DroppableProxy {
   private readonly pairs = new Set<{ client: Socket; upstream: Socket }>()
   private readonly server
   private trap: { text: string; how: Interruption; skip: number; delivered: boolean } | undefined
+  private stallText: string | undefined
   private refuseNext = false
   readonly target: { host: string; port: number }
 
@@ -24,6 +25,10 @@ export class DroppableProxy {
       const pair = { client, upstream }
       this.pairs.add(pair)
       client.on('data', chunk => {
+        if (this.stallText && chunk.includes(this.stallText)) {
+          this.stallText = undefined
+          return
+        }
         if (this.trap && chunk.includes(this.trap.text) && this.trap.skip-- <= 0) {
           const { how, delivered } = this.trap
           this.trap = undefined
@@ -56,6 +61,15 @@ export class DroppableProxy {
    */
   interruptWhenSent(text: string, how: Interruption, { skip = 0, delivered = false } = {}): void {
     this.trap = { text, how, skip, delivered }
+  }
+
+  /** 客户端发出包含该文本的报文时丢弃它而不断开连接（只触发一次），用来模拟数据库迟迟不回应。 */
+  stallWhenSent(text: string): void {
+    this.stallText = text
+  }
+
+  get stalled(): boolean {
+    return this.stallText === undefined
   }
 
   /** 下一条新连接在建立时被重置。 */

@@ -192,6 +192,8 @@ const releaseVersion = serverPackage.releaseVersion ?? null
 const host = process.env.DSH_WORK_SERVER_HOST ?? '127.0.0.1'
 /** 停机时进行中的普通请求的宽限；之后强制断开剩余连接（主要是 SSE 长连接），让收尾得以执行。 */
 const SHUTDOWN_CONNECTION_GRACE_MS = 2_000
+/** 停机时等待数据库连接池结束的上限；之后强制断开。数据库无响应或有连接未归还时，end() 不限时会一直等。 */
+const SHUTDOWN_DATABASE_TIMEOUT_SECONDS = 5
 
 async function start() {
   const databaseUrl = process.env.DSH_WORK_DATABASE_URL
@@ -1047,7 +1049,7 @@ async function start() {
         await modelGateway?.stop()
         extractionExecutor?.close()
         attemptContainers?.close()
-        await database.end()
+        await database.end({ timeout: SHUTDOWN_DATABASE_TIMEOUT_SECONDS })
         process.exit(0)
       })()
     })

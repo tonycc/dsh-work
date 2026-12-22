@@ -22,7 +22,8 @@ import type {
 } from '../../modules/runtime/runtime-types.ts'
 import { PostgresContentService } from '../../modules/workbench/application/postgres-content-service.ts'
 import { PostgresConversationRepository } from '../../modules/workbench/application/postgres-conversation-repository.ts'
-import type { DatabaseClient } from './database.ts'
+import { createDatabase, type DatabaseClient } from './database.ts'
+import { proxiedDatabaseUrl, type DroppableProxy } from './test-connection-proxy.ts'
 import { createThrowawayDatabase, type ThrowawayDatabase } from './test-database.ts'
 import { testAttemptManifest } from './test-attempt-manifest.ts'
 import { LocalObjectStorage } from '../storage/local-object-storage.ts'
@@ -843,6 +844,115 @@ test('调度锁检查查询出错时保留锁连接，下一轮恢复扫描', as
     await probe.close()
   }
   assert.equal(await sweepLockHolderPid(), null, 'close() releases the lock')
+})
+
+/**
+ * 停机场景：扫描使用经过代理的独立连接池，锁连接由它持有。用例失败时 `end()` 可能永远不返回，
+ * 因此收尾直接结束持锁会话，避免锁留给后面的用例。
+ */
+async function withStoppingSweep(run: (context: {
+  probe: AutomationTriggerSweep
+  pool: DatabaseClient
+  proxy: DroppableProxy
+  failPoolQueries: () => void
+}) => Promise<void>) {
+  const { proxy, url } = await proxiedDatabaseUrl(throwaway.url)
+  const pool = createDatabase({ url, maxConnections: 2 })
+  let failing = false
+  // 只让连接池上的直接查询失败；reserve() 与保留连接照常工作。
+  const flakyPool = new Proxy(pool, {
+    apply(target, thisArg, args) {
+      return failing ? Promise.reject(new Error('simulated pool failure')) : Reflect.apply(target, thisArg, args)
+    },
+  })
+  const probe = new AutomationTriggerSweep(flakyPool, automations, service, defaultAutomationConfig)
+  try {
+    assert.equal(await probe.start(), true)
+    await run({ probe, pool, proxy, failPoolQueries: () => { failing = true } })
+  } finally {
+    await proxy.close()
+    const holder = await sweepLockHolderPid()
+    if (holder) await database`select pg_terminate_backend(${holder})`
+    await waitFor(async () => (await sweepLockHolderPid()) === null)
+  }
+}
+
+async function within(label: string, promise: Promise<unknown>, milliseconds: number) {
+  let timer: NodeJS.Timeout | undefined
+  try {
+    await Promise.race([promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label}：${milliseconds} ms 内没有结束`)), milliseconds)
+    })])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function assertAnotherSweepTakesOver() {
+  const successor = new AutomationTriggerSweep(database, automations, service, defaultAutomationConfig)
+  try {
+    assert.equal(await successor.start(), true, 'another sweep takes the owner lock')
+  } finally {
+    await successor.close()
+  }
+}
+
+test('停机时连接池查询全部失败、锁连接仍活着：close() 释放锁，连接池能正常结束', async () => {
+  await withStoppingSweep(async ({ probe, pool, failPoolQueries }) => {
+    failPoolQueries()
+    await within('close()', probe.close(), 5_000)
+    // 必须在 end() 之前确认：连接池结束会断开会话，锁总会随之释放。
+    await assertAnotherSweepTakesOver()
+    await within('关闭连接池', pool.end(), 3_000)
+  })
+})
+
+test('停机时连接池被占满：close() 不排队等连接，锁立即释放', async () => {
+  await withStoppingSweep(async ({ probe, pool }) => {
+    const occupied = await pool.reserve()
+    await occupied`select 1`
+    await within('close()', probe.close(), 2_000)
+    await assertAnotherSweepTakesOver()
+    await occupied.release()
+    await within('关闭连接池', pool.end(), 3_000)
+  })
+})
+
+test('停机时锁连接已断开：close() 不报错，连接池能正常结束', async () => {
+  await withStoppingSweep(async ({ probe, pool, proxy }) => {
+    proxy.dropAll('fin')
+    await waitFor(async () => (await sweepLockHolderPid()) === null)
+    await within('close()', probe.close(), 5_000)
+    await assertAnotherSweepTakesOver()
+    await within('关闭连接池', pool.end(), 3_000)
+  })
+})
+
+test('停机时数据库对解锁没有回应：close() 按时返回，连接池限时结束后锁被释放', async () => {
+  await withStoppingSweep(async ({ probe, pool, proxy }) => {
+    proxy.stallWhenSent('pg_advisory_unlock_all')
+    await within('close()', probe.close(), 5_000)
+    assert.ok(proxy.stalled, 'the unlock statement was sent and never answered')
+    // 与 main.ts 停机相同：限时结束连接池，断开仍在等回应的锁连接。
+    await within('关闭连接池', pool.end({ timeout: 1 }), 3_000)
+    await waitFor(async () => (await sweepLockHolderPid()) === null)
+    await assertAnotherSweepTakesOver()
+  })
+})
+
+test('停机与扫描同时进行：锁已由 close() 释放时，进行中的扫描不再重新取锁', async t => {
+  await withStoppingSweep(async ({ probe, pool }) => {
+    const occupied = await pool.reserve()
+    const reserve = t.mock.method(pool, 'reserve')
+    // 确认锁的查询在排队，close() 先释放锁；随后该查询得到“锁已不在”。
+    const pass = probe.tick()
+    await within('close()', probe.close(), 2_000)
+    await occupied.release()
+    await within('进行中的扫描', pass, 5_000)
+    assert.equal(reserve.mock.callCount(), 0, 'the in-flight pass does not compete for the lock again')
+    assert.equal(await sweepLockHolderPid(), null)
+    await within('关闭连接池', pool.end(), 3_000)
+  })
 })
 
 async function waitFor(condition: () => Promise<boolean>, timeoutMs = 5000) {
