@@ -7,87 +7,12 @@
  * 因此这里每条用例都同时断言“进程级没有异常”。
  */
 import assert from 'node:assert/strict'
-import { createServer, connect, type AddressInfo, type Socket } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import { createDatabase, type DatabaseClient } from './database.ts'
+import { DroppableProxy, lostSession, proxiedDatabaseUrl } from './test-connection-proxy.ts'
 import { createThrowawayDatabase, type ThrowawayDatabase } from './test-database.ts'
-
-type Interruption = 'fin' | 'rst' | 'fatal'
-
-/** 本机 TCP 代理：测试通过它切断连接，不影响数据库本身。 */
-class DroppableProxy {
-  private readonly pairs = new Set<{ client: Socket; upstream: Socket }>()
-  private readonly server
-  /** 见到客户端发出包含该文本的报文时，按给定方式中断这条连接（只触发一次）。 */
-  private trap: { text: string; how: Interruption } | undefined
-  readonly target: { host: string; port: number }
-
-  constructor(target: { host: string; port: number }) {
-    this.target = target
-    this.server = createServer(client => {
-      const upstream = connect(target.port, target.host)
-      const pair = { client, upstream }
-      this.pairs.add(pair)
-      client.on('data', chunk => {
-        if (this.trap && chunk.includes(this.trap.text)) {
-          const { how } = this.trap
-          this.trap = undefined
-          this.interrupt(pair, how)
-          return
-        }
-        upstream.write(chunk)
-      })
-      upstream.on('data', chunk => { if (!client.destroyed) client.write(chunk) })
-      client.on('error', () => upstream.destroy())
-      upstream.on('error', () => client.destroy())
-      client.on('close', () => { this.pairs.delete(pair); upstream.destroy() })
-      upstream.on('close', () => client.end())
-    })
-  }
-
-  async listen(): Promise<number> {
-    await new Promise<void>(resolve => this.server.listen(0, '127.0.0.1', resolve))
-    return (this.server.address() as AddressInfo).port
-  }
-
-  dropAll(how: Interruption): void {
-    for (const pair of [...this.pairs]) this.interrupt(pair, how)
-  }
-
-  interruptWhenSent(text: string, how: Interruption): void {
-    this.trap = { text, how }
-  }
-
-  get trapped(): boolean {
-    return this.trap === undefined
-  }
-
-  async close(): Promise<void> {
-    for (const { client, upstream } of this.pairs) { client.destroy(); upstream.destroy() }
-    await new Promise<void>(resolve => this.server.close(() => resolve()))
-  }
-
-  private interrupt({ client, upstream }: { client: Socket; upstream: Socket }, how: Interruption): void {
-    upstream.removeAllListeners('data')
-    if (how === 'rst') client.resetAndDestroy()
-    else if (how === 'fatal') client.end(fatalShutdown())
-    else client.end()
-    upstream.destroy()
-  }
-}
-
-/** PostgreSQL 关闭时发给每个会话的 `FATAL 57P01`。 */
-function fatalShutdown(): Buffer {
-  const fields = Buffer.from('SFATAL\0VFATAL\0C57P01\0Mterminating connection due to administrator command\0\0')
-  const header = Buffer.alloc(5)
-  header.write('E')
-  header.writeInt32BE(fields.length + 4, 1)
-  return Buffer.concat([header, fields])
-}
-
-const lostSession = new Set(['CONNECTION_CLOSED', 'CONNECTION_DESTROYED', 'ECONNRESET', 'EPIPE', '57P01'])
 
 async function within<T>(label: string, promise: Promise<T>, milliseconds = 5_000): Promise<T> {
   const deadline = new AbortController()
@@ -116,11 +41,7 @@ describe('数据库断线时只影响当前语句，不影响进程', () => {
   before(async () => {
     throwaway = await createThrowawayDatabase({ namePrefix: 'dsh_work_connection_loss_test', migrate: false })
     await throwaway.client`create table connection_loss (note text primary key)`
-    const url = new URL(throwaway.url)
-    proxy = new DroppableProxy({ host: url.hostname, port: Number(url.port || 5432) })
-    url.hostname = '127.0.0.1'
-    url.port = String(await proxy.listen())
-    proxiedUrl = url.toString()
+    ;({ proxy, url: proxiedUrl } = await proxiedDatabaseUrl(throwaway.url))
   })
 
   after(async () => {
@@ -196,7 +117,53 @@ describe('数据库断线时只影响当前语句，不影响进程', () => {
         assert.deepEqual(row?.tags, ['a', 'b'])
       })
     })
+
+    test(`连接池占满时排队的 reserve() 遇到断线（${how}）：取得新连接，归还后连接池可用`, async () => {
+      await withPool(1, async database => {
+        const busy = rejectsAsLostSession('占用连接的查询', Promise.resolve(database`select pg_sleep(5)`))
+        await sleep(50)
+        const waiting = database.reserve()
+        await sleep(20)
+        proxy.dropAll(how)
+        await busy
+        const reserved = await within('排队的 reserve()', waiting)
+        const [row] = await within('保留连接上的语句', Promise.resolve(reserved<{ ok: number }[]>`select 1 as ok`))
+        assert.equal(row?.ok, 1)
+        reserved.release()
+      })
+    })
+
+    test(`首个 reserve() 在读取数组类型时断线（${how}）：取得重连后的连接`, async () => {
+      await withPool(1, async database => {
+        proxy.interruptWhenSent('pg_catalog.pg_type', how)
+        const reserved = await within('首个 reserve()', database.reserve())
+        assert.ok(proxy.trapped, '应当在读取数组类型时中断')
+        await within('保留连接上的语句', Promise.resolve(reserved`select 1`))
+        reserved.release()
+      })
+    })
   }
+
+  test('reserve() 建立连接失败：以连接中断拒绝，之后的重连不会把连接交给已失败的等待者', async () => {
+    await withPool(1, async database => {
+      await database`select 1`
+      const busy = rejectsAsLostSession('占用连接的查询', Promise.resolve(database`select pg_sleep(5)`))
+      await sleep(50)
+      const waiting = database.reserve()
+      await sleep(20)
+      proxy.refuseNextConnection()
+      proxy.dropAll('fin')
+      await busy
+      await rejectsAsLostSession('排队的 reserve()', waiting)
+    })
+  })
+
+  test('连接池的首个 reserve() 建立连接失败：之后的查询仍能取得连接', async () => {
+    await withPool(1, async database => {
+      proxy.refuseNextConnection()
+      await rejectsAsLostSession('首个 reserve()', database.reserve())
+    })
+  })
 
   test('事务断线后连接池已为其他调用方重连：后续写入不会脱离事务单独提交', async () => {
     await withPool(1, async database => {

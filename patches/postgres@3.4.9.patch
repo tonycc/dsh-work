@@ -67,10 +67,17 @@ index 1b1cccde43b4570d5d071d6ffaab2669b3c2065a..df32f25dcb15fe2922c867f534a617cc
  
        initial && !initial.reserve && execute(initial)
 diff --git a/src/index.js b/src/index.js
-index c7fba3dace20173f4cb13f3f138bb6d213b43683..09d270df4d1831d60603e1de4a9443b3ee94cdae 100644
+index c7fba3dace20173f4cb13f3f138bb6d213b43683..794bf912828e56230c221f80e88f603d352822c8 100644
 --- a/src/index.js
 +++ b/src/index.js
-@@ -210,14 +210,25 @@ function Postgres(a, b) {
+@@ -205,19 +205,31 @@ function Postgres(a, b) {
+     const c = open.length
+       ? open.shift()
+       : await new Promise((resolve, reject) => {
+-        const query = { reserve: resolve, reject }
++        // dsh-work: a rejected waiter must leave the queue, or a later connection is handed to it and lost
++        const query = { reserve: resolve, reject: e => (queries.remove(query), reject(e)) }
+         queries.push(query)
          closed.length && connect(closed.shift(), query)
        })
  
@@ -96,7 +103,7 @@ index c7fba3dace20173f4cb13f3f138bb6d213b43683..09d270df4d1831d60603e1de4a9443b3
        c.reserved = null
        onopen(c)
      }
-@@ -225,6 +236,8 @@ function Postgres(a, b) {
+@@ -225,6 +237,8 @@ function Postgres(a, b) {
      return sql
  
      function handler(q) {
@@ -105,7 +112,7 @@ index c7fba3dace20173f4cb13f3f138bb6d213b43683..09d270df4d1831d60603e1de4a9443b3
        c.queue === full
          ? queue.push(q)
          : c.execute(q) || move(c, full)
-@@ -237,12 +250,21 @@ function Postgres(a, b) {
+@@ -237,12 +251,21 @@ function Postgres(a, b) {
      let savepoints = 0
        , connection
        , prepare = null
@@ -128,7 +135,7 @@ index c7fba3dace20173f4cb13f3f138bb6d213b43683..09d270df4d1831d60603e1de4a9443b3
        ])
      } catch (error) {
        throw error
-@@ -290,6 +312,8 @@ function Postgres(a, b) {
+@@ -290,6 +313,8 @@ function Postgres(a, b) {
  
        function handler(q) {
          q.catch(e => uncaughtError || (uncaughtError = e))
@@ -137,7 +144,7 @@ index c7fba3dace20173f4cb13f3f138bb6d213b43683..09d270df4d1831d60603e1de4a9443b3
          c.queue === full
            ? queries.push(q)
            : c.execute(q) || move(c, full)
-@@ -420,6 +444,7 @@ function Postgres(a, b) {
+@@ -420,10 +445,16 @@ function Postgres(a, b) {
  
    function onclose(c, e) {
      move(c, closed)
@@ -145,3 +152,13 @@ index c7fba3dace20173f4cb13f3f138bb6d213b43683..09d270df4d1831d60603e1de4a9443b3
      c.reserved = null
      c.onclose && (c.onclose(e), c.onclose = null)
      options.onclose && options.onclose(c.id)
+-    queries.length && connect(c, queries.shift())
++    if (queries.length) {
++      const query = queries.shift()
++      // dsh-work: reserve() waiters are served by onopen from the queue; connecting only triggers it
++      query.reserve && queries.push(query)
++      connect(c, query)
++    }
+   }
+ }
+ 
