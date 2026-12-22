@@ -93,10 +93,10 @@ index 1b1cccde43b4570d5d071d6ffaab2669b3c2065a..fd2d67b9f1f380db6284edc64b4cddce
  
        initial && !initial.reserve && execute(initial)
 diff --git a/src/index.js b/src/index.js
-index c7fba3dace20173f4cb13f3f138bb6d213b43683..94bdb654085095386459136d2957165260da0600 100644
+index c7fba3dace20173f4cb13f3f138bb6d213b43683..101b34068d5cb6074cbf55ddd7038a76b9a8eb55 100644
 --- a/src/index.js
 +++ b/src/index.js
-@@ -205,26 +205,40 @@ function Postgres(a, b) {
+@@ -205,26 +205,42 @@ function Postgres(a, b) {
      const c = open.length
        ? open.shift()
        : await new Promise((resolve, reject) => {
@@ -126,6 +126,8 @@ index c7fba3dace20173f4cb13f3f138bb6d213b43683..94bdb654085095386459136d29571652
      sql.release = () => {
 +      if (closedError)
 +        return
++      // dsh-work: from here on the connection belongs to the pool, or is being finished
++      closedError = Errors.generic('CONNECTION_RELEASED', 'a reserved connection cannot be used after release()')
        c.reserved = null
 -      onopen(c)
 +      c.release() || onopen(c)
@@ -139,7 +141,7 @@ index c7fba3dace20173f4cb13f3f138bb6d213b43683..94bdb654085095386459136d29571652
        c.queue === full
          ? queue.push(q)
          : c.execute(q) || move(c, full)
-@@ -237,12 +251,21 @@ function Postgres(a, b) {
+@@ -237,12 +253,21 @@ function Postgres(a, b) {
      let savepoints = 0
        , connection
        , prepare = null
@@ -162,7 +164,7 @@ index c7fba3dace20173f4cb13f3f138bb6d213b43683..94bdb654085095386459136d29571652
        ])
      } catch (error) {
        throw error
-@@ -290,6 +313,8 @@ function Postgres(a, b) {
+@@ -290,6 +315,8 @@ function Postgres(a, b) {
  
        function handler(q) {
          q.catch(e => uncaughtError || (uncaughtError = e))
@@ -171,7 +173,7 @@ index c7fba3dace20173f4cb13f3f138bb6d213b43683..94bdb654085095386459136d29571652
          c.queue === full
            ? queries.push(q)
            : c.execute(q) || move(c, full)
-@@ -420,10 +445,16 @@ function Postgres(a, b) {
+@@ -420,10 +447,16 @@ function Postgres(a, b) {
  
    function onclose(c, e) {
      move(c, closed)

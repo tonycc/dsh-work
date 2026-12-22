@@ -211,6 +211,8 @@ describe('数据库断线时只影响当前语句，不影响进程', () => {
   test('保留连接超过使用寿命后归还：之后与排队的查询改用新连接', async () => {
     await withAgedReservation(async (database, connection, pid) => {
       const queued = database<{ pid: number }[]>`select pg_backend_pid() as pid`.then(rows => rows[0]!.pid)
+      // 查询在下一个微任务才交给连接池；等它排上队再归还。
+      await sleep(20)
       connection.release()
       assert.notEqual(await within('排队的查询', queued), pid)
       const [next] = await within('之后的查询', database<{ pid: number }[]>`select pg_backend_pid() as pid`)
@@ -225,6 +227,18 @@ describe('数据库断线时只影响当前语句，不影响进程', () => {
       connection.release()
       assert.equal(await within('执行中的语句', running), 1)
     })
+  })
+
+  test('保留连接归还后再使用或重复归还：语句报错，不影响连接池', async () => {
+    const misuse = async (database: DatabaseClient, connection: ReservedSql) => {
+      connection.release()
+      await sleep(50)
+      await assert.rejects(within('归还后的语句', Promise.resolve(connection`select 1`)), { code: 'CONNECTION_RELEASED' })
+      connection.release()
+      for (const label of ['下一条查询', '再下一条查询']) await within(label, Promise.resolve(database`select 1`), 2_000)
+    }
+    await withAgedReservation(misuse)
+    await withPool(1, async database => { await misuse(database, await database.reserve()) })
   })
 
   test('停机开始后才归还保留连接：end() 随即结束', async () => {
