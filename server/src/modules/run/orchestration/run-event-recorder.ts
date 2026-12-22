@@ -1,9 +1,10 @@
 import type { AttemptModelUsageLine } from '../model-usage-meter-port.ts'
 import type { RuntimeEvent, RuntimeManifest } from '../../runtime/runtime-types.ts'
-import type { JsonObject, RunRecord, StoredRunEvent } from '../run-types.ts'
+import type { AttemptState, JsonObject, RunRecord, StoredRunEvent } from '../run-types.ts'
 import type { AttemptBudget } from './attempt-budget.ts'
 import { tenantId, type OrchestrationDependencies } from './orchestration-dependencies.ts'
 import { isRunTerminalState } from '../run-state-machine.ts'
+import { ConnectionLossRetry, isConnectionLoss } from '../../../infrastructure/postgres/connection-loss-retry.ts'
 import { stripCitationFooters } from '../../../domain/citation-footer.ts'
 
 /** Events that change state, messages or budget; deltas and tool progress are log-only. */
@@ -17,9 +18,15 @@ const CONSEQUENTIAL_EVENTS = new Set([
  */
 const EVENTS_WITH_SIDE_EFFECTS = new Set([...CONSEQUENTIAL_EVENTS, 'approval.resolved'])
 
+/** 终态事件写入后 Attempt 应处的状态。 */
+const TERMINAL_STATES: Readonly<Record<string, AttemptState>> = {
+  'run.completed': 'succeeded', 'run.failed': 'failed', 'run.cancelled': 'cancelled',
+}
+
 /**
  * Persists Runtime events first, then applies their consequences: Run/Attempt state,
  * assistant messages with citations, budget settlement, model usage, and audit. Events of one Run are written strictly in order.
+ * When the database connection is lost the event is applied again from the start once it is back, so every write here must be repeatable.
  */
 export class RunEventRecorder {
   private readonly eventWrites = new Map<string, Promise<void>>()
@@ -28,6 +35,7 @@ export class RunEventRecorder {
   private readonly modelOutputs = new Map<string, string>()
   private readonly deps: OrchestrationDependencies
   private readonly budget: AttemptBudget
+  private readonly retry = new ConnectionLossRetry()
 
   constructor(deps: OrchestrationDependencies, budget: AttemptBudget) {
     this.deps = deps
@@ -55,6 +63,11 @@ export class RunEventRecorder {
     this.modelOutputs.delete(attemptId)
   }
 
+  /** Service shutdown: pending writes get one more try, but no longer wait for the database to return. */
+  stopRetrying(): void {
+    this.retry.stop()
+  }
+
   /** Waits for every pending event write (service shutdown). */
   async drain(): Promise<void> {
     await Promise.all(this.eventWrites.values())
@@ -63,7 +76,8 @@ export class RunEventRecorder {
   /** Queues a Runtime event; writes for one Run are applied strictly in order. */
   record(run: RunRecord, event: RuntimeEvent) {
     const previous = this.eventWrites.get(run.id) ?? Promise.resolve()
-    const next = previous.then(() => this.persistEvent(run, event)).catch((error: unknown) => {
+    const progress = { applying: false }
+    const next = previous.then(() => this.retry.run(`写入 ${event.event_type}（${run.id}）`, () => this.persistEvent(run, event, progress))).catch((error: unknown) => {
       console.error('persist runtime event failed', error)
     })
     this.eventWrites.set(run.id, next)
@@ -72,20 +86,23 @@ export class RunEventRecorder {
   /**
    * A consequential event for an Attempt that is no longer current, or that the platform
    * already ended (revoked authorization, system cancel, timeout, restart convergence).
+   * `applying`: an earlier try got as far as applying this event, so finding the Attempt in
+   * the state this very event leads to is that try's own work, not a late arrival.
    */
-  private async isLateEvent(run: RunRecord, event: RuntimeEvent): Promise<boolean> {
+  private async isLateEvent(run: RunRecord, event: RuntimeEvent, applying: boolean): Promise<boolean> {
     const eventRun = await this.deps.runs.getRun(tenantId, run.id)
     if (eventRun?.currentAttemptId !== event.attempt_id) return true
     if (!CONSEQUENTIAL_EVENTS.has(event.event_type)) return false
     const attempt = await this.deps.runs.getAttempt(tenantId, event.attempt_id)
-    return Boolean(attempt && isRunTerminalState(attempt.status))
+    if (!attempt || !isRunTerminalState(attempt.status)) return false
+    return !(applying && attempt.status === TERMINAL_STATES[event.event_type])
   }
 
-  private async persistEvent(run: RunRecord, event: RuntimeEvent) {
+  private async persistEvent(run: RunRecord, event: RuntimeEvent, progress: { applying: boolean }) {
     // Late events stay in the event log, marked `late` so projections and the live stream
     // skip them: a run.completed arriving after the platform failed the Attempt must not
     // read as success.
-    const markedLate = CONSEQUENTIAL_EVENTS.has(event.event_type) && await this.isLateEvent(run, event)
+    const markedLate = CONSEQUENTIAL_EVENTS.has(event.event_type) && await this.isLateEvent(run, event, progress.applying)
     const stored: StoredRunEvent = {
       id: event.event_id,
       tenantId,
@@ -102,11 +119,17 @@ export class RunEventRecorder {
     // A late event has no consequences: no answer appended to the conversation, no budget
     // settlement, no state change. Checked again after the write: the Attempt may have
     // ended meanwhile, and then the stored event is marked late too.
-    if (markedLate || !EVENTS_WITH_SIDE_EFFECTS.has(event.event_type)) return
-    if (await this.isLateEvent(run, event)) {
+    if (markedLate) {
+      // An earlier try stored the event before the Attempt ended; the stored row wins, without the mark.
+      if (appended.safeMetadata['late'] !== true) await this.deps.runs.markEventLate(tenantId, appended.id)
+      return
+    }
+    if (!EVENTS_WITH_SIDE_EFFECTS.has(event.event_type)) return
+    if (await this.isLateEvent(run, event, progress.applying)) {
       if (CONSEQUENTIAL_EVENTS.has(event.event_type)) await this.deps.runs.markEventLate(tenantId, appended.id)
       return
     }
+    progress.applying = true
     if (event.event_type === 'run.started') {
       await this.deps.runs.transitionAttempt(tenantId, event.attempt_id, 'running')
       await this.deps.runs.transitionRun(tenantId, run.id, 'running')
@@ -254,6 +277,7 @@ export class RunEventRecorder {
     try {
       lines = await this.deps.modelUsage.summarizeAttempt(tenantId, attemptId, { afterCancel })
     } catch (error) {
+      if (isConnectionLoss(error)) throw error
       console.warn(`模型网关用量汇总失败，按会话日志或估算记录（${attemptId}）：${error instanceof Error ? error.message : String(error)}`)
       return []
     }
