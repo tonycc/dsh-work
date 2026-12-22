@@ -11,7 +11,8 @@ const connectionLossCodes = new Set([
 
 export function isConnectionLoss(error: unknown): boolean {
   const code = (error as { code?: unknown } | null | undefined)?.code
-  return typeof code === 'string' && (connectionLossCodes.has(code) || code.startsWith('08'))
+  // 08P01 是协议错误，重试也不会成功。
+  return typeof code === 'string' && (connectionLossCodes.has(code) || (code.startsWith('08') && code !== '08P01'))
 }
 
 /**

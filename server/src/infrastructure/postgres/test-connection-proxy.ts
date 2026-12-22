@@ -102,7 +102,7 @@ function fatalShutdown(): Buffer {
   return Buffer.concat([header, fields])
 }
 
-export const lostSession = new Set(['CONNECTION_CLOSED', 'CONNECTION_DESTROYED', 'ECONNRESET', 'EPIPE', '57P01'])
+export const lostSession = new Set(['CONNECTION_CLOSED', 'ECONNRESET', 'EPIPE', '57P01'])
 
 /** 启动代理并给出经过代理的数据库地址。 */
 export async function proxiedDatabaseUrl(databaseUrl: string): Promise<{ proxy: DroppableProxy; url: string }> {

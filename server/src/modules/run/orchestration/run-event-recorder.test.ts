@@ -223,8 +223,8 @@ function losingAck<A extends unknown[], R>(at: number, work: (...args: A) => R) 
 test('写入终态途中断线：重做整个事件，不把自己上次写入的终态当成迟到', async () => {
   const state = { attempt: 'running', run: 'running' }
   const late: string[] = []
-  const messages = new Set<string>()
-  const noted: string[] = []
+  const messages = new Map<string, string>()
+  const noted: unknown[] = []
   const deps = permissive<OrchestrationDependencies>({
     runs: permissive({
       getRun: async () => ({ ...run, status: state.run }),
@@ -235,20 +235,20 @@ test('写入终态途中断线：重做整个事件，不把自己上次写入�
       transitionRun: losingAck(1, (_tenant: string, _id: string, to: string) => { state.run = to }),
     }),
     conversations: permissive({
-      appendMessage: losingAck(1, (input: { messageId: string }) => { messages.add(input.messageId) }),
+      appendMessage: losingAck(1, (input: { messageId: string; content: string }) => { messages.set(input.messageId, input.content) }),
       getRunPrompt: async () => '分析缺货原因',
     }),
     knowledge: undefined, memory: undefined, modelUsage: undefined, operations: undefined, sessionSummaries: undefined, persistentWait: undefined,
-    projectTasks: permissive({ noteTaskRunTerminal: async (_session: string, status: string) => { noted.push(status) } }),
+    projectTasks: permissive({ noteTaskRunTerminal: async (_session: string, status: string, detail: { output?: string }) => { noted.push([status, detail.output]) } }),
   })
   const recorder = new RunEventRecorder(deps, permissive<AttemptBudget>())
   recorder.record(run, event(1, 'assistant.completed', '缺货集中在饮料类目。'))
   recorder.record(run, event(2, 'run.completed'))
   await recorder.flush(run.id)
   assert.deepEqual(state, { attempt: 'succeeded', run: 'succeeded' })
-  assert.deepEqual([...messages], ['message-assistant-event-1'])
+  assert.deepEqual([...messages], [['message-assistant-event-1', '缺货集中在饮料类目。']])
   assert.deepEqual(late, [])
-  assert.deepEqual(noted, ['succeeded'], '后续处理只触发一次')
+  assert.deepEqual(noted, [['succeeded', '缺货集中在饮料类目。']], '后续处理只触发一次，正文不重复')
 })
 
 test('断线期间 Attempt 被平台结束：重做时仍补标 late，不改终态', async () => {
