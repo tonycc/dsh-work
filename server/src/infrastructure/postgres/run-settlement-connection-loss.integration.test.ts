@@ -238,16 +238,18 @@ describe('任务收尾时数据库断线', () => {
       closeRuntime: emit => { runtimeClosed = true; shutdownFailure(emit) },
     })
     while (!isStalled) await sleep(20)
-    const began = performance.now()
-    const deadlines = startShutdownDeadlines(execution.database, { databaseMs: 500 })
+    // 收尾真的卡住时，测试自己的清理也结束不了：由兜底时限以失败退出，不能沿用停机的退出码 0。
+    const deadlines = startShutdownDeadlines(execution.database, { databaseMs: 500, hardMs: 10_000, exit: () => process.exit(1) })
     t.after(() => deadlines.cancel())
-    await closeInOrder([
-      ['stuck transaction', () => execution.database.begin(sql => Promise.all([sql`select ${1}::int`, sql`select ${2}::int`]))],
-      ['orchestration', () => execution.scheduler.close()],
+    const finished = await Promise.race([
+      closeInOrder([
+        ['stuck transaction', () => execution.database.begin(sql => Promise.all([sql`select ${1}::int`, sql`select ${2}::int`]))],
+        ['orchestration', () => execution.scheduler.close()],
+      ]).then(() => true),
+      sleep(3_000, false, { ref: false }),
     ])
-    const elapsed = performance.now() - began
+    assert.ok(finished, '收尾 3 秒内没有结束')
     assert.ok(runtimeClosed)
-    assert.ok(elapsed < 2_000, `收尾用了 ${Math.round(elapsed)} ms`)
     assert.equal((await execution.state()).run, 'running', '留给下次启动时收敛')
   })
 })

@@ -694,9 +694,10 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
       record.cancelCause = 'shutdown'
       this.setStatus(record, 'cancel_requested')
       this.emit(record, 'run.cancel_requested', 'Runtime 正在关闭任务', { requested_by: 'runtime-shutdown' })
+      // 还在启动的 Worker 没有会话可取消，只能在宽限后强制关闭。
+      if (record.client !== undefined) this.scheduleForcedClose(record)
       if (record.client !== undefined && record.acpSessionId !== undefined) {
         await record.client.cancel(record.acpSessionId).catch(() => undefined)
-        this.scheduleForcedClose(record)
       }
     }
     await Promise.all(active.map(record => record.done))
@@ -914,6 +915,11 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
       const mcpStartupPath = join(record.snapshot.attemptDirectory, 'mcp-startup.json')
       // 恢复的 Attempt 沿用同一目录：上一次启动的结果不算数。
       await rm(mcpStartupPath, { force: true })
+      // 准备期间已取消或停机：不再启动 Worker，否则没有人会去关闭它，只能等它启动完。
+      if (record.cancelCause !== undefined) {
+        this.finishFromCancellationCause(record)
+        return
+      }
       const client = AcpJsonRpcClient.launch(
         {
           ...processConfiguration,

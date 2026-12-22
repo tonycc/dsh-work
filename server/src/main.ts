@@ -1039,8 +1039,6 @@ async function start() {
         dingtalkDepartureTimer, memoryProposalSweep, notificationRetentionSweep, errorRetentionSweep, androidReleaseSync, workspaceSweep,
       ]) if (timer) clearInterval(timer)
       void closeInOrder([
-        ['notification retention', () => notificationRetentionRun],
-        ['error record retention', () => errorRetentionRun],
         ['automation sweep', () => automationSweep?.close()],
         ['revocation sweep', () => revocationSweep?.close()],
         ['persistent wait', () => persistentWait?.close()],
@@ -1048,6 +1046,9 @@ async function start() {
         ['model gateway', () => modelGateway?.stop()],
         ['extraction executor', () => extractionExecutor?.close()],
         ['attempt containers', () => attemptContainers?.close()],
+        // 过期数据清理可能很久，排在执行中的任务之后，不耽误任务写入终态。
+        ['notification retention', () => notificationRetentionRun],
+        ['error record retention', () => errorRetentionRun],
         ['database', () => database.end({ timeout: SHUTDOWN_DATABASE_TIMEOUT_SECONDS })],
       ]).then(() => process.exit(0))
     })

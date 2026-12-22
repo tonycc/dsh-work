@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 import { closeInOrder, startShutdownDeadlines } from './shutdown.ts'
@@ -32,4 +33,17 @@ test('到时限先强制结束连接池，仍没结束再以 0 退出；取消�
   start().cancel()
   t.mock.timers.tick(200)
   assert.equal(calls.length, 2)
+})
+
+test('main.ts 先收尾执行中的任务，再等过期数据清理：清理可能很久，会耽误任务写入终态', () => {
+  const source = readFileSync(new URL('./main.ts', import.meta.url), 'utf8')
+  const position = (step: string) => {
+    const index = source.indexOf(`['${step}', () =>`)
+    assert.notEqual(index, -1, `缺少收尾步骤 ${step}`)
+    return index
+  }
+  for (const cleanup of ['notification retention', 'error record retention']) {
+    assert.ok(position('orchestration') < position(cleanup))
+    assert.ok(position(cleanup) < position('database'))
+  }
 })
