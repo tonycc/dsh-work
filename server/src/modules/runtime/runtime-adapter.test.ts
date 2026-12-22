@@ -2397,6 +2397,38 @@ describe('DSH ACP Runtime Adapter', () => {
     await new Promise(resolve => setTimeout(resolve, 50))
     assert.deepEqual(failures, [])
   })
+
+  const slowWorker = { command: process.execPath, args: ['--experimental-strip-types', mockWorker, '--delay-init=8000'], cwd: process.cwd() }
+
+  it('stops a Worker that is still initializing when the service shuts down', async () => {
+    const adapter = await createAdapter(100, undefined, undefined, { process: slowWorker })
+    const handle = await adapter.execute(manifest('run-shutdown-starting', 'attempt-1', 'finish normally'))
+    await waitForStatus(adapter, 'run-shutdown-starting', 'starting')
+    await new Promise(resolve => setTimeout(resolve, 300))
+    const began = performance.now()
+    await adapter.close()
+    assert.ok(performance.now() - began < 3_000)
+    assert.equal((await handle.done).errorCode, 'SERVICE_SHUTDOWN')
+  })
+
+  it('does not start a Worker once the service is shutting down', async () => {
+    let closing: Promise<void> | undefined
+    const adapter = await createAdapter(100, undefined, undefined, {
+      process: slowWorker,
+      resolveMcpConnections: async () => { closing = adapter.close(); return [] },
+    })
+    const input = manifest('run-shutdown-preparing', 'attempt-1', 'finish normally')
+    input.permission_policy.network_policy = 'allowlist'
+    input.mcp_connections = [{
+      connector_id: 'connector-crm', server_name: 'crm', transport: 'streamable-http',
+      endpoint: 'https://mcp.example.test/rpc', auth_type: 'none', capability_digest: 'a'.repeat(64),
+    }]
+    const began = performance.now()
+    const handle = await adapter.execute(input)
+    assert.equal((await handle.done).errorCode, 'SERVICE_SHUTDOWN')
+    await closing
+    assert.ok(performance.now() - began < 3_000)
+  })
 })
 
 /**

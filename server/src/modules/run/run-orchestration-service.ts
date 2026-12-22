@@ -171,9 +171,12 @@ export class RunOrchestrationService {
   assertCurrentRunAuthorization(manifest: RuntimeManifest) { return this.gate.assertCurrentRunAuthorization(manifest) }
   assertWaitingRunAuthorization(manifest: RuntimeManifest) { return this.gate.assertWaitingRunAuthorization(manifest) }
 
+  /**
+   * 执行中的任务立即收尾，不等后台派发（可能正在检索知识库，最长约两次检索超时）：等它会耽误任务写入终态。
+   * 之后才派发完的任务留在队列，下次启动接着执行。
+   */
   async close() {
-    await this.dispatcher.settleBackgroundDispatches()
-    return this.scheduler.close()
+    await Promise.all([this.scheduler.close(), this.dispatcher.settleBackgroundDispatches()])
   }
 
   /** Waits until Runs accepted so far have their first Attempt (or have failed); used by tests. */

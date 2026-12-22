@@ -671,6 +671,18 @@ test('连续检索成功一分钟内只写一次连接的最近成功时间；�
   assert.ok((await lastSuccess())! > first!)
 })
 
+test('停机不等后台检索结束就关闭 Runtime；检索完成后任务留在队列，下次启动接着执行', async t => {
+  double.delayMs = 300
+  const sessionId = await session(['kb-supply'])
+  const run = (await orchestration.startRun({ userId: EMPLOYEE, sessionId, prompt: '安全库存怎么算？', idempotencyKey: randomUUID() }))!
+  let attemptsAtRuntimeClose: number | undefined
+  t.mock.method(runtime, 'close', async () => { attemptsAtRuntimeClose ??= (await attemptsOf(run.id)).length })
+  await orchestration.close()
+  assert.equal(attemptsAtRuntimeClose, 0, 'Runtime 应当在检索期间就关闭')
+  assert.equal((await attemptsOf(run.id)).length, 1, 'close() 仍要等后台派发写完')
+  assert.equal(await runStatus(run.id), 'queued')
+})
+
 async function waitForTask(runId: string) {
   const deadline = Date.now() + 5000
   while (Date.now() < deadline) {

@@ -3,8 +3,9 @@ import type { DatabaseClient } from './infrastructure/postgres/database.ts'
 /**
  * 停机时限，从收到停机信号起算，都要小于 launchd 强制结束进程的时限（`ExitTimeOut`，25 秒）。
  *
- * 数据库正常时，任务终态远早于第一个时限写入（语音会话 1 秒、进行中的请求 2 秒、Worker 关闭约 3 秒）；
- * 只有工具清理特别慢（最多再等 12 秒）才会越过它，那时写不进去的是之后的 MCP 审计，只记警告。
+ * 时限不看数据库是否正常，所以执行中的任务要尽早收尾：语音会话 1 秒、进行中的请求 2 秒、关闭 Worker
+ * 约 6 秒，之后任务终态即写入。可能更慢的等待（过期数据清理、后台知识检索、工具清理）不能排在它前面；
+ * 它们越过时限时，没做完的清理下次再做，没派发的任务下次启动时收敛，MCP 审计缺失只记警告。
  */
 export const SHUTDOWN_DATABASE_DEADLINE_MS = 12_000
 export const SHUTDOWN_HARD_DEADLINE_MS = 21_000
