@@ -20,6 +20,9 @@
   </dict>
   <key>ProcessType</key>
   <string>Background</string>
+  <!-- Without it launchd kills the server 5 seconds after SIGTERM, before its shutdown can finish. -->
+  <key>ExitTimeOut</key>
+  <integer>20</integer>
   <key>ThrottleInterval</key>
   <integer>10</integer>
   <key>StandardOutPath</key>
