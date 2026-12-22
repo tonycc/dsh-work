@@ -17,6 +17,7 @@ import type { OrchestrationDependencies } from '../../modules/run/orchestration/
 import { RunEventRecorder } from '../../modules/run/orchestration/run-event-recorder.ts'
 import { PostgresRunRepository } from '../../modules/run/postgres-run-repository.ts'
 import { PostgresTaskRepository } from '../../modules/task/postgres-task-repository.ts'
+import { closeInOrder, startShutdownDeadlines } from '../../shutdown.ts'
 import { createDatabase } from './database.ts'
 import { testAttemptManifest } from './test-attempt-manifest.ts'
 import { proxiedDatabaseUrl, type DroppableProxy } from './test-connection-proxy.ts'
@@ -45,6 +46,9 @@ describe('任务收尾时数据库断线', () => {
     execute: (emit: Emit) => Promise<void>
     recheck?: () => Promise<{ denied: false }>
     beforeEnqueue?: () => void
+    /** Runtime 关闭：真实适配器在这里结束执行中的任务并发出终态。 */
+    closeRuntime?: (emit: Emit) => void
+    url?: string
   }) {
     const direct = new PostgresRunRepository(throwaway.client)
     const task = await new PostgresTaskRepository(throwaway.client).createTask({
@@ -58,7 +62,7 @@ describe('任务收尾时数据库断线', () => {
       tenantId, runId: run.id, runtimeId: 'runtime-local-01', manifest: testAttemptManifest(task.id, run.id),
       manifestSha256: 'a'.repeat(64), modelRouteSnapshot: {},
     })
-    const database = createDatabase({ url: proxiedUrl, maxConnections: 4 })
+    const database = createDatabase({ url: options.url ?? proxiedUrl, maxConnections: 4 })
     await database`select 1`
 
     let listener: RuntimeEventListener = () => undefined
@@ -77,7 +81,7 @@ describe('任务收尾时数据库断线', () => {
           return { done: sleep(20).then(() => options.execute(emit)) }
         },
         subscribe: (_runId: string, next: RuntimeEventListener) => { listener = next; return () => undefined },
-        close: async () => undefined,
+        close: async () => options.closeRuntime?.(emit),
       },
       automationMaxConcurrent: 1,
       timezone: 'Asia/Shanghai',
@@ -106,6 +110,7 @@ describe('任务收尾时数据库断线', () => {
     }
     return {
       scheduler,
+      database,
       state,
       executions: () => executions,
       async settled() {
@@ -199,6 +204,50 @@ describe('任务收尾时数据库断线', () => {
     const elapsed = performance.now() - started
     await restore()
     assert.ok(elapsed < 3_000, `停机用了 ${Math.round(elapsed)} ms`)
+    assert.equal((await execution.state()).run, 'running', '留给下次启动时收敛')
+  })
+
+  const shutdownFailure = (emit: Emit) => emit('run.failed', { error_code: 'SERVICE_SHUTDOWN' })
+
+  test('停机时数据库正常：执行中的任务写入终态', async t => {
+    let started = false
+    const execution = await start(t, {
+      execute: async emit => { emit('run.started'); started = true; await sleep(1_000) },
+      closeRuntime: shutdownFailure,
+    })
+    while (!started) await sleep(20)
+    await closeInOrder([['orchestration', () => execution.scheduler.close()]])
+    assert.deepEqual({ ...await execution.state() }, { run: 'failed', attempt: 'failed', errorCode: 'SERVICE_SHUTDOWN', budget: 'settled' })
+  })
+
+  test('停机时数据库不再回应：到时限强制断开，Runtime 仍会关闭，收尾能结束', async t => {
+    const stalled = await proxiedDatabaseUrl(throwaway.url)
+    t.after(() => stalled.proxy.close())
+    let isStalled = false
+    let runtimeClosed = false
+    const execution = await start(t, {
+      url: stalled.url,
+      execute: async emit => {
+        emit('run.started')
+        await sleep(150)
+        stalled.proxy.stallAll()
+        isStalled = true
+        emit('assistant.completed')
+        await sleep(100)
+      },
+      closeRuntime: emit => { runtimeClosed = true; shutdownFailure(emit) },
+    })
+    while (!isStalled) await sleep(20)
+    const began = performance.now()
+    const deadlines = startShutdownDeadlines(execution.database, { databaseMs: 500 })
+    t.after(() => deadlines.cancel())
+    await closeInOrder([
+      ['stuck transaction', () => execution.database.begin(sql => Promise.all([sql`select ${1}::int`, sql`select ${2}::int`]))],
+      ['orchestration', () => execution.scheduler.close()],
+    ])
+    const elapsed = performance.now() - began
+    assert.ok(runtimeClosed)
+    assert.ok(elapsed < 2_000, `收尾用了 ${Math.round(elapsed)} ms`)
     assert.equal((await execution.state()).run, 'running', '留给下次启动时收敛')
   })
 })

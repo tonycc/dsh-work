@@ -282,12 +282,14 @@ exit 0
 }
 
 // Without ExitTimeOut launchd kills a stopping job after a system default (5 seconds where checked). The
-// server's own shutdown limits add up to about 17: speech sessions 1, open requests 2, scheduler lock 3,
-// running tasks 6 and the database pool 5. The scripts must in turn wait longer than launchd does.
+// server exits on its own by the hard deadline in shutdown.ts, launchd must wait longer than that, and the
+// scripts must in turn wait longer than launchd does.
 {
   const plist = await readFile(join(projectRoot, 'deploy/launchd/com.company.dsh-work.server.plist.template'), 'utf8')
   const exitTimeout = Number(plist.match(/<key>ExitTimeOut<\/key>\s*<integer>(\d+)<\/integer>/)?.[1])
-  assert.ok(exitTimeout >= 18, 'the server needs time to finish its shutdown before launchd kills it')
+  const shutdownSource = await readFile(join(projectRoot, 'server/src/shutdown.ts'), 'utf8')
+  const hardDeadline = Number(shutdownSource.match(/SHUTDOWN_HARD_DEADLINE_MS = ([\d_]+)/)?.[1].replaceAll('_', '')) / 1000
+  assert.ok(exitTimeout > hardDeadline, 'the server must be able to finish its shutdown before launchd kills it')
   for (const script of ['install-launchd.sh', 'launchd-job.sh']) {
     const source = await readFile(join(projectRoot, 'scripts/deploy', script), 'utf8')
     const unloadWait = Number(source.match(/DSH_WORK_LAUNCHD_UNLOAD_WAIT_SECONDS:-(\d+)/)?.[1])

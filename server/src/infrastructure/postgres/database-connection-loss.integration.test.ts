@@ -263,6 +263,51 @@ describe('数据库断线时只影响当前语句，不影响进程', () => {
     await within('关闭连接池', closing, 2_000)
   })
 
+  describe('数据库不再回应时强制结束连接池：每一种等待都返回', () => {
+    type Waiting = (database: DatabaseClient, stall: () => void) => Promise<Promise<unknown>[]> | Promise<unknown>[]
+    const waits: Record<string, Waiting> = {
+      普通查询与排队的调用: async (database, stall) => {
+        stall()
+        const running = [database`select ${1}::int`, database`select ${2}::int`].map(query => query.execute())
+        await sleep(20)
+        return [...running, database`select 3`, database.reserve(), database.begin(sql => sql`select 4`)]
+      },
+      事务内一条语句: (database, stall) => [database.begin(async sql => { await sql`select 1`; stall(); await sql`select ${1}::int` })],
+      事务内同时发出多条语句: (database, stall) => [database.begin(async sql => {
+        await sql`select 1`
+        stall()
+        await Promise.all([sql`select ${1}::int`, sql`select ${2}::int`, sql`select ${3}::int`])
+      })],
+      保留连接上同时发出多条语句: async (database, stall) => {
+        const connection = await database.reserve()
+        stall()
+        return [connection`select ${1}::int`, connection`select ${2}::int`]
+      },
+      取消监听: async (database, stall) => {
+        const subscription = await database.listen('connection_loss_probe', () => undefined)
+        stall()
+        return [subscription.unlisten()]
+      },
+    }
+    for (const [name, wait] of Object.entries(waits)) {
+      test(name, async () => {
+        const stalled = await proxiedDatabaseUrl(throwaway.url)
+        const database = createDatabase({ url: stalled.url, maxConnections: 2 })
+        try {
+          await Promise.all([database`select 1`, database`select 1`])
+          const waiting = Promise.allSettled(await wait(database, () => stalled.proxy.stallAll()))
+          await sleep(100)
+          await within('强制结束连接池', database.end({ timeout: 0 }), 1_000)
+          for (const result of await within('等待中的调用', waiting, 1_000)) {
+            assert.equal(result.status === 'rejected' && (result.reason as { code?: string }).code, 'CONNECTION_DESTROYED')
+          }
+        } finally {
+          await stalled.proxy.close()
+        }
+      })
+    }
+  })
+
   test('在不同时刻反复断线：每个事务都有结果，连接池随后恢复', async () => {
     const database = createDatabase({ url: proxiedUrl, maxConnections: 4 })
     try {

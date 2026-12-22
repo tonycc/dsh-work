@@ -11,11 +11,12 @@ export class DroppableProxy {
   private trap: { text: string; how: Interruption; skip: number; delivered: boolean } | undefined
   private stallText: string | undefined
   private refuseNext = false
+  private unresponsive = false
   readonly target: { host: string; port: number }
 
   constructor(target: { host: string; port: number }) {
     this.target = target
-    this.server = createServer(client => {
+    this.server = createServer({ allowHalfOpen: true }, client => {
       if (this.refuseNext) {
         this.refuseNext = false
         client.resetAndDestroy()
@@ -24,7 +25,9 @@ export class DroppableProxy {
       const upstream = connect(target.port, target.host)
       const pair = { client, upstream }
       this.pairs.add(pair)
+      client.on('end', () => { if (!this.unresponsive) client.end() })
       client.on('data', chunk => {
+        if (this.unresponsive) return
         if (this.stallText && chunk.includes(this.stallText)) {
           this.stallText = undefined
           return
@@ -38,7 +41,7 @@ export class DroppableProxy {
         }
         upstream.write(chunk)
       })
-      upstream.on('data', chunk => { if (!client.destroyed) client.write(chunk) })
+      upstream.on('data', chunk => { if (!client.destroyed && !this.unresponsive) client.write(chunk) })
       client.on('error', () => upstream.destroy())
       upstream.on('error', () => client.destroy())
       client.on('close', () => { this.pairs.delete(pair); upstream.destroy() })
@@ -70,6 +73,11 @@ export class DroppableProxy {
 
   get stalled(): boolean {
     return this.stallText === undefined
+  }
+
+  /** 数据库从此不再回应：连接都保持（包括之后的新连接），但不转发任何数据，对方关闭时也不理会。 */
+  stallAll(): void {
+    this.unresponsive = true
   }
 
   /** 下一条新连接在建立时被重置。 */
