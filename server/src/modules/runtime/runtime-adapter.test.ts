@@ -676,6 +676,42 @@ describe('DSH ACP Runtime Adapter', () => {
     assert.deepEqual(lines, ['ready', 'connect ECONNREFUSED 10.0.0.1:5432', "EACCES: permission denied, open '/a/报告.xlsx'"])
   })
 
+  it('a Worker that dies mid-exchange only fails its own calls, never the whole backend', async () => {
+    const failures: unknown[] = []
+    const onFailure = (error: unknown) => { failures.push(error) }
+    process.on('uncaughtException', onFailure)
+    process.on('unhandledRejection', onFailure)
+    try {
+      const launch = (worker: string, onPermissionRequest: () => Promise<unknown>) => AcpJsonRpcClient.launch(
+        { command: process.execPath, args: ['-e', worker], cwd: moduleDirectory, shutdownGraceMs: 500 },
+        { onSessionUpdate: () => undefined, onPermissionRequest: onPermissionRequest as never },
+      )
+      // Worker 已死，但父进程还没处理到它的退出事件时写入。
+      const dead = launch('process.stdin.resume()', async () => ({}))
+      await new Promise(resolve => setTimeout(resolve, 300))
+      process.kill(dead.pid!, 'SIGKILL')
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
+      await assert.rejects(dead.cancel('session'))
+
+      // 权限请求还没答复，Worker 就被关闭。
+      let answer: (outcome: unknown) => void = () => undefined
+      let asked = false
+      const request = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'session/request_permission', params: {} })
+      const asking = launch(`console.log(${JSON.stringify(request)}); process.stdin.resume()`, () => {
+        asked = true
+        return new Promise(resolve => { answer = resolve })
+      })
+      await waitForCondition(() => asked, 10_000)
+      await asking.close()
+      answer({ outcome: { outcome: 'cancelled' } })
+      await new Promise(resolve => setTimeout(resolve, 100))
+      assert.deepEqual(failures, [])
+    } finally {
+      process.off('uncaughtException', onFailure)
+      process.off('unhandledRejection', onFailure)
+    }
+  })
+
   it('a failing error-record writer leaves the run status and events unchanged (EL8)', async () => {
     const runOnce = async (adapter: DshAcpRuntimeAdapter, runId: string) => {
       const execution = await adapter.execute(manifest(runId, `attempt-${runId}`, '[internal-error]'))
@@ -2400,15 +2436,84 @@ describe('DSH ACP Runtime Adapter', () => {
 
   const slowWorker = { command: process.execPath, args: ['--experimental-strip-types', mockWorker, '--delay-init=8000'], cwd: process.cwd() }
 
-  it('stops a Worker that is still initializing when the service shuts down', async () => {
-    const adapter = await createAdapter(100, undefined, undefined, { process: slowWorker })
-    const handle = await adapter.execute(manifest('run-shutdown-starting', 'attempt-1', 'finish normally'))
-    await waitForStatus(adapter, 'run-shutdown-starting', 'starting')
-    await new Promise(resolve => setTimeout(resolve, 300))
-    const began = performance.now()
-    await adapter.close()
-    assert.ok(performance.now() - began < 3_000)
-    assert.equal((await handle.done).errorCode, 'SERVICE_SHUTDOWN')
+  // 与 main.ts 一样配置授权复核：它每 2 秒运行一次，会先于强制关闭写入终态，因此宽限要大于 2 秒。
+  const productionGraceMs = 2_300
+  const workerPid = (adapter: DshAcpRuntimeAdapter, runId: string) =>
+    (adapter as unknown as { executions: Map<string, { client?: AcpJsonRpcClient }> }).executions.get(runId)?.client?.pid
+  const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
+  /** 执行一个之后不再响应的 Worker：`unread` 在读取提问之前停住（提问大于管道缓冲，后续消息写不进去），否则已输出部分回答。 */
+  const executeFrozen = async (adapter: DshAcpRuntimeAdapter, runId: string, unread: boolean) => {
+    const input = manifest(runId, 'attempt-1', `[partial-hang]${unread ? 'x'.repeat(256 * 1024) : ''}`)
+    input.limits.timeout_seconds = 60
+    input.budget.reservation.duration_ms = 60_000
+    const handle = await adapter.execute(input)
+    await waitForStatus(adapter, runId, 'running')
+    if (!unread) {
+      await new Promise(resolve => setTimeout(resolve, 300))
+      process.kill(workerPid(adapter, runId)!, 'SIGSTOP')
+    }
+    return { handle, pid: workerPid(adapter, runId)! }
+  }
+  /** 会话建立后、发送提问之前停住 `runId` 的 Worker。 */
+  const freezeBeforePrompt = (runId: string) => {
+    let adapter: DshAcpRuntimeAdapter | undefined
+    let frozen = false
+    return {
+      attach: (created: DshAcpRuntimeAdapter) => { adapter = created },
+      authorizeExecution: async (input: RuntimeManifest) => {
+        const record = (adapter as unknown as { executions: Map<string, { acpSessionId?: string }> }).executions.get(input.run_id)
+        if (frozen || input.run_id !== runId || !record?.acpSessionId) return
+        frozen = true
+        process.kill(workerPid(adapter!, runId)!, 'SIGSTOP')
+      },
+    }
+  }
+  const within = <T,>(promise: Promise<T>, ms: number) => Promise.race([
+    promise.then(() => true), new Promise<boolean>(resolve => { setTimeout(() => { resolve(false) }, ms).unref() }),
+  ])
+
+  it('shuts down on time when Workers are still starting or no longer respond', async () => {
+    const freeze = freezeBeforePrompt('run-unread')
+    const adapter = await createAdapter(productionGraceMs, undefined, undefined, { authorizeExecution: freeze.authorizeExecution })
+    freeze.attach(adapter)
+    const starting = await createAdapter(productionGraceMs, undefined, undefined, { process: slowWorker, authorizeExecution: async () => undefined })
+    const pids: number[] = []
+    try {
+      const startingHandle = await starting.execute(manifest('run-starting', 'attempt-1', 'finish normally'))
+      const unread = await executeFrozen(adapter, 'run-unread', true)
+      const answered = await executeFrozen(adapter, 'run-answered', false)
+      pids.push(unread.pid, answered.pid)
+      const events: RuntimeEvent[] = []
+      adapter.subscribe('run-answered', event => { events.push(event) })
+
+      const began = performance.now()
+      const startingClosed = starting.close().then(() => performance.now() - began)
+      const closed = adapter.close()
+      // 卡住的 Worker 不能拖住排在它后面的任务：终态在下一次授权复核时就写入。
+      assert.ok(await within(answered.handle.done, 3_000), '任务没有及时写入终态')
+      assert.ok(await within(closed, 8_000), '卡住的 Worker 没有被强制关闭')
+      assert.ok(await startingClosed < 4_500, '启动中的 Worker 没有被强制关闭')
+      for (const handle of [startingHandle, unread.handle, answered.handle]) assert.equal((await handle.done).errorCode, 'SERVICE_SHUTDOWN')
+      assert.deepEqual(pids.filter(alive), [])
+      // 终态之后 Worker 才被关闭：部分回答与终态都只写一次。
+      for (const type of ['assistant.completed', 'run.failed']) assert.equal(events.filter(event => event.event_type === type).length, 1, type)
+    } finally {
+      for (const pid of pids.filter(alive)) process.kill(pid, 'SIGKILL')
+    }
+  })
+
+  it('force-closes a Worker that no longer responds after the employee stops the task', async () => {
+    const freeze = freezeBeforePrompt('run-stop-unread')
+    const adapter = await createAdapter(productionGraceMs, undefined, undefined, { authorizeExecution: freeze.authorizeExecution })
+    freeze.attach(adapter)
+    const { handle, pid } = await executeFrozen(adapter, 'run-stop-unread', true)
+    try {
+      assert.ok(await within(adapter.cancel('run-stop-unread', 'usr-linlan'), 1_000), '停止任务的请求没有返回')
+      assert.equal((await handle.done).status, 'cancelled')
+      await waitForCondition(() => !alive(pid), 8_000)
+    } finally {
+      if (alive(pid)) process.kill(pid, 'SIGKILL')
+    }
   })
 
   it('does not start a Worker once the service is shutting down', async () => {

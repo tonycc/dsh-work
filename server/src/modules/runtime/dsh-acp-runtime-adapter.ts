@@ -551,12 +551,7 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
     record.cancelCause = cancelCause
     this.setStatus(record, 'cancel_requested')
     this.emit(record, 'run.cancel_requested', '正在取消任务', { requested_by: requestedBy, cause: cancelCause })
-    if (record.client !== undefined && record.acpSessionId !== undefined) {
-      await record.client.cancel(record.acpSessionId)
-      this.scheduleForcedClose(record)
-    } else if (record.client !== undefined) {
-      this.scheduleForcedClose(record)
-    }
+    this.stopWorker(record)
     return { accepted: true }
   }
 
@@ -694,11 +689,7 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
       record.cancelCause = 'shutdown'
       this.setStatus(record, 'cancel_requested')
       this.emit(record, 'run.cancel_requested', 'Runtime 正在关闭任务', { requested_by: 'runtime-shutdown' })
-      // 还在启动的 Worker 没有会话可取消，只能在宽限后强制关闭。
-      if (record.client !== undefined) this.scheduleForcedClose(record)
-      if (record.client !== undefined && record.acpSessionId !== undefined) {
-        await record.client.cancel(record.acpSessionId).catch(() => undefined)
-      }
+      this.stopWorker(record)
     }
     await Promise.all(active.map(record => record.done))
     await Promise.allSettled([...this.runTasks])
@@ -1588,11 +1579,11 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
     if (record.timeout !== undefined) clearTimeout(record.timeout)
     record.timeoutPhase = phase
     record.timeout = setTimeout(() => {
-      void this.timeout(record)
+      this.timeout(record)
     }, timeoutMs)
   }
 
-  private async timeout(record: ExecutionRecord): Promise<void> {
+  private timeout(record: ExecutionRecord): void {
     if (record.terminal || record.cancelCause !== undefined) return
     record.bridge?.abort()
     record.cancelCause = 'timeout'
@@ -1603,19 +1594,19 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
       record.timeoutPhase === 'setup' ? 'Worker 启动超时，正在终止' : '任务执行超时，正在终止',
       { reason: 'timeout', timeout_phase: record.timeoutPhase ?? 'execution' },
     )
-    if (record.client !== undefined && record.acpSessionId !== undefined) {
-      await record.client.cancel(record.acpSessionId).catch(() => undefined)
-      this.scheduleForcedClose(record)
-    } else if (record.client !== undefined) {
-      this.scheduleForcedClose(record)
-    }
+    this.stopWorker(record)
   }
 
-  private scheduleForcedClose(record: ExecutionRecord): void {
-    const timer = setTimeout(() => {
-      if (!record.terminal) void record.client?.close().catch(() => undefined)
-    }, this.configuration.shutdownGraceMs ?? 3000)
-    timer.unref()
+  /**
+   * 通知 Worker 取消（还在启动时没有会话可取消），宽限后强制关闭。
+   * - 不等通知写完：Worker 不再读取时写不进去，会拖住调用方和其他任务。
+   * - 任务已是终态也要关闭：授权复核会先写入终态，Worker 却可能仍在启动或已经卡住。
+   */
+  private stopWorker(record: ExecutionRecord): void {
+    const { client, acpSessionId } = record
+    if (client === undefined) return
+    if (acpSessionId !== undefined) void client.cancel(acpSessionId).catch(() => undefined)
+    setTimeout(() => { void client.close().catch(() => undefined) }, this.configuration.shutdownGraceMs ?? 3000).unref()
   }
 
   private finishCancelled(record: ExecutionRecord): void {
@@ -1639,6 +1630,8 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
   }
 
   private finishFromCancellationCause(record: ExecutionRecord): void {
+    // 终态写入后 Worker 才被关闭时会再次走到这里：部分回答不能重复写入。
+    if (record.terminal) return
     if (record.cancelCause === 'timeout') {
       this.commitInterruptedOutput(record, 'timeout')
       this.finishFailed(record, 'RUN_TIMEOUT', 'Runtime execution timed out')
