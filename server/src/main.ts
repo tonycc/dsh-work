@@ -831,7 +831,7 @@ async function start() {
     workspaceSweep = setInterval(sweepWorkspaces, 6 * 60 * 60 * 1000)
     workspaceSweep.unref()
   }
-  if (restartRecovery.failed > 0 || restartRecovery.resumedQueued > 0) {
+  if (restartRecovery.failed > 0 || restartRecovery.settled > 0 || restartRecovery.resumedQueued > 0) {
     console.warn('service restart recovery completed', restartRecovery)
   }
   const assistantRecovery = await assistantService.recoverInterruptedActions()

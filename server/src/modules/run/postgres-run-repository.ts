@@ -982,6 +982,21 @@ export class PostgresRunRepository implements RunRepository {
         failed.push({ runId: row.runId, attemptId: row.id })
       }
 
+      // Attempt 与 Run 的终态分两次写入；在两次之间中断时 Run 会一直停在运行中，按 Attempt 的结果补上。
+      // 终态事件先于两次写入，已在事件日志里，不再追加。
+      const settled = await transaction<RestartRecoveryResult['settled']>`
+        update runs r set status = a.status, updated_at = now()
+          from run_attempts a
+         where r.tenant_id = ${tenantId} and a.tenant_id = r.tenant_id and a.id = r.current_attempt_id
+           and a.runtime_id = ${runtimeId}
+           and a.status in ('succeeded', 'failed', 'cancelled')
+           and r.status in ('queued', 'running', 'waiting', 'cancel_requested')
+        returning r.id as "runId", a.id as "attemptId", a.status
+      `
+      for (const row of settled) {
+        if (row.status === 'failed') await recordAutomationOutcomeNotification(transaction, { runId: row.runId }, 'failed')
+      }
+
       const queuedRows = await transaction<RecoveryRow[]>`
         select a.id, a.tenant_id as "tenantId", a.run_id as "runId", a.attempt_no as "attemptNo",
                a.runtime_id as "runtimeId", a.manifest, a.manifest_sha256 as "manifestSha256",
@@ -1011,6 +1026,7 @@ export class PostgresRunRepository implements RunRepository {
       `
       return {
         failed,
+        settled: settled.map(({ runId, attemptId, status }) => ({ runId, attemptId, status })),
         undispatched: undispatched.map(row => row.id),
         queued: queuedRows.map(row => ({
           run: mapRun({

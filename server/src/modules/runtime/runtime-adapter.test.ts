@@ -1,7 +1,7 @@
 import { normalizePersistedRuntimeManifest } from './runtime-manifest-compatibility.ts'
 import assert from 'node:assert/strict'
 import { defaultPlatformSettings } from '../../domain/platform-settings.ts'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -2514,6 +2514,60 @@ describe('DSH ACP Runtime Adapter', () => {
     } finally {
       if (alive(pid)) process.kill(pid, 'SIGKILL')
     }
+  })
+
+  it('closes a Worker that no longer responds when authorization is revoked at a permission request', async () => {
+    let revoked = false
+    let pid: number | undefined
+    const adapter: DshAcpRuntimeAdapter = await createAdapter(200, undefined, undefined, {
+      authorizeExecution: async () => {
+        if (!revoked) return
+        pid ??= workerPid(adapter, 'run-revoked-stuck')
+        process.kill(pid!, 'SIGSTOP')
+        throw Object.assign(new Error('revoked'), { code: 'permission_denied' })
+      },
+    })
+    const handle = await adapter.execute(manifest('run-revoked-stuck', 'attempt-1', '[permission] read inventory'))
+    adapter.subscribe('run-revoked-stuck', event => { if (event.event_type === 'run.started') revoked = true })
+    try {
+      assert.equal((await handle.done).errorCode, 'AUTHORIZATION_REVOKED')
+      await waitForCondition(() => pid !== undefined && !alive(pid), 5_000)
+      assert.ok(await within(adapter.close(), 2_000), '停机被卡住的 Worker 拖住')
+    } finally {
+      if (pid !== undefined && alive(pid)) process.kill(pid, 'SIGKILL')
+    }
+  })
+
+  it('fails the task and still shuts down when the Worker program or its directory is missing', async () => {
+    for (const broken of [
+      { command: '/nonexistent/worker', args: [], cwd: process.cwd() },
+      { command: process.execPath, args: [mockWorker], cwd: '/nonexistent/directory' },
+    ]) {
+      const adapter = await createAdapter(200, undefined, undefined, { process: broken })
+      const result = await (await adapter.execute(manifest('run-missing-worker', 'attempt-1'))).done
+      assert.equal(result.status, 'failed')
+      assert.match(result.errorMessage ?? '', /ENOENT/)
+      assert.ok(await within(adapter.close(), 2_000), '没有启动起来的 Worker 让停机一直等待')
+    }
+  })
+
+  it('only fails the launch when the process has no file descriptors left', () => {
+    // 只在限定了描述符数量的子进程里用尽；循环另设上限，不会占满整机。
+    const script = `
+      import { closeSync, openSync } from 'node:fs'
+      import { execFileSync } from 'node:child_process'
+      const { AcpJsonRpcClient } = await import(${JSON.stringify(new URL('./acp-json-rpc-client.ts', import.meta.url).href)})
+      if (Number(execFileSync('/bin/sh', ['-c', 'ulimit -n'])) > 200) throw new Error('no limit')
+      const opened = []
+      try { for (let i = 0; i < 400; i += 1) opened.push(openSync('/dev/null', 'r')) } catch {}
+      let message = 'launched'
+      try { AcpJsonRpcClient.launch({ command: process.execPath, args: [], cwd: '/' }, {}) } catch (error) { message = error.message }
+      for (const fd of opened) closeSync(fd)
+      setTimeout(() => { process.stdout.write(message) }, 100)`
+    const child = spawnSync('/bin/sh', ['-c', 'ulimit -Sn 200 && ulimit -Hn 200 && exec "$0" "$@"',
+      process.execPath, '--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', script], { encoding: 'utf8', timeout: 20_000 })
+    assert.equal(child.status, 0, child.stderr)
+    assert.equal(child.stdout, 'ACP process could not be started')
   })
 
   it('does not start a Worker once the service is shutting down', async () => {

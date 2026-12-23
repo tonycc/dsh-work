@@ -1,6 +1,7 @@
 /**
  * 无人值守重试（失败分层，2026-12-04）：定时任务、Agent 主动任务与项目任务定时执行
- * 因服务重启中断（`SERVICE_RESTARTED`），或受理后还没开始就中断时，重启后自动重试一次。
+ * 因服务重启中断（异常退出为 `SERVICE_RESTARTED`，正常停机如发版为 `SERVICE_SHUTDOWN`），或受理后还没开始就
+ * 中断时，重启后自动重试一次。
  *
  * - 重试是一次新的触发：新执行记录、新 Run 与新的不可变 Attempt，从头执行，不在原 Attempt 上续跑；
  * - 只重试无人在场的定时与事件触发；员工对话、“立即运行”和重试本身不自动重试；
@@ -15,10 +16,10 @@ export function noRecordedExternalEffectsSql(alias: string): string {
     and not exists (select 1 from mcp_invocation_audits m where m.tenant_id = ${alias}.tenant_id and m.run_id = ${alias}.id)`
 }
 
-/** SQL 片段：别名为 `run` 的 Run 是被重启中断（当前 Attempt `SERVICE_RESTARTED`）或没来得及创建 Attempt。 */
+/** SQL 片段：别名为 `run` 的 Run 是被重启中断（当前 Attempt `SERVICE_RESTARTED` 或 `SERVICE_SHUTDOWN`）或没来得及创建 Attempt。 */
 export function interruptedByRestartSql(run: string): string {
   return `${run}.status = 'failed'
     and (${run}.current_attempt_id is null or exists (
       select 1 from run_attempts ra where ra.tenant_id = ${run}.tenant_id and ra.id = ${run}.current_attempt_id
-         and ra.error_code = 'SERVICE_RESTARTED'))`
+         and ra.error_code in ('SERVICE_RESTARTED', 'SERVICE_SHUTDOWN')))`
 }

@@ -61,7 +61,7 @@ test('service restart fails orphaned active Attempts, resumes queued work and pr
   const orchestration = new RunOrchestrationService(runs, conversations, models, runtime)
   try {
     const result = await orchestration.recoverAfterServiceRestart()
-    assert.deepEqual(result, { failed: 1, resumedQueued: 1 })
+    assert.deepEqual(result, { failed: 1, settled: 0, resumedQueued: 1 })
 
     const failedAttempt = await runs.getAttempt('tenant-dsh-work', interrupted.attemptId)
     assert.equal(failedAttempt?.status, 'failed')
@@ -83,6 +83,30 @@ test('service restart fails orphaned active Attempts, resumes queued work and pr
   } finally {
     await orchestration.close()
   }
+})
+
+test('service restart finishes Runs whose Attempt already ended before the Run status was written', async () => {
+  const session = await conversations.createSession({ userId: 'U00001', title: '终态只写了一半' })
+  const halves = []
+  for (const [status, errorCode] of [['succeeded', undefined], ['failed', 'SERVICE_SHUTDOWN'], ['cancelled', undefined]] as const) {
+    const { run, attemptId } = await createPersistedAttempt(session.id, 'running')
+    if (status === 'cancelled') await runs.transitionAttempt('tenant-dsh-work', attemptId, 'cancel_requested')
+    await runs.transitionAttempt('tenant-dsh-work', attemptId, status, errorCode)
+    halves.push({ runId: run.id, attemptId, status, errorCode: errorCode ?? null })
+  }
+
+  const recovered = await runs.recoverAfterRestart('tenant-dsh-work', 'runtime-local-01')
+  assert.deepEqual(
+    [...recovered.settled].sort((a, b) => a.runId.localeCompare(b.runId)),
+    halves.map(({ runId, attemptId, status }) => ({ runId, attemptId, status })).sort((a, b) => a.runId.localeCompare(b.runId)),
+  )
+  for (const { runId, attemptId, status, errorCode } of halves) {
+    assert.equal((await runs.getRun('tenant-dsh-work', runId))?.status, status)
+    // 原来的结果与错误码保持不变，不改记为 SERVICE_RESTARTED。
+    const attempt = await runs.getAttempt('tenant-dsh-work', attemptId)
+    assert.deepEqual([attempt?.status, attempt?.errorCode], [status, errorCode])
+  }
+  assert.deepEqual((await runs.recoverAfterRestart('tenant-dsh-work', 'runtime-local-01')).settled, [])
 })
 
 test('model, Tool timeout and network failures retain actionable error codes in PostgreSQL', async () => {

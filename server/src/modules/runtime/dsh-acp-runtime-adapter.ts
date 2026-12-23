@@ -1352,6 +1352,8 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
         if (record.cancelCause !== undefined) this.finishFromCancellationCause(record)
         else this.finishFailed(record, code, code === 'AUTHORIZATION_REVOKED' ? '当前执行授权已撤销' : '当前授权检查不可用')
         if (closeClientOnFailure) void record.client?.close().catch(() => undefined)
+        // 先让 Worker 收到答复自己结束；它卡住时由宽限后的强制关闭兜底。
+        else this.stopWorker(record)
       }
       throw error
     } finally {

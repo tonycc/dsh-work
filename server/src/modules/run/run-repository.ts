@@ -13,6 +13,8 @@ import type {
 
 export interface RestartRecoveryResult {
   failed: Array<{ runId: string; attemptId: string }>
+  /** Attempt 已是终态、Run 还没更新时中断：Run 已按 Attempt 的结果收尾。 */
+  settled: Array<{ runId: string; attemptId: string; status: 'succeeded' | 'failed' | 'cancelled' }>
   /** 会话 Run 停在“无 Attempt 的 queued”（上一进程准备 Attempt 时中断），已收敛为 failed。 */
   undispatched?: string[]
   queued: Array<{ run: RunRecord; attempt: RunAttemptRecord }>

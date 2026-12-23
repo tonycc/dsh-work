@@ -1030,15 +1030,19 @@ test('无人值守重试：重启中断的定时执行自动重试一次；有�
   assert.ok(scheduled?.runId)
 
   /** 模拟重启恢复的结果：当前 Attempt 记为 SERVICE_RESTARTED，Run 失败。 */
-  const interrupt = async (runId: string) => {
+  const interrupt = async (runId: string, errorCode = 'SERVICE_RESTARTED') => {
     const [run] = await database<{ attemptId: string }[]>`
       select current_attempt_id as "attemptId" from runs where tenant_id = ${tenantId} and id = ${runId}`
-    await database`update run_attempts set status = 'failed', ended_at = now(), error_code = 'SERVICE_RESTARTED'
+    await database`update run_attempts set status = 'failed', ended_at = now(), error_code = ${errorCode}
       where tenant_id = ${tenantId} and id = ${run!.attemptId}`
     await database`update runs set status = 'failed', updated_at = now() where tenant_id = ${tenantId} and id = ${runId}`
     return run!.attemptId
   }
-  await interrupt(scheduled.runId)
+  // 执行自身的失败不重试；正常停机（发版）打断的与异常重启一样重试。
+  await interrupt(scheduled.runId, 'RUNTIME_EXECUTION_FAILED')
+  await service.retryAfterRestart()
+  assert.equal((await service.listExecutions(userId, created.id)).length, 1)
+  await interrupt(scheduled.runId, 'SERVICE_SHUTDOWN')
 
   await service.retryAfterRestart()
   const afterRetry = await service.listExecutions(userId, created.id)

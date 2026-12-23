@@ -51,6 +51,9 @@ const CONNECTORS = { label: 'MCP 连接器', path: '/connectors' }
 const DATA_PROTECTION = { label: '数据防护', path: '/data-protection' }
 const SKILLS = { label: 'Skill 管理', path: '/skills' }
 
+/** 见 domain/restart-retry.ts。 */
+const RESTART_AUTO_RETRY = '定时任务、Agent 主动任务与项目任务的定时执行会在重启后自动重试一次（从头执行）；原运行有过外部操作、或受理已超过 2 小时的不重试。'
+
 type Entry = Omit<ErrorExplanation, 'key' | 'links' | 'health' | 'layer' | 'autoRetry'> & {
   links?: ErrorExplanationLink[]; health?: boolean; layer?: ErrorLayer; autoRetry?: string
 }
@@ -134,12 +137,13 @@ const ENTRIES: Record<string, Entry> = {
     cause: '运行进行中平台服务重启（升级或进程异常退出），运行无法从中断处继续。',
     advice: '对照同一时间的服务进程异常；升级时选择空闲时段。员工对话需员工自行重新发起。',
     links: [HEALTH],
-    autoRetry: '定时任务、Agent 主动任务与项目任务的定时执行会在重启后自动重试一次（从头执行）；原运行有过外部操作、或受理已超过 2 小时的不重试。',
+    autoRetry: RESTART_AUTO_RETRY,
   },
   SERVICE_SHUTDOWN: {
     name: '服务关闭中断',
     cause: '运行进行中执行服务正在关闭，已生成的内容会保留。',
     advice: '一般无需处理；升级时选择空闲时段。',
+    autoRetry: RESTART_AUTO_RETRY,
   },
   AUTHORIZATION_REVOKED: {
     name: '执行授权已撤销',
