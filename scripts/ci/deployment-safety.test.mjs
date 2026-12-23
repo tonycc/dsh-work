@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -24,11 +24,12 @@ const [release, restore, backup, build, preflight, endpointWrapper] = await Prom
   readFile(endpointWrapperPath, 'utf8'),
 ])
 
-const upgradeStart = release.indexOf('if [[ -n "${old_release}" && -d "${old_release}" ]]; then\n  if ! stop_launchd_job')
+const upgradeStart = release.indexOf('if [[ -n "${old_release}" && -d "${old_release}" ]]; then\n  # Rolling back')
 const upgradeEnd = release.indexOf('\nnode_bin=', upgradeStart)
 assert.notEqual(upgradeStart, -1, 'release upgrade block is missing')
 assert.notEqual(upgradeEnd, -1, 'release upgrade block is incomplete')
 const upgradeBlock = release.slice(upgradeStart, upgradeEnd)
+assertOrder(upgradeBlock, 'drain_runtime "${service_target}"', 'if ! stop_launchd_job')
 assertOrder(upgradeBlock, '/scripts/deploy/backup.sh', 'mark_attempted')
 assertOrder(upgradeBlock, 'mark_attempted', 'run_compose "${compose_file}" up -d --wait postgres')
 
@@ -103,6 +104,7 @@ try {
   await verifyEndpointRestartFailure(join(fixtureRoot, 'endpoint-restart'))
   await verifyNativeCertificateIssuance(join(fixtureRoot, 'certificates'))
   await verifyLaunchdReinstallWaitsForUnload(join(fixtureRoot, 'launchd'))
+  await verifyReleaseWaitsForRunningTasks(join(fixtureRoot, 'drain'), upgradeBlock)
   for (const app of ['admin-web', 'workbench-web']) {
     const vite = await readFile(join(projectRoot, 'apps', app, 'vite.config.ts'), 'utf8')
     assert.doesNotMatch(vite, /changeOrigin: true/, 'development proxy must preserve the portal Host')
@@ -132,6 +134,104 @@ async function verifyPortalCacheHeaders() {
     // HTTP/2 connection; over HTTP/1.1 they exhaust the browser's six connections per host.
     assert.match(portal, /\n {2}http2 on;\n/, 'portals must serve HTTP/2 so SSE streams do not exhaust browser connections')
   }
+}
+
+async function verifyReleaseWaitsForRunningTasks(fixture, block) {
+  // Runs the real upgrade block of release.sh against a fake launchctl, drain command and backup.
+  const calls = join(fixture, 'calls')
+  const marker = join(fixture, 'marker')
+  const loaded = join(fixture, 'loaded')
+  const counts = join(fixture, 'counts')
+  const bin = join(fixture, 'bin')
+  const drain = join(fixture, 'new/server/dist/infrastructure/postgres/runtime-drain.js')
+  await mkdir(bin, { recursive: true })
+  await mkdir(dirname(drain), { recursive: true })
+  await mkdir(join(fixture, 'old/scripts/deploy'), { recursive: true })
+  await writeFile(drain, '')
+  await writeExecutable(join(bin, 'sleep'), '#!/usr/bin/env bash\nexec /bin/sleep 0.1\n')
+  await writeExecutable(join(bin, 'launchctl'), `#!/usr/bin/env bash
+if [[ "$1" == print ]]; then [[ -f ${shellQuote(loaded)} ]]; exit; fi
+echo stop >> ${shellQuote(calls)}
+[[ -n "\${FAKE_STOP_FAILS:-}" ]] || rm -f ${shellQuote(loaded)}
+`)
+  await writeExecutable(join(bin, 'fake-node'), `#!/usr/bin/env bash
+case "$2" in
+  begin) echo begin >> ${shellQuote(calls)}; [[ -z "\${FAKE_BEGIN_FAILS:-}" ]] || exit 1; echo runtime > "$3" ;;
+  resume) echo resume >> ${shellQuote(calls)}; rm -f "$3" ;;
+  running) head -1 ${shellQuote(counts)}; if (($(wc -l < ${shellQuote(counts)}) > 1)); then sed -i.bak 1d ${shellQuote(counts)}; fi ;;
+esac
+`)
+  await writeExecutable(join(fixture, 'old/scripts/deploy/backup.sh'), `#!/usr/bin/env bash\necho backup >> ${shellQuote(calls)}\n`)
+  const harness = join(fixture, 'harness.sh')
+  await writeFile(harness, `set -euo pipefail
+source ${shellQuote(join(projectRoot, 'scripts/deploy/launchd-job.sh'))}
+source ${shellQuote(join(projectRoot, 'scripts/deploy/release-drain.sh'))}
+DSH_WORK_NODE_BIN=${shellQuote(join(bin, 'fake-node'))}
+service_target=test old_release=${shellQuote(join(fixture, 'old'))} release_dir=${shellQuote(join(fixture, 'new'))}
+deploy_root=${shellQuote(fixture)} compose_file=none drain_js='' drain_marker=${shellQuote(marker)} drain_seconds=\${FAKE_DRAIN_SECONDS:-30}
+mark_attempted() { :; }; run_compose() { :; }; restart_old_release() { :; }
+temporary_directory='' lock_directory=${shellQuote(join(fixture, 'lock'))}
+${release.slice(release.indexOf('cleanup() {'), release.indexOf('trap cleanup EXIT'))}trap cleanup EXIT
+${block}
+`)
+  const prepare = async (running, { serverLoaded = true } = {}) => {
+    await writeFile(calls, '')
+    await writeFile(counts, `${running.join('\n')}\n`)
+    await rm(marker, { force: true })
+    if (serverLoaded) await writeFile(loaded, '')
+    else await rm(loaded, { force: true })
+  }
+  const env = extra => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, DSH_WORK_LAUNCHD_UNLOAD_WAIT_SECONDS: '0', ...extra })
+  const run = extra => spawnSync('bash', [harness], { encoding: 'utf8', env: env(extra) })
+  const callLog = async () => (await readFile(calls, 'utf8')).trim().split('\n').filter(Boolean)
+  const markerExists = () => readFile(marker).then(() => true, () => false)
+
+  // Waits for the running tasks, then stops; scheduling is handed back before the backup.
+  await prepare([2, 1, 0])
+  const drained = run()
+  assert.equal(drained.status, 0, drained.stderr)
+  assert.match(drained.stdout, /waiting up to 30s for 2 running task\(s\)[\s\S]*for 1 running[\s\S]*no task is running/)
+  assert.deepEqual(await callLog(), ['begin', 'stop', 'resume', 'backup'])
+
+  // The wait is bounded and never aborts the release.
+  await prepare([1])
+  const timedOut = run({ FAKE_DRAIN_SECONDS: '1' })
+  assert.equal(timedOut.status, 0, timedOut.stderr)
+  assert.match(timedOut.stderr, /1 task\(s\) still running after 1s/)
+  assert.deepEqual(await callLog(), ['begin', 'stop', 'resume', 'backup'])
+
+  // Not waiting: disabled, or the server is already down. A failing drain command does not block either.
+  await prepare([1])
+  assert.equal(run({ FAKE_DRAIN_SECONDS: '0' }).status, 0)
+  assert.deepEqual(await callLog(), ['stop', 'backup'])
+  await prepare([1], { serverLoaded: false })
+  assert.equal(run().status, 0)
+  assert.deepEqual(await callLog(), ['backup'])
+  await prepare([1])
+  const failed = run({ FAKE_BEGIN_FAILS: '1' })
+  assert.equal(failed.status, 0, failed.stderr)
+  assert.deepEqual(await callLog(), ['begin', 'stop', 'backup'])
+
+  // A marker left by a killed release is handed back first.
+  await prepare([0])
+  await writeFile(marker, 'runtime\n')
+  assert.equal(run().status, 0)
+  assert.deepEqual(await callLog(), ['resume', 'begin', 'stop', 'resume', 'backup'])
+
+  // The service does not stop: the release aborts, but employees' tasks run again.
+  await prepare([0])
+  assert.notEqual(run({ FAKE_STOP_FAILS: '1' }).status, 0)
+  assert.deepEqual(await callLog(), ['begin', 'stop', 'resume'])
+  assert.equal(await markerExists(), false)
+
+  // Interrupted while waiting: scheduling resumes and the service keeps running.
+  await prepare([1])
+  const child = spawn('bash', [harness], { env: env(), stdio: 'ignore' })
+  const exited = new Promise(done => child.once('exit', done))
+  for (let i = 0; i < 100 && !(await markerExists()); i++) await new Promise(done => setTimeout(done, 50))
+  child.kill('SIGTERM')
+  await exited
+  assert.deepEqual(await callLog(), ['begin', 'resume'])
 }
 
 async function verifyLaunchdReinstallWaitsForUnload(fixture) {

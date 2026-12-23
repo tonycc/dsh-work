@@ -518,7 +518,10 @@ bash "${DWP_ROOT}/current/scripts/deploy/rollback.sh" "${DWP_ROLLBACK_VERSION}" 
    建立非活动 Release 目录；
 2. 校验 macOS/ARM64、Docker Desktop、Node、证书、身份配置、发布包的 DSH
    Lock，并与宿主机已安装的 DSH 做一次真实 ACP 启动握手；
-3. 已有版本时先停止旧后端，并使用旧版本 Compose 生成数据库与持久文件备份；首次部署
+3. 已有版本时先停止领取新任务（员工新发起的任务照常排队），等执行中的任务跑完再停止旧后端，最多等
+   `DSH_WORK_RELEASE_DRAIN_SECONDS`（默认 300 秒，0 为不等；`rollback.sh` 默认不等）。到时仍没跑完的会被中断，
+   发版照常继续。旧后端停止后、备份前即恢复接收任务，排队的任务由新版本接着执行；管理员原本设的“排空”或
+   “停用”不改动。脚本被强制结束时由下一次发版或后端启动恢复，也可在管理端 Runtime 页面切回。随后并使用旧版本 Compose 生成数据库与持久文件备份；首次部署
    则直接初始化 PostgreSQL；
 4. 将备份打包复制到 NAS/异机挂载点，重新校验 SHA-256 并原子写入
    `.verified.json` 回执；只有异机验证成功后才应用候选 PostgreSQL Compose；
