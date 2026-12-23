@@ -69,7 +69,7 @@ describe('每 Attempt patch 生成器（模型路由方案 4.4）', () => {
         apiKeyEnv: MODEL_GATEWAY_TOKEN_ENV,
         retryPolicy: {
           mode: 'normal',
-          maxRetries: 2,
+          maxRetries: 5,
           retryableCodes: ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
         },
         // 与 DSH 自带 DeepSeek 适配器一致：默认 high，声明可选档位并发送 reasoning_effort，容量不落到 pi-ai 兜底值。
