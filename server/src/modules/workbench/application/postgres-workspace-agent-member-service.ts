@@ -43,7 +43,8 @@ const unavailableReasonSql = `
       select 1 from runtimes r
        where r.tenant_id = wam.tenant_id
          and r.health_status = 'healthy'
-         and r.scheduling_status = 'accepting'
+         -- 排空（含发版前等待）时新任务照常排队，不算不可用。
+         and r.scheduling_status in ('accepting', 'draining')
     ) then 'Runtime 不可用：暂无可接单的运行节点'
     else null
   end

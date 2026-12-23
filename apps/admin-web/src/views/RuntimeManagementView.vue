@@ -123,7 +123,11 @@ function inspect(runtime: RuntimeDefinition) {
   drawerOpen.value = true
 }
 
+/** 打开时的调度状态：没改就不提交，避免把发版期间临时的“排空”写回去。 */
+let openedSchedulingStatus: RuntimeDefinition['schedulingStatus'] = 'accepting'
+
 function openConfiguration(runtime: RuntimeDefinition) {
+  openedSchedulingStatus = runtime.schedulingStatus
   configuringRuntime.value = runtime
   configurationForm.schedulingStatus = runtime.schedulingStatus
   configurationForm.disabledTools = [...runtime.disabledTools]
@@ -194,7 +198,7 @@ async function saveConfiguration() {
   try {
     const result = await contentStore.updateRuntimeConfiguration({
       runtimeId: configuringRuntime.value.id,
-      schedulingStatus: configurationForm.schedulingStatus,
+      ...(configurationForm.schedulingStatus === openedSchedulingStatus ? {} : { schedulingStatus: configurationForm.schedulingStatus }),
       disabledTools: [...configurationForm.disabledTools],
       disabledBuiltinSkills: [...configurationForm.disabledBuiltinSkills],
     })

@@ -570,7 +570,7 @@ export class AdminAssistantService {
     if (plan.actionType === 'runtime-update-configuration') {
       await this.operations.updateRuntimeConfiguration({
         runtimeId: plan.after.runtimeId,
-        schedulingStatus: plan.after.schedulingStatus,
+        ...(plan.after.schedulingStatus === plan.before.schedulingStatus ? {} : { schedulingStatus: plan.after.schedulingStatus }),
         disabledTools: plan.after.disabledTools,
         actor: userId,
       }, plan.before)

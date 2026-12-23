@@ -97,6 +97,7 @@ deployment_scripts=(
   issue-intranet-certificate.sh
   launchd-job.sh
   preflight.sh
+  release-drain.sh
   release-version.sh
   render-endpoint-compose.mjs
   render-endpoint-compose.sh

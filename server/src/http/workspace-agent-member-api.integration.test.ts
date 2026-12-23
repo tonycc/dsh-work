@@ -547,6 +547,10 @@ test('Agent 成员不可用原因按「版本失效 → 平台未授权 → Runt
     assert.equal(runtimeReason.unavailableReason, 'Runtime 不可用：暂无可接单的运行节点')
     assert.ok(!runtimeReason.allowedActions.includes('start_conversation'))
 
+    // 排空时新任务照常排队，仍可发起。
+    await setRuntimeState('healthy', 'draining')
+    assert.equal((await onlyAgentMember(workspaceId, ownerId)).unavailableReason, null)
+
     // 4) Runtime 恢复后回到正常（原因为 null）。
     await setRuntimeState('healthy', 'accepting')
     const restored = await onlyAgentMember(workspaceId, ownerId)

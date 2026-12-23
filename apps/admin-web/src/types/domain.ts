@@ -345,7 +345,8 @@ export interface BuiltinToolStatus {
 /** Runtime 运行操作；容量与单次执行超时改在“平台配置”中修改（运行参数配置方案 RP14）。 */
 export interface UpdateRuntimeConfigurationInput {
   runtimeId: string
-  schedulingStatus: RuntimeDefinition['schedulingStatus']
+  /** 省略时保留当前调度状态。 */
+  schedulingStatus?: RuntimeDefinition['schedulingStatus']
   /** 省略时保留当前停用清单。 */
   disabledTools?: string[]
   /** 省略时保留当前内置 Skill 停用清单。 */

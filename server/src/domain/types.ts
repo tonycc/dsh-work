@@ -277,7 +277,8 @@ export interface UpdateRuntimeConfigurationInput {
   maxConcurrentWorkers?: number
   /** 同上。 */
   attemptTimeoutMinutes?: number
-  schedulingStatus: RuntimeDefinition['schedulingStatus']
+  /** 省略时保留当前调度状态。 */
+  schedulingStatus?: RuntimeDefinition['schedulingStatus']
   /** 省略时保留当前停用清单。 */
   disabledTools?: string[]
   /** 省略时保留当前内置 Skill 停用清单。 */
