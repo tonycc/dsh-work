@@ -7,6 +7,7 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
+import { PostgresOperationsService } from '../../modules/admin/application/postgres-operations-service.ts'
 import { PostgresRunRepository } from '../../modules/run/postgres-run-repository.ts'
 import { PostgresConversationRepository } from '../../modules/workbench/application/postgres-conversation-repository.ts'
 import { testAttemptManifest } from './test-attempt-manifest.ts'
@@ -38,10 +39,14 @@ async function drain(...args: string[]) {
 const status = async () => (await db.client<{ status: string }[]>`select scheduling_status as status from runtimes where id = ${runtimeId}`)[0]?.status
 const marked = () => access(marker).then(() => true, () => false)
 
-async function queuedAttempt(key: string) {
+async function queuedRun(key: string) {
   const session = await new PostgresConversationRepository(db.client).createSession({ userId: 'U00001', title: key })
   const runs = new PostgresRunRepository(db.client)
-  const run = await runs.createRun({ tenantId, sessionId: session.id, requestedBy: 'U00001', idempotencyKey: key })
+  return { runs, run: await runs.createRun({ tenantId, sessionId: session.id, requestedBy: 'U00001', idempotencyKey: key }) }
+}
+
+async function queuedAttempt(key: string) {
+  const { runs, run } = await queuedRun(key)
   const attemptId = `attempt-${key}`
   await runs.createAttempt({ tenantId, runId: run.id, attemptId, runtimeId, manifest: testAttemptManifest(run.taskId, run.id, { attempt_id: attemptId, tools: [] }),
     manifestSha256: 'fixture', modelRouteSnapshot: {} })
@@ -78,4 +83,35 @@ test('发版前排空：管理员设的排空与停用不被改回', async () =>
   await drain('resume', marker)
   assert.equal(await status(), 'disabled')
   assert.equal(await marked(), false)
+})
+
+test('发版前排空：等待期间管理员改过调度状态的以管理员为准，只改其他配置的照常恢复', async () => {
+  const operations = new PostgresOperationsService(db.client)
+  const configure = (schedulingStatus?: 'draining') => operations.updateRuntimeConfiguration({
+    runtimeId, actor: 'U00008', disabledTools: [], ...(schedulingStatus ? { schedulingStatus } : {}),
+  })
+  await db.client`update runtimes set scheduling_status = 'accepting' where id = ${runtimeId}`
+  await configure('draining')
+  await db.client`update runtimes set scheduling_status = 'accepting' where id = ${runtimeId}`
+
+  await drain('begin', marker)
+  await configure()
+  assert.equal(await status(), 'draining', '省略调度状态时不改动')
+  await drain('resume', marker)
+  assert.equal(await status(), 'accepting', '排空之前的修改不算')
+
+  await drain('begin', marker)
+  await configure('draining')
+  await drain('resume', marker)
+  assert.equal(await status(), 'draining')
+  assert.equal(await marked(), false)
+  await db.client`update runtimes set scheduling_status = 'accepting' where id = ${runtimeId}`
+})
+
+test('发版前排空：还在准备、没有 Attempt 的员工消息也计入等待', async () => {
+  const before = Number(await drain('running'))
+  const { run } = await queuedRun('drain-preparing')
+  assert.equal(Number(await drain('running')), before + 1)
+  await db.client`update runs set created_at = now() - interval '11 minutes' where id = ${run.id}`
+  assert.equal(Number(await drain('running')), before, '很久没有进展的不再等')
 })

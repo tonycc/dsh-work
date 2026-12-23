@@ -68,7 +68,8 @@ temporary_directory=''
 drain_js=''
 drain_marker="${deploy_root}/automation/state/release-drain"
 cleanup() {
-  [[ -z "${drain_js}" ]] || resume_runtime "${DSH_WORK_NODE_BIN}" "${drain_js}" "${drain_marker}" || true
+  trap '' INT TERM HUP
+  [[ -z "${drain_js}" ]] || resume_runtime "${DSH_WORK_NODE_BIN}" "${drain_js}" "${drain_marker}" 10 || true
   if [[ -n "${temporary_directory}" && -d "${temporary_directory}" ]]; then
     rm -rf "${temporary_directory}"
   fi
@@ -224,8 +225,9 @@ if [[ -n "${old_release}" && -d "${old_release}" ]]; then
     fi
   done
   if [[ -n "${drain_js}" ]]; then
-    resume_runtime "${DSH_WORK_NODE_BIN}" "${drain_js}" "${drain_marker}" || true
-    drain_runtime "${service_target}" "${DSH_WORK_NODE_BIN}" "${drain_js}" "${drain_marker}" "${drain_seconds}"
+    resume_runtime "${DSH_WORK_NODE_BIN}" "${drain_js}" "${drain_marker}" 10 || true
+    drain_runtime "${service_target}" "${DSH_WORK_NODE_BIN}" "${drain_js}" "${drain_marker}" "${drain_seconds}" \
+      "http://${DSH_WORK_SERVER_HOST:-127.0.0.1}:${DSH_WORK_SERVER_PORT:-4190}/health"
   fi
   if ! stop_launchd_job "${service_target}"; then
     echo "the running service did not stop; release aborted before the backup" >&2
@@ -233,7 +235,7 @@ if [[ -n "${old_release}" && -d "${old_release}" ]]; then
   fi
   # Hand scheduling back before the backup, so neither the backup nor any restart path keeps `draining`.
   if [[ -n "${drain_js}" ]]; then
-    resume_runtime "${DSH_WORK_NODE_BIN}" "${drain_js}" "${drain_marker}" || true
+    resume_runtime "${DSH_WORK_NODE_BIN}" "${drain_js}" "${drain_marker}" 10 || true
   fi
   if ! "${old_release}/scripts/deploy/backup.sh" "${deploy_root}" "${old_release}"; then
     echo "pre-release backup failed" >&2

@@ -154,11 +154,18 @@ if [[ "$1" == print ]]; then [[ -f ${shellQuote(loaded)} ]]; exit; fi
 echo stop >> ${shellQuote(calls)}
 [[ -n "\${FAKE_STOP_FAILS:-}" ]] || rm -f ${shellQuote(loaded)}
 `)
+  await writeExecutable(join(bin, 'curl'), '#!/usr/bin/env bash\n[[ -z "${FAKE_UNHEALTHY:-}" ]]\n')
   await writeExecutable(join(bin, 'fake-node'), `#!/usr/bin/env bash
+[[ "$2" ]] || { echo start >> ${shellQuote(calls)}; exit 0; }
+[[ "$1" == "\${FAKE_DRAIN_JS:-$1}" ]] || exit 1
 case "$2" in
   begin) echo begin >> ${shellQuote(calls)}; [[ -z "\${FAKE_BEGIN_FAILS:-}" ]] || exit 1; echo runtime > "$3" ;;
-  resume) echo resume >> ${shellQuote(calls)}; rm -f "$3" ;;
-  running) head -1 ${shellQuote(counts)}; if (($(wc -l < ${shellQuote(counts)}) > 1)); then sed -i.bak 1d ${shellQuote(counts)}; fi ;;
+  resume) echo resume >> ${shellQuote(calls)}
+    [[ -z "\${FAKE_RESUME_SLOW:-}" ]] || { trap '' TERM; /bin/sleep 1; }
+    if [[ -f "$3.fail-once" ]]; then rm -f "$3.fail-once"; exit 1; fi
+    rm -f "$3" ;;
+  running) if [[ -f "$DROP_MARKER" ]]; then rm -f "$DROP_MARKER" ${shellQuote(marker)}; fi
+    head -1 ${shellQuote(counts)}; if (($(wc -l < ${shellQuote(counts)}) > 1)); then sed -i.bak 1d ${shellQuote(counts)}; fi ;;
 esac
 `)
   await writeExecutable(join(fixture, 'old/scripts/deploy/backup.sh'), `#!/usr/bin/env bash\necho backup >> ${shellQuote(calls)}\n`)
@@ -181,7 +188,7 @@ ${block}
     if (serverLoaded) await writeFile(loaded, '')
     else await rm(loaded, { force: true })
   }
-  const env = extra => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, DSH_WORK_LAUNCHD_UNLOAD_WAIT_SECONDS: '0', ...extra })
+  const env = extra => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, DSH_WORK_LAUNCHD_UNLOAD_WAIT_SECONDS: '0', DROP_MARKER: join(fixture, 'drop-marker'), ...extra })
   const run = extra => spawnSync('bash', [harness], { encoding: 'utf8', env: env(extra) })
   const callLog = async () => (await readFile(calls, 'utf8')).trim().split('\n').filter(Boolean)
   const markerExists = () => readFile(marker).then(() => true, () => false)
@@ -212,6 +219,34 @@ ${block}
   assert.equal(failed.status, 0, failed.stderr)
   assert.deepEqual(await callLog(), ['begin', 'stop', 'backup'])
 
+  await prepare([1])
+  const unhealthy = run({ FAKE_UNHEALTHY: '1' })
+  assert.equal(unhealthy.status, 0, unhealthy.stderr)
+  assert.match(unhealthy.stderr, /not healthy; continuing without waiting/)
+  assert.deepEqual(await callLog(), ['stop', 'backup'])
+
+  // The server crashed while waiting and its restart resumed scheduling: pause it again.
+  await prepare([1, 1, 0])
+  await writeFile(join(fixture, 'drop-marker'), '')
+  assert.equal(run().status, 0)
+  assert.deepEqual(await callLog(), ['begin', 'begin', 'stop', 'resume', 'backup'])
+
+  // A failed resume is retried.
+  await prepare([0])
+  await writeFile(`${marker}.fail-once`, '')
+  assert.equal(run().status, 0)
+  assert.deepEqual(await callLog(), ['begin', 'stop', 'resume', 'resume', 'backup'])
+
+  // Rolling back to a release without the drain command uses the active one.
+  const activeDrain = join(fixture, 'old/server/dist/infrastructure/postgres/runtime-drain.js')
+  await mkdir(dirname(activeDrain), { recursive: true })
+  await writeFile(activeDrain, '')
+  await rm(drain)
+  await prepare([0])
+  assert.equal(run({ FAKE_DRAIN_JS: activeDrain }).status, 0)
+  assert.deepEqual(await callLog(), ['begin', 'stop', 'resume', 'backup'])
+  await writeFile(drain, '')
+
   // A marker left by a killed release is handed back first.
   await prepare([0])
   await writeFile(marker, 'runtime\n')
@@ -224,14 +259,39 @@ ${block}
   assert.deepEqual(await callLog(), ['begin', 'stop', 'resume'])
   assert.equal(await markerExists(), false)
 
-  // Interrupted while waiting: scheduling resumes and the service keeps running.
+  // Interrupted while waiting, twice: scheduling still resumes and the service keeps running.
   await prepare([1])
-  const child = spawn('bash', [harness], { env: env(), stdio: 'ignore' })
+  const child = spawn('bash', [harness], { env: env({ FAKE_RESUME_SLOW: '1' }), stdio: 'ignore' })
   const exited = new Promise(done => child.once('exit', done))
   for (let i = 0; i < 100 && !(await markerExists()); i++) await new Promise(done => setTimeout(done, 50))
   child.kill('SIGTERM')
+  for (let i = 0; i < 100 && !(await callLog()).includes('resume'); i++) await new Promise(done => setTimeout(done, 20))
+  child.kill('SIGTERM')
   await exited
   assert.deepEqual(await callLog(), ['begin', 'resume'])
+  assert.equal(await markerExists(), false)
+
+  // Killed release or power loss: a starting server resumes scheduling first, retrying while PostgreSQL starts.
+  const root = join(fixture, 'root')
+  const leftover = join(root, 'automation/state/release-drain')
+  await mkdir(join(root, 'current/server/dist'), { recursive: true })
+  await mkdir(join(root, 'current/scripts/deploy'), { recursive: true })
+  await mkdir(dirname(leftover), { recursive: true })
+  await writeFile(join(root, 'current/scripts/deploy/release-drain.sh'), await readFile(join(projectRoot, 'scripts/deploy/release-drain.sh')))
+  await writeFile(join(root, 'runtime.env'), `DSH_WORK_DATA_ROOT=${shellQuote(join(root, 'data'))}
+DSH_WORK_DSH_SESSIONS_ROOT=${shellQuote(join(root, 'sessions'))}
+DSH_WORK_NODE_BIN=${shellQuote(join(bin, 'fake-node'))}
+`)
+  const start = () => spawnSync('bash', [join(projectRoot, 'scripts/deploy/run-server.sh'), root], { encoding: 'utf8', env: env() })
+  await writeFile(calls, '')
+  await writeFile(leftover, 'runtime\n')
+  await writeFile(`${leftover}.fail-once`, '')
+  const started = start()
+  assert.equal(started.status, 0, started.stderr)
+  assert.deepEqual(await callLog(), ['resume', 'resume', 'start'])
+  await writeFile(calls, '')
+  assert.equal(start().status, 0)
+  assert.deepEqual(await callLog(), ['start'])
 }
 
 async function verifyLaunchdReinstallWaitsForUnload(fixture) {
@@ -668,7 +728,13 @@ async function verifyBackupWaitsForServerExit(fixture) {
   await mkdir(offHostRoot, { recursive: true })
   await writeFile(join(currentRoot, 'deploy/compose.yaml'), 'name: backup-test\nservices: {}\n')
   await writeFile(state, 'loaded\n')
+  // Left by a killed release: scheduling must be resumed before the dump.
+  const marker = join(fixture, 'automation/state/release-drain')
+  await mkdir(dirname(marker), { recursive: true })
+  await writeFile(marker, 'runtime\n')
+  await writeExecutable(join(binRoot, 'fake-node'), `#!/usr/bin/env bash\necho "$2" >> ${shellQuote(log)}\nrm -f "$3"\n`)
   await writeFile(join(fixture, 'runtime.env'), [
+    `DSH_WORK_NODE_BIN=${shellQuote(join(binRoot, 'fake-node'))}`,
     `PATH=${shellQuote(`${binRoot}:${process.env.PATH ?? '/usr/bin:/bin'}`)}`,
     `DSH_WORK_OFF_HOST_BACKUP_DIRECTORY=${shellQuote(offHostRoot)}`,
     `DSH_WORK_DATA_ROOT=${shellQuote(join(fixture, 'data'))}`,
@@ -712,6 +778,6 @@ echo restart >> ${shellQuote(log)}
   const result = spawnSync('bash', [backupPath, fixture, currentRoot], { encoding: 'utf8' })
   assert.notEqual(result.status, 0, 'the fake pg_dump fails, so the backup must fail')
   const calls = (await readFile(log, 'utf8')).trim().split('\n')
-  assert.deepEqual(calls, ['print:loaded', 'print:loaded', 'bootout', 'print:unloading', 'print:unloading', 'print:gone', 'docker', 'restart'],
+  assert.deepEqual(calls, ['print:loaded', 'print:loaded', 'bootout', 'print:unloading', 'print:unloading', 'print:gone', 'resume', 'docker', 'restart'],
     'backup must wait until launchd has unloaded the server before pg_dump, then restart it')
 }

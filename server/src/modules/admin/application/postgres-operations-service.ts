@@ -202,6 +202,7 @@ export class PostgresOperationsService {
             from runtime_configurations
            where tenant_id = ${tenantId} and runtime_id = ${input.runtimeId}
         `
+        if (input.schedulingStatus === undefined) return
         const updated = await transaction`
           update runtimes set scheduling_status = ${input.schedulingStatus}
            where tenant_id = ${tenantId} and id = ${input.runtimeId}
@@ -221,7 +222,8 @@ export class PostgresOperationsService {
       }
       throw error
     }
-    await this.appendAudit(actor.id, 'runtime.configuration.update', input.runtimeId, 'success', `trace-runtime-${input.runtimeId}`, `${input.schedulingStatus} · 停用工具 ${(disabledTools ?? []).join('、') || '无'}${disabledBuiltinSkills ? ` · 停用内置 Skill ${disabledBuiltinSkills.join('、') || '无'}` : ''}`)
+    // 说明以调度状态开头：发版排空据此判断管理员是否改过调度（runtime-drain.ts）。
+    await this.appendAudit(actor.id, 'runtime.configuration.update', input.runtimeId, 'success', `trace-runtime-${input.runtimeId}`, `${input.schedulingStatus ?? '调度不变'} · 停用工具 ${(disabledTools ?? []).join('、') || '无'}${disabledBuiltinSkills ? ` · 停用内置 Skill ${disabledBuiltinSkills.join('、') || '无'}` : ''}`)
     return (await this.getRuntimes()).find((runtime) => runtime.id === input.runtimeId)
   }
 
@@ -808,7 +810,7 @@ export async function writeRuntimeCapacityAndTimeout(transaction: DatabaseTransa
 }
 
 function assertRuntimeConfiguration(input: UpdateRuntimeConfigurationInput) {
-  if (!['accepting', 'draining', 'disabled'].includes(input.schedulingStatus)) {
+  if (input.schedulingStatus !== undefined && !['accepting', 'draining', 'disabled'].includes(input.schedulingStatus)) {
     throw invalidRequest('Runtime 调度状态无效')
   }
 }
