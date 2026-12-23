@@ -70,9 +70,10 @@ assert.match(backup, /off-host backup filesystem changed while the backup was be
   const portalBlocks = nginx.split(/\nserver \{/).filter(block => /\n {2}root \/srv\/(workbench|admin);/.test(block))
   assert.equal(portalBlocks.length, 2, 'both portal server blocks must be present')
   for (const block of portalBlocks) {
-    assert.match(block, /\n {2}location \/assets\/ \{\n {4}try_files \$uri =404;\n {2}\}\n/, 'missing hashed assets must return 404, not the SPA entry page')
-    assert.match(block, /\n {2}location \/ \{\n {4}try_files \$uri \$uri\/ \/index\.html;\n {2}\}\n/, 'client routes still fall back to index.html')
+    assert.match(block, /\n {2}location \/assets\/ \{\n {4}gzip on;\n {4}try_files \$uri =404;\n {2}\}\n/, 'missing hashed assets must return 404, not the SPA entry page')
+    assert.match(block, /\n {2}location \/ \{\n {4}gzip on;\n {4}try_files \$uri \$uri\/ \/index\.html;\n {2}\}\n/, 'client routes still fall back to index.html')
     assert.doesNotMatch(block, /\n {4,}add_header /, 'add_header inside a location drops the server-level security headers')
+    assert.equal(block.match(/gzip on;/g)?.length, 2, 'only static files are compressed, never proxied responses')
   }
 }
 
@@ -446,6 +447,7 @@ exit 0
 // scripts must in turn wait longer than launchd does.
 {
   const plist = await readFile(join(projectRoot, 'deploy/launchd/com.company.dsh-work.server.plist.template'), 'utf8')
+  assert.match(plist, /<key>ProcessType<\/key>\s*<string>Standard<\/string>/, 'macOS runs Background jobs and their children several times slower')
   const exitTimeout = Number(plist.match(/<key>ExitTimeOut<\/key>\s*<integer>(\d+)<\/integer>/)?.[1])
   const shutdownSource = await readFile(join(projectRoot, 'server/src/shutdown.ts'), 'utf8')
   const hardDeadline = Number(shutdownSource.match(/SHUTDOWN_HARD_DEADLINE_MS = ([\d_]+)/)?.[1].replaceAll('_', '')) / 1000
