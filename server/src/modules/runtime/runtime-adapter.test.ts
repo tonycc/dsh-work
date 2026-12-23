@@ -1978,6 +1978,46 @@ describe('DSH ACP Runtime Adapter', () => {
     assert.equal(finalized, true)
   })
 
+  it('confirms the MCP audit when a shutdown interrupts a task before any tool call, and only then', async () => {
+    const log = (...types: string[]) => types.map(type => JSON.stringify({ type, data: { turn: 1 } })).join('\n')
+    const cases = [
+      { name: '还没向模型提问', args: ['--delay-init=8000'], log: null, confirmed: true },
+      { name: '这一轮已结束，没有调用', args: [], log: log('turn/start', 'step/start', 'turn/end'), confirmed: true },
+      { name: '这一轮没有写完', args: [], log: log('turn/start', 'step/start'), confirmed: false },
+      { name: '没有会话日志', args: [], log: null, confirmed: false },
+    ]
+    await Promise.all(cases.map(async (item, index) => {
+      let finalized = false
+      const adapter = await createAdapter(200, undefined, undefined, {
+        process: { command: process.execPath, args: ['--experimental-strip-types', mockWorker, ...item.args, '--profile', 'test'], cwd: process.cwd() },
+        resolveMcpConnections: async manifest => manifest.mcp_connections?.map(snapshot => ({ snapshot, headers: {} })) ?? [],
+        recordMcpInvocation: async () => undefined,
+        finalizeMcpInvocationAudit: async () => { finalized = true },
+      })
+      const input = manifest(`run-mcp-interrupted-${index}`, 'attempt-1', '[partial-hang]')
+      input.mcp_connections = [{
+        connector_id: 'connector-crm', server_name: 'crm', transport: 'streamable-http',
+        endpoint: 'https://mcp.example.test/rpc', auth_type: 'none', capability_digest: 'a'.repeat(64),
+      }]
+      input.permission_policy.network_policy = 'allowlist'
+      const handle = await adapter.execute(input)
+      if (item.args.length > 0) await waitForStatus(adapter, input.run_id, 'starting')
+      else {
+        let answered = false
+        adapter.subscribe(input.run_id, event => { if (event.event_type === 'assistant.delta') answered = true })
+        await waitForCondition(() => answered)
+      }
+      if (item.log) {
+        const directory = join(adapter.status(input.run_id)!.attemptDirectory, 'sessions', 'one')
+        await mkdir(directory, { recursive: true })
+        await writeFile(join(directory, 'session.jsonl'), item.log)
+      }
+      await adapter.close()
+      assert.equal((await handle.done).errorCode, 'SERVICE_SHUTDOWN', item.name)
+      assert.equal(finalized, item.confirmed, item.name)
+    }))
+  })
+
   it('EX-01 reports every tool call with a safe status before the Run completes', async () => {
     const adapter = await createAdapter()
     const input = manifest('run-tool-log', 'attempt-1', '[tool-log] use tools')

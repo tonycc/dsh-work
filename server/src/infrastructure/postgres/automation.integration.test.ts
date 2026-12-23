@@ -1046,11 +1046,14 @@ test('无人值守重试：员工停止过、不能确定没有外部操作、�
 
   // MCP 调用审计没有写完整：不知道有没有写过外部系统。
   await database`alter table run_attempts disable trigger user`
-  await database`update run_attempts set manifest = jsonb_set(manifest, '{mcp_connections}', '[{"connector_id":"c"}]') where tenant_id = ${tenantId} and id = ${attemptId}`
-  assert.equal(await eligible(), false, 'MCP 审计未写完')
-  await database`update run_attempts set mcp_audit_finalized_at = now() where tenant_id = ${tenantId} and id = ${attemptId}`
-  assert.equal(await eligible(), true, 'MCP 审计完整且没有调用')
-  await database`alter table run_attempts enable trigger user`
+  try {
+    await database`update run_attempts set manifest = jsonb_set(manifest, '{mcp_connections}', '[{"connector_id":"c"}]') where tenant_id = ${tenantId} and id = ${attemptId}`
+    assert.equal(await eligible(), false, 'MCP 审计未写完')
+    await database`update run_attempts set mcp_audit_finalized_at = now() where tenant_id = ${tenantId} and id = ${attemptId}`
+    assert.equal(await eligible(), true, 'MCP 审计完整且没有调用')
+  } finally {
+    await database`alter table run_attempts enable trigger user`
+  }
 
   // 执行过能访问外部系统的命令（例如 curl 上传）。
   await database`

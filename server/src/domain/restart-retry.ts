@@ -15,6 +15,7 @@ export const RESTART_RETRY_WINDOW_MS = 2 * 60 * 60_000
  * SQL 片段：能确定别名为 `alias` 的 Run 没有外部操作。调用方用 `unsafe` 拼入，别名必须是常量。以下情况不能确定：
  * - 带 MCP 的 Attempt 已开始、调用审计却没有写完整（进程中断或会话日志不可读）；
  * - 执行过能访问外部系统的命令（出站会话在第一条命令之前登记；命令的写入平台无从得知，例如 curl 上传）。
+ *   容器里的文件搜索也会登记会话，因此只用过搜索的同样不重试：偏严，但不会重复写入。
  */
 export function noRecordedExternalEffectsSql(alias: string): string {
   return `not exists (select 1 from task_operations o where o.tenant_id = ${alias}.tenant_id and o.run_id = ${alias}.id)

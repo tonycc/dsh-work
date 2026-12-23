@@ -96,6 +96,15 @@ test('service restart finishes Runs whose Attempt already ended before the Run s
     if (status === 'succeeded') await runs.appendSystemEvent({
       tenantId: 'tenant-dsh-work', runId: run.id, attemptId, eventType: 'run.completed', displayMessage: '任务执行完成', traceId: `trace-${run.id}`,
     })
+    // 迟到的终态事件不算数，仍要补一条。
+    if (status === 'failed') {
+      const late = await runs.appendEvent({
+        id: `event-late-${randomUUID()}`, tenantId: 'tenant-dsh-work', runId: run.id, attemptId, sequence: 1, eventType: 'run.completed',
+        displayMessage: '迟到', safeMetadata: {}, traceId: `trace-${run.id}`, occurredAt: new Date().toISOString(),
+      })
+      await runs.markEventLate('tenant-dsh-work', late.id)
+      await database`update run_attempts set started_at = now() - interval '10 days 3 seconds', ended_at = now() - interval '10 days' where id = ${attemptId}`
+    }
     halves.push({ runId: run.id, attemptId, status, errorCode: errorCode ?? null })
   }
 
@@ -110,9 +119,10 @@ test('service restart finishes Runs whose Attempt already ended before the Run s
     const attempt = await runs.getAttempt('tenant-dsh-work', attemptId)
     assert.deepEqual([attempt?.status, attempt?.errorCode], [status, errorCode])
     // 缺终态事件时补一条，否则已打开的页面等不到结束；已有的不重复写。
-    const events = await runs.readEventsAfterEvent('tenant-dsh-work', runId)
+    const events = (await runs.readEventsAfterEvent('tenant-dsh-work', runId)).filter(event => event.safeMetadata['late'] !== true)
     assert.deepEqual(events.map(event => event.eventType), [{ succeeded: 'run.completed', failed: 'run.failed', cancelled: 'run.cancelled' }[status]])
-    if (status === 'failed') assert.equal(events[0]?.safeMetadata['error_code'], errorCode)
+    // 耗时按执行实际结束的时间算，不算到重启时刻。
+    if (status === 'failed') assert.deepEqual([events[0]?.safeMetadata['error_code'], events[0]?.safeMetadata['elapsed_ms']], [errorCode, 3000])
   }
   assert.deepEqual((await runs.recoverAfterRestart('tenant-dsh-work', 'runtime-local-01')).settled, [])
 })

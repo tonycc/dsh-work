@@ -983,7 +983,7 @@ export class PostgresRunRepository implements RunRepository {
       }
 
       // Attempt 与 Run 的终态分两次写入；在两次之间中断时 Run 会一直停在运行中，按 Attempt 的结果补上。
-      const settled = await transaction<Array<RestartRecoveryResult['settled'][number] & { errorCode: string | null; recent: boolean }>>`
+      const settled = await transaction<Array<RestartRecoveryResult['settled'][number] & { errorCode: string | null; elapsedMs: number | null; recent: boolean }>>`
         update runs r set status = a.status, updated_at = now()
           from run_attempts a
          where r.tenant_id = ${tenantId} and a.tenant_id = r.tenant_id and a.id = r.current_attempt_id
@@ -991,6 +991,7 @@ export class PostgresRunRepository implements RunRepository {
            and a.status in ('succeeded', 'failed', 'cancelled')
            and r.status in ('queued', 'running', 'waiting', 'cancel_requested')
         returning r.id as "runId", a.id as "attemptId", a.status, a.error_code as "errorCode",
+                  round(extract(epoch from a.ended_at - coalesce(a.started_at, a.created_at)) * 1000)::float8 as "elapsedMs",
                   coalesce(a.ended_at >= now() - interval '1 day', false) as recent
       `
       for (const row of settled) {
@@ -1006,7 +1007,12 @@ export class PostgresRunRepository implements RunRepository {
                  coalesce(max(sequence), 0)::bigint + 1,
                  ${{ succeeded: 'run.completed', failed: 'run.failed', cancelled: 'run.cancelled' }[row.status]},
                  '执行在服务中断前已结束，重启后补记结果',
-                 ${transaction.json({ ...(row.errorCode ? { error_code: row.errorCode } : {}), reason: 'half_written_terminal_state' })},
+                 ${transaction.json({
+                   ...(row.errorCode ? { error_code: row.errorCode } : {}),
+                   // 不写的话，错误记录会把耗时算到重启时刻。
+                   ...(row.elapsedMs === null ? {} : { elapsed_ms: Math.max(0, row.elapsedMs) }),
+                   reason: 'half_written_terminal_state',
+                 })},
                  ${`trace-recovery-${row.runId}`}, now()
             from run_events
            where tenant_id = ${tenantId} and attempt_id = ${row.attemptId}

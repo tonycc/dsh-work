@@ -52,7 +52,7 @@ const DATA_PROTECTION = { label: '数据防护', path: '/data-protection' }
 const SKILLS = { label: 'Skill 管理', path: '/skills' }
 
 /** 见 domain/restart-retry.ts。 */
-const RESTART_AUTO_RETRY = '定时任务、Agent 主动任务与项目任务的定时执行会在重启后自动重试一次（从头执行）；员工停止过、原运行有过或可能有过外部操作、或受理已超过 2 小时的不重试。'
+const RESTART_AUTO_RETRY = '定时任务、Agent 主动任务与项目任务的定时执行会在重启后自动重试一次（从头执行）；员工停止过、之后已成功执行过、原运行有过或可能有过外部操作、或受理已超过 2 小时的不重试。'
 
 type Entry = Omit<ErrorExplanation, 'key' | 'links' | 'health' | 'layer' | 'autoRetry'> & {
   links?: ErrorExplanationLink[]; health?: boolean; layer?: ErrorLayer; autoRetry?: string
