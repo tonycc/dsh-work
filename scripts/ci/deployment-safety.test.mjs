@@ -154,7 +154,7 @@ if [[ "$1" == print ]]; then [[ -f ${shellQuote(loaded)} ]]; exit; fi
 echo stop >> ${shellQuote(calls)}
 [[ -n "\${FAKE_STOP_FAILS:-}" ]] || rm -f ${shellQuote(loaded)}
 `)
-  await writeExecutable(join(bin, 'curl'), '#!/usr/bin/env bash\n[[ -z "${FAKE_UNHEALTHY:-}" ]]\n')
+  await writeExecutable(join(bin, 'curl'), '#!/usr/bin/env bash\n[[ -z "${FAKE_UNRESPONSIVE:-}" && "${*: -1}" == http://127.0.0.1:4190/health/live ]]\n')
   await writeExecutable(join(bin, 'fake-node'), `#!/usr/bin/env bash
 [[ "$2" ]] || { echo start >> ${shellQuote(calls)}; exit 0; }
 [[ "$1" == "\${FAKE_DRAIN_JS:-$1}" ]] || exit 1
@@ -188,7 +188,7 @@ ${block}
     if (serverLoaded) await writeFile(loaded, '')
     else await rm(loaded, { force: true })
   }
-  const env = extra => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, DSH_WORK_LAUNCHD_UNLOAD_WAIT_SECONDS: '0', DROP_MARKER: join(fixture, 'drop-marker'), ...extra })
+  const env = extra => ({ ...process.env, DSH_WORK_SERVER_HOST: '', DSH_WORK_SERVER_PORT: '', PATH: `${bin}:${process.env.PATH}`, DSH_WORK_LAUNCHD_UNLOAD_WAIT_SECONDS: '0', DROP_MARKER: join(fixture, 'drop-marker'), ...extra })
   const run = extra => spawnSync('bash', [harness], { encoding: 'utf8', env: env(extra) })
   const callLog = async () => (await readFile(calls, 'utf8')).trim().split('\n').filter(Boolean)
   const markerExists = () => readFile(marker).then(() => true, () => false)
@@ -220,9 +220,9 @@ ${block}
   assert.deepEqual(await callLog(), ['begin', 'stop', 'backup'])
 
   await prepare([1])
-  const unhealthy = run({ FAKE_UNHEALTHY: '1' })
-  assert.equal(unhealthy.status, 0, unhealthy.stderr)
-  assert.match(unhealthy.stderr, /not healthy; continuing without waiting/)
+  const unresponsive = run({ FAKE_UNRESPONSIVE: '1' })
+  assert.equal(unresponsive.status, 0, unresponsive.stderr)
+  assert.match(unresponsive.stderr, /not responding; continuing without waiting/)
   assert.deepEqual(await callLog(), ['stop', 'backup'])
 
   // The server crashed while waiting and its restart resumed scheduling: pause it again.

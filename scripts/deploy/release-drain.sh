@@ -6,14 +6,15 @@
 # Attempts are interrupted as before. MARKER exists exactly while this script holds the Runtime in
 # `draining`; whoever finds one left behind (killed release, power loss) hands it back.
 
-# drain_runtime SERVICE_TARGET NODE_BIN DRAIN_JS MARKER SECONDS HEALTH_URL
+# drain_runtime SERVICE_TARGET NODE_BIN DRAIN_JS MARKER SECONDS LIVE_URL
 drain_runtime() {
-  local service_target=$1 node_bin=$2 drain_js=$3 marker=$4 wait_seconds=$5 health_url=$6
+  local service_target=$1 node_bin=$2 drain_js=$3 marker=$4 wait_seconds=$5 live_url=$6
   ((wait_seconds > 0)) || return 0
   # Without a running server nothing is executing; `running` rows would be leftovers of a crash.
   launchctl print "${service_target}" >/dev/null 2>&1 || return 0
-  if ! curl --silent --fail --noproxy '*' --max-time 5 --retry 2 --retry-delay 1 --retry-connrefused "${health_url}" >/dev/null; then
-    echo "the running service is not healthy; continuing without waiting for running tasks" >&2
+  # Liveness only: /health also probes DSH and containers, and a slow or degraded server may still be running tasks.
+  if ! curl --silent --fail --noproxy '*' --max-time 5 --retry 2 --retry-delay 1 --retry-connrefused "${live_url}" >/dev/null; then
+    echo "the service is not responding; continuing without waiting for running tasks" >&2
     return 0
   fi
   if ! "${node_bin}" "${drain_js}" begin "${marker}"; then

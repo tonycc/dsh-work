@@ -227,7 +227,7 @@ if [[ -n "${old_release}" && -d "${old_release}" ]]; then
   if [[ -n "${drain_js}" ]]; then
     resume_runtime "${DSH_WORK_NODE_BIN}" "${drain_js}" "${drain_marker}" 10 || true
     drain_runtime "${service_target}" "${DSH_WORK_NODE_BIN}" "${drain_js}" "${drain_marker}" "${drain_seconds}" \
-      "http://${DSH_WORK_SERVER_HOST:-127.0.0.1}:${DSH_WORK_SERVER_PORT:-4190}/health"
+      "http://${DSH_WORK_SERVER_HOST:-127.0.0.1}:${DSH_WORK_SERVER_PORT:-4190}/health/live"
   fi
   if ! stop_launchd_job "${service_target}"; then
     echo "the running service did not stop; release aborted before the backup" >&2
