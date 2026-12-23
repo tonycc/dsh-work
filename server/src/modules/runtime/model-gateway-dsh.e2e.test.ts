@@ -41,6 +41,9 @@ describe('受控 DSH 经平台模型网关执行（MR-S2 P1）', { skip, timeout
   let behaviour: Behaviour = 'answer'
   /** 接下来这么多次请求直接断开连接。 */
   let dropConnections = 0
+  /** 接下来这么多次对话请求输出一点后停住。 */
+  let stallStreams = 0
+  let silenceLimitMs = 120_000
   const requests: UpstreamRequest[] = []
   const upstreamBodies: string[] = []
   let gateway: ModelGateway
@@ -60,6 +63,7 @@ describe('受控 DSH 经平台模型网关执行（MR-S2 P1）', { skip, timeout
     gateway = new ModelGateway({
       dataProtection: new DataProtectionService(new MemoryDataProtectionStore(), Buffer.alloc(32, 1)),
       log,
+      headersTimeoutMs: () => silenceLimitMs,
       credentials: { readSecret: async () => VENDOR_SECRET },
       // 路由的 base_url 用 DeepSeek 官方地址（启用联网搜索与思考格式），转发时改写到本地假上游。
       fetch: (url, init) => fetch(url.replace('https://api.deepseek.com', upstreamBase), init),
@@ -131,6 +135,7 @@ describe('受控 DSH 经平台模型网关执行（MR-S2 P1）', { skip, timeout
     await probeAdapter?.close()
     if (mcpServer) await new Promise<void>(resolveClose => mcpServer.close(() => resolveClose()))
     await gateway?.stop()
+    upstream?.closeAllConnections()
     await new Promise<void>(resolveClose => upstream?.close(() => resolveClose()))
     if (root) await rm(root, { recursive: true, force: true })
   })
@@ -172,6 +177,11 @@ describe('受控 DSH 经平台模型网关执行（MR-S2 P1）', { skip, timeout
       : { role: 'assistant', content: behaviour === 'echo-placeholder' ? `号码是 ${body.match(/\{\{PERSONAL_[a-z2-7]{10}\}\}/)?.[0] ?? '未遮盖'}` : 'P1 回答完成' }
     response.writeHead(200, { 'content-type': 'text/event-stream' })
     const chunk = (choices: unknown[], extra: object = {}) => response.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 0, model: parsed.model, choices, ...extra })}\n\n`)
+    if (stallStreams > 0) {
+      stallStreams -= 1
+      chunk([{ index: 0, delta: { role: 'assistant', content: '半句' }, finish_reason: null }])
+      return
+    }
     chunk([{ index: 0, delta, finish_reason: null }])
     chunk([{ index: 0, delta: {}, finish_reason: searching ? 'tool_calls' : 'stop' }])
     chunk([], { usage: { prompt_tokens: 120, completion_tokens: 8, total_tokens: 128, prompt_tokens_details: { cached_tokens: 64 } } })
@@ -277,6 +287,27 @@ describe('受控 DSH 经平台模型网关执行（MR-S2 P1）', { skip, timeout
     assert.equal(result.status, 'completed', result.errorMessage ?? undefined)
     assert.equal(seen.length, 5, '4 次断开 + 1 次成功')
     assert.deepEqual(records.map(item => item.outcome), ['failed', 'failed', 'failed', 'failed', 'succeeded'])
+  })
+
+  it('厂商输出中途停住一次后恢复，任务照常完成', async () => {
+    silenceLimitMs = 500
+    stallStreams = 1
+    const { result, requests: seen, records } = await run('run-p1-stall-once', 'answer')
+    silenceLimitMs = 120_000
+    assert.equal(result.status, 'completed', result.errorMessage ?? undefined)
+    assert.equal(seen.length, 2)
+    assert.deepEqual(records.map(item => item.errorCode), ['UPSTREAM_STREAM_STALLED', null])
+  })
+
+  it('厂商一直停住：连续 2 次后停止重试，以 MODEL_UPSTREAM_UNAVAILABLE 结束', async () => {
+    silenceLimitMs = 500
+    stallStreams = 10
+    const { result, requests: seen } = await run('run-p1-stall-always', 'answer')
+    silenceLimitMs = 120_000
+    stallStreams = 0
+    assert.equal(result.errorCode, 'MODEL_UPSTREAM_UNAVAILABLE')
+    assert.match(result.errorMessage ?? '', /UPSTREAM_STREAM_STALLED/)
+    assert.equal(seen.length, 2)
   })
 
   it('联网搜索经网关透传 DeepSeek 搜索接口，使用平台密钥与搜索模型', async () => {

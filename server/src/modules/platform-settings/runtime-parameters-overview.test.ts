@@ -5,6 +5,7 @@ import { PLATFORM_SETTING_DEFINITIONS, platformSettingView, type PlatformSetting
 import { dingtalkViews } from './postgres-platform-settings-service.ts'
 import { buildRuntimeParametersOverview, formatDuration, type RuntimeParametersOverviewInput } from './runtime-parameters-overview.ts'
 import { MODEL_ROUTE_RETRY_POLICY } from '../runtime/dsh-attempt-patch.ts'
+import { MAX_CONSECUTIVE_STALLS } from '../model-gateway/model-gateway.ts'
 
 function settings(overrides: Record<string, number> = {}): PlatformSettingView[] {
   const platform = PLATFORM_SETTING_DEFINITIONS.map(definition => platformSettingView(definition,
@@ -72,7 +73,7 @@ test('session, knowledge and model timeouts are platform config items; no item i
 
 test('the model timeout description states the actual retry count', () => {
   const definition = PLATFORM_SETTING_DEFINITIONS.find(item => item.key === 'model.headers_timeout_seconds')!
-  assert.ok(definition.description.includes(`最多重试 ${MODEL_ROUTE_RETRY_POLICY.maxRetries} 次`))
+  assert.ok(definition.description.includes(`最多重试 ${MODEL_ROUTE_RETRY_POLICY.maxRetries} 次，连续超时 ${MAX_CONSECUTIVE_STALLS} 次即停止`))
 })
 
 test('timeout chains show the effective value, the limiting layer and truncated Agents', () => {

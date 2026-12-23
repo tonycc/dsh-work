@@ -4,6 +4,7 @@ import { MAX_SKILL_UPLOAD_BYTES } from '../../domain/skill-package-limits.ts'
 import { defaultAutomationConfig } from '../automation/automation-types.ts'
 import { maxKnowledgeUploadBytes } from '../knowledge/knowledge-base-service.ts'
 import { MODEL_ROUTE_RETRY_POLICY } from '../runtime/dsh-attempt-patch.ts'
+import { MAX_CONSECUTIVE_STALLS } from '../model-gateway/model-gateway.ts'
 import { DEFAULT_SETUP_TIMEOUT_MS } from '../runtime/dsh-acp-runtime-adapter.ts'
 import { EXECUTION_CONTAINER_LIMITS, PYTHON_SANDBOX_LIMITS } from '../runtime/execution-backend.ts'
 import { PYTHON_CALL_TIMEOUT_MS } from '../runtime/execution-container-python.ts'
@@ -197,7 +198,7 @@ function timeoutChains(input: RuntimeParametersOverviewInput): TimeoutChain[] {
   const headers = setting('model.headers_timeout_seconds', 120)
   chains.push({
     id: 'model', name: '模型请求', actual: formatDuration(headers), limiter: '首个响应超时',
-    layers: [`每次最多等 ${formatDuration(headers)}`, `最多重试 ${MODEL_ROUTE_RETRY_POLICY.maxRetries} 次，仍受运行超时截断`],
+    layers: [`每次最多等 ${formatDuration(headers)}`, `最多重试 ${MODEL_ROUTE_RETRY_POLICY.maxRetries} 次，连续超时 ${MAX_CONSECUTIVE_STALLS} 次即停止，仍受运行超时截断`],
   })
   const search = setting('knowledge.search_timeout_seconds', 10)
   const tool = platformToolContracts.knowledge_search.timeoutMs / 1000
