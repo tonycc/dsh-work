@@ -982,6 +982,45 @@ export class PostgresRunRepository implements RunRepository {
         failed.push({ runId: row.runId, attemptId: row.id })
       }
 
+      // Attempt 与 Run 的终态分两次写入；在两次之间中断时 Run 会一直停在运行中，按 Attempt 的结果补上。
+      const settled = await transaction<Array<RestartRecoveryResult['settled'][number] & { errorCode: string | null; elapsedMs: number | null; recent: boolean }>>`
+        update runs r set status = a.status, updated_at = now()
+          from run_attempts a
+         where r.tenant_id = ${tenantId} and a.tenant_id = r.tenant_id and a.id = r.current_attempt_id
+           and a.runtime_id = ${runtimeId}
+           and a.status in ('succeeded', 'failed', 'cancelled')
+           and r.status in ('queued', 'running', 'waiting', 'cancel_requested')
+        returning r.id as "runId", a.id as "attemptId", a.status, a.error_code as "errorCode",
+                  round(extract(epoch from a.ended_at - coalesce(a.started_at, a.created_at)) * 1000)::float8 as "elapsedMs",
+                  coalesce(a.ended_at >= now() - interval '1 day', false) as recent
+      `
+      for (const row of settled) {
+        // 很久以前留下的只补状态，不再打扰所有者。
+        if (row.status === 'failed' && row.recent) await recordAutomationOutcomeNotification(transaction, { runId: row.runId }, 'failed')
+        // 运行中得出的终态先写事件；启动前失败等则先写状态，可能还没有终态事件，页面会一直等它。
+        await transaction`
+          insert into run_events (
+            id, tenant_id, run_id, attempt_id, sequence, event_type,
+            display_message, safe_metadata, trace_id, occurred_at
+          )
+          select ${`event-recovery-${randomUUID()}`}, ${tenantId}, ${row.runId}, ${row.attemptId},
+                 coalesce(max(sequence), 0)::bigint + 1,
+                 ${{ succeeded: 'run.completed', failed: 'run.failed', cancelled: 'run.cancelled' }[row.status]},
+                 '执行在服务中断前已结束，重启后补记结果',
+                 ${transaction.json({
+                   ...(row.errorCode ? { error_code: row.errorCode } : {}),
+                   // 不写的话，错误记录会把耗时算到重启时刻。
+                   ...(row.elapsedMs === null ? {} : { elapsed_ms: Math.max(0, row.elapsedMs) }),
+                   reason: 'half_written_terminal_state',
+                 })},
+                 ${`trace-recovery-${row.runId}`}, now()
+            from run_events
+           where tenant_id = ${tenantId} and attempt_id = ${row.attemptId}
+          having count(*) filter (where event_type in ('run.completed', 'run.failed', 'run.cancelled')
+            and safe_metadata->>'late' is distinct from 'true') = 0
+        `
+      }
+
       const queuedRows = await transaction<RecoveryRow[]>`
         select a.id, a.tenant_id as "tenantId", a.run_id as "runId", a.attempt_no as "attemptNo",
                a.runtime_id as "runtimeId", a.manifest, a.manifest_sha256 as "manifestSha256",
@@ -1011,6 +1050,7 @@ export class PostgresRunRepository implements RunRepository {
       `
       return {
         failed,
+        settled: settled.map(({ runId, attemptId, status }) => ({ runId, attemptId, status })),
         undispatched: undispatched.map(row => row.id),
         queued: queuedRows.map(row => ({
           run: mapRun({

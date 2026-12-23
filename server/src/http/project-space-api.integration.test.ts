@@ -823,6 +823,17 @@ test('无人值守重试：定时执行被服务重启中断后在同一任务�
   }
   await interrupt(runId)
 
+  // 之后已在这个任务里成功执行过：不再重跑旧的一次。
+  const later = await api('POST', `${tasksPath}/${task.id}/start`, { as: ws.member, body: { idempotencyKey: `later-${task.id}` } })
+  assert.equal(later.status, 202, JSON.stringify(later.body))
+  const laterRunId = (later.body.data as TaskView).latestRunId!
+  await waitForManifest(laterRunId)
+  runtime.releaseAll()
+  await waitForRun(laterRunId)
+  await projects.retryAfterRestart()
+  assert.equal((await events()).filter(event => event.kind === 'scheduled_run').length, 1)
+  await database`update runs set status = 'failed' where tenant_id = ${tenantId} and id = ${laterRunId}`
+
   await projects.retryAfterRestart()
   const retried = (await events()).filter(event => event.kind === 'scheduled_run' && event.metadata.retryOf === runId)
   assert.equal(retried.length, 1)

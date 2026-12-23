@@ -685,6 +685,8 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
     this.acceptingRuns = false
     const active = [...this.executions.values()].filter(record => !record.terminal)
     for (const record of active) {
+      // 已在停止（员工停止、撤权、超时）的保留原来的原因，也已安排关闭；改记为停机会让重启后重跑它。
+      if (record.cancelCause !== undefined) continue
       record.bridge?.abort()
       record.cancelCause = 'shutdown'
       this.setStatus(record, 'cancel_requested')
@@ -1284,11 +1286,22 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
   }
 
   private async finalizeMcpAudit(record: ExecutionRecord): Promise<void> {
+    // 还没向模型提问：不可能有调用，也没有会话日志可读。
+    if (record.promptStartMono === undefined) {
+      await this.configuration.finalizeMcpInvocationAudit?.(record.manifest)
+      return
+    }
     const evidence = await waitForSessionEvidence(
       join(record.snapshot.attemptDirectory, 'sessions'),
       record.manifest.mcp_connections?.map(connection => connection.server_name) ?? [],
     )
-    if (!evidence) throw dependencyUnavailable('DSH MCP 会话日志不可用，不能确认调用审计完整')
+    if (!evidence) {
+      if (!(await endedWithoutToolCalls(join(record.snapshot.attemptDirectory, 'sessions')))) {
+        throw dependencyUnavailable('DSH MCP 会话日志不可用，不能确认调用审计完整')
+      }
+      await this.configuration.finalizeMcpInvocationAudit?.(record.manifest)
+      return
+    }
     if (!this.configuration.recordMcpInvocation) throw dependencyUnavailable('MCP 调用审计服务不可用')
     await this.recordMcpInvocations(record, evidence)
     await this.configuration.finalizeMcpInvocationAudit?.(record.manifest)
@@ -1352,6 +1365,8 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
         if (record.cancelCause !== undefined) this.finishFromCancellationCause(record)
         else this.finishFailed(record, code, code === 'AUTHORIZATION_REVOKED' ? '当前执行授权已撤销' : '当前授权检查不可用')
         if (closeClientOnFailure) void record.client?.close().catch(() => undefined)
+        // 先让 Worker 收到答复自己结束；它卡住时由宽限后的强制关闭兜底。
+        else this.stopWorker(record)
       }
       throw error
     } finally {
@@ -2089,6 +2104,19 @@ async function waitForSessionEvidence(root: string, mcpServerNames: string[]): P
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
   return undefined
+}
+
+/** 日志写完整（每个会话的最后一轮都已结束）且没有任何工具调用，例如模型第一次回复没写完就被停机打断。 */
+async function endedWithoutToolCalls(root: string): Promise<boolean> {
+  const paths = await findSessionLogs(root)
+  for (const path of paths) {
+    const types = (await readFile(path, 'utf8')).split('\n').filter(Boolean).map((line) => {
+      const event = JSON.parse(line) as unknown
+      return isRecord(event) ? event['type'] : undefined
+    })
+    if (types.includes('tool/call') || types.findLast(type => type === 'turn/start' || type === 'turn/end') !== 'turn/end') return false
+  }
+  return paths.length > 0
 }
 
 export async function readSessionEvidence(root: string, mcpServerNames: string[]): Promise<SessionEvidence | undefined> {

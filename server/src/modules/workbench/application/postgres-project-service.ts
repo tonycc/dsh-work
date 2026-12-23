@@ -13,7 +13,7 @@ import {
 import { RequestError } from '../../../domain/request-errors.ts'
 import type { DatabaseClient, DatabaseTransaction } from '../../../infrastructure/postgres/database.ts'
 import { sha256 } from '../../runtime/canonical-json.ts'
-import { interruptedByRestartSql, noRecordedExternalEffectsSql, RESTART_RETRY_WINDOW_MS } from '../../../domain/restart-retry.ts'
+import { interruptedByRestartSql, isServiceInterruption, noRecordedExternalEffectsSql, RESTART_RETRY_WINDOW_MS } from '../../../domain/restart-retry.ts'
 import type { RuntimeManifest } from '../../runtime/runtime-types.ts'
 import type { SessionAuthorizationContext } from '../../authorization/postgres-authorization-service.ts'
 import { activityTransitionToken, recordWorkspaceActivity } from './workspace-activity-writer.ts'
@@ -115,7 +115,7 @@ export interface ProjectTaskThreadPort {
   /** S4：任务对话中的执行已受理：待办的 Agent 任务进入进行中。不抛错。 */
   noteTaskRunStarted?(sessionId: string): Promise<void>
   /** S4：任务对话中的执行结束：成功清零、失败累计，连续失败达到上限时暂停定时执行；结果写入最近动态，成功时以回复首句更新当前进展。不抛错。 */
-  noteTaskRunTerminal?(sessionId: string, status: 'succeeded' | 'failed', run?: { id: string; requestedBy: string | null; output?: string }): Promise<void>
+  noteTaskRunTerminal?(sessionId: string, status: 'succeeded' | 'failed', run?: { id: string; requestedBy: string | null; output?: string; errorCode?: string }): Promise<void>
 }
 
 /** 经 Agent 写入的归因（S6）：动作人仍是发起成员，另记执行的 Agent 成员与 Run。 */
@@ -1193,7 +1193,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
   async noteTaskRunTerminal(
     sessionId: string,
     status: 'succeeded' | 'failed',
-    run?: { id: string; requestedBy: string | null; output?: string },
+    run?: { id: string; requestedBy: string | null; output?: string; errorCode?: string },
   ): Promise<void> {
     try {
       await this.database.begin(async (transaction) => {
@@ -1234,7 +1234,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
                where tenant_id = ${tenantId} and id = ${task.id}
             `
           }
-        } else {
+        } else if (!isServiceInterruption(run?.errorCode)) {
           const failures = task.failures + 1
           const pause = failures >= SCHEDULE_FAILURE_LIMIT && task.scheduleState === 'active'
             && task.schedule !== null && task.schedule.kind !== 'manual'
@@ -1349,6 +1349,10 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
            select 1 from project_task_events x
             where x.tenant_id = e.tenant_id and x.task_id = e.task_id
               and x.kind in ('scheduled_run', 'execution_skipped') and x.metadata->>'retryOf' = r.id)
+         and not exists (
+           select 1 from runs later
+            where later.tenant_id = r.tenant_id and later.session_id = r.session_id
+              and later.created_at > r.created_at and later.status = 'succeeded')
        order by e.created_at asc
     `
     let retried = 0

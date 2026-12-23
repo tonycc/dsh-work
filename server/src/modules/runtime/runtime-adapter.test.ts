@@ -1,7 +1,7 @@
 import { normalizePersistedRuntimeManifest } from './runtime-manifest-compatibility.ts'
 import assert from 'node:assert/strict'
 import { defaultPlatformSettings } from '../../domain/platform-settings.ts'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -1978,6 +1978,46 @@ describe('DSH ACP Runtime Adapter', () => {
     assert.equal(finalized, true)
   })
 
+  it('confirms the MCP audit when a shutdown interrupts a task before any tool call, and only then', async () => {
+    const log = (...types: string[]) => types.map(type => JSON.stringify({ type, data: { turn: 1 } })).join('\n')
+    const cases = [
+      { name: '还没向模型提问', args: ['--delay-init=8000'], log: null, confirmed: true },
+      { name: '这一轮已结束，没有调用', args: [], log: log('turn/start', 'step/start', 'turn/end'), confirmed: true },
+      { name: '这一轮没有写完', args: [], log: log('turn/start', 'step/start'), confirmed: false },
+      { name: '没有会话日志', args: [], log: null, confirmed: false },
+    ]
+    await Promise.all(cases.map(async (item, index) => {
+      let finalized = false
+      const adapter = await createAdapter(200, undefined, undefined, {
+        process: { command: process.execPath, args: ['--experimental-strip-types', mockWorker, ...item.args, '--profile', 'test'], cwd: process.cwd() },
+        resolveMcpConnections: async manifest => manifest.mcp_connections?.map(snapshot => ({ snapshot, headers: {} })) ?? [],
+        recordMcpInvocation: async () => undefined,
+        finalizeMcpInvocationAudit: async () => { finalized = true },
+      })
+      const input = manifest(`run-mcp-interrupted-${index}`, 'attempt-1', '[partial-hang]')
+      input.mcp_connections = [{
+        connector_id: 'connector-crm', server_name: 'crm', transport: 'streamable-http',
+        endpoint: 'https://mcp.example.test/rpc', auth_type: 'none', capability_digest: 'a'.repeat(64),
+      }]
+      input.permission_policy.network_policy = 'allowlist'
+      const handle = await adapter.execute(input)
+      if (item.args.length > 0) await waitForStatus(adapter, input.run_id, 'starting')
+      else {
+        let answered = false
+        adapter.subscribe(input.run_id, event => { if (event.event_type === 'assistant.delta') answered = true })
+        await waitForCondition(() => answered)
+      }
+      if (item.log) {
+        const directory = join(adapter.status(input.run_id)!.attemptDirectory, 'sessions', 'one')
+        await mkdir(directory, { recursive: true })
+        await writeFile(join(directory, 'session.jsonl'), item.log)
+      }
+      await adapter.close()
+      assert.equal((await handle.done).errorCode, 'SERVICE_SHUTDOWN', item.name)
+      assert.equal(finalized, item.confirmed, item.name)
+    }))
+  })
+
   it('EX-01 reports every tool call with a safe status before the Run completes', async () => {
     const adapter = await createAdapter()
     const input = manifest('run-tool-log', 'attempt-1', '[tool-log] use tools')
@@ -2514,6 +2554,81 @@ describe('DSH ACP Runtime Adapter', () => {
     } finally {
       if (alive(pid)) process.kill(pid, 'SIGKILL')
     }
+  })
+
+  it('keeps the reason a task was already stopping when the service shuts down right after', async () => {
+    for (const cause of ['user', 'system_revoke'] as const) {
+      const runId = `run-stopped-${cause}`
+      const adapter = await createAdapter(200, undefined, undefined, { authorizeExecution: async () => undefined })
+      const { handle, pid } = await executeFrozen(adapter, runId, false)
+      const events: RuntimeEvent[] = []
+      adapter.subscribe(runId, event => { events.push(event) })
+      try {
+        await adapter.cancel(runId, 'usr-linlan', cause)
+        const closed = adapter.close()
+        // 记成 SERVICE_SHUTDOWN 的话，重启后会自动重跑一个已经停止的任务。
+        const result = await handle.done
+        assert.deepEqual([result.status, result.errorCode], ['cancelled', null], cause)
+        assert.ok(await within(closed, 4_000))
+        assert.equal(events.filter(event => event.event_type === 'run.cancel_requested').length, 1)
+      } finally {
+        if (alive(pid)) process.kill(pid, 'SIGKILL')
+      }
+    }
+  })
+
+  it('closes a Worker that no longer responds when authorization is revoked at a permission request', async () => {
+    let revoked = false
+    let pid: number | undefined
+    const adapter: DshAcpRuntimeAdapter = await createAdapter(200, undefined, undefined, {
+      authorizeExecution: async () => {
+        if (!revoked) return
+        pid ??= workerPid(adapter, 'run-revoked-stuck')
+        process.kill(pid!, 'SIGSTOP')
+        throw Object.assign(new Error('revoked'), { code: 'permission_denied' })
+      },
+    })
+    const handle = await adapter.execute(manifest('run-revoked-stuck', 'attempt-1', '[permission] read inventory'))
+    adapter.subscribe('run-revoked-stuck', event => { if (event.event_type === 'run.started') revoked = true })
+    try {
+      assert.equal((await handle.done).errorCode, 'AUTHORIZATION_REVOKED')
+      await waitForCondition(() => pid !== undefined && !alive(pid), 5_000)
+      assert.ok(await within(adapter.close(), 2_000), '停机被卡住的 Worker 拖住')
+    } finally {
+      if (pid !== undefined && alive(pid)) process.kill(pid, 'SIGKILL')
+    }
+  })
+
+  it('fails the task and still shuts down when the Worker program or its directory is missing', async () => {
+    for (const broken of [
+      { command: '/nonexistent/worker', args: [], cwd: process.cwd() },
+      { command: process.execPath, args: [mockWorker], cwd: '/nonexistent/directory' },
+    ]) {
+      const adapter = await createAdapter(200, undefined, undefined, { process: broken })
+      const result = await (await adapter.execute(manifest('run-missing-worker', 'attempt-1'))).done
+      assert.equal(result.status, 'failed')
+      assert.match(result.errorMessage ?? '', /ENOENT/)
+      assert.ok(await within(adapter.close(), 2_000), '没有启动起来的 Worker 让停机一直等待')
+    }
+  })
+
+  it('only fails the launch when the process has no file descriptors left', () => {
+    // 只在限定了描述符数量的子进程里用尽；循环另设上限，不会占满整机。
+    const script = `
+      import { closeSync, openSync } from 'node:fs'
+      import { execFileSync } from 'node:child_process'
+      const { AcpJsonRpcClient } = await import(${JSON.stringify(new URL('./acp-json-rpc-client.ts', import.meta.url).href)})
+      if (Number(execFileSync('/bin/sh', ['-c', 'ulimit -n'])) > 200) throw new Error('no limit')
+      const opened = []
+      try { for (let i = 0; i < 400; i += 1) opened.push(openSync('/dev/null', 'r')) } catch {}
+      let message = 'launched'
+      try { AcpJsonRpcClient.launch({ command: process.execPath, args: [], cwd: '/' }, {}) } catch (error) { message = error.message }
+      for (const fd of opened) closeSync(fd)
+      setTimeout(() => { process.stdout.write(message) }, 100)`
+    const child = spawnSync('/bin/sh', ['-c', 'ulimit -Sn 200 && ulimit -Hn 200 && exec "$0" "$@"',
+      process.execPath, '--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', script], { encoding: 'utf8', timeout: 20_000 })
+    assert.equal(child.status, 0, child.stderr)
+    assert.match(child.stdout, /ACP process could not be started.*EMFILE/)
   })
 
   it('does not start a Worker once the service is shutting down', async () => {

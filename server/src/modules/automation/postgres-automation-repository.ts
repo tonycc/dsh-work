@@ -576,6 +576,10 @@ export class PostgresAutomationRepository {
          and not exists (
            select 1 from automation_executions x
             where x.tenant_id = e.tenant_id and x.retry_of_execution_id = e.id)
+         and not exists (
+           select 1 from automation_executions x join runs xr on xr.tenant_id = x.tenant_id and xr.id = x.run_id
+            where x.tenant_id = e.tenant_id and x.automation_id = e.automation_id
+              and x.created_at > e.created_at and xr.status = 'succeeded')
        order by e.created_at asc
     `
     return rows.map(mapExecution)

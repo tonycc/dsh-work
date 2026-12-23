@@ -780,6 +780,16 @@ export class RunOrchestrationService {
         `Attempt ${item.attemptId} 因服务重启终止`,
       )
     }
+    for (const item of recovery.settled) {
+      await this.deps.operations?.appendAudit(
+        'system',
+        'run.recovered-after-restart',
+        item.runId,
+        item.status === 'succeeded' ? 'success' : 'failed',
+        `trace-recovery-${item.runId}`,
+        `服务中断时 Attempt ${item.attemptId} 已结束（${item.status}），补写 Run 状态`,
+      )
+    }
     for (const runId of recovery.undispatched ?? []) {
       await this.deps.operations?.appendAudit(
         'system',
@@ -804,7 +814,7 @@ export class RunOrchestrationService {
       }
       this.scheduler.enqueue(item.run, manifest)
     }
-    return { failed: recovery.failed.length + (recovery.undispatched?.length ?? 0), resumedQueued: recovery.queued.length }
+    return { failed: recovery.failed.length + (recovery.undispatched?.length ?? 0), settled: recovery.settled.length, resumedQueued: recovery.queued.length }
   }
 
   /**
