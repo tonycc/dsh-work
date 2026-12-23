@@ -174,6 +174,9 @@ export class AcpJsonRpcClient {
       this.stderrLine = ''
     })
     this.process.on('error', (error) => { this.failPending(error) })
+    // 写给刚死掉的 Worker 时，流会另发一次 error 事件；没有监听就成为未捕获的异常，让整个后端退出。
+    // 失败已由每次写入的回调交给调用方。
+    this.process.stdin.on('error', () => undefined)
     this.streamsClosed = new Promise(resolve => { this.process.once('close', () => { resolve() }) })
     this.exitPromise = new Promise(resolve => {
       this.process.once('exit', (code, signal) => {
@@ -312,7 +315,8 @@ export class AcpJsonRpcClient {
   private handle(message: JsonRpcMessage): void {
     if ('method' in message) {
       if ('id' in message) {
-        void this.handleAgentRequest(message)
+        // 答复写不出去只会是 Worker 已关闭：没有人在等这个答复了。
+        void this.handleAgentRequest(message).catch(() => undefined)
         return
       }
       if (message.method === 'session/update') {
