@@ -39,6 +39,8 @@ describe('受控 DSH 经平台模型网关执行（MR-S2 P1）', { skip, timeout
   let upstream: Server
   let upstreamBase: string
   let behaviour: Behaviour = 'answer'
+  /** 接下来这么多次请求直接断开连接。 */
+  let dropConnections = 0
   const requests: UpstreamRequest[] = []
   const upstreamBodies: string[] = []
   let gateway: ModelGateway
@@ -144,6 +146,11 @@ describe('受控 DSH 经平台模型网关执行（MR-S2 P1）', { skip, timeout
       apiKey: request.headers['x-api-key'] as string | undefined,
       model: parsed.model,
     })
+    if (dropConnections > 0) {
+      dropConnections -= 1
+      request.socket.destroy()
+      return
+    }
     if (request.url === '/anthropic/v1/messages') {
       response.writeHead(200, { 'content-type': 'application/json' })
       response.end(JSON.stringify({
@@ -249,7 +256,7 @@ describe('受控 DSH 经平台模型网关执行（MR-S2 P1）', { skip, timeout
   it('429 经 retryPolicy 重试仍失败后以 MODEL_RATE_LIMITED 结束', async () => {
     const { result, requests: seen } = await run('run-p1-429', { status: 429, body: { error: { message: 'slow down', code: 'rate_limit_exceeded' } } })
     assert.equal(result.errorCode, 'MODEL_RATE_LIMITED')
-    assert.equal(seen.length, 3, '1 次请求 + 2 次重试')
+    assert.equal(seen.length, 6, '1 次请求 + 5 次重试')
   })
 
   it('额度类错误以 MODEL_QUOTA_EXHAUSTED 结束且不被重试', async () => {
@@ -261,7 +268,15 @@ describe('受控 DSH 经平台模型网关执行（MR-S2 P1）', { skip, timeout
   it('5xx 重试后以 MODEL_UPSTREAM_UNAVAILABLE 结束', async () => {
     const { result, requests: seen } = await run('run-p1-503', { status: 503 })
     assert.equal(result.errorCode, 'MODEL_UPSTREAM_UNAVAILABLE')
-    assert.equal(seen.length, 3)
+    assert.equal(seen.length, 6)
+  })
+
+  it('连不上厂商时持续重试，短暂中断恢复后照常完成', async () => {
+    dropConnections = 4
+    const { result, requests: seen, records } = await run('run-p1-reconnect', 'answer')
+    assert.equal(result.status, 'completed', result.errorMessage ?? undefined)
+    assert.equal(seen.length, 5, '4 次断开 + 1 次成功')
+    assert.deepEqual(records.map(item => item.outcome), ['failed', 'failed', 'failed', 'failed', 'succeeded'])
   })
 
   it('联网搜索经网关透传 DeepSeek 搜索接口，使用平台密钥与搜索模型', async () => {

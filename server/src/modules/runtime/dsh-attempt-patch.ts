@@ -16,11 +16,12 @@ export const MODEL_GATEWAY_TOKEN_ENV = 'DSH_WORK_MODEL_GATEWAY_ATTEMPT_VALUE'
 /**
  * 平台为 pi-ai 路由显式给出的重试策略（模型路由方案 4.3）：只重试空回复、限流、服务端错误、超时与传输错误，
  * 不重试其他 4xx（含网关的令牌拒绝与数据防护拒绝），避免与平台 Attempt 重试叠加放大。
+ * 次数与 DSH 自带默认一致，间隔 0.5～8 秒翻倍：短暂断网常超过 2 次重试覆盖的几秒到半分钟。
  * 代码取值见 DSH `@deepseek-ai/dsh-llm` 的 retry-policy（DLP-S0 核对）。
  */
 export const MODEL_ROUTE_RETRY_POLICY = Object.freeze({
   mode: 'normal',
-  maxRetries: 2,
+  maxRetries: 5,
   retryableCodes: Object.freeze(['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT']),
 })
 
