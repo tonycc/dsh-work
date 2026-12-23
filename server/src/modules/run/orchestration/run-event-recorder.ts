@@ -207,7 +207,7 @@ export class RunEventRecorder {
       await this.deps.operations?.appendAudit('system', 'run.failed', run.id, 'failed', event.trace_id, code)
       if (!run.sessionId) await this.onSystemRunTerminal(run, 'failed', '')
       // 项目空间 S4：任务对话中的执行失败累计，连续失败时暂停定时执行（非任务对话时无操作）。
-      else void this.deps.projectTasks?.noteTaskRunTerminal?.(run.sessionId, 'failed', { id: run.id, requestedBy: run.requestedBy })
+      else void this.deps.projectTasks?.noteTaskRunTerminal?.(run.sessionId, 'failed', { id: run.id, requestedBy: run.requestedBy, errorCode: code })
     } else if (event.event_type === 'run.completed') {
       const attempt = await this.deps.runs.getAttempt(tenantId, event.attempt_id)
       const assistantOutput = this.assistantOutputs.get(event.attempt_id) ?? ''

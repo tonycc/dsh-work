@@ -92,6 +92,10 @@ test('service restart finishes Runs whose Attempt already ended before the Run s
     const { run, attemptId } = await createPersistedAttempt(session.id, 'running')
     if (status === 'cancelled') await runs.transitionAttempt('tenant-dsh-work', attemptId, 'cancel_requested')
     await runs.transitionAttempt('tenant-dsh-work', attemptId, status, errorCode)
+    // 成功的已先写好终态事件；另外两个像启动前失败那样，还没来得及写。
+    if (status === 'succeeded') await runs.appendSystemEvent({
+      tenantId: 'tenant-dsh-work', runId: run.id, attemptId, eventType: 'run.completed', displayMessage: '任务执行完成', traceId: `trace-${run.id}`,
+    })
     halves.push({ runId: run.id, attemptId, status, errorCode: errorCode ?? null })
   }
 
@@ -105,6 +109,10 @@ test('service restart finishes Runs whose Attempt already ended before the Run s
     // 原来的结果与错误码保持不变，不改记为 SERVICE_RESTARTED。
     const attempt = await runs.getAttempt('tenant-dsh-work', attemptId)
     assert.deepEqual([attempt?.status, attempt?.errorCode], [status, errorCode])
+    // 缺终态事件时补一条，否则已打开的页面等不到结束；已有的不重复写。
+    const events = await runs.readEventsAfterEvent('tenant-dsh-work', runId)
+    assert.deepEqual(events.map(event => event.eventType), [{ succeeded: 'run.completed', failed: 'run.failed', cancelled: 'run.cancelled' }[status]])
+    if (status === 'failed') assert.equal(events[0]?.safeMetadata['error_code'], errorCode)
   }
   assert.deepEqual((await runs.recoverAfterRestart('tenant-dsh-work', 'runtime-local-01')).settled, [])
 })

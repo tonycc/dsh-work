@@ -1005,9 +1005,67 @@ test('NC-04 服务重启后丢失的定时任务执行记为失败并通知所�
     await tx`update runs set status = 'running' where tenant_id = ${tenantId} and id = ${run.id}`
   })
 
+  // 很久以前只写了一半的失败：只补状态，不再发通知。
+  await database`update run_attempts set status = 'failed', ended_at = now() - interval '40 days' where tenant_id = ${tenantId} and id = ${attempt.id}`
+  assert.ok((await runs.recoverAfterRestart(tenantId, runtimeId)).settled.some(item => item.runId === run.id))
+  assert.deepEqual(await automationNotifications(userId), [])
+  await database`update run_attempts set status = 'running', ended_at = null where tenant_id = ${tenantId} and id = ${attempt.id}`
+  await database`update runs set status = 'running' where tenant_id = ${tenantId} and id = ${run.id}`
+
   const recovered = await runs.recoverAfterRestart(tenantId, runtimeId)
   assert.ok(recovered.failed.some(item => item.runId === run.id))
   assert.deepEqual(await automationNotifications(userId), [{ outcome: 'failed', sessionId: session.id }])
+})
+
+test('无人值守重试：员工停止过、不能确定没有外部操作、或之后已成功执行的不重试', async () => {
+  const { userId, workspaceId, agentId } = await seedOwner('restart-blocked')
+  const slotTime = new Date(Date.now() - 5 * 60_000)
+  const created = await service.create(userId, {
+    name: '不该重试的任务', agentId, workspaceId,
+    schedule: { kind: 'daily', timezone: 'UTC', timeOfDay: slotTime.toISOString().slice(11, 16) },
+    inputTemplate: { prompt: '定时执行' },
+  })
+  await service.enable(userId, created.id)
+  slotTime.setUTCSeconds(0, 0)
+  await database`update agent_automations set next_slot_utc = ${slotTime.toISOString()} where tenant_id = ${tenantId} and id = ${created.id}`
+  await sweep.tick()
+  const [scheduled] = await service.listExecutions(userId, created.id)
+  const runId = scheduled!.runId!
+  const [current] = await database<{ attemptId: string }[]>`
+    select current_attempt_id as "attemptId" from runs where tenant_id = ${tenantId} and id = ${runId}`
+  const attemptId = current!.attemptId
+  await database`update run_attempts set status = 'failed', started_at = now(), ended_at = now(), error_code = 'SERVICE_SHUTDOWN'
+    where tenant_id = ${tenantId} and id = ${attemptId}`
+  await database`update runs set status = 'failed' where tenant_id = ${tenantId} and id = ${runId}`
+  const eligible = async () => (await automations.listRestartRetryCandidates(2 * 60 * 60_000)).some(item => item.id === scheduled!.id)
+  assert.equal(await eligible(), true)
+
+  await database`update runs set cancel_requested_by = ${userId} where tenant_id = ${tenantId} and id = ${runId}`
+  assert.equal(await eligible(), false, '员工停止过')
+  await database`update runs set cancel_requested_by = null where tenant_id = ${tenantId} and id = ${runId}`
+
+  // MCP 调用审计没有写完整：不知道有没有写过外部系统。
+  await database`alter table run_attempts disable trigger user`
+  await database`update run_attempts set manifest = jsonb_set(manifest, '{mcp_connections}', '[{"connector_id":"c"}]') where tenant_id = ${tenantId} and id = ${attemptId}`
+  assert.equal(await eligible(), false, 'MCP 审计未写完')
+  await database`update run_attempts set mcp_audit_finalized_at = now() where tenant_id = ${tenantId} and id = ${attemptId}`
+  assert.equal(await eligible(), true, 'MCP 审计完整且没有调用')
+  await database`alter table run_attempts enable trigger user`
+
+  // 执行过能访问外部系统的命令（例如 curl 上传）。
+  await database`
+    insert into attempt_egress_sessions (tenant_id, attempt_id, run_id, allowlist, upload_limit_bytes)
+    values (${tenantId}, ${attemptId}, ${runId}, '[]', 1)`
+  assert.equal(await eligible(), false, '命令可以访问外部系统')
+  await database`delete from attempt_egress_sessions where tenant_id = ${tenantId} and attempt_id = ${attemptId}`
+
+  const later = await service.runNow(userId, created.id, randomUUID())
+  assert.ok(later.runId)
+  await database`update runs set status = 'succeeded' where tenant_id = ${tenantId} and id = ${later.runId}`
+  assert.equal(await eligible(), false, '之后已成功执行')
+  await database`update runs set status = 'failed' where tenant_id = ${tenantId} and id in (${runId}, ${later.runId})`
+  assert.equal(await eligible(), true)
+  await database`update runs set created_at = now() - interval '3 hours' where tenant_id = ${tenantId} and id = ${runId}`
 })
 
 test('无人值守重试：重启中断的定时执行自动重试一次；有外部操作、手动运行与重试本身不再重试', async () => {

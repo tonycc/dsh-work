@@ -2516,6 +2516,27 @@ describe('DSH ACP Runtime Adapter', () => {
     }
   })
 
+  it('keeps the reason a task was already stopping when the service shuts down right after', async () => {
+    for (const cause of ['user', 'system_revoke'] as const) {
+      const runId = `run-stopped-${cause}`
+      const adapter = await createAdapter(200, undefined, undefined, { authorizeExecution: async () => undefined })
+      const { handle, pid } = await executeFrozen(adapter, runId, false)
+      const events: RuntimeEvent[] = []
+      adapter.subscribe(runId, event => { events.push(event) })
+      try {
+        await adapter.cancel(runId, 'usr-linlan', cause)
+        const closed = adapter.close()
+        // 记成 SERVICE_SHUTDOWN 的话，重启后会自动重跑一个已经停止的任务。
+        const result = await handle.done
+        assert.deepEqual([result.status, result.errorCode], ['cancelled', null], cause)
+        assert.ok(await within(closed, 4_000))
+        assert.equal(events.filter(event => event.event_type === 'run.cancel_requested').length, 1)
+      } finally {
+        if (alive(pid)) process.kill(pid, 'SIGKILL')
+      }
+    }
+  })
+
   it('closes a Worker that no longer responds when authorization is revoked at a permission request', async () => {
     let revoked = false
     let pid: number | undefined
@@ -2567,7 +2588,7 @@ describe('DSH ACP Runtime Adapter', () => {
     const child = spawnSync('/bin/sh', ['-c', 'ulimit -Sn 200 && ulimit -Hn 200 && exec "$0" "$@"',
       process.execPath, '--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', script], { encoding: 'utf8', timeout: 20_000 })
     assert.equal(child.status, 0, child.stderr)
-    assert.equal(child.stdout, 'ACP process could not be started')
+    assert.match(child.stdout, /ACP process could not be started.*EMFILE/)
   })
 
   it('does not start a Worker once the service is shutting down', async () => {

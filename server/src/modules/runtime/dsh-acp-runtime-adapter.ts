@@ -685,6 +685,8 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
     this.acceptingRuns = false
     const active = [...this.executions.values()].filter(record => !record.terminal)
     for (const record of active) {
+      // 已在停止（员工停止、撤权、超时）的保留原来的原因，也已安排关闭；改记为停机会让重启后重跑它。
+      if (record.cancelCause !== undefined) continue
       record.bridge?.abort()
       record.cancelCause = 'shutdown'
       this.setStatus(record, 'cancel_requested')

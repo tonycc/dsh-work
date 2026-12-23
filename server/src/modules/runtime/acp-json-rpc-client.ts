@@ -163,8 +163,8 @@ export class AcpJsonRpcClient {
 
     // 必须最先监听：进程起不来时（描述符用尽、程序或目录不存在）只有 error 事件，没有监听就会让整个后端退出。
     this.process.on('error', (error) => { this.failPending(error) })
-    // 描述符用尽时连管道都没有建立。
-    if (!(this.process as ChildProcess).stdout) throw new AcpProtocolError('ACP process could not be started')
+    // 只有描述符用尽（进程或整机）时连管道都没有建立；错误码随后才由 error 事件给出，这里直接写明。
+    if (!(this.process as ChildProcess).stdout) throw new AcpProtocolError('ACP process could not be started: too many open files (EMFILE/ENFILE)')
     this.process.stdout.on('data', (chunk: Buffer) => { this.consume(chunk) })
     this.process.stderr.on('data', (chunk: Buffer) => {
       const diagnostic = chunk.toString('utf8').trim()

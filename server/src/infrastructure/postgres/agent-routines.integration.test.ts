@@ -326,6 +326,11 @@ test('无人值守重试：事件触发被服务重启中断后重试一次，�
   })
   assert.equal(original.admissionStatus, 'accepted')
   await interrupt(original.runId!)
+  // 员工停止过的不重试。
+  await database`update runs set cancel_requested_by = 'U00001' where tenant_id = ${tenantId} and id = ${original.runId}`
+  await service.retryAfterRestart()
+  assert.equal((await service.executions('U00008', agentId, draft.id)).length, 1)
+  await database`update runs set cancel_requested_by = null where tenant_id = ${tenantId} and id = ${original.runId}`
 
   await service.retryAfterRestart()
   const executions = await service.executions('U00008', agentId, draft.id)
