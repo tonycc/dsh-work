@@ -182,7 +182,7 @@ export const PLATFORM_SETTING_DEFINITIONS: readonly PlatformSettingDefinition[] 
   },
   {
     key: 'model.headers_timeout_seconds', storage: 'platform', savePermission: 'config', group: 'external',
-    label: '模型首个响应超时', description: '全平台一个值：模型在这段时间内没有开始返回，或输出中途停住这么久，即判超时；已连接但还没输出时等两倍时间。最多重试 5 次，连续超时 2 次即停止；整次运行仍受运行超时限制。',
+    label: '模型首个响应超时', description: '全平台一个值：模型在这段时间内没有开始返回，或输出中途停住这么久，即判超时；已连接但还没输出时等两倍时间，两者都不超过 285 秒。最多重试 5 次，连续超时 2 次即停止；整次运行仍受运行超时限制。',
     unit: '秒', defaultValue: 120, min: 30, max: 300, timing: '下一次模型请求',
     lowerRisk: '调低后推理较慢的模型更容易判超时并重试，可能导致运行失败。',
   },

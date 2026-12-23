@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { DataProtectionService, MemoryDataProtectionStore } from '../data-protection/data-protection-service.ts'
-import { GATEWAY_ORIGIN_HEADER, ModelGateway } from './model-gateway.ts'
+import { GATEWAY_ORIGIN_HEADER, ModelGateway, silenceLimits } from './model-gateway.ts'
 import { classifyAttemptModelFailure } from './model-gateway-failure.ts'
 import { MemoryModelGatewayRequestLog } from './model-gateway-request-log.ts'
 import { UsageAccumulator } from './model-gateway-usage.ts'
@@ -501,6 +501,40 @@ describe('模型网关（DLP-S1 最小链路）', () => {
       const failure = (await stalling.inspectAttemptFailure('tenant-dsh-work', 'attempt-1')).failure
       assert.equal(failure?.code, 'MODEL_UPSTREAM_UNAVAILABLE')
       assert.match(failure!.message, /UPSTREAM_STREAM_STALLED/)
+    })
+
+    it('还没输出的两倍时间从请求算起，保活注释不延长', async () => {
+      reply = async init => {
+        await new Promise(resolve => setTimeout(resolve, 150))
+        return paced(init, [[0, role], [150, ': keep-alive\n\n']], true)
+      }
+      const startedAt = performance.now()
+      await send()
+      const elapsed = performance.now() - startedAt
+      assert.ok(elapsed >= limitMs * 2 - 20 && elapsed < limitMs * 2 + 140, `${elapsed}`)
+      assert.equal(log.records[0]?.errorCode, 'UPSTREAM_STREAM_STALLED')
+    })
+
+    it('错误正文卡住同样计入连续次数', async () => {
+      reply = init => new Response(paced(init, [], true).body, { status: 503, headers: { 'content-type': 'application/json' } })
+      assert.equal((await send()).status, 503)
+      assert.equal((await send()).status, 503)
+      assert.equal((await send()).status, 403)
+      assert.equal(forwarded, 2)
+      assert.deepEqual(log.records.map(record => [record.httpStatus, record.errorCode]), [[503, 'UPSTREAM_STREAM_STALLED'], [503, 'UPSTREAM_STREAM_STALLED']])
+      assert.equal((await stalling.inspectAttemptFailure('tenant-dsh-work', 'attempt-1')).failure?.code, 'MODEL_UPSTREAM_UNAVAILABLE')
+    })
+
+    it('只有工具调用时也算已开始输出', async () => {
+      const call = sse([{ choices: [{ delta: { content: null, tool_calls: [{ index: 0, id: 'c', function: { name: 'write', arguments: '' } }] } }] }])
+      reply = init => paced(init, [[0, call], [150, call], [150, call], [150, call]])
+      assert.equal((await send()).status, 200)
+      assert.equal(log.records[0]?.outcome, 'succeeded')
+    })
+
+    it('各种设置下都先于 DSH 的 300 秒空闲超时', () => {
+      assert.deepEqual(silenceLimits(120_000), { idleMs: 120_000, firstOutputMs: 240_000 })
+      assert.deepEqual(silenceLimits(300_000), { idleMs: 285_000, firstOutputMs: 285_000 })
     })
 
     it('还没输出时等两倍时间；总时长超过时限但持续有数据（含保活注释）时不断开', async () => {

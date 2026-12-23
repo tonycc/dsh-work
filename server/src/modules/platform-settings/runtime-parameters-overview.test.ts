@@ -86,6 +86,7 @@ test('timeout chains show the effective value, the limiting layer and truncated 
   assert.match(chains.get('automation')!.warning!, /1 个已启用任务的运行超时大于 3 分钟/)
   assert.deepEqual({ actual: chains.get('release-trial')!.actual, limiter: chains.get('release-trial')!.limiter }, { actual: '≤ 3 分钟', limiter: 'Runtime 单次执行超时' })
   assert.equal(chains.get('model')!.actual, '2 分钟')
+  assert.ok(chains.get('model')!.layers.includes('已连接但还没输出时最多等 4 分钟'))
 
   // 知识库与模型链路跟随平台配置的值。
   const configured = new Map(buildRuntimeParametersOverview(input({

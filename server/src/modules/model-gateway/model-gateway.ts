@@ -36,8 +36,8 @@ export interface ModelGatewayOptions {
   /** 请求体上限，默认 64 MiB（含图片）。 */
   maxRequestBytes?: number
   /**
-   * 厂商无响应的时限，默认 120 秒：等响应头，或输出中途没有新数据。已返回响应头但还没输出时放宽到两倍
-   * （自建模型先回响应头再处理长提示词，本机实测最长 183 秒）。不限制总时长，任何字节（含保活注释）都算有响应。
+   * 厂商无响应的时限，默认 120 秒：等响应头，或输出中途没有新数据（保活注释也算数据）。已返回响应头但还没输出时
+   * 放宽到两倍，从收到请求算起（自建模型先回响应头再处理长提示词，本机实测最长 183 秒）。输出后不限制总时长。
    */
   upstreamHeadersTimeoutMs?: number
   /** 平台配置“模型首个响应超时”（毫秒），每次请求时读取；`upstreamHeadersTimeoutMs` 显式给出时以它为准（测试用）。 */
@@ -49,8 +49,15 @@ const DEFAULT_MAX_REQUEST_BYTES = 64 * 1024 * 1024
 export const DEFAULT_HEADERS_TIMEOUT_MS = 120_000
 /** 同一 Attempt 的对话请求连续卡住这么多次后不再转发，避免按重试次数等满整个运行时限。 */
 export const MAX_CONSECUTIVE_STALLS = 2
-/** 回复里出现非空的正文、推理或工具参数，即模型已开始输出。 */
-const MODEL_OUTPUT = /"(?:content|reasoning|reasoning_content|arguments|text|thinking)":\s*"[^"]/
+/** 模型已开始输出：与 pi-ai 产生输出事件的条件一致（正文、推理非空或出现工具调用），DSH 的空闲超时也由这些事件重置。 */
+const MODEL_OUTPUT = /"(?:content|reasoning|reasoning_content|reasoning_text)":\s*"[^"]|"tool_calls":\s*\[\s*\{/
+/** DSH 从发出请求起 300 秒没有输出就自行断开；网关须先断开，才能记录原因并计入连续卡住次数。 */
+const MAX_SILENCE_MS = 285_000
+
+/** 由“模型首个响应超时”得出两种等待上限：等响应头或输出中途、从请求到开始输出。 */
+export function silenceLimits(configuredMs: number): { idleMs: number; firstOutputMs: number } {
+  return { idleMs: Math.min(configuredMs, MAX_SILENCE_MS), firstOutputMs: Math.min(configuredMs * 2, MAX_SILENCE_MS) }
+}
 const MAX_ERROR_BODY_BYTES = 64 * 1024
 /** 需要还原的非流式回复要整体缓冲，超过此上限按失败处理。 */
 const MAX_RESTORED_JSON_BYTES = 32 * 1024 * 1024
@@ -213,6 +220,7 @@ export class ModelGateway {
       return
     }
     const startedAt = new Date(this.now()).toISOString()
+    const receivedAt = performance.now()
     const record = (fields: {
       modelKey: string
       origin: ModelGatewayOrigin
@@ -353,7 +361,8 @@ export class ModelGateway {
       await save(record({ modelKey, origin: 'transport', outcome: 'aborted', httpStatus: null, errorCode: null }))
       return
     }
-    const headersTimeout = this.options.upstreamHeadersTimeoutMs ?? this.options.headersTimeoutMs?.() ?? DEFAULT_HEADERS_TIMEOUT_MS
+    const { idleMs, firstOutputMs } = silenceLimits(this.options.upstreamHeadersTimeoutMs ?? this.options.headersTimeoutMs?.() ?? DEFAULT_HEADERS_TIMEOUT_MS)
+    const untilFirstOutput = () => Math.max(0, firstOutputMs - (performance.now() - receivedAt))
     let stalled = false
     const onStall = () => {
       stalled = true
@@ -362,7 +371,7 @@ export class ModelGateway {
     const countStall = () => {
       if (endpoint === 'chat') this.stallsByAttempt.set(binding.attemptId, (this.stallsByAttempt.get(binding.attemptId) ?? 0) + 1)
     }
-    const headersTimer = setTimeout(onStall, headersTimeout)
+    const headersTimer = setTimeout(onStall, Math.min(idleMs, untilFirstOutput()))
     let upstream: Response
     try {
       upstream = await this.fetchImpl(target, { method: 'POST', headers, body: new Uint8Array(outbound), signal: controller.signal, redirect: 'error' })
@@ -383,11 +392,13 @@ export class ModelGateway {
 
     if (upstream.status >= 400) {
       // 错误正文同样受时限约束：厂商发完响应头后卡住时不让网关一直挂起。
-      const bodyTimer = setTimeout(() => controller.abort(), headersTimeout)
+      const bodyTimer = setTimeout(onStall, Math.min(idleMs, untilFirstOutput()))
       const errorBody = await readLimited(upstream, MAX_ERROR_BODY_BYTES).finally(() => clearTimeout(bodyTimer))
       response.off('close', onClose)
+      if (stalled) countStall()
       await save(record({
-        modelKey, origin: 'upstream', outcome: 'failed', httpStatus: upstream.status, errorCode: vendorErrorCode(errorBody),
+        modelKey, origin: 'upstream', outcome: 'failed', httpStatus: upstream.status,
+        errorCode: vendorErrorCode(errorBody) ?? (stalled ? 'UPSTREAM_STREAM_STALLED' : null),
       }))
       // 厂商错误原样透传给 DSH（状态码、正文），由 DSH 按 retryPolicy 决定是否重试。
       response.writeHead(upstream.status, passthroughHeaders(upstream))
@@ -409,7 +420,7 @@ export class ModelGateway {
     try {
       if (upstream.body) {
         const body = upstream.body as unknown as AsyncIterable<Uint8Array>
-        for await (const chunk of withStallTimer(body, () => outputStarted ? headersTimeout : headersTimeout * 2, onStall)) {
+        for await (const chunk of withStallTimer(body, () => outputStarted ? idleMs : untilFirstOutput(), onStall)) {
           const text = streaming ? decoder.decode(chunk, { stream: true }) : ''
           outputStarted ||= MODEL_OUTPUT.test(text)
           if (streaming) usage.acceptSseChunk(text)
