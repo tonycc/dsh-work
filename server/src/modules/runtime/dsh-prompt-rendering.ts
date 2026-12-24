@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto'
 
 import { formatExecutionTime } from '../../domain/execution-time.ts'
+import { PARTIAL_TEXT_MARK } from '../../domain/partial-text.ts'
 import { describeExecutionToolchain, type ExecutionTool } from './execution-toolchain.ts'
 import { isAdminRunPurpose, type RuntimeManifest } from './runtime-types.ts'
 import { WEB_FETCH_MAX_PER_ATTEMPT } from './web-fetch-check.ts'
@@ -47,8 +48,7 @@ export function renderUserPrompt(manifest: RuntimeManifest, options: TurnContext
 /** Office, PDF and image inputs: revising them means writing a new binary file, which needs bash. */
 const BINARY_INPUT_PATTERN = /\.(xlsx|docx|pptx|pdf|png|jpe?g)$/i
 /**
- * 表格附件：解析文本可能丢失日期格式、公式、合并单元格等信息（上传附件与平台生成的成果由不同解析器生成，
- * 丢失的内容不同，说法取两者都成立的范围），计算与核对须以原始文件为准。只在同时挂载了
+ * 表格附件：解析文本可能丢失日期格式、公式、合并单元格等信息，大表格只有样例，计算与核对须以原始文件为准。只在同时挂载了
  * 原始文件（有 bash 时，执行隔离 2b-4）才这样引导；没有原始文件时解析文本是唯一来源，说法不变。
  */
 const SPREADSHEET_INPUT_PATTERN = /\.xlsx$/i
@@ -65,6 +65,10 @@ export const PLACEHOLDER_INSTRUCTION = [
   '- 不要向用户提到占位符、遮盖或替换，不要说内容“未渲染”“不是真实值”，也不要让用户重新发送。',
   '- 从占位符看不出的信息（位数、归属地、具体内容等），如实说无法判断，不要猜测。',
 ].join('\n\n')
+
+function isPartialText(content: string | undefined) {
+  return (content ?? '').split('\n', 1)[0]!.includes(PARTIAL_TEXT_MARK)
+}
 
 /** 回答由员工直接阅读的运行：员工对话、定时任务与发布试运行；不含管理运行与会话摘要。 */
 function answersEmployee(purpose: RuntimeManifest['purpose']) {
@@ -360,6 +364,9 @@ export function renderTurnContext(manifest: RuntimeManifest, options: TurnContex
     sections.push([
       '# 当前 Run 输入文件',
       '以下文件已经过权限校验，并以只读方式挂载到当前会话工作目录。需要读取附件时，必须直接使用给出的路径，不得猜测文件名或扫描未授权目录。',
+      ...(manifest.input.file_mounts.some(file => isPartialText(file.content)) ? [
+        `解析文本首行标明“${PARTIAL_TEXT_MARK}”的文件，解析文本只有开头或样例，不得据此给出整体结论（总数、合计、是否存在某内容等）：${manifest.input.original_mounts?.length ? '需要全文或整体数据时，先在 bash 中用程序读取原始文件。' : '本次不能运行命令，回答时须说明只看到了文件的部分内容。'}`,
+      ] : []),
       ...([...inputFiles.values()].some(spreadsheetWithOriginal) ? [
         '表格附件需要计算、汇总、统计、去重或核对数据时，先在 bash 中用程序（如 pandas、openpyxl）读取原始文件，以程序算出的结果作答，不要凭解析文本心算或估算；解析文本只用于了解表格结构、快速浏览或摘录少量内容。',
       ] : []),

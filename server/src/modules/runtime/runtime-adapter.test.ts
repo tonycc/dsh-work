@@ -560,6 +560,16 @@ describe('Runtime Manifest compiler', () => {
     assert.match(documentOnly, /读取路径（解析文本）：input\/01-revenue\.txt/)
     assert.doesNotMatch(documentOnly, /计算、汇总、统计或核对数据以它为准/)
     assert.doesNotMatch(documentOnly, /表格附件需要计算/)
+    assert.doesNotMatch(documentOnly, /不得据此给出整体结论/)
+    // 只有开头或样例的解析文本（任何格式）：不能据此下整体结论；能运行命令时读原始文件，否则在回答中说明。
+    const partial = fileMount('/workspace/input/01-contract.txt', '（仅含部分内容：文件较长）\n\n第一条')
+    input.input.file_mounts = [{ ...partial, file_id: 'file-contract', source_name: '合同.docx' }]
+    assert.match(renderTurnContext(compileRuntimeManifest(input).manifest), /标明“仅含部分内容”的文件[^\n]*不得据此给出整体结论[^\n]*先在 bash 中用程序读取原始文件/)
+    input.input.original_mounts = []
+    assert.match(renderTurnContext(compileRuntimeManifest(input).manifest), /不得据此给出整体结论[^\n]*本次不能运行命令，回答时须说明只看到了文件的部分内容/)
+    // 正文中间出现同样的字不算。
+    input.input.file_mounts = [fileMount('/workspace/input/01-contract.txt', '第一条\n仅含部分内容')]
+    assert.doesNotMatch(renderTurnContext(compileRuntimeManifest(input).manifest), /不得据此给出整体结论/)
   })
 
   it('读取网页方案：装配时告知只能打开的网址与外部内容不可信，代理时说明不可用', () => {

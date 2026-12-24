@@ -15,6 +15,7 @@ import {
   artifactTextPreviewSelectSql,
   withTextPreview,
   type ArtifactTextPreviewState,
+  TEXT_EXTRACTOR_VERSIONS,
 } from './artifact-text-preview.ts'
 import { notFound, stateConflict } from '../../../domain/request-errors.ts'
 import type { ContextMessage, MessagePosition, StoredConversationSummary } from '../../../domain/conversation-context.ts'
@@ -275,7 +276,7 @@ export class PostgresConversationRepository {
       exists (
         select 1 from file_extractions fe
          where fe.tenant_id = f.tenant_id and fe.file_id = f.id
-           and fe.status = 'succeeded' and fe.extractor_version = 'm4-basic-v1'
+           and fe.status = 'succeeded' and fe.extractor_version = any(${TEXT_EXTRACTOR_VERSIONS})
       )
       or a.artifact_type in ('xlsx', 'docx', 'pptx', 'pdf', 'png', 'jpg')
     ))`

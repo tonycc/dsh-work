@@ -272,7 +272,7 @@ test('2b-3: binary artifact text is extracted by the platform script in a dispos
       { name: '报告.pdf', type: 'pdf', bytes: await read('report.pdf') },
       { name: '损坏.pdf', type: 'pdf', bytes: Buffer.from('%PDF-1.7 broken') },
     ])
-    const texts = results.map(result => result.ok ? result.text : `failed:${result.code}`)
+    const texts = results.map(result => result?.ok ? result.text : `failed:${result?.code}`)
     assert.match(texts[0]!, /季度经营报告\n华东区收入同比增长 12%。/)
     assert.match(texts[1]!, /^# XLSX 文件摘要\n工作表：1；数据行：3/)
     assert.match(texts[1]!, /## 营收\n区域\t收入\n华东\t1200\n合计\t=SUM\(B2:B2\)/, 'a formula without a cached value shows the formula')

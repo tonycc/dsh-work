@@ -1,0 +1,179 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { after, before, describe, it } from 'node:test'
+import { zip } from '../../../testing/office-fixtures.ts'
+import { resolveExecutionContainerUser } from '../../runtime/attempt-execution-containers.ts'
+import type { ArtifactTextExtraction, BinaryTextType } from './container-artifact-text-extractor.ts'
+import { createTextExtractor, type RecoveringTextExtractor } from './extraction-container.ts'
+import { MAX_EXTRACTED_TEXT_BYTES } from './extracted-text.ts'
+
+// 附件解析方案 P1：平台解析脚本在真实执行镜像中的结果。需要 Docker 与 DSH_WORK_EXECUTION_E2E_IMAGE。
+const image = process.env.DSH_WORK_EXECUTION_E2E_IMAGE
+const skip = !image ? 'DSH_WORK_EXECUTION_E2E_IMAGE is not set'
+  : spawnSync('docker', ['info'], { timeout: 15_000 }).status !== 0 ? 'Docker is not available' : false
+const projectRoot = resolve(import.meta.dirname, '../../../../..')
+
+describe('text extraction in the execution image', { skip, timeout: 300_000 }, () => {
+  let root: string
+  let samples: string
+  let extractor: RecoveringTextExtractor
+
+  before(async () => {
+    root = await mkdtemp(join(tmpdir(), 'dsh-text-extraction-'))
+    samples = join(root, 'samples')
+    await mkdir(samples)
+    const user = resolveExecutionContainerUser()
+    const made = spawnSync('docker', [
+      'run', '--rm', '--pull', 'never', '--network', 'none', '--user', user, '--tmpfs', '/home/exec:mode=1777', '-e', 'HOME=/home/exec',
+      '--mount', `type=bind,src=${join(import.meta.dirname, 'testing')},dst=/testing,readonly`,
+      '--mount', `type=bind,src=${samples},dst=/samples`, '--workdir', '/samples', '--entrypoint', 'python', image!, '-B', '/testing/extraction_samples.py',
+    ], { encoding: 'utf8', timeout: 180_000 })
+    assert.equal(made.status, 0, made.stderr)
+    extractor = createTextExtractor({ image, scriptRoot: join(projectRoot, 'server/config/execution'), workRoot: join(root, 'work'), maxContainers: 2 })
+  })
+
+  after(async () => {
+    extractor?.close()
+    if (root) await rm(root, { recursive: true, force: true })
+  })
+
+  async function parse(name: string, bytes?: Buffer): Promise<ArtifactTextExtraction> {
+    const type = name.split('.').at(-1) as BinaryTextType
+    const [result] = await extractor.extract([{ name, type, bytes: bytes ?? await readFile(join(samples, name)) }])
+    assert.ok(result)
+    return result
+  }
+  async function text(name: string, bytes?: Buffer) {
+    const result = await parse(name, bytes)
+    assert.ok(result.ok, `${name}: ${result.ok ? '' : result.code}`)
+    assert.ok(Buffer.byteLength(result.text) <= MAX_EXTRACTED_TEXT_BYTES, name)
+    return { ...result, lines: result.text.split('\n') }
+  }
+  async function failure(name: string, bytes?: Buffer) {
+    const result = await parse(name, bytes)
+    return result.ok ? `parsed: ${result.text.slice(0, 80)}` : result.code
+  }
+
+  it('reads Chinese PDFs, also with a predefined encoding, and PDFs that only restrict editing', async () => {
+    assert.match((await text('embedded.pdf')).text, /第 ?399 ?段，应收账款与库存/)
+    assert.equal((await text('gbk.pdf')).text, '增值税发票')
+    assert.match((await text('restricted.pdf', await readFile(join(samples, 'restricted/embedded.pdf')))).text, /应收账款与库存/)
+  })
+
+  it('tells scans, undecodable text and locked or damaged PDFs apart', async () => {
+    assert.equal(await failure('scan.pdf'), 'PDF_SCANNED')
+    assert.equal(await failure('nomap.pdf'), 'PDF_TEXT_UNDECODABLE')
+    assert.equal(await failure('locked.pdf', await readFile(join(samples, 'locked/embedded.pdf'))), 'PDF_UNREADABLE')
+    assert.equal(await failure('damaged.pdf', Buffer.from('%PDF-1.7 broken')), 'PDF_UNREADABLE')
+    assert.equal(await failure('brackets.pdf'), 'PDF_SCANNED', 'used to block the parser for a minute')
+    assert.match((await text('slides.pdf')).text, /Quarterly revenue/, 'full-page pictures with real text are not a scan')
+  })
+
+  it('keeps the beginning of long documents and says so in the first line', async () => {
+    const pages = await text('pages.pdf')
+    assert.equal(pages.pageCount, 260)
+    assert.match(pages.lines[0]!, /仅含部分内容/)
+    assert.equal(pages.text.match(/page text/g)?.length, 200)
+    const long = await text('long.docx')
+    assert.match(long.lines[0]!, /仅含部分内容/)
+    assert.ok(Buffer.byteLength(long.text) > MAX_EXTRACTED_TEXT_BYTES - 1000)
+  })
+
+  it('shows small workbooks whole and large ones as counts plus the first rows of every sheet', async () => {
+    const small = await text('small.xlsx')
+    assert.equal(small.lines.slice(0, 2).join('|'), '# XLSX 文件摘要|工作表：1；数据行：51；单元格：204')
+    assert.equal(small.lines.at(-1), '0\t49\t98\t147')
+    for (const name of ['large.xlsx', 'unique.xlsx']) {
+      const large = await text(name)
+      assert.equal(large.lines.slice(0, 3).join('|'), '# XLSX 文件摘要（仅含部分内容）|完整数据请读取原始文件。|工作表：2；数据行：98002；单元格：1960040')
+      assert.deepEqual(large.lines.filter(line => line.startsWith('## ')), ['## 明细1（49001 行 × 20 列，以下为前 100 行）', '## 明细2（49001 行 × 20 列，以下为前 100 行）'])
+      assert.equal(large.rowCount, 98_002)
+    }
+    const sheets = await text('sheets.xlsx')
+    assert.equal(sheets.sheetCount, 40)
+    assert.equal(sheets.lines.filter(line => /^## 明细\d+（6 行 × 3 列）$/.test(line)).length, 30)
+    assert.equal(sheets.lines.at(-1), '- 明细40（6 行 × 3 列）')
+    const wide = await text('wide.xlsx')
+    assert.ok(wide.lines.filter(line => line.includes('\t')).length >= 6, 'the header and at least five rows, however wide')
+  })
+
+  it('reads workbooks with styles, properties or namespaces the library rejects, dates included', async () => {
+    for (const name of ['plain.xlsx', 'fill.xlsx', 'color.xlsx', 'properties.xlsx', 'strict.xlsx']) {
+      assert.match((await text(name)).lines.at(-1)!, /^日期\t2026-01-02/, name)
+    }
+  })
+
+  it('cuts wide rows between cells and says how many columns are shown', async () => {
+    const { lines } = await text('many-wide.xlsx')
+    const heading = lines.find(line => line.startsWith('## 表0'))!
+    const shown = Number(/较长的行只显示前几列（至少 (\d+) 列）/.exec(heading)?.[1])
+    assert.ok(shown > 5 && shown < 120, heading)
+    const row = lines[lines.indexOf(heading) + 1]!.split('\t')
+    assert.equal(row.length, shown)
+    assert.equal(row.at(-1), String(1234567.25 + shown - 1))
+  })
+
+  it('refuses archives that unpack beyond the limit, encrypted and damaged Office files', async () => {
+    assert.equal(await failure('bomb.xlsx'), 'TOO_COMPLEX')
+    assert.equal(await failure('encrypted.docx', Buffer.from([0xd0, 0xcf, 0x11, 0xe0])), 'FILE_UNREADABLE')
+    assert.equal(await failure('empty.docx', zip({ 'other.xml': '<a/>' })), 'FILE_UNREADABLE')
+  })
+
+  const cell = (value: string, properties = '') => `<w:tc>${properties ? `<w:tcPr>${properties}</w:tcPr>` : ''}<w:p>${value ? `<w:r><w:t>${value}</w:t></w:r>` : ''}</w:p></w:tc>`
+  const word = (body: string) => zip({ 'word/document.xml': `<?xml version="1.0"?><w:document xmlns:w="urn:w"><w:body>${body}</w:body></w:document>` })
+
+  it('keeps DOCX tables aligned: merged, skipped and leading empty cells, several paragraphs, nested tables', async () => {
+    const { lines } = await text('contract.docx', word([
+      '<w:p><w:pPr><w:tabs><w:tab w:val="left"/></w:tabs></w:pPr><w:r><w:t>合同条款</w:t></w:r></w:p>',
+      '<w:tbl><w:tblPr/>',
+      `<w:tr>${cell('')}${cell('金额')}${cell('期限')}</w:tr>`,
+      `<w:tr>${cell('付款与交付', '<w:gridSpan w:val="2"/>')}${cell('30 天')}</w:tr>`,
+      `<w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr>${cell('1,200')}<w:tc><w:p><w:r><w:t>第一段</w:t></w:r></w:p><w:p><w:r><w:t>第二段</w:t></w:r></w:p></w:tc></w:tr>`,
+      `<w:tr>${cell('附表')}<w:tc><w:tbl><w:tr>${cell('甲')}${cell('乙')}</w:tr></w:tbl><w:p/></w:tc>${cell('')}</w:tr>`,
+      '</w:tbl><w:p><w:r><w:t>以上 &amp; 以下</w:t></w:r></w:p>',
+    ].join('')))
+    assert.deepEqual(lines, ['合同条款', '', '\t金额\t期限', '付款与交付\t\t30 天', '\t1,200\t第一段 第二段', '附表\t甲 乙', '以上 & 以下'])
+  })
+
+  it('reads DOCX content controls and tracked insertions, not deletions', async () => {
+    const { lines } = await text('form.docx', word([
+      '<w:sdt><w:sdtContent><w:p><w:r><w:t>整段控件</w:t></w:r></w:p></w:sdtContent></w:sdt>',
+      '<w:p><w:r><w:t>甲方：</w:t></w:r><w:sdt><w:sdtContent><w:r><w:t>控件内容</w:t></w:r></w:sdtContent></w:sdt></w:p>',
+      '<w:p><w:r><w:t>ABC</w:t><w:noBreakHyphen/><w:t>001</w:t></w:r></w:p>',
+      '<w:p><w:ins><w:r><w:t>新增条款</w:t></w:r></w:ins><w:del><w:r><w:delText>删除条款</w:delText></w:r></w:del></w:p>',
+      `<w:sdt><w:sdtContent><w:tbl><w:tr><w:sdt><w:sdtContent>${cell('控件单元格')}</w:sdtContent></w:sdt>${cell('乙')}</w:tr></w:tbl></w:sdtContent></w:sdt>`,
+    ].join('')))
+    assert.deepEqual(lines, ['整段控件', '甲方：控件内容', 'ABC-001', '新增条款', '', '控件单元格\t乙'])
+  })
+
+  it('places XLSX values by column, skips phonetic text and shows formulas without a saved value', async () => {
+    const phonetic = '<r><t>東京</t></r><rPh sb="0" eb="2"><t>トウキョウ</t></rPh>'
+    const { lines, rowCount } = await text('contracts.xlsx', workbook([
+      `<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="inlineStr"><is><t>签约金额</t></is></c><c r="C1" t="inlineStr"><is>${phonetic}</is></c></row>`,
+      '<row r="3"><c r="A3" t="inlineStr"><is><t>C2</t></is></c><c r="B3" s="0"/><c r="C3"><v>70</v></c></row>',
+      '<row r="4"><c r="C4"><f>SUM(C1:C3)</f></c><c r="D4"><f>1+1</f><v>2</v></c></row>',
+      '<row r="5"/>',
+    ].join(''), `<si>${phonetic}</si>`))
+    assert.deepEqual(lines.slice(1), ['工作表：1；数据行：3；单元格：7', '', '## 合同', '東京\t签约金额\t東京', 'C2\t\t70', '\t\t=SUM(C1:C3)\t2'])
+    assert.equal(rowCount, 3)
+  })
+})
+
+function workbook(rows: string, strings = '') {
+  const main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+  const relations = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  const packageRelations = 'http://schemas.openxmlformats.org/package/2006/relationships'
+  const part = 'application/vnd.openxmlformats-officedocument.spreadsheetml'
+  return zip({
+    '[Content_Types].xml': `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="${part}.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="${part}.worksheet+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="${part}.sharedStrings+xml"/></Types>`,
+    '_rels/.rels': `<Relationships xmlns="${packageRelations}"><Relationship Id="rId1" Type="${relations}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+    'xl/workbook.xml': `<workbook xmlns="${main}" xmlns:r="${relations}"><sheets><sheet name="合同" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+    'xl/_rels/workbook.xml.rels': `<Relationships xmlns="${packageRelations}"><Relationship Id="rId1" Type="${relations}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${relations}/sharedStrings" Target="sharedStrings.xml"/></Relationships>`,
+    'xl/sharedStrings.xml': `<sst xmlns="${main}">${strings}</sst>`,
+    // The declared range claims every column of the sheet.
+    'xl/worksheets/sheet1.xml': `<worksheet xmlns="${main}"><dimension ref="A1:XFD1048576"/><sheetData>${rows}</sheetData></worksheet>`,
+  })
+}

@@ -7,6 +7,7 @@ import type { RunStatus, TaskRun } from '../types/domain'
 import { AttachmentUploadError, leavesEmptySession, type AttachmentFailure } from '@/utils/attachment-upload'
 import { isMissingResource } from '@/utils/missing-resource'
 import { runAgentName } from '@/utils/run-agent-name'
+import { settleInOrder } from '@/utils/settle-in-order'
 
 /** 实时回复的 AI 同事名称；只能退回 dsh-work 时留空，等完成事件或快照再补，不把占位名写死在消息上。 */
 function liveAgentName(task: TaskRun) {
@@ -229,9 +230,8 @@ export const useTaskStore = defineStore('tasks', () => {
 
   async function uploadSessionFiles(sessionId: string, attachments: File[]) {
     const current = generation
-    const results = await Promise.allSettled(
-      attachments.map(file => workbenchApi.uploadSessionFile(sessionId, file)),
-    )
+    // 每条消息最多同时上传 2 个：解析容器数量有限，一次全部上传会占满排队，影响其他人。
+    const results = await settleInOrder(attachments, 2, file => workbenchApi.uploadSessionFile(sessionId, file))
     requireGeneration(current)
     const fileIds: string[] = []
     const failures: AttachmentFailure[] = []
