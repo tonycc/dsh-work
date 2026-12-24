@@ -596,6 +596,24 @@ describe('ConversationView 归档只读态（design §2.7 / AC-23）', () => {
     expect(api.startRun).not.toHaveBeenCalled()
   })
 
+  it('sends once while a message is still being submitted', async () => {
+    route.params = { id: 'session-001' }
+    api.getSessionThread.mockResolvedValue(sessionThread())
+    let done!: () => void
+    api.postSessionMessage.mockImplementation(() => new Promise((resolve) => { done = () => resolve({ messageId: 'm3', sessionId: 'session-001' }) }))
+    const { wrapper } = await mountView({ item: null })
+    const composer = wrapper.getComponent(TaskComposer)
+    const payload = { prompt: '收到', files: [], workspaceId: 'ws-team', mentions: [], confirm: vi.fn() }
+    composer.vm.$emit('submit', payload)
+    composer.vm.$emit('submit', payload)
+    await flushPromises()
+    expect(api.postSessionMessage).toHaveBeenCalledTimes(1)
+    expect(composer.props('submitting')).toBe(true)
+    done()
+    await flushPromises()
+    expect(composer.props('submitting')).toBe(false)
+  })
+
   it('offers colleagues for @ in a shared discussion and only reminds them (D38)', async () => {
     route.params = { id: 'session-001' }
     api.getSessionThread.mockResolvedValue(sessionThread())

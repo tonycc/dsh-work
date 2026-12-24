@@ -173,6 +173,30 @@ describe('CollabAgentChat (S5c 单聊)', () => {
     expect(api.getAgentConversation).toHaveBeenCalledTimes(2)
   })
 
+  it('sends once while the attachment upload is pending, and allows resending after it fails', async () => {
+    api.getAgentConversation.mockResolvedValue(conversation())
+    const wrapper = await mountChat()
+    let fail!: (cause: Error) => void
+    const start = vi.spyOn(useTaskStore(), 'startRunWithSessionFiles').mockImplementation(() => new Promise((_resolve, reject) => { fail = reject }))
+    await wrapper.get('textarea').setValue('分析这份表格')
+    const send = wrapper.get('[aria-label="发送消息"]')
+    // 同一刻连点（界面还没更新）与更新后再点，都只提交一次。
+    void send.trigger('click')
+    void send.trigger('click')
+    await flushPromises()
+    await send.trigger('click')
+    await wrapper.get('textarea').trigger('keydown', { key: 'Enter' })
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(send.attributes('disabled')).toBeDefined()
+
+    fail(new Error('文件内容过大'))
+    await flushPromises()
+    expect(wrapper.get('textarea').element.value).toBe('分析这份表格')
+    expect(send.attributes('disabled')).toBeUndefined()
+    await send.trigger('click')
+    expect(start).toHaveBeenCalledTimes(2)
+  })
+
   it('sends files picked from 我的文件 as references, within the 5-file limit together with uploads', async () => {
     api.getAgentConversation.mockResolvedValue(conversation())
     const wrapper = await mountChat()

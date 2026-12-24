@@ -409,7 +409,7 @@ async function scrollToBottom(behavior: 'auto' | 'smooth' = 'smooth') {
 }
 
 async function submit(payload: { prompt: string; files: File[]; workspaceId: string; mentions: string[]; confirm: () => void }) {
-  if (!canSend.value) return
+  if (!canSend.value || sending.value) return
   if (payload.files.length + referencedArtifacts.value.length > maxFilesPerRound) {
     ElMessage.warning(`每次对话最多添加 ${maxFilesPerRound} 个文件，请移除一些后再发送`)
     return
@@ -589,6 +589,7 @@ watch(() => latestTask.value?.messages.at(-1)?.content.length, (length, previous
             v-if="canSend"
             :key="`${agentId}-${composerKey}`"
             :referenced-artifacts="referencedArtifacts"
+            :submitting="sending"
             :running="running && canOperate"
             :stopping="stopping"
             :placeholder="`发消息给 ${agent?.name ?? 'AI 同事'}`"

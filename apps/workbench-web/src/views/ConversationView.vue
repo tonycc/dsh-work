@@ -45,6 +45,7 @@ import RunStepsDisclosure from '@/components/conversation/RunStepsDisclosure.vue
 import SessionDiscussionList from '@/components/conversation/SessionDiscussionList.vue'
 import { useMediaQuery } from '@/composables/useMediaQuery'
 import { useRunActions } from '@/composables/useRunActions'
+import { useSendLock } from '@/composables/useSendLock'
 import '@/styles/conversation-thread.css'
 import KnowledgeBaseChips from '@/components/knowledge/KnowledgeBaseChips.vue'
 import KnowledgeBasePicker from '@/components/knowledge/KnowledgeBasePicker.vue'
@@ -121,6 +122,7 @@ function conversationPath(target: string) {
 }
 
 const task = computed(() => taskStore.getTask(routeTargetId.value))
+const { sending, sendOnce } = useSendLock(() => task.value?.sessionId ?? sessionThread.value?.sessionId ?? '')
 /** 一对一对话的标题栏显示正在对话的 AI 同事，与执行中卡片同一取值（runAgentName）；团队对话不显示。 */
 const headerAgentName = computed(() => task.value && task.value.workspaceType !== 'team' ? runAgentName(task.value) : '')
 /**
@@ -659,10 +661,11 @@ async function submitFollowUp(payload: { prompt: string; files: File[]; workspac
 const answeringQuestions = ref(false)
 
 async function answerQuestions(prompt: string) {
-  if (!task.value || answeringQuestions.value) return
+  const current = task.value
+  if (!current || answeringQuestions.value) return
   answeringQuestions.value = true
   try {
-    await submitFollowUp({ prompt, files: [], workspaceId: task.value.workspaceId, mentions: [] })
+    await sendOnce(() => submitFollowUp({ prompt, files: [], workspaceId: current.workspaceId, mentions: [] }))
   } finally {
     answeringQuestions.value = false
   }
@@ -1092,7 +1095,8 @@ watch(
             :files-require-mention="isTeamSession && !taskThreadAgentId && !inTaskConversation"
             :placeholder="taskComposerPlaceholder"
             @remove-reference="removeReferencedArtifact"
-            @submit="submitSessionMessage"
+            :submitting="sending"
+            @submit="payload => sendOnce(() => submitSessionMessage(payload))"
           />
           <p v-else-if="sessionArchived" data-testid="conversation-archived-notice" class="conversation-archived-notice">
             该空间已归档，仅保留有权限的只读查看与下载；无法发言或发起执行。
@@ -1239,7 +1243,8 @@ watch(
             :files-require-mention="isTeamSession && !taskThreadAgentId"
             :pin-expanded="showKnowledge && sessionKnowledge.length > 0"
             @remove-reference="removeReferencedArtifact"
-            @submit="submitFollowUp"
+            :submitting="sending"
+            @submit="payload => sendOnce(() => submitFollowUp(payload))"
             @stop="stopCurrentRun"
           >
             <template v-if="showKnowledge" #composer-attachments>
