@@ -385,7 +385,8 @@ export interface SessionDefinition {
   agentName: string
   agentVersion: string
   runId: string
-  status: RunStatus
+  /** 最近一次运行的状态；还没有运行（如首条消息没发出）为 not_started。 */
+  status: RunStatus | 'not_started'
   runCount: number
   messageCount: number
   tokenUsage: number

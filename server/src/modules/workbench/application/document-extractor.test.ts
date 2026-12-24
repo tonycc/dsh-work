@@ -133,6 +133,11 @@ describe('document extractor', () => {
     const oversizedOfficeXml = Buffer.alloc(32 * 1024 * 1024 + 1, 0x41)
     const office = createZip({ 'word/document.xml': oversizedOfficeXml }, 8)
     assert.throws(() => extractDocument('bomb.docx', office), errorWithCode('ZIP_ENTRY_TOO_LARGE'))
+    const workbook = createZip({ 'xl/worksheets/sheet1.xml': oversizedOfficeXml }, 8)
+    assert.throws(() => extractDocument('明细.xlsx', workbook), /^Error: 文件内容过大：单个工作表展开后约 33 MB，上限 32 MB$/)
+    const half = Buffer.alloc(22 * 1024 * 1024, 0x41)
+    const total = createZip({ 'xl/worksheets/sheet1.xml': half, 'xl/worksheets/sheet2.xml': half, 'xl/worksheets/sheet3.xml': half }, 8)
+    assert.throws(() => extractDocument('合计.xlsx', total), errorWithCode('ZIP_TOTAL_SIZE_LIMIT_EXCEEDED'))
 
     const oversizedPdfStream = deflateSync(Buffer.alloc(8 * 1024 * 1024 + 1, 0x41))
     const pdf = Buffer.concat([

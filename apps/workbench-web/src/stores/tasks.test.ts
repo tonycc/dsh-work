@@ -220,6 +220,39 @@ describe('task store', () => {
     expect(api.startRun).not.toHaveBeenCalled()
   })
 
+  it('removes the new empty conversation and keeps the server reason when an attachment is rejected', async () => {
+    const { ApiError } = await import('@dsh-work/ui-core')
+    const { useTaskStore } = await import('./tasks')
+    api.createSession.mockResolvedValue({ id: 'session-001' })
+    api.uploadSessionFile
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockRejectedValueOnce(new ApiError({
+        code: 'invalid_request', message: '文件内容过大：单个工作表展开后约 40 MB，上限 32 MB', suggestion: '请减少内容后重新上传。', traceId: 'trace-1',
+      }, 422, '', ''))
+    api.deleteSession.mockResolvedValue({})
+    const store = useTaskStore()
+
+    await expect(store.createTask('分析库存', [new File(['a'], 'a.txt'), new File(['b'], '明细.xlsx')])).rejects.toMatchObject({
+      message: '文件上传失败：a.txt；明细.xlsx（文件内容过大：单个工作表展开后约 40 MB，上限 32 MB）',
+      suggestion: '请减少内容后重新上传。',
+      code: 'invalid_request',
+      traceId: 'trace-1',
+    })
+    expect(api.deleteSession).toHaveBeenCalledWith('session-001')
+  })
+
+  it('keeps the conversation when the Run outcome is unknown or the conversation already existed', async () => {
+    const { useTaskStore } = await import('./tasks')
+    const store = useTaskStore()
+    api.createSession.mockResolvedValue({ id: 'session-001' })
+    api.startRun.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await expect(store.createTask('分析库存', [])).rejects.toThrow('Failed to fetch')
+
+    api.uploadSessionFile.mockRejectedValueOnce(new Error('上传失败'))
+    await expect(store.startRunWithSessionFiles('session-existing', { prompt: '继续', attachments: [new File(['a'], 'a.txt')] })).rejects.toThrow('文件上传失败')
+    expect(api.deleteSession).not.toHaveBeenCalled()
+  })
+
   it('binds an authorized workspace file id to the immutable Run input', async () => {
     const { useTaskStore } = await import('./tasks')
     api.createSession.mockResolvedValue({ id: 'session-001' })

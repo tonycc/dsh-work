@@ -34,6 +34,8 @@ import type { ObjectStorage } from '../../../domain/object-storage.ts'
 import { assertRealWorkspaceDirectory } from '../../../infrastructure/storage/workspace-directory.ts'
 import { formatMonthDayTimeZh } from '../../../domain/date-format.ts'
 
+/** 文件内容展开后超出解析上限：提示已写明原因，员工原样重传仍会失败。 */
+const oversizedContentCodes = new Set(['ZIP_ENTRY_TOO_LARGE', 'ZIP_TOTAL_SIZE_LIMIT_EXCEEDED'])
 const allowedExtensions = new Set(['.pdf', '.docx', '.xlsx', '.csv', '.txt', '.md'])
 
 interface FileRow {
@@ -1960,6 +1962,7 @@ export class PostgresContentService {
         )
       `
       // 类型化 422：解析失败属请求输入问题，不能靠文案分类落到 500。
+      if (oversizedContentCodes.has(code)) throw requestInvalid(error.message, '请减少内容（表格可按行拆分成多个文件）后重新上传；原文件重试仍会失败。')
       throw requestInvalid(`文件解析失败（${code}）：${error.message}`)
     }
   }
