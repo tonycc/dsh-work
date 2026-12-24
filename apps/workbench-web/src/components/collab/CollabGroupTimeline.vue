@@ -15,6 +15,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useCollabConversationStore } from '@/stores/collab-conversations'
 import { useTaskStore } from '@/stores/tasks'
 import type { WorkspaceFile, WorkspaceTimelineItem } from '@/types/domain'
+import { leavesEmptySession } from '@/utils/attachment-upload'
 import { notifyActionFailure } from '@/utils/feedback'
 import { mentionsUser, splitMentions, type MentionOption } from '@/utils/mentions'
 import { scheduleLabel } from '@/utils/project-task-schedule'
@@ -470,8 +471,8 @@ async function submit(payload: { prompt: string; files: File[]; workspaceId: str
     await scrollToBottom()
     void conversations.refresh()
   } catch (cause) {
-    // 第一段讨论的首条消息被拦截：不留下没有内容的空讨论。
-    if (createdSessionId && (cause as { code?: string }).code === 'DATA_POLICY_BLOCKED') await workbenchApi.deleteSession(createdSessionId).catch(() => undefined)
+    // 第一段讨论的首条消息被拦截或附件上传失败：不留下没有内容的空讨论。
+    if (createdSessionId && leavesEmptySession(cause)) await workbenchApi.deleteSession(createdSessionId).catch(() => undefined)
     notifyActionFailure('发送消息', '群聊', cause, '检查输入、附件与所 @ 的 Agent 后重试；已有讨论内容不会丢失。')
   }
 }

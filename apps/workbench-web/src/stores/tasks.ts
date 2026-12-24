@@ -4,6 +4,7 @@ import { defineStore } from 'pinia'
 
 import { workbenchApi } from '../api/client'
 import type { RunStatus, TaskRun } from '../types/domain'
+import { AttachmentUploadError, leavesEmptySession, type AttachmentFailure } from '@/utils/attachment-upload'
 import { isMissingResource } from '@/utils/missing-resource'
 import { runAgentName } from '@/utils/run-agent-name'
 
@@ -171,8 +172,8 @@ export const useTaskStore = defineStore('tasks', () => {
       workspaceAgentMemberId,
       mentionedUserIds,
     }).catch(async (cause: unknown) => {
-      // 首条消息被数据防护拦截时还没有 Run，服务端不保存正文并已清掉标题；这里移走打不开的空对话，正文仍在输入框。
-      if ((cause as { code?: string }).code === 'DATA_POLICY_BLOCKED') await workbenchApi.deleteSession(session.id).catch(() => undefined)
+      // 首条消息没发出（被数据防护拦截或附件上传失败）时还没有 Run；这里移走刚建的空对话，正文仍在输入框。
+      if (leavesEmptySession(cause)) await workbenchApi.deleteSession(session.id).catch(() => undefined)
       throw cause
     })
     requireGeneration(current)
@@ -233,17 +234,13 @@ export const useTaskStore = defineStore('tasks', () => {
     )
     requireGeneration(current)
     const fileIds: string[] = []
-    const failedNames: string[] = []
+    const failures: AttachmentFailure[] = []
     results.forEach((result, index) => {
       const id = result.status === 'fulfilled' ? result.value.id : ''
       if (id) fileIds.push(id)
-      else failedNames.push(attachments[index]?.name ?? '未知文件')
+      else failures.push({ name: attachments[index]?.name ?? '未知文件', cause: result.status === 'rejected' ? result.reason : undefined })
     })
-    if (failedNames.length) {
-      const error = new Error(`文件上传失败：${failedNames.join('、')}，请重新发送`) as Error & { uploadedFileIds: string[] }
-      error.uploadedFileIds = fileIds
-      throw error
-    }
+    if (failures.length) throw new AttachmentUploadError(failures, fileIds)
     return fileIds
   }
 
@@ -276,9 +273,7 @@ export const useTaskStore = defineStore('tasks', () => {
       upsert(task)
       return task
     } catch (error) {
-      const partialUploadIds = error instanceof Error && 'uploadedFileIds' in error
-        ? (error as Error & { uploadedFileIds?: string[] }).uploadedFileIds ?? []
-        : []
+      const partialUploadIds = error instanceof AttachmentUploadError ? error.uploadedFileIds : []
       await discardSessionFiles(sessionId, uploadedFileIds.length ? uploadedFileIds : partialUploadIds)
       throw error
     }
