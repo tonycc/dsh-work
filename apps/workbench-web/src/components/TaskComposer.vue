@@ -402,13 +402,27 @@ function submit() {
     ElMessage.warning('带附件的消息需要 @Agent 发起执行；纯讨论消息不支持附件。')
     return
   }
+  const sentText = prompt.value
+  const sentFiles = [...files.value]
   emit('submit', {
-    prompt: prompt.value.trim(),
-    files: [...files.value],
+    prompt: sentText.trim(),
+    files: sentFiles,
     workspaceId: workspaceId.value,
     mentions,
-    confirm: clearComposer,
+    confirm: () => clearSent(sentText, sentFiles),
   })
+}
+
+/** 只清掉已发送的内容：发送期间（附件可能要上传数十秒）继续写的下一句和新加的文件保留。 */
+function clearSent(sentText: string, sentFiles: File[]) {
+  const rest = prompt.value.startsWith(sentText) ? prompt.value.slice(sentText.length).trimStart() : prompt.value
+  const restFiles = files.value.filter(file => !sentFiles.includes(file))
+  clearComposer()
+  if (!rest && !restFiles.length) return
+  prompt.value = rest
+  files.value = restFiles
+  expanded.value = true
+  void nextTick(autosize)
 }
 
 function clearComposer() {

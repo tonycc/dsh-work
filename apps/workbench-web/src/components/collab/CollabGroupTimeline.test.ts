@@ -458,12 +458,16 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     await submit(wrapper, '分析一下')
     expect(start).toHaveBeenCalledTimes(1)
     expect(wrapper.findComponent(TaskComposer).props('submitting')).toBe(true)
-    await wrapper.setProps({ workspaceId: 'ws-2' })
-    expect(wrapper.findComponent(TaskComposer).props('submitting')).toBe(false)
-    await wrapper.setProps({ workspaceId: 'ws-1' })
+    // 换群组会重建组件：其他群组不受影响，回来后仍在发送。
+    wrapper.unmount()
+    const other = await mountTimeline({ workspaceId: 'ws-2' })
+    expect(other.findComponent(TaskComposer).props('submitting')).toBe(false)
+    other.unmount()
+    const back = await mountTimeline()
+    expect(back.findComponent(TaskComposer).props('submitting')).toBe(true)
     done()
     await flushPromises()
-    expect(wrapper.findComponent(TaskComposer).props('submitting')).toBe(false)
+    expect(back.findComponent(TaskComposer).props('submitting')).toBe(false)
   })
 
   it('hands the message to the preselected agent, or the explicitly mentioned one', async () => {

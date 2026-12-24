@@ -1,29 +1,31 @@
-import { ref } from 'vue'
-import { describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSendLock } from './useSendLock'
 
 describe('useSendLock', () => {
-  it('blocks repeats for one conversation without blocking another, and unlocks after failure', async () => {
-    const target = ref('a')
-    const { sending, sendOnce } = useSendLock(() => target.value)
-    let fail!: (cause: Error) => void
-    const first = sendOnce(() => new Promise((_resolve, reject) => { fail = reject }))
-    const repeat = vi.fn(async () => undefined)
-    await sendOnce(repeat)
-    expect(repeat).not.toHaveBeenCalled()
-    expect(sending.value).toBe(true)
+  beforeEach(() => setActivePinia(createPinia()))
 
-    target.value = 'b'
-    expect(sending.value).toBe(false)
-    await sendOnce(repeat)
+  it('blocks repeats for one conversation across component instances, and unlocks after failure', async () => {
+    const first = useSendLock(() => 'a')
+    let fail!: (cause: Error) => void
+    const pending = first.sendOnce(() => new Promise((_resolve, reject) => { fail = reject }))
+    const repeat = vi.fn(async () => undefined)
+
+    // 切走再回来会重建组件：新实例仍知道这个对话在发送。
+    const remounted = useSendLock(() => 'a')
+    expect(remounted.sending.value).toBe(true)
+    await remounted.sendOnce(repeat)
+    expect(repeat).not.toHaveBeenCalled()
+
+    const other = useSendLock(() => 'b')
+    expect(other.sending.value).toBe(false)
+    await other.sendOnce(repeat)
     expect(repeat).toHaveBeenCalledTimes(1)
 
-    target.value = 'a'
-    expect(sending.value).toBe(true)
     fail(new Error('上传失败'))
-    await expect(first).rejects.toThrow('上传失败')
-    expect(sending.value).toBe(false)
-    await sendOnce(repeat)
+    await expect(pending).rejects.toThrow('上传失败')
+    expect(remounted.sending.value).toBe(false)
+    await remounted.sendOnce(repeat)
     expect(repeat).toHaveBeenCalledTimes(2)
   })
 })

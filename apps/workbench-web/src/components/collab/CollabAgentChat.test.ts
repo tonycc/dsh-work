@@ -197,6 +197,31 @@ describe('CollabAgentChat (S5c 单聊)', () => {
     expect(start).toHaveBeenCalledTimes(2)
   })
 
+  it('stays locked after leaving and coming back, covers question answers, and reloads when sending ends', async () => {
+    api.getAgentConversation.mockResolvedValue(conversation())
+    const first = await mountChat()
+    let done!: () => void
+    const start = vi.spyOn(useTaskStore(), 'startRunWithSessionFiles')
+      .mockImplementation(() => new Promise((resolve) => { done = () => resolve(run('r-next', 's-new', '继续')) }))
+    vi.spyOn(useTaskStore(), 'subscribe').mockImplementation(() => undefined)
+    await submit(first, '分析这份表格')
+    first.unmount()
+
+    const back = await mountChat()
+    expect(back.findComponent(TaskComposer).props('submitting')).toBe(true)
+    expect(back.findAllComponents(RunMessageList).at(-1)!.props('answeringQuestions')).toBe(true)
+    await submit(back, '分析这份表格')
+    back.findAllComponents(RunMessageList).at(-1)!.vm.$emit('answer-questions', '本月')
+    await flushPromises()
+    expect(start).toHaveBeenCalledTimes(1)
+
+    api.getAgentConversation.mockResolvedValue(conversation({ items: [segment('s-new', 'r-next', '分析这份表格', '2026-10-23T09:00:00.000Z')] }))
+    done()
+    await flushPromises()
+    expect(back.findComponent(TaskComposer).props('submitting')).toBe(false)
+    expect(api.getRun).toHaveBeenCalledWith('r-next')
+  })
+
   it('sends files picked from 我的文件 as references, within the 5-file limit together with uploads', async () => {
     api.getAgentConversation.mockResolvedValue(conversation())
     const wrapper = await mountChat()

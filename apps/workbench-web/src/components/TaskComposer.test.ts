@@ -91,6 +91,24 @@ describe('TaskComposer', () => {
     expect(submitting.get('[aria-label="发送消息"]').attributes('aria-busy')).toBe('true')
   })
 
+  it('clears only what was sent, keeping text and files added while sending', async () => {
+    const wrapper = mountComposer({ initialPrompt: '分析库存' })
+    const addFile = async (name: string) => {
+      const input = wrapper.get('input[type="file"]')
+      Object.defineProperty(input.element, 'files', { configurable: true, value: [new File(['x'], name)] })
+      await input.trigger('change')
+    }
+    await addFile('已发送.csv')
+    await wrapper.get('[aria-label="发送消息"]').trigger('click')
+    await wrapper.get('textarea').setValue('分析库存 再看看华东')
+    await addFile('新加.csv')
+    submitPayload(wrapper).confirm()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('textarea').element.value).toBe('再看看华东')
+    expect(wrapper.text()).toContain('新加.csv')
+    expect(wrapper.text()).not.toContain('已发送.csv')
+  })
+
   it('turns the send control into the stop control while a run is active', async () => {
     const wrapper = mountComposer({ initialPrompt: '保留这段草稿', running: true })
     const stop = wrapper.get('[aria-label="停止本轮执行"]')

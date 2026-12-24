@@ -122,7 +122,7 @@ function conversationPath(target: string) {
 }
 
 const task = computed(() => taskStore.getTask(routeTargetId.value))
-const { sending, sendOnce } = useSendLock(() => task.value?.sessionId ?? sessionThread.value?.sessionId ?? '')
+const { sending, sendOnce } = useSendLock(() => `session:${task.value?.sessionId ?? sessionThread.value?.sessionId ?? ''}`)
 /** 一对一对话的标题栏显示正在对话的 AI 同事，与执行中卡片同一取值（runAgentName）；团队对话不显示。 */
 const headerAgentName = computed(() => task.value && task.value.workspaceType !== 'team' ? runAgentName(task.value) : '')
 /**
@@ -658,17 +658,10 @@ async function submitFollowUp(payload: { prompt: string; files: File[]; workspac
 }
 
 /** 功能规则 2.5：提问卡片的回答作为本对话的下一条消息，走与输入框相同的发送入口。 */
-const answeringQuestions = ref(false)
-
 async function answerQuestions(prompt: string) {
-  const current = task.value
-  if (!current || answeringQuestions.value) return
-  answeringQuestions.value = true
-  try {
-    await sendOnce(() => submitFollowUp({ prompt, files: [], workspaceId: current.workspaceId, mentions: [] }))
-  } finally {
-    answeringQuestions.value = false
-  }
+  const workspaceId = task.value?.workspaceId
+  if (!workspaceId) return
+  await sendOnce(() => submitFollowUp({ prompt, files: [], workspaceId, mentions: [] }))
 }
 
 /** 会话模式：@ 触发新的 Run 并跳到 Run 详情；普通消息留在共享讨论线程。 */
@@ -1206,7 +1199,7 @@ watch(
             @copy-link="copyConversationLink()"
             @retry="retryRun"
             @open-recommended-agent="openRecommendedAgent"
-            :answering-questions="answeringQuestions"
+            :answering-questions="sending"
             @answer-questions="answerQuestions"
           />
 

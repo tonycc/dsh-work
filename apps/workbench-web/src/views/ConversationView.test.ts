@@ -10,6 +10,7 @@ import { ref, type Ref } from 'vue'
 import type { Artifact, ProjectTask, ProjectTaskEvent, ProjectTaskPage, SessionThread, TaskResult, TaskRun, Workspace } from '@/types/domain'
 import { projectTaskDetailKey, type ProjectTaskDetailBridge } from '@/composables/project-task-detail'
 import TaskComposer from '@/components/TaskComposer.vue'
+import RunMessageList from '@/components/conversation/RunMessageList.vue'
 import ConversationView from './ConversationView.vue'
 
 function page(items: ProjectTask[], nextCursor: string | null = null): ProjectTaskPage {
@@ -791,6 +792,31 @@ describe('ConversationView 归档只读态（design §2.7 / AC-23）', () => {
 
     expect(send).toHaveBeenCalledWith('run-001', '把第二节改成要点列表', [], undefined, ['file-artifact-1'], [])
     expect(wrapper.find('[data-testid="referenced-artifacts"]').exists()).toBe(false)
+  })
+
+  it('sends a follow-up once while it is pending, from the composer or a question card', async () => {
+    const { wrapper, taskStore } = await mountView({
+      item: task({
+        workspaceId: 'ws-personal', workspaceType: 'personal', status: 'succeeded',
+        result: result({ execution: 'succeeded', outcome: 'achieved', summary: '执行完成', error: null }),
+      }),
+      workspace: workspace({ id: 'ws-personal', type: 'personal' }),
+    })
+    let done!: () => void
+    const send = vi.spyOn(taskStore, 'sendMessage').mockImplementation(() => new Promise((resolve) => { done = () => resolve(task({ id: 'run-002' })) }))
+    const composer = wrapper.getComponent(TaskComposer)
+    const payload = { prompt: '按华东汇总', files: [], workspaceId: 'ws-personal', mentions: [], confirm: vi.fn() }
+    composer.vm.$emit('submit', payload)
+    composer.vm.$emit('submit', payload)
+    await flushPromises()
+    const list = wrapper.getComponent(RunMessageList)
+    expect(list.props('answeringQuestions')).toBe(true)
+    list.vm.$emit('answer-questions', '本月')
+    await flushPromises()
+    expect(send).toHaveBeenCalledTimes(1)
+    done()
+    await flushPromises()
+    expect(list.props('answeringQuestions')).toBe(false)
   })
 
   it('asks what a bare “继续” means after a deliverable, and attaches it on “继续修改” (EX-02)', async () => {

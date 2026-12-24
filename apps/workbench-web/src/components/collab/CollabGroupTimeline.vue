@@ -58,7 +58,7 @@ const router = useRouter()
 const authStore = useAuthStore()
 const taskStore = useTaskStore()
 const conversations = useCollabConversationStore()
-const { sending, sendOnce } = useSendLock(() => props.workspaceId)
+const { sending, sendOnce } = useSendLock(() => `workspace:${props.workspaceId}`)
 
 /** 已加载的时间线，新到旧（与接口一致）。 */
 const items = ref<WorkspaceTimelineItem[]>([])
