@@ -116,7 +116,7 @@ PDF、Word、CSV、TXT、Markdown 的解析文本超过 200 KB 时，保留开�
 
 ### 4.6 已上传的 PDF
 
-不重新解析（FP-3，2026-12-25 改定）。升级后按 [部署手册 12.13](../release/mac-mini-deployment-runbook.md) 查出旧解析器处理过、仍保留的 PDF，请上传人重新上传；没有重新上传的，引用时仍会用到旧的乱码文本。
+不重新解析（FP-3，2026-12-25 改定）。升级后按 [部署手册 12.13](../release/mac-mini-deployment-runbook.md) 查出旧解析器处理过、仍保留的 PDF，请上传人重新上传；没有重新上传的，引用时仍会用到旧的乱码文本。项目任务固定引用文件版本，上传新版本后还须在任务里改选；扫描件重新上传仍会失败，须换成带文字的版本。
 
 写死 `m4-basic-v1` 的查询（`canReferenceSql`、文件引用判断）一并改用 `TEXT_EXTRACTOR_VERSIONS`。
 

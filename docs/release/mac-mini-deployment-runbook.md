@@ -894,6 +894,29 @@ docker compose --env-file "${DWP_ROOT}/runtime.env" \
      group by u.display_name, f.original_name, f.sha256 order by 1, 3;"'
 ```
 
+通知时说明：
+
+- 群组的共享文件用“上传新版本”。扫描件重新上传仍会失败，旧版本会继续被引用，须换成带文字的 PDF 或 Word；没有可用版本的，移除旧文件。
+- 项目任务固定引用所选的文件版本，上传新版本后不会自动更换，须由成员编辑任务、改选新版本。用下面的只读查询列出还在引用旧 PDF 的未完成任务（含定时执行的任务）：
+
+```bash
+docker compose --env-file "${DWP_ROOT}/runtime.env" \
+  -f "${DWP_ROOT}/current/deploy/compose.yaml" \
+  -f "${DWP_ROOT}/generated/compose.endpoints.yaml" \
+  exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "
+    select w.name, t.title, u.display_name, f.original_name
+      from project_task_files tf
+      join project_tasks t on t.tenant_id = tf.tenant_id and t.id = tf.task_id
+      join workspaces w on w.tenant_id = t.tenant_id and w.id = t.workspace_id
+      join users u on u.tenant_id = t.tenant_id and u.id = t.created_by
+      join file_objects f on f.tenant_id = tf.tenant_id and f.id = tf.file_object_id
+      join file_extractions fe on fe.tenant_id = f.tenant_id and fe.file_id = f.id
+     where tf.purpose = '\''input'\'' and t.removed_at is null and t.status <> '\''done'\''
+       and fe.detected_type = '\''pdf'\'' and fe.extractor_version = '\''m4-basic-v1'\''
+       and fe.status = '\''succeeded'\'' and f.removed_at is null
+     order by 1, 2;"'
+```
+
 ## 13. 多 IP、固定域名与证书
 
 入口配置由 dsh-work 自己管理，不改写同机其他应用的配置、数据库或网络；同机维护仍需协调共同的 Docker Desktop 和宿主机故障域。
