@@ -448,6 +448,28 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     expect(confirm).toHaveBeenCalled()
   })
 
+  it('sends once while a message is pending, without blocking another group', async () => {
+    const wrapper = await mountTimeline()
+    let done!: () => void
+    const start = vi.spyOn(useTaskStore(), 'startRunWithSessionFiles')
+      .mockImplementation(() => new Promise((resolve) => { done = () => resolve({ id: 'run-x' } as TaskRun) }))
+    vi.spyOn(useTaskStore(), 'subscribe').mockImplementation(() => undefined)
+    await submit(wrapper, '分析一下')
+    await submit(wrapper, '分析一下')
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(wrapper.findComponent(TaskComposer).props('submitting')).toBe(true)
+    // 换群组会重建组件：其他群组不受影响，回来后仍在发送。
+    wrapper.unmount()
+    const other = await mountTimeline({ workspaceId: 'ws-2' })
+    expect(other.findComponent(TaskComposer).props('submitting')).toBe(false)
+    other.unmount()
+    const back = await mountTimeline()
+    expect(back.findComponent(TaskComposer).props('submitting')).toBe(true)
+    done()
+    await flushPromises()
+    expect(back.findComponent(TaskComposer).props('submitting')).toBe(false)
+  })
+
   it('hands the message to the preselected agent, or the explicitly mentioned one', async () => {
     const wrapper = await mountTimeline({ mentionOptions: [{ id: 'wam-1', name: '库存助手' }] })
     const store = useTaskStore()

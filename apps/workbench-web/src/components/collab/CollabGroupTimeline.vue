@@ -17,6 +17,7 @@ import { useTaskStore } from '@/stores/tasks'
 import type { WorkspaceFile, WorkspaceTimelineItem } from '@/types/domain'
 import { leavesEmptySession } from '@/utils/attachment-upload'
 import { notifyActionFailure } from '@/utils/feedback'
+import { useSendLock } from '@/composables/useSendLock'
 import { mentionsUser, splitMentions, type MentionOption } from '@/utils/mentions'
 import { scheduleLabel } from '@/utils/project-task-schedule'
 import '@/styles/conversation-thread.css'
@@ -57,6 +58,7 @@ const router = useRouter()
 const authStore = useAuthStore()
 const taskStore = useTaskStore()
 const conversations = useCollabConversationStore()
+const { sending, sendOnce } = useSendLock(() => `workspace:${props.workspaceId}`)
 
 /** 已加载的时间线，新到旧（与接口一致）。 */
 const items = ref<WorkspaceTimelineItem[]>([])
@@ -708,7 +710,8 @@ onBeforeUnmount(() => {
             :mention-options="composerOptions"
             :files-require-mention="!(preselect && singleAgent)"
             placeholder="发消息，@ Agent 让它执行，@ 同事提醒对方"
-            @submit="submit"
+            :submitting="sending"
+            @submit="payload => sendOnce(() => submit(payload))"
           />
         </template>
         <p v-else-if="archived" class="collab-group-timeline__notice" data-testid="group-archived-notice">

@@ -1962,7 +1962,7 @@ export class PostgresContentService {
         )
       `
       // 类型化 422：解析失败属请求输入问题，不能靠文案分类落到 500。
-      if (oversizedContentCodes.has(code)) throw requestInvalid(error.message, '请减少内容（表格可按行拆分成多个文件）后重新上传；原文件重试仍会失败。')
+      if (oversizedContentCodes.has(code)) throw requestInvalid(error.message, '请减少内容后重新上传；原文件重试仍会失败。')
       throw requestInvalid(`文件解析失败（${code}）：${error.message}`)
     }
   }
