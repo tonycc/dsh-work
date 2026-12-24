@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { PythonSandboxRequest, SandboxRunResult } from '../../runtime/container-executor.ts'
-import { ContainerArtifactTextExtractor } from './container-artifact-text-extractor.ts'
+import { ContainerArtifactTextExtractor, type ArtifactTextExtraction } from './container-artifact-text-extractor.ts'
 
 /**
  * Plays the container: `write` receives the output directory and the input names, as the script would.
@@ -22,6 +22,7 @@ function fakeExecutor(write: (outputRoot: string, request: PythonSandboxRequest)
       for (const name of await readdir(request.inputRoot)) {
         inputs.push({ name, mode: (await stat(join(request.inputRoot, name))).mode & 0o777 })
       }
+      await writeFile(join(request.outputRoot, 'started'), '')
       await write(request.outputRoot, request)
       // The real executor polls shouldStop while the container runs and stops it on true.
       const stoppedEarly = poll ? await request.shouldStop?.() ?? false : false
@@ -113,50 +114,88 @@ test('a container that cannot run throws, so the caller can try again later', as
   assert.deepEqual(await new ContainerArtifactTextExtractor(unavailable, options).extract([]), [])
 })
 
-/** Ends like the real executor: the container is stopped when the signal fires, and the call then rejects. */
-function hangingExecutor(starts: boolean) {
+/**
+ * Ends like the real executor: polls while it runs, and rejects once stopped by the signal. `write` plays
+ * what the script gets done before it hangs.
+ */
+function hangingExecutor(options: { starts?: boolean; startsScript?: boolean; write?: (request: PythonSandboxRequest) => Promise<void> } = {}) {
+  const calls: string[][] = []
   return {
-    runPythonSandbox(request: PythonSandboxRequest, signal: AbortSignal): Promise<SandboxRunResult> {
-      if (starts) request.onStart?.()
-      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('已中止')), { once: true }))
+    calls,
+    async runPythonSandbox(request: PythonSandboxRequest, signal: AbortSignal): Promise<SandboxRunResult> {
+      calls.push([...request.args])
+      if (options.starts !== false) request.onStart?.()
+      if (options.startsScript !== false) await writeFile(join(request.outputRoot, 'started'), '')
+      await options.write?.(request)
+      await request.shouldStop?.()
+      if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+      throw new DOMException('Aborted', 'AbortError')
     },
   }
 }
 
-test('running out of memory or time is the file\'s fault; waiting too long for a container is not', async t => {
+const outcomes = (results: Array<ArtifactTextExtraction | null>) => results.map(result => result && (result.ok ? 'ok' : result.code))
+
+test('using up memory or time, or crashing a parser, is the file\'s fault; a container that never got to it is not', async t => {
   const { scriptRoot, workRoot } = await setup(t)
-  const options = { user: '501:20', scriptRoot, workRoot, queueTimeoutMs: 20, runTimeoutMs: 20 }
+  const options = { user: '501:20', scriptRoot, workRoot, queueTimeoutMs: 200, runTimeoutMs: 200 }
   const one = files.slice(0, 1)
-  const tooComplex = [{ ok: false, detectedType: 'docx', code: 'TOO_COMPLEX', message: '文件内容过于复杂，无法解析' }]
-  assert.deepEqual(await new ContainerArtifactTextExtractor(fakeExecutor(async () => undefined, 137), options).extract(one), tooComplex)
-  assert.deepEqual(await new ContainerArtifactTextExtractor(hangingExecutor(true), options).extract(one), tooComplex)
-  await assert.rejects(new ContainerArtifactTextExtractor(hangingExecutor(false), options).extract(one), /等待解析容器超时/)
+  for (const exitCode of [137, 134, 139]) {
+    assert.deepEqual(outcomes(await new ContainerArtifactTextExtractor(fakeExecutor(async () => undefined, exitCode), options).extract(one)), ['TOO_COMPLEX'])
+  }
+  await assert.rejects(new ContainerArtifactTextExtractor(fakeExecutor(async () => undefined, 143), options).extract(one), /异常退出（143）/)
+  assert.deepEqual(outcomes(await new ContainerArtifactTextExtractor(hangingExecutor(), options).extract(one)), ['TOO_COMPLEX'])
+  await assert.rejects(new ContainerArtifactTextExtractor(hangingExecutor({ starts: false }), options).extract(one), /等待解析容器超时/)
+  // The container runtime hangs: the call is running, but the script never is.
+  await assert.rejects(new ContainerArtifactTextExtractor(hangingExecutor({ startsScript: false }), options).extract(one), /没有及时启动/)
 })
 
 test('one file that exhausts the container does not cost the others of its batch their text', async t => {
   const { scriptRoot, workRoot } = await setup(t)
   const options = { user: '501:20', scriptRoot, workRoot }
-  // Input names restart at 0 for every container, so the file is recognized by its extension.
-  const batch = (unavailableFor?: string) => ({
-    async runPythonSandbox(request: PythonSandboxRequest): Promise<SandboxRunResult> {
-      if (request.args.some(name => name.endsWith('.xlsx'))) return { exitCode: 137, stdout: '', stderr: '', stoppedEarly: false }
-      if (unavailableFor && request.args[0]!.endsWith(unavailableFor)) throw new Error('no capacity')
-      await writeFile(join(request.outputRoot, '0.json'), JSON.stringify({ ok: true, detected_type: request.args[0]!.split('.')[1] }))
-      await writeFile(join(request.outputRoot, '0.txt'), 'text')
-      return { exitCode: 0, stdout: '', stderr: '', stoppedEarly: false }
-    },
-  })
-  const outcomes = (results: Array<{ ok: boolean; code?: string } | null>) => results.map(result => result && (result.ok ? 'ok' : result.code))
-  assert.deepEqual(outcomes(await new ContainerArtifactTextExtractor(batch(), options).extract(files)), ['ok', 'TOO_COMPLEX', 'ok', 'ok'])
+  // Like the script: files in order, metadata last, and nothing after the one that kills the container.
+  const batch = (unavailableFor?: string) => {
+    const calls: string[][] = []
+    return {
+      calls,
+      async runPythonSandbox(request: PythonSandboxRequest): Promise<SandboxRunResult> {
+        calls.push(request.args.map(name => name.split('.')[1]!))
+        if (unavailableFor && request.args[0]!.endsWith(unavailableFor)) throw new Error('no capacity')
+        await writeFile(join(request.outputRoot, 'started'), '')
+        for (const [index, name] of request.args.entries()) {
+          if (name.endsWith('.xlsx')) return { exitCode: 137, stdout: '', stderr: '', stoppedEarly: false }
+          await writeFile(join(request.outputRoot, `${index}.txt`), 'text')
+          await writeFile(join(request.outputRoot, `${index}.json`), JSON.stringify({ ok: true, detected_type: name.split('.')[1] }))
+        }
+        return { exitCode: 0, stdout: '', stderr: '', stoppedEarly: false }
+      },
+    }
+  }
+  const executor = batch()
+  assert.deepEqual(outcomes(await new ContainerArtifactTextExtractor(executor, options).extract(files)), ['ok', 'TOO_COMPLEX', 'ok', 'ok'])
+  assert.deepEqual(executor.calls, [['docx', 'xlsx', 'pptx', 'pdf'], ['xlsx'], ['pptx', 'pdf']], 'finished files do not run again')
   // Files that could not be tried are left for later, and results already obtained are kept.
   assert.deepEqual(outcomes(await new ContainerArtifactTextExtractor(batch('.pptx'), options).extract(files)), ['ok', 'TOO_COMPLEX', null, null])
-  assert.deepEqual(outcomes(await new ContainerArtifactTextExtractor(batch(), { ...options, retryBudgetMs: 0 }).extract(files)), [null, null, null, null])
+})
+
+test('a budget bounds the whole call, keeps what finished and blames no file for the time it did not get', async t => {
+  const { scriptRoot, workRoot } = await setup(t)
+  const executor = hangingExecutor({ write: async request => {
+    if (request.args[0] !== '0.docx') return
+    await writeFile(join(request.outputRoot, '0.txt'), 'text')
+    await writeFile(join(request.outputRoot, '0.json'), JSON.stringify({ ok: true, detected_type: 'docx' }))
+  } })
+  const extractor = new ContainerArtifactTextExtractor(executor, { user: '501:20', scriptRoot, workRoot, queueTimeoutMs: 60_000, runTimeoutMs: 60_000 })
+  const started = Date.now()
+  assert.deepEqual(outcomes(await extractor.extract(files, { budgetMs: 200 })), ['ok', null, null, null])
+  assert.ok(Date.now() - started < 2_000)
+  assert.equal(executor.calls.length, 1)
 })
 
 test('a container writing more than two plain files per input is stopped and its batch marked failed', async t => {
   const { scriptRoot, workRoot } = await setup(t)
   const flooding = fakeExecutor(async output => {
-    for (let index = 0; index < 9; index += 1) await writeFile(join(output, `${index}.txt`), 'x')
+    for (let index = 0; index < 10; index += 1) await writeFile(join(output, `${index}.txt`), 'x')
   })
   const results = await new ContainerArtifactTextExtractor(flooding, { user: '501:20', scriptRoot, workRoot }).extract(files)
   assert.deepEqual(results.map(result => result?.ok ? 'ok' : result?.code), Array(4).fill('OUTPUT_LIMIT_EXCEEDED'))

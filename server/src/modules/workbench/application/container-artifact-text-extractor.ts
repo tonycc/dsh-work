@@ -1,6 +1,6 @@
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { dependencyUnavailable } from '../../../domain/request-errors.ts'
+import { dependencyUnavailable, RequestError } from '../../../domain/request-errors.ts'
 import type { PythonSandboxRequest, SandboxRunResult } from '../../runtime/container-executor.ts'
 import { MAX_EXTRACTED_TEXT_BYTES, normalizeExtractedText } from './extracted-text.ts'
 
@@ -23,8 +23,9 @@ export interface ArtifactTextExtractorPort {
   /**
    * One result per file, in order. File-level problems are `ok: false`, `null` means the file was not
    * tried and may be tried later. Throws when no container could run (no capacity, runtime failure).
+   * `budgetMs` bounds the whole call, waiting included; files it leaves no time for are `null`.
    */
-  extract(files: BinaryTextFile[]): Promise<Array<ArtifactTextExtraction | null>>
+  extract(files: BinaryTextFile[], options?: { budgetMs?: number }): Promise<Array<ArtifactTextExtraction | null>>
 }
 
 export interface BinaryTextFile { name: string; type: BinaryTextType; bytes: Buffer }
@@ -32,10 +33,12 @@ export interface BinaryTextFile { name: string; type: BinaryTextType; bytes: Buf
 /** Longest wait for a free container, and longest run of one container. */
 const QUEUE_TIMEOUT_MS = 60_000
 const RUN_TIMEOUT_MS = 60_000
-/** After a batch failed as a whole its files run one by one, but publishing does not wait longer than this. */
-const RETRY_BUDGET_MS = 120_000
+/** A container stopped for its running time had at least this share of it for the script itself; less means it started slowly. */
+const FAIR_RUN_SHARE = 0.75
 const MAX_META_BYTES = 4096
 const ENTRY = 'extract_artifact_text.py'
+/** Written by the script before anything else. Without it the container never got to the files. */
+const STARTED = 'started'
 
 /** Reasons the script may report; anything else is treated as an unreadable file. */
 const FAILURES: Record<string, { message: string; suggestion: string }> = {
@@ -60,7 +63,7 @@ export class ContainerArtifactTextExtractor implements ArtifactTextExtractorPort
   private readonly executor: { runPythonSandbox(request: PythonSandboxRequest, signal: AbortSignal): Promise<SandboxRunResult> }
   private readonly options: {
     user: string; scriptRoot: string; workRoot: string
-    queueTimeoutMs: number; runTimeoutMs: number; retryBudgetMs: number
+    queueTimeoutMs: number; runTimeoutMs: number
   }
 
   constructor(
@@ -70,35 +73,34 @@ export class ContainerArtifactTextExtractor implements ArtifactTextExtractorPort
       & Partial<ContainerArtifactTextExtractor['options']>,
   ) {
     this.executor = executor
-    this.options = { queueTimeoutMs: QUEUE_TIMEOUT_MS, runTimeoutMs: RUN_TIMEOUT_MS, retryBudgetMs: RETRY_BUDGET_MS, ...options }
+    this.options = { queueTimeoutMs: QUEUE_TIMEOUT_MS, runTimeoutMs: RUN_TIMEOUT_MS, ...options }
   }
 
-  async extract(files: BinaryTextFile[]): Promise<Array<ArtifactTextExtraction | null>> {
-    if (!files.length) return []
-    const results = await this.run(files)
-    if (results) return results
-    if (files.length === 1) return [failure(files[0]!.type, 'TOO_COMPLEX')]
-    // One file exhausted the container the whole batch shared: find it by running each on its own.
-    const deadline = Date.now() + this.options.retryBudgetMs
-    const separate: Array<ArtifactTextExtraction | null> = []
-    let available = true
-    for (const file of files) {
-      if (!available || Date.now() >= deadline) {
-        separate.push(null)
-        continue
-      }
-      const result = await this.run([file]).catch((error: unknown) => {
+  async extract(files: BinaryTextFile[], options: { budgetMs?: number } = {}): Promise<Array<ArtifactTextExtraction | null>> {
+    const results: Array<ArtifactTextExtraction | null> = files.map(() => null)
+    const deadline = Date.now() + (options.budgetMs ?? this.options.queueTimeoutMs + this.options.runTimeoutMs * files.length)
+    const pending = () => results.flatMap((result, index) => result ? [] : [index])
+    let attempt = pending()
+    while (attempt.length && Date.now() < deadline) {
+      let outcome: RunOutcome
+      try {
+        outcome = await this.run(attempt.map(index => files[index]!), deadline)
+      } catch (error) {
+        if (results.every(result => !result)) throw error
         console.warn(`text extraction stopped during a batch: ${error instanceof Error ? error.message : String(error)}`)
-        available = false
-        return [null]
-      })
-      separate.push(result ? result[0]! : failure(file.type, 'TOO_COMPLEX'))
+        break
+      }
+      for (const [position, index] of attempt.entries()) results[index] = outcome.results[position] ?? null
+      if (outcome.ended === 'out-of-budget') break
+      // The files share one container. When their content used it up, the first unfinished one runs on its own, then the rest.
+      if (outcome.ended === 'exhausted' && attempt.length === 1) results[attempt[0]!] ??= failure(files[attempt[0]!]!.type, 'TOO_COMPLEX')
+      attempt = outcome.ended === 'exhausted' && attempt.length > 1 ? pending().slice(0, 1) : pending()
     }
-    return separate
+    return results
   }
 
-  /** Runs one container for all files; null when their content used up its memory or time. */
-  private async run(files: BinaryTextFile[]): Promise<Array<ArtifactTextExtraction | null> | null> {
+  /** Runs one container for the files. When it did not finish, only files completed before that have a result. */
+  private async run(files: BinaryTextFile[], deadline: number): Promise<RunOutcome> {
     await mkdir(this.options.workRoot, { recursive: true, mode: 0o700 })
     const root = await mkdtemp(join(this.options.workRoot, 'extract-'))
     try {
@@ -109,48 +111,76 @@ export class ContainerArtifactTextExtractor implements ArtifactTextExtractorPort
       // Names in the container are only the index and the expected extension; the original name never reaches it.
       const names = files.map((file, index) => `${index}${EXTENSIONS[file.type]}`)
       await Promise.all(files.map((file, index) => writeFile(join(inputRoot, names[index]!), file.bytes, { mode: 0o400 })))
-      // The output directory is the only host path the container can write: two plain files per input at most.
-      const limits = { files: files.length * 2, bytes: files.length * (MAX_EXTRACTED_TEXT_BYTES + MAX_META_BYTES) }
-      const result = await this.runContainer({
+      // The output directory is the only host path the container can write: the start mark and two plain files per input at most.
+      const limits = { files: files.length * 2 + 1, bytes: files.length * (MAX_EXTRACTED_TEXT_BYTES + MAX_META_BYTES) }
+      const { result, started } = await this.runContainer({
         user: this.options.user, skillRoot: this.options.scriptRoot, inputRoot, outputRoot, entry: ENTRY, args: names,
         profile: 'extraction', shouldStop: () => outputOverLimit(outputRoot, limits),
-      })
-      if (!result) return null
+      }, outputRoot, deadline)
+      if (typeof result === 'string') return { ended: result, results: await finishedResults(outputRoot, files) }
       // Stopped for writing more than it may: no file of this batch is trusted, and none is retried.
-      if (result.stoppedEarly) return files.map(file => failure(file.type, 'OUTPUT_LIMIT_EXCEEDED'))
-      // 137: killed by the kernel for using more memory than the container has.
-      if (result.exitCode === 137) return null
+      if (result.stoppedEarly) return { ended: 'done', results: files.map(file => failure(file.type, 'OUTPUT_LIMIT_EXCEEDED')) }
+      // Ended by a signal once the script ran: out of memory (137) or a crash inside a parser. 143 is a stop from outside.
+      if (started && result.exitCode !== null && result.exitCode > 128 && result.exitCode !== 143) {
+        return { ended: 'exhausted', results: await finishedResults(outputRoot, files) }
+      }
       if (result.exitCode !== 0) throw dependencyUnavailable(`解析容器异常退出（${result.exitCode}）：${result.stderr.trim().slice(0, 300)}`)
       if (result.stderr.trim()) console.warn(`text extraction reported: ${result.stderr.trim().slice(0, 300)}`)
-      return await Promise.all(files.map((file, index) => readResult(outputRoot, index, file.type)))
+      return { ended: 'done', results: await Promise.all(files.map((file, index) => readResult(outputRoot, index, file.type))) }
     } finally {
       await rm(root, { recursive: true, force: true })
     }
   }
 
-  /** Waiting for a container and running it are timed separately: only the second is the file's fault (null). */
-  private async runContainer(request: PythonSandboxRequest): Promise<SandboxRunResult | null> {
+  /**
+   * Waiting for a container and running it are timed separately: only the second can be the files' fault
+   * ('exhausted'), and only when the script had started and had most of the time for itself.
+   */
+  private async runContainer(request: PythonSandboxRequest, outputRoot: string, deadline: number): Promise<{
+    result: SandboxRunResult | 'exhausted' | 'out-of-budget'; started: boolean
+  }> {
+    const { queueTimeoutMs, runTimeoutMs } = this.options
     const controller = new AbortController()
+    const remaining = () => Math.max(deadline - Date.now(), 0)
     let phase: 'queued' | 'running' | 'queue-timeout' | 'run-timeout' = 'queued'
-    let timer = setTimeout(() => { phase = 'queue-timeout'; controller.abort() }, this.options.queueTimeoutMs)
+    let startedAt: number | undefined
+    const noticeStart = async () => {
+      if (startedAt === undefined && (await lstat(join(outputRoot, STARTED)).catch(() => null))?.isFile()) startedAt = Date.now()
+    }
+    let timer = setTimeout(() => { phase = 'queue-timeout'; controller.abort() }, Math.min(queueTimeoutMs, remaining()))
     try {
-      return await this.executor.runPythonSandbox({
+      const result = await this.executor.runPythonSandbox({
         ...request,
+        // Polled while the container runs.
+        shouldStop: async () => {
+          await noticeStart()
+          return await request.shouldStop?.() ?? false
+        },
         onStart: () => {
           clearTimeout(timer)
           phase = 'running'
-          timer = setTimeout(() => { phase = 'run-timeout'; controller.abort() }, this.options.runTimeoutMs)
+          timer = setTimeout(() => { phase = 'run-timeout'; controller.abort() }, Math.min(runTimeoutMs, remaining()))
         },
       }, controller.signal)
+      await noticeStart()
+      return { result, started: startedAt !== undefined }
     } catch (error) {
       const reached = phase as string
-      if (reached === 'run-timeout') return null
+      const stoppedAt = Date.now()
       if (reached === 'queue-timeout') throw dependencyUnavailable('等待解析容器超时')
-      throw error
+      // A RequestError says the container could not be stopped or removed: its output may still change.
+      if (reached !== 'run-timeout' || error instanceof RequestError) throw error
+      if (startedAt === undefined) throw dependencyUnavailable('解析容器没有及时启动')
+      return { result: stoppedAt - startedAt >= runTimeoutMs * FAIR_RUN_SHARE ? 'exhausted' : 'out-of-budget', started: true }
     } finally {
       clearTimeout(timer)
     }
   }
+}
+
+interface RunOutcome {
+  ended: 'done' | 'exhausted' | 'out-of-budget'
+  results: Array<ArtifactTextExtraction | null>
 }
 
 function failure(type: BinaryTextType, code: string): ArtifactTextExtraction {
@@ -170,6 +200,14 @@ async function outputOverLimit(outputRoot: string, limits: { files: number; byte
     bytes += details.size
   }
   return bytes > limits.bytes
+}
+
+/** Results of a container that was stopped: the script puts the metadata of a file in place last. */
+function finishedResults(outputRoot: string, files: BinaryTextFile[]) {
+  return Promise.all(files.map(async (file, index) => {
+    const finished = await lstat(join(outputRoot, `${index}.json`)).catch(() => null)
+    return finished ? readResult(outputRoot, index, file.type) : null
+  }))
 }
 
 async function readResult(outputRoot: string, index: number, type: BinaryTextType): Promise<ArtifactTextExtraction> {

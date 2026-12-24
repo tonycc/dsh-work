@@ -5,13 +5,15 @@ network, read-only root, memory, CPU and time limits. Uploads and files produced
 container may be crafted to attack a parser, so they are never parsed in the service process.
 
 Usage: python -I -B extract_artifact_text.py <name>...
-Reads /input/<name> and writes /output/<index>.json (metadata) and, when text was found,
-/output/<index>.txt (UTF-8, at most MAX_TEXT_BYTES). Text that leaves something out says so in its
+Writes /output/started first, which tells the service that a timeout is not the container runtime's fault.
+Reads /input/<name> and writes, when text was found, /output/<index>.txt (UTF-8, at most MAX_TEXT_BYTES)
+and then /output/<index>.json (metadata): finished files keep their result when a later one uses up the container. Text that leaves something out says so in its
 first line with PARTIAL_MARK; the Runtime instructions refer to that wording. The service validates
 and caps everything it reads back.
 """
 
 import datetime
+import io
 import itertools
 import json
 import os
@@ -22,6 +24,7 @@ import subprocess
 import sys
 import threading
 import unicodedata
+import warnings
 import zipfile
 
 MAX_TEXT_BYTES = 200 * 1024
@@ -66,7 +69,12 @@ def limited(text, partial=False):
     """Whole text when it fits, otherwise its beginning; says so in the first line when anything is missing."""
     if not partial and size(text) <= MAX_TEXT_BYTES:
         return text
-    return f"{PARTIAL_NOTICE}\n\n{cut(text, MAX_TEXT_BYTES - size(PARTIAL_NOTICE) - 2)}"
+    head = cut(text, MAX_TEXT_BYTES - size(PARTIAL_NOTICE) - 2)
+    # End with a whole line where one ends nearby: a number cut in half reads as another number.
+    end = head.rfind("\n")
+    if len(head) < len(text) and end > len(head) * 0.9:
+        head = head[:end]
+    return f"{PARTIAL_NOTICE}\n\n{head}"
 
 
 def flat(value):
@@ -126,7 +134,9 @@ def docx_text(element, out, in_cell):
             continue
         if name == "t":
             out.append(child.text or "")
-        elif name == "tab":
+        elif name == "noBreakHyphen":
+            out.append("-")
+        elif name in ("tab", "ptab"):
             out.append(" " if in_cell else "\t")
         elif name in ("br", "cr"):
             out.append(" " if in_cell else "\n")
@@ -203,6 +213,87 @@ def extract_docx(path):
 
 # ---- XLSX ----
 
+MAIN_NAMESPACE = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+# "Strict Open XML" workbooks hold the same content under other names, which openpyxl does not know.
+STRICT_NAMESPACES = (
+    (b"http://purl.oclc.org/ooxml/spreadsheetml/main", MAIN_NAMESPACE.encode()),
+    (b"http://purl.oclc.org/ooxml/officeDocument/relationships",
+     b"http://schemas.openxmlformats.org/officeDocument/2006/relationships"),
+)
+
+
+class Joined(io.RawIOBase):
+    """`head` followed by the rest of `stream`."""
+
+    def __init__(self, head, stream):
+        super().__init__()
+        self.head = head
+        self.stream = stream
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        data = self.head[:len(buffer)] if self.head else self.stream.read(len(buffer))
+        self.head = self.head[len(data):]
+        buffer[:len(data)] = data
+        return len(data)
+
+    def close(self):
+        self.stream.close()
+        super().close()
+
+
+class WorkbookArchive(zipfile.ZipFile):
+    """The workbook as openpyxl should see it. It rejects a whole file over a color, fill or date it finds
+    invalid, which other programs write and Excel accepts; none of them matter for the text."""
+
+    def open(self, name, mode="r", pwd=None, *, force_zip64=False):
+        stream = super().open(name, mode, pwd, force_zip64=force_zip64)
+        path = name if isinstance(name, str) else name.filename
+        if path == "xl/styles.xml":
+            with stream:
+                return io.BytesIO(number_formats(stream.read()))
+        if not path.endswith((".xml", ".rels")):
+            return stream
+        # Namespaces are declared on the root element; relationship files repeat them but are small.
+        head = stream.read(256 * 1024)
+        for strict, common in STRICT_NAMESPACES:
+            head = head.replace(strict, common)
+        return io.BufferedReader(Joined(head, stream), 256 * 1024)
+
+
+def number_formats(xml):
+    """The style sheet reduced to number formats, which tell dates from numbers."""
+    from lxml import etree
+
+    sheet = etree.Element(f"{{{MAIN_NAMESPACE}}}styleSheet", nsmap={None: MAIN_NAMESPACE})
+    formats = etree.SubElement(sheet, f"{{{MAIN_NAMESPACE}}}numFmts")
+    styles = etree.SubElement(sheet, f"{{{MAIN_NAMESPACE}}}cellXfs")
+    try:
+        source = etree.fromstring(xml, etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=True))
+    except etree.XMLSyntaxError:
+        return etree.tostring(sheet)
+    for item in source.iterfind("{*}numFmts/{*}numFmt"):
+        if (item.get("numFmtId") or "").isdigit() and item.get("formatCode"):
+            etree.SubElement(formats, f"{{{MAIN_NAMESPACE}}}numFmt", numFmtId=item.get("numFmtId"), formatCode=item.get("formatCode"))
+    for item in source.iterfind("{*}cellXfs/{*}xf"):
+        number = item.get("numFmtId") or "0"
+        etree.SubElement(styles, f"{{{MAIN_NAMESPACE}}}xf", numFmtId=number if number.isdigit() else "0")
+    return etree.tostring(sheet)
+
+
+def open_workbook(path):
+    from openpyxl.reader.excel import ExcelReader
+
+    reader = ExcelReader(path, read_only=True, keep_links=False)
+    reader.archive.close()
+    reader.archive = WorkbookArchive(path)
+    # Document properties are not used, and an unusual date in them fails the whole file.
+    reader.valid_files = [name for name in reader.valid_files if not name.startswith("docProps/")]
+    reader.read()
+    return reader.wb
+
 
 class Sheet:
     """What a sheet holds in total, and the lines shown of it."""
@@ -271,10 +362,8 @@ def read_lines(book, source, sheet, limit):
 
 
 def extract_xlsx(path):
-    import openpyxl
-
     check_archive(path)
-    book = openpyxl.load_workbook(path, read_only=True)
+    book = open_workbook(path)
     try:
         sources = book.worksheets
         sheets = [Sheet(flat(source.title)) for source in sources]
@@ -303,6 +392,14 @@ def extract_xlsx(path):
     }
 
 
+def cut_row(line, max_bytes):
+    """The first whole cells of a row; part of a number would read as another number."""
+    if size(line) <= max_bytes:
+        return line
+    head = cut(line, max_bytes - 3)
+    return head[:head.rfind("\t")] if "\t" in head else f"{head}…"
+
+
 def sample_text(summary, sheets):
     """The head of every sheet within an equal share of the limit; sheets past MAX_SHEETS are only listed."""
     parts = [f"# XLSX 文件摘要（{PARTIAL_MARK}）\n完整数据请读取原始文件。\n{summary}"]
@@ -318,13 +415,18 @@ def sample_text(summary, sheets):
         row_limit = max((share - 400) // (MIN_SAMPLE_ROWS + 2), 0)
         taken = []
         used = 0
-        for line in sheet.lines[:SAMPLE_ROWS]:
-            line = cut(line, row_limit)
+        columns = sheet.columns
+        for whole in sheet.lines[:SAMPLE_ROWS]:
+            line = cut_row(whole, row_limit)
             if used + size(line) + 1 > share - 400:
                 break
             taken.append(line)
             used += size(line) + 1
+            if line != whole:
+                columns = min(columns, line.count("\t") + 1)
         note = f"，以下为前 {len(taken)} 行" if len(taken) < sheet.rows else ""
+        if columns < sheet.columns:
+            note += f"，较长的行只显示前几列（至少 {columns} 列）"
         section = "\n".join([f"## {cut(sheet.title, 200)}（{sheet.rows} 行 × {sheet.columns} 列{note}）", *taken])
         parts.append(section)
         left -= size(section) + 2
@@ -471,11 +573,20 @@ def write(path, content):
         file.write(content)
 
 
+def write_meta(index, meta):
+    # Renamed into place, so that a container stopped at any moment leaves only complete results.
+    write(f"/output/{index}.json.tmp", json.dumps(meta))
+    os.rename(f"/output/{index}.json.tmp", f"/output/{index}.json")
+
+
 def out_of_time(_signal, _frame):
     raise Unusable("TOO_COMPLEX")
 
 
 def main(names):
+    write("/output/started", "")
+    # Libraries warn about harmless oddities of a file; stderr is for failures.
+    warnings.simplefilter("ignore")
     signal.signal(signal.SIGALRM, out_of_time)
     for index, name in enumerate(names):
         try:
@@ -500,7 +611,7 @@ def main(names):
             # The class name only: messages may quote the file. The service logs it, never shows it.
             print(f"{index}: {type(error).__name__}", file=sys.stderr)
             meta = {"ok": False, "code": "FILE_UNREADABLE"}
-        write(f"/output/{index}.json", json.dumps(meta))
+        write_meta(index, meta)
 
 
 if __name__ == "__main__":

@@ -57,3 +57,10 @@ describe('document extractor', () => {
 function errorWithCode(code: string) {
   return (error: unknown) => error instanceof Error && 'code' in error && error.code === code
 }
+
+it('a long run of blanks inside a line does not block the service', () => {
+  const started = performance.now()
+  const result = extractDocument('空白.txt', Buffer.from(`甲${' '.repeat(190_000)}乙  \n丙`))
+  assert.ok(performance.now() - started < 1_000)
+  assert.ok(result.text.endsWith('乙\n丙'))
+})

@@ -48,11 +48,11 @@ export class RecoveringTextExtractor implements ArtifactTextExtractorPort {
     return this.checking
   }
 
-  async extract(files: BinaryTextFile[]): Promise<Array<ArtifactTextExtraction | null>> {
+  async extract(files: BinaryTextFile[], options?: { budgetMs?: number }): Promise<Array<ArtifactTextExtraction | null>> {
     if (!files.length) return []
     if (!await this.available()) throw dependencyUnavailable('解析容器不可用')
     try {
-      return await this.extractor.extract(files)
+      return await this.extractor.extract(files, options)
     } catch (error) {
       // Check before the next use: the image or the runtime may be gone. A busy queue passes that check.
       this.ready = false

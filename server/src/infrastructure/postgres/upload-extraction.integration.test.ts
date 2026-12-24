@@ -135,6 +135,29 @@ test('a file that cannot be read is refused with the reason and what to do, and 
   assert.deepEqual(versions.map(row => ({ ...row })), [{ no: 1, status: 'succeeded', latest: 1 }, { no: 2, status: 'failed', latest: 1 }])
 })
 
+test('versions of a shared file keep the order they were uploaded in, however long each takes to parse', async () => {
+  const shared = await content.storeWorkspaceFile(teamWorkspace, '计划.txt', '', Buffer.from('v1'), userId)
+  let release: () => void = () => undefined
+  const slow = new Promise<void>(resolve => { release = resolve })
+  respond = async file => {
+    if (file.name === '先传.pdf') await slow
+    if (file.name === '读不了.pdf') return { ok: false, detectedType: 'pdf', code: 'PDF_SCANNED', message: '扫描件' }
+    return parsed(file)
+  }
+  const upload = (name: string) => content.uploadWorkspaceFileVersion({
+    workspaceId: teamWorkspace, logicalFileId: shared.logicalFileId!, name, mimeType: '', bytes: pdf, note: null, actorUserId: userId,
+  })
+  const first = upload('先传.pdf')
+  const failed = assert.rejects(upload('读不了.pdf'), { status: 422 })
+  const last = upload('后传.pdf')
+  while (seen.length < 3) await new Promise(resolve => setTimeout(resolve, 5))
+  release()
+  await failed
+  assert.deepEqual([(await first).versionNo, (await last).versionNo], [2, 4])
+  // A failed upload does not hold up later ones.
+  assert.equal((await upload('再传.pdf')).versionNo, 5)
+})
+
 test('files whose content plainly is not the format are refused without starting a container', async () => {
   for (const name of ['伪装.pdf', '加密.docx', '伪装.xlsx']) {
     await assert.rejects(content.storeSessionFile(personalSession, name, '', Buffer.from([0xd0, 0xcf, 0x11, 0xe0]), userId), { status: 422, message: '文件需要密码或已损坏' })

@@ -100,6 +100,22 @@ describe('text extraction in the execution image', { skip, timeout: 300_000 }, (
     assert.ok(wide.lines.filter(line => line.includes('\t')).length >= 6, 'the header and at least five rows, however wide')
   })
 
+  it('reads workbooks with styles, properties or namespaces the library rejects, dates included', async () => {
+    for (const name of ['plain.xlsx', 'fill.xlsx', 'color.xlsx', 'properties.xlsx', 'strict.xlsx']) {
+      assert.match((await text(name)).lines.at(-1)!, /^日期\t2026-01-02/, name)
+    }
+  })
+
+  it('cuts wide rows between cells and says how many columns are shown', async () => {
+    const { lines } = await text('many-wide.xlsx')
+    const heading = lines.find(line => line.startsWith('## 表0'))!
+    const shown = Number(/较长的行只显示前几列（至少 (\d+) 列）/.exec(heading)?.[1])
+    assert.ok(shown > 5 && shown < 120, heading)
+    const row = lines[lines.indexOf(heading) + 1]!.split('\t')
+    assert.equal(row.length, shown)
+    assert.equal(row.at(-1), String(1234567.25 + shown - 1))
+  })
+
   it('refuses archives that unpack beyond the limit, encrypted and damaged Office files', async () => {
     assert.equal(await failure('bomb.xlsx'), 'TOO_COMPLEX')
     assert.equal(await failure('encrypted.docx', Buffer.from([0xd0, 0xcf, 0x11, 0xe0])), 'FILE_UNREADABLE')
@@ -126,10 +142,11 @@ describe('text extraction in the execution image', { skip, timeout: 300_000 }, (
     const { lines } = await text('form.docx', word([
       '<w:sdt><w:sdtContent><w:p><w:r><w:t>整段控件</w:t></w:r></w:p></w:sdtContent></w:sdt>',
       '<w:p><w:r><w:t>甲方：</w:t></w:r><w:sdt><w:sdtContent><w:r><w:t>控件内容</w:t></w:r></w:sdtContent></w:sdt></w:p>',
+      '<w:p><w:r><w:t>ABC</w:t><w:noBreakHyphen/><w:t>001</w:t></w:r></w:p>',
       '<w:p><w:ins><w:r><w:t>新增条款</w:t></w:r></w:ins><w:del><w:r><w:delText>删除条款</w:delText></w:r></w:del></w:p>',
       `<w:sdt><w:sdtContent><w:tbl><w:tr><w:sdt><w:sdtContent>${cell('控件单元格')}</w:sdtContent></w:sdt>${cell('乙')}</w:tr></w:tbl></w:sdtContent></w:sdt>`,
     ].join('')))
-    assert.deepEqual(lines, ['整段控件', '甲方：控件内容', '新增条款', '', '控件单元格\t乙'])
+    assert.deepEqual(lines, ['整段控件', '甲方：控件内容', 'ABC-001', '新增条款', '', '控件单元格\t乙'])
   })
 
   it('places XLSX values by column, skips phonetic text and shows formulas without a saved value', async () => {

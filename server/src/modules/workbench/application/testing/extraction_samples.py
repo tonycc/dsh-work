@@ -1,5 +1,6 @@
 """Writes sample files for text-extraction.e2e.test.ts to the current directory. Runs in the execution image."""
 
+import datetime
 import subprocess
 import zipfile
 
@@ -47,6 +48,38 @@ book("large.xlsx", 49_000, 20, sheets=2)
 book("unique.xlsx", 49_000, 20, sheets=2, unique=True)
 book("sheets.xlsx", 5, 3, sheets=40)
 book("wide.xlsx", 30, 8_000)
+
+# As other programs write them: valid content, with styles or properties that openpyxl rejects.
+workbook = openpyxl.Workbook()
+workbook.active.append(["日期", datetime.date(2026, 1, 2)])
+workbook.save("plain.xlsx")
+STRICT = [
+    (b"http://schemas.openxmlformats.org/spreadsheetml/2006/main", b"http://purl.oclc.org/ooxml/spreadsheetml/main"),
+    (b"http://schemas.openxmlformats.org/officeDocument/2006/relationships", b"http://purl.oclc.org/ooxml/officeDocument/relationships"),
+]
+for name, part, changes in (
+    ("fill.xlsx", "xl/styles.xml", [(b"<fills count=\"2\"><fill>", b"<fills count=\"3\"><fill/><fill>")]),
+    ("color.xlsx", "xl/styles.xml", [(b'theme="1"', b'rgb="#FF0000"')]),
+    ("properties.xlsx", "docProps/core.xml", [(b"T", b" at ")]),
+    ("strict.xlsx", "", STRICT),
+):
+    with zipfile.ZipFile("plain.xlsx") as source, zipfile.ZipFile(name, "w") as target:
+        changed = False
+        for entry in source.namelist():
+            data = source.read(entry)
+            if part in entry:
+                for before, after in changes:
+                    changed = changed or before in data
+                    data = data.replace(before, after)
+            target.writestr(entry, data)
+        assert changed, name
+
+workbook = openpyxl.Workbook(write_only=True)
+for number in range(30):
+    sheet = workbook.create_sheet(f"表{number}")
+    for row in range(10):
+        sheet.append([1234567.25 + column for column in range(120)])
+workbook.save("many-wide.xlsx")
 
 document = docx.Document()
 for _ in range(3000):

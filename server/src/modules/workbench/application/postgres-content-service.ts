@@ -199,6 +199,16 @@ type UploadExtraction =
   | { ok: true; text: ArtifactInputText }
   | { ok: false; extractorVersion: string; detectedType: string; code: string; message: string; suggestion?: string }
 
+interface WorkspaceFileVersionUpload {
+  workspaceId: string
+  logicalFileId: string
+  name: string
+  mimeType: string
+  bytes: Buffer
+  note: string | null
+  actorUserId: string
+}
+
 /** An upload that was checked, parsed and stored, ready to be recorded. */
 interface PreparedUpload {
   workspaceId: string
@@ -216,6 +226,8 @@ interface PreparedUpload {
 
 /** Most binary artifacts one extraction container parses at once (startup backfill). */
 const BACKFILL_BATCH_FILES = 10
+/** Publishing counts against the run's own time limit: files without text by then get it from the startup backfill. */
+const PUBLISH_EXTRACTION_BUDGET_MS = 60_000
 
 export type { PreparedRuntimeFile }
 
@@ -227,6 +239,8 @@ export class PostgresContentService {
   private readonly workspaces: PostgresWorkspaceService
   private readonly artifactTextExtractor: ArtifactTextExtractorPort | null
   private readonly uploadTextExtractor: ArtifactTextExtractorPort | null
+  /** The last version upload of each shared file in progress, by workspace and file. */
+  private readonly versionUploads = new Map<string, Promise<void>>()
   private readonly runtimeInputs: RuntimeInputFiles
 
   constructor(
@@ -1049,15 +1063,23 @@ export class PostgresContentService {
    * advances after the extraction succeeded, so a failed version never breaks
    * the previous one (AC-13).
    */
-  async uploadWorkspaceFileVersion(input: {
-    workspaceId: string
-    logicalFileId: string
-    name: string
-    mimeType: string
-    bytes: Buffer
-    note: string | null
-    actorUserId: string
-  }): Promise<UploadedWorkspaceFileVersion> {
+  async uploadWorkspaceFileVersion(input: WorkspaceFileVersionUpload): Promise<UploadedWorkspaceFileVersion> {
+    // 同一文件的版本按上传先后落库：先传的大文件解析得慢，不能反而成为更新的版本。解析仍可同时进行。
+    const key = `${input.workspaceId}/${input.logicalFileId}`
+    const earlier = this.versionUploads.get(key)
+    let finish: () => void = () => undefined
+    const finished = new Promise<void>(resolve => { finish = resolve })
+    this.versionUploads.set(key, finished)
+    try {
+      return await this.appendWorkspaceFileVersion(input, earlier)
+    } finally {
+      // 失败的一次也要等更早的结束，后面的上传才不会越过它们。
+      void Promise.resolve(earlier).then(finish)
+      void finished.then(() => { if (this.versionUploads.get(key) === finished) this.versionUploads.delete(key) })
+    }
+  }
+
+  private async appendWorkspaceFileVersion(input: WorkspaceFileVersionUpload, earlier: Promise<void> | undefined): Promise<UploadedWorkspaceFileVersion> {
     const access = await this.workspaces.resolveAccessibleWorkspace(input.workspaceId, input.actorUserId)
     if (access.type === 'personal') throw requestInvalid('仅支持团队工作空间上传文件版本')
     // 上传是执行轨动作，必须确认仍是成员，不能只靠「空间可访问」（符合性评审 F1）。
@@ -1073,6 +1095,7 @@ export class PostgresContentService {
       bytes: input.bytes,
       actorUserId: input.actorUserId,
     })
+    await earlier
 
     let versionNo = 0
     try {
@@ -1794,7 +1817,9 @@ export class PostgresContentService {
     if (!pending.length || !this.artifactTextExtractor) return
     let results: Array<ArtifactTextExtraction | null>
     try {
-      results = await this.artifactTextExtractor.extract(pending.map(({ artifact, type }) => ({ name: artifact.name, type, bytes: artifact.bytes })))
+      results = await this.artifactTextExtractor.extract(
+        pending.map(({ artifact, type }) => ({ name: artifact.name, type, bytes: artifact.bytes })), { budgetMs: PUBLISH_EXTRACTION_BUDGET_MS },
+      )
     } catch (error) {
       console.warn(`artifact text extraction unavailable; binary artifacts are published without text: ${error instanceof Error ? error.message : String(error)}`)
       return
