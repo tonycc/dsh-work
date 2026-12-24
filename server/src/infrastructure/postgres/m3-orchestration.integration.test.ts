@@ -1774,10 +1774,10 @@ test('2b-3: binary artifacts get container-extracted text, failures are recorded
       from file_extractions fe join file_objects f on f.tenant_id = fe.tenant_id and f.id = fe.file_id
      where fe.tenant_id = 'tenant-dsh-work' and f.session_id = ${session.id} order by f.original_name`
   assert.deepEqual(Object.fromEntries(extractions.map(row => [row.name, [row.version, row.type, row.status, row.code, row.pages, row.sheets]])), {
-    '数据.xlsx': ['exec-office-v1', 'xlsx', 'succeeded', null, null, 1],
-    '说明.docx': ['exec-office-v1', 'docx', 'succeeded', null, null, null],
-    '概览.pptx': ['exec-office-v1', 'pptx', 'succeeded', null, 1, null],
-    '报告.pdf': ['exec-office-v1', 'pdf', 'failed', 'PDF_UNREADABLE', null, null],
+    '数据.xlsx': ['exec-office-v2', 'xlsx', 'succeeded', null, null, 1],
+    '说明.docx': ['exec-office-v2', 'docx', 'succeeded', null, null, null],
+    '概览.pptx': ['exec-office-v2', 'pptx', 'succeeded', null, 1, null],
+    '报告.pdf': ['exec-office-v2', 'pdf', 'failed', 'PDF_UNREADABLE', null, null],
     '周报.md': ['m4-basic-v1', 'text', 'succeeded', null, null, null],
   })
 
@@ -1846,7 +1846,7 @@ test('2b-3: binary artifacts get container-extracted text, failures are recorded
   const [recorded] = await database<{ status: string; version: string }[]>`
     select fe.status, fe.extractor_version as version from file_extractions fe join file_objects f on f.tenant_id = fe.tenant_id and f.id = fe.file_id
      where f.tenant_id = 'tenant-dsh-work' and f.original_name = '补充.docx' and f.session_id = ${session.id}`
-  assert.deepEqual(recorded, { status: 'succeeded', version: 'exec-office-v1' })
+  assert.deepEqual(recorded, { status: 'succeeded', version: 'exec-office-v2' })
   // Nothing readable is left: another backfill records nothing new.
   const again = await extracting.backfillBinaryArtifactExtractions()
   assert.equal(again.extracted + again.failed, 0)

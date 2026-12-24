@@ -22,6 +22,13 @@ export const PYTHON_SANDBOX_LIMITS = {
   stopGraceSeconds: 2,
 } as const
 
+/** Resources of a Python sandbox. `extraction` parses one batch of files and needs more than a Skill script. */
+export type PythonSandboxProfile = 'default' | 'extraction'
+export const PYTHON_SANDBOX_RESOURCES: Record<PythonSandboxProfile, { memory: string; cpus: string }> = {
+  default: { memory: PYTHON_SANDBOX_LIMITS.memory, cpus: PYTHON_SANDBOX_LIMITS.cpus },
+  extraction: { memory: '512m', cpus: '1' },
+}
+
 export interface PythonSandboxSpec {
   name: string
   image: string
@@ -32,6 +39,7 @@ export interface PythonSandboxSpec {
   outputRoot: string
   entry: string
   args: string[]
+  profile?: PythonSandboxProfile
 }
 
 export interface RunningSandbox {

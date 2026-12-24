@@ -301,6 +301,12 @@ const ENTRIES: Record<string, Entry> = {
     advice: '检查 DSH 配置与数据库连接。',
     links: [HEALTH], health: true,
   },
+  FILE_EXTRACTION_UNAVAILABLE: {
+    name: '文件解析不可用',
+    cause: '员工上传的 PDF、Word 或表格没能开始解析：Docker 或执行镜像不可用，或同时上传较多、排队超过 60 秒。文件没有保存。',
+    advice: '在系统健康中检查执行镜像与 Docker，恢复后自动可用；偶尔出现多为排队，员工重试即可。',
+    links: [HEALTH], health: true,
+  },
   DATA_POLICY_UNAVAILABLE: {
     name: '数据防护不可用',
     cause: '发往模型前的数据防护检查无法完成（规则未能加载或检查服务异常），为避免泄露，本轮没有发送给模型。',

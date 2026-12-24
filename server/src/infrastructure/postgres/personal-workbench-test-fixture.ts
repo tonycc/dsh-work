@@ -69,11 +69,15 @@ export async function personalWorkbenchFixture(prefix: string, options: {
   projectSpace?: boolean
   /** 二进制成果解析的测试替身（不启动容器）；未传时二进制成果没有解析文本。 */
   artifactTextExtractor?: ArtifactTextExtractorPort
+  /** 上传 Office、PDF 的解析；未传时这类上传提示稍后重试。 */
+  uploadTextExtractor?: ArtifactTextExtractorPort
 } = {}) {
   const db = await createThrowawayDatabase({ namePrefix: prefix, maxConnections: 6 })
   const root = await mkdtemp(join(tmpdir(), prefix))
   const auth = new PostgresAuthorizationService(db.client)
-  const content = new PostgresContentService(db.client, new LocalObjectStorage(root), auth, undefined, undefined, { artifactTextExtractor: options.artifactTextExtractor })
+  const content = new PostgresContentService(db.client, new LocalObjectStorage(root), auth, undefined, undefined, {
+    artifactTextExtractor: options.artifactTextExtractor, uploadTextExtractor: options.uploadTextExtractor,
+  })
   const conversations = new PostgresConversationRepository(db.client)
   const runs = new PostgresRunRepository(db.client)
   const agents = new PostgresAgentService(db.client)

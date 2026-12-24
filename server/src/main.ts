@@ -82,8 +82,6 @@ import { PostgresPersistentWaitService, persistentApprovalsEnabled } from './mod
 import { DshAcpRuntimeAdapter } from './modules/runtime/dsh-acp-runtime-adapter.ts'
 import { CapabilityGuardedRuntime, UnavailableRuntime, ExecutionCapabilityUnavailableError, probeExecutionCapability, type CapabilityState } from './modules/runtime/execution-capabilities.ts'
 import type { AgentRuntimePort } from './modules/runtime/runtime-types.ts'
-import { ContainerExecutor } from './modules/runtime/container-executor.ts'
-import { DockerExecutionBackend } from './modules/runtime/docker-execution-backend.ts'
 import { AttemptExecutionContainers, removedExecutionSettingWarnings } from './modules/runtime/attempt-execution-containers.ts'
 import { startExecutionContainers } from './modules/runtime/execution-container-startup.ts'
 import { freeSpace } from './modules/runtime/workspace-usage.ts'
@@ -104,7 +102,7 @@ import {
   type DshRuntimeInstallation,
 } from './modules/runtime/dsh-runtime-installation.ts'
 import { PostgresContentService } from './modules/workbench/application/postgres-content-service.ts'
-import { ContainerArtifactTextExtractor } from './modules/workbench/application/container-artifact-text-extractor.ts'
+import { createTextExtractor } from './modules/workbench/application/extraction-container.ts'
 import { PostgresWorkspaceMemberService } from './modules/workbench/application/postgres-workspace-member-service.ts'
 import { PostgresWorkspaceLifecycleService } from './modules/workbench/application/postgres-workspace-lifecycle-service.ts'
 import { PostgresWorkspaceAgentMemberService } from './modules/workbench/application/postgres-workspace-agent-member-service.ts'
@@ -416,32 +414,24 @@ async function start() {
     ? new ExecutionContainerPythonRunner(attemptContainers)
     : null
   if (containerPythonRunner) pythonCapability = { status: 'available' }
-  // 执行隔离 2b-3：二进制成果的解析文本只在一次性容器中生成（执行镜像、Python 沙箱姿态、独立的 2 个槽位）。
-  // 解析容器启动失败时不解析，二进制成果仍可发布，只是没有解析文本。
-  let extractionExecutor: ContainerExecutor | null = null
-  if (attemptContainers) {
-    const containers = attemptContainers
-    try {
-      const executor = new ContainerExecutor(new DockerExecutionBackend(), { pythonImage: containers.image, maxContainers: 2 })
-      await executor.preflight()
-      executor.startMaintenance()
-      extractionExecutor = executor
-    } catch (error) {
-      console.warn(`artifact text extraction unavailable: ${redactSensitiveText(error instanceof Error ? error.message : String(error)).slice(0, 500)}`)
-    }
-  }
+  // Office 与 PDF 的解析文本只在一次性容器中生成（附件解析方案 4.1）。上传与成果各有 2 个槽位，互不争抢；
+  // 容器不可用时上传提示稍后重试，成果照常发布但没有解析文本，恢复后无需重启。
+  const createExtractor = (workDirectory: string) => createTextExtractor({
+    image: process.env.DSH_WORK_EXECUTION_IMAGE,
+    scriptRoot: resolve(projectRoot, 'server/config/execution'),
+    workRoot: resolve(dataRoot, workDirectory),
+    maxContainers: 2,
+  })
+  const uploadTextExtractor = createExtractor('upload-extraction')
+  const artifactTextExtractor = createExtractor('artifact-extraction')
+  void uploadTextExtractor.available()
   const conversations = new PostgresConversationRepository(database)
   const authorization = new PostgresAuthorizationService(database, {
     knownBuiltinSkill: builtinSkills.isKnown,
   })
   const content = new PostgresContentService(database, new LocalObjectStorage(resolve(dataRoot, 'storage')), authorization, undefined, undefined, {
-    artifactTextExtractor: extractionExecutor && attemptContainers
-      ? new ContainerArtifactTextExtractor(extractionExecutor, {
-          user: attemptContainers.user,
-          scriptRoot: resolve(projectRoot, 'server/config/execution'),
-          workRoot: resolve(dataRoot, 'artifact-extraction'),
-        })
-      : undefined,
+    artifactTextExtractor,
+    uploadTextExtractor,
   })
   const runs = new PostgresRunRepository(database)
   const tasks = new PostgresTaskRepository(database)
@@ -1008,6 +998,7 @@ async function start() {
         dsh: { status: dshCapability.status },
         python: { status: pythonCapability.status },
         executionContainer: { status: await executionContainerStatus(), ...((await executionDiskLow()) ? { diskLow: true } : {}) },
+        fileExtraction: { status: await uploadTextExtractor.available() ? 'available' : 'unavailable' },
       },
       dshRuntime: {
         status: executionRuntime ? (await executionRuntime.health()).status : dshInstallation ? 'connected' : 'not-configured',
@@ -1044,7 +1035,8 @@ async function start() {
         ['persistent wait', () => persistentWait?.close()],
         ['orchestration', () => orchestration.close()],
         ['model gateway', () => modelGateway?.stop()],
-        ['extraction executor', () => extractionExecutor?.close()],
+        ['upload extraction', () => uploadTextExtractor.close()],
+        ['artifact extraction', () => artifactTextExtractor.close()],
         ['attempt containers', () => attemptContainers?.close()],
         // 过期数据清理可能很久，排在执行中的任务之后，不耽误任务写入终态。
         ['notification retention', () => notificationRetentionRun],
