@@ -876,7 +876,23 @@ DSH_WORK_MCP_OAUTH_ALLOW_INTERNAL_HTTP=true
 2. 按第 12 节常规升级。
 3. **升级后检查：** `/health` 的 `executionCapabilities.fileExtraction.status` 为 `available`；上传一份中文 PDF 提问，回答能引用正文。为 `unavailable` 时员工上传 PDF、Word、表格会提示“暂时无法解析文件”，Docker 或镜像恢复后最多 30 秒自动可用，无需重启。
 
-上传解析最多同时运行 2 个容器，每个 1 核、512 MB。此前已上传的 PDF 不会自动重新解析（FP-S2）。
+上传解析最多同时运行 2 个容器，每个 1 核、512 MB。
+
+**此前上传的 PDF 不会重新解析**，其中多数没有读对，AI 同事引用时可能据此答错。升级后用下面的只读查询列出上传人与文件名，请他们重新上传：
+
+```bash
+docker compose --env-file "${DWP_ROOT}/runtime.env" \
+  -f "${DWP_ROOT}/current/deploy/compose.yaml" \
+  -f "${DWP_ROOT}/generated/compose.endpoints.yaml" \
+  exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "
+    select u.display_name, f.original_name, min(f.created_at)::date, count(*)
+      from file_objects f
+      join file_extractions fe on fe.tenant_id = f.tenant_id and fe.file_id = f.id
+      join users u on u.tenant_id = f.tenant_id and u.id = f.uploaded_by
+     where fe.detected_type = '\''pdf'\'' and fe.extractor_version = '\''m4-basic-v1'\''
+       and fe.status = '\''succeeded'\'' and f.removed_at is null
+     group by u.display_name, f.original_name, f.sha256 order by 1, 3;"'
+```
 
 ## 13. 多 IP、固定域名与证书
 
