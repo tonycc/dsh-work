@@ -18,7 +18,7 @@
 | UA1～UA22 已确认，UA-S0～UA-S2 均已实现（迁移 0176、0177、0180），本机真实 DSH 已验证 GitHub（不支持自动注册），支持自动注册的 OAuth 提供方未验证；连接器编辑（UA19～UA21，只改名称与说明）UA-S3 已实现；内网 OAuth 允许 HTTP 的部署开关（UA22）UA-S4 已实现：MCP Connector 员工个人授权（个人 Token、OAuth） | [MCP 员工个人授权方案](../design/mcp-user-authorization-plan.md) |
 | 平台基线真实验收（PF-07） | [PF-07 验收手册](../development/pf07-platform-acceptance.md) |
 | 进行中：执行观测、上下文延续与性能 | [Runtime 执行架构渐进优化方案](../design/runtime-execution-optimization-plan.md) |
-| 项目空间产品决策与切片背景（S0～S6、2026-12 改进与 TK-S1～TK-S3 已实现；现行规则以功能规则为准，部分 P2 仍开放） | [项目空间方案](../design/project-space-plan.md) |
+| 项目空间产品决策与切片背景（S0～S6、2026-12 改进与 TK-S1～TK-S3 已实现；现行规则以功能规则为准；本机真实 DSH 验收已执行，钉钉真机与定时长时间运行仍开放） | [项目空间方案](../design/project-space-plan.md) |
 | 已实现（CD1～CD9，迁移 0190）：对话删除（单聊按轮删除、删除与 AI 同事的全部对话、群聊从列表移除） | [对话删除方案](../design/chat-delete-plan.md)、[交互原型](../design/chat-delete-prototype.html) |
 | 已实现（迁移 0182）：员工端流式语音输入（云端 ASR，音频不经数据防护、结束自动发送、总开关默认开启） | [语音输入方案](../design/voice-input-plan.md)、[开发计划](../design/voice-input-dev-plan.md)、[交互原型](../design/voice-input-prototype.html) |
 | 方案已确认（FP-1～FP-5），FP-S0、FP-S1a 已实现，FP-S1b 已实现，FP-S2 不做，FP-S3（扫描件识别）已实现：上传附件统一到容器解析（修复中文 PDF 读不对、大表格取样、长文档截取） | [附件解析方案](../design/attachment-parsing-plan.md) |

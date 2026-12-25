@@ -128,8 +128,15 @@ export function renderSystemPrompt(manifest: RuntimeManifest, options: {
     // TK-S3（docs/development/feature-rules.md 3.9“Agent 自主完成”）：Agent 自主判断任务是否已完成。
     sections.push([
       '# 判断任务是否已完成',
-      '本次执行所在的任务对话属于一项项目任务。任务说明要求的内容都已交付时才调用 project_task_mark_done，completionNote 用一两句话说明交付了什么；可附上本空间的共享文件作为交付文件。',
+      '本次执行所在的任务对话属于一项项目任务。给出最终回复之前，先对照任务说明判断要求的内容是否都已交付（直接写在回复里的结论、文字也算交付）：都已交付时必须先调用 project_task_mark_done，再给出最终回复；只在回复里说已完成不会改变任务状态。completionNote 用一两句话说明交付了什么；可附上本空间的共享文件作为交付文件。',
       '需要成员补充信息或做决定时不要调用，在回复中说明需要什么；结果不完整、只完成了一部分或没有把握时也不要调用。调用后任务不会立即改变，执行成功结束后才标记完成；成员不满意可以重新打开。',
+    ].join('\n'))
+  }
+  // 当前进展取最终回复的首句（功能规则 3.9）：在任务执行中要求首句就是结果。定时执行的同一要求在 SCHEDULED_RUN_PROMPT 中。
+  if (manifest.project_context || manifest.tools.some(tool => tool.id === 'project_task_mark_done')) {
+    sections.push([
+      '# 任务回复的第一句',
+      '最终回复的第一句会显示为这项任务的“当前进展”，成员只看这一句也要知道结果：直接写这次的结论或目前卡在哪里（例如“A、C 两款低于安全库存，共缺 48 件。”），以句号结束。不要先写标题、问候或“结论如下：”一类的引导语。',
     ].join('\n'))
   }
   // 功能规则 2.7：委派子任务（子 Agent），一次只运行一个，只派一层。

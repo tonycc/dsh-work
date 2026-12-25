@@ -45,7 +45,7 @@ export type ProjectTaskSchedule = ExecutionSchedule
 export type ProjectTaskScheduleState = 'active' | 'paused' | 'stopped'
 
 /** 定时执行的固定提示；任务说明、评论与历史结论经对话历史与摘要带入。 */
-export const SCHEDULED_RUN_PROMPT = '按任务说明执行本期工作；与上次结论相比有变化时说明变化；没有新进展时以“无变化”开头并说明原因。'
+export const SCHEDULED_RUN_PROMPT = '按任务说明执行本期工作；回复的第一句直接写本期结论，不要先写标题或“如下：”一类的引导语；与上次结论相比有变化时说明变化；没有新进展时以“无变化”开头并说明原因。'
 /** 连续失败达到该次数时暂停定时执行。 */
 export const SCHEDULE_FAILURE_LIMIT = 3
 /** 定时槽位迟到容差：超出视为错过（服务停机），不补跑；与自动任务一致。 */

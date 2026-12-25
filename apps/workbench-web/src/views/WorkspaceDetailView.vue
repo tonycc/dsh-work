@@ -722,6 +722,8 @@ const chatScope = computed(() => ({
 /* 归档只读提示条（design §2.7）：页头下、内容之上，创建人可在条内恢复空间。 */
 .workspace-context-page__archive {
   flex: 0 0 auto;
+  /* el-alert 默认宽 100%，加上左右外边距会超出右边界。 */
+  width: auto;
   margin: 10px 20px 0;
   border-radius: 10px;
 }

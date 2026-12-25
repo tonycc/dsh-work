@@ -420,6 +420,7 @@ describe('Runtime Manifest compiler', () => {
     assert.match(rendered, /项目简报（第 3 版，截止 2026-12-31）/)
     assert.match(rendered, /不是新的操作授权/)
     assert.match(rendered, /华东区缺货率/)
+    assert.match(rendered, /# 任务回复的第一句\n最终回复的第一句会显示为这项任务的“当前进展”/)
     assert.doesNotMatch(renderSystemPrompt(manifest('run-no-brief', 'attempt-1')), /# 项目上下文/)
   })
 
@@ -1047,9 +1048,10 @@ describe('DSH ACP Runtime Adapter', () => {
     const input = manifest('run-mark-done', 'attempt-mark-done')
     input.tools = [...input.tools, { id: 'project_task_mark_done', version: '1.0.0' }]
     const prompt = renderSystemPrompt(input)
-    assert.match(prompt, /# 判断任务是否已完成[\s\S]*任务说明要求的内容都已交付时才调用 project_task_mark_done/)
+    assert.match(prompt, /# 判断任务是否已完成[\s\S]*给出最终回复之前[\s\S]*都已交付时必须先调用 project_task_mark_done/)
     assert.match(prompt, /需要成员补充信息或做决定时不要调用，在回复中说明需要什么/)
-    assert.doesNotMatch(renderSystemPrompt(manifest('run-plain', 'attempt-plain')), /# 判断任务是否已完成/)
+    assert.match(prompt, /# 任务回复的第一句/)
+    assert.doesNotMatch(renderSystemPrompt(manifest('run-plain', 'attempt-plain')), /# 判断任务是否已完成|# 任务回复的第一句/)
   })
   it('routes the Skill creation tools with the Attempt workspace and explains saving drafts in the prompt', async () => {
     const calls: Array<{ name: string; input: Record<string, unknown>; skillMd?: string }> = []
