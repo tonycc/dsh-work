@@ -573,6 +573,11 @@ describe('Runtime Manifest Schema / compiler boundary', () => {
     } as unknown as RuntimeManifest, /project_context|brief/, 'unknown brief field')
   })
 
+  it('project_task_thread 只接受 true', () => {
+    assertBothAccept({ ...baseManifest(), project_task_thread: true }, 'project task thread')
+    assertBothReject({ ...baseManifest(), project_task_thread: false } as unknown as RuntimeManifest, /project_task_thread/, 'false marker')
+  })
+
   it('项目档案已删除：project_context 只接受项目简报', () => {
     const manifest = baseManifest()
     const items = ['缺货集中在高周转 SKU 类目。']

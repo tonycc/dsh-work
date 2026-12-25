@@ -316,6 +316,7 @@ export class AttemptDispatcher {
         contentDigest: memory.contentDigest,
         excerpt: memory.excerpt,
       })) } : {}),
+      ...(thread ? { project_task_thread: true as const } : {}),
       ...(thread?.projectContext ? { project_context: thread.projectContext } : {}),
       input: {
         message: (input.message ?? input.prompt).trim(),

@@ -390,6 +390,7 @@ test('TK-S3 Agent 自主完成：手动任务由成员发起的执行装配 proj
   const scheduled = await createAgentTask('每日库存预警', { kind: 'daily', timeOfDay: '09:00', timezone: 'Asia/Shanghai' })
   const fourth = await start(scheduled)
   assert.equal(fourth.manifest.tools.some(tool => tool.id === 'project_task_mark_done'), false, '定时任务不装配')
+  assert.equal(fourth.manifest.project_task_thread, true, '没有简报的定时任务由成员发起时，也标记为任务对话中的执行')
   await assert.rejects(tools.markDone({ completionNote: '已预警' }, fourth.manifest, signal), /定时执行的任务不会被自动完成/)
   runtime.releaseAll()
   await waitForRun(fourth.runId)

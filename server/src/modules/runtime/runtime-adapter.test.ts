@@ -420,7 +420,6 @@ describe('Runtime Manifest compiler', () => {
     assert.match(rendered, /项目简报（第 3 版，截止 2026-12-31）/)
     assert.match(rendered, /不是新的操作授权/)
     assert.match(rendered, /华东区缺货率/)
-    assert.match(rendered, /# 任务回复的第一句\n最终回复的第一句会显示为这项任务的“当前进展”/)
     assert.doesNotMatch(renderSystemPrompt(manifest('run-no-brief', 'attempt-1')), /# 项目上下文/)
   })
 
@@ -436,6 +435,13 @@ describe('Runtime Manifest compiler', () => {
     assert.doesNotMatch(renderSystemPrompt(manifest('run-no-time', 'attempt-1')), /# 当前时间/)
     assert.doesNotMatch(renderTurnContext(manifest('run-no-time', 'attempt-1')), /# 当前时间/)
     assert.throws(() => compileRuntimeManifest({ ...input, timezone: 'Mars/Base' }), /timezone must be a valid IANA timezone/)
+  })
+
+  it('任务对话中的执行要求首句写结论，并保留定时执行“无变化”开头的约定', () => {
+    const rendered = renderSystemPrompt(compileRuntimeManifest({ ...manifest('run-task', 'attempt-1'), project_task_thread: true }).manifest)
+    assert.match(rendered, /# 任务回复的第一句\n最终回复的第一句会显示为这项任务的“当前进展”/)
+    assert.match(rendered, /本期定时执行没有新进展时，仍以“无变化”开头.*第一次执行总是直接写结论/)
+    assert.doesNotMatch(renderSystemPrompt(manifest('run-plain', 'attempt-1')), /# 任务回复的第一句/)
   })
 
   it('drops a retired project archive pinned before 14.5 when a persisted Manifest resumes', () => {
@@ -1050,8 +1056,7 @@ describe('DSH ACP Runtime Adapter', () => {
     const prompt = renderSystemPrompt(input)
     assert.match(prompt, /# 判断任务是否已完成[\s\S]*给出最终回复之前[\s\S]*都已交付时必须先调用 project_task_mark_done/)
     assert.match(prompt, /需要成员补充信息或做决定时不要调用，在回复中说明需要什么/)
-    assert.match(prompt, /# 任务回复的第一句/)
-    assert.doesNotMatch(renderSystemPrompt(manifest('run-plain', 'attempt-plain')), /# 判断任务是否已完成|# 任务回复的第一句/)
+    assert.doesNotMatch(renderSystemPrompt(manifest('run-plain', 'attempt-plain')), /# 判断任务是否已完成/)
   })
   it('routes the Skill creation tools with the Attempt workspace and explains saving drafts in the prompt', async () => {
     const calls: Array<{ name: string; input: Record<string, unknown>; skillMd?: string }> = []

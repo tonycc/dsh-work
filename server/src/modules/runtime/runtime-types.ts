@@ -165,6 +165,8 @@ export interface RuntimeManifest {
       due_date: string | null
     }
   }
+  /** 本次执行在项目任务的任务对话中：最终回复首句会写入当前进展（功能规则 3.9）。 */
+  project_task_thread?: true
   model_route_id?: string | null
   /**
    * 模型路由方案 4.2：本 Attempt 固定的模型路由快照（不含密钥）。Adapter 据此生成 pi-ai 路由，
