@@ -328,6 +328,7 @@ export function compileRuntimeManifest(input: RuntimeManifest): CompiledRuntimeM
     if (!memory.excerpt.trim() || memory.excerpt.length > 4000) throw new TypeError('memory excerpt is invalid')
   }
 
+  if (input.project_task_thread !== undefined && input.project_task_thread !== true) throw new TypeError('project_task_thread is invalid')
   if (input.project_context !== undefined) {
     const context = input.project_context
     if (!context || typeof context !== 'object' || Object.keys(context).some(key => key !== 'brief')

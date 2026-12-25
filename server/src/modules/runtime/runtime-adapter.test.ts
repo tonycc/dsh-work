@@ -437,6 +437,13 @@ describe('Runtime Manifest compiler', () => {
     assert.throws(() => compileRuntimeManifest({ ...input, timezone: 'Mars/Base' }), /timezone must be a valid IANA timezone/)
   })
 
+  it('任务对话中的执行要求首句写结论，并保留定时执行“无变化”开头的约定', () => {
+    const rendered = renderSystemPrompt(compileRuntimeManifest({ ...manifest('run-task', 'attempt-1'), project_task_thread: true }).manifest)
+    assert.match(rendered, /# 任务回复的第一句\n最终回复的第一句会显示为这项任务的“当前进展”/)
+    assert.match(rendered, /本期定时执行没有新进展时，仍以“无变化”开头.*第一次执行总是直接写结论/)
+    assert.doesNotMatch(renderSystemPrompt(manifest('run-plain', 'attempt-1')), /# 任务回复的第一句/)
+  })
+
   it('drops a retired project archive pinned before 14.5 when a persisted Manifest resumes', () => {
     const input = manifest('run-project-archive', 'attempt-1')
     const content = '目标：缺货率降到 3%'
@@ -1047,7 +1054,7 @@ describe('DSH ACP Runtime Adapter', () => {
     const input = manifest('run-mark-done', 'attempt-mark-done')
     input.tools = [...input.tools, { id: 'project_task_mark_done', version: '1.0.0' }]
     const prompt = renderSystemPrompt(input)
-    assert.match(prompt, /# 判断任务是否已完成[\s\S]*任务说明要求的内容都已交付时才调用 project_task_mark_done/)
+    assert.match(prompt, /# 判断任务是否已完成[\s\S]*给出最终回复之前[\s\S]*都已交付时必须先调用 project_task_mark_done/)
     assert.match(prompt, /需要成员补充信息或做决定时不要调用，在回复中说明需要什么/)
     assert.doesNotMatch(renderSystemPrompt(manifest('run-plain', 'attempt-plain')), /# 判断任务是否已完成/)
   })

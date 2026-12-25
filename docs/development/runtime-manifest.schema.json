@@ -399,6 +399,10 @@
       "items": { "type": "string", "minLength": 1, "maxLength": 60 },
       "description": "所选但本次因更换连接地址标为“原连接已更换”而跳过的知识库名称；只用于回答页脚，不进入提示词。"
     },
+    "project_task_thread": {
+      "const": true,
+      "description": "本次执行在项目任务的任务对话中：最终回复首句会写入任务的当前进展，提示词据此要求首句直接写结论。"
+    },
     "knowledge_skipped_reason": {
       "enum": ["agent_not_permitted"],
       "description": "跳过原因：agent_not_permitted 表示会话添加了知识库，但当前 Agent 不具备知识库查看级别；只与 knowledge_status = skipped 同时出现，只用于回答页脚，不进入提示词。"
