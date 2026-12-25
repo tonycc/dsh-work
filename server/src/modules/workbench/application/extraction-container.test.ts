@@ -64,6 +64,8 @@ test('a scan that got no container can be uploaded again later instead of being 
     { extract: async () => { throw new Error('queue timeout') } },
   )
   await assert.rejects(busy.extract([file]), /queue timeout/)
+  const stopped = new ScanRecognizingExtractor({ extract: async () => [failed('PDF_SCANNED')] }, { extract: async () => [null] })
+  assert.deepEqual(await stopped.extract([file]), [null], 'not tried is not the fault of the file')
 })
 
 test('a missing or unpinned image setting makes extraction unavailable instead of stopping the service', async () => {

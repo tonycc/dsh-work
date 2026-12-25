@@ -94,8 +94,8 @@ describe('text extraction in the execution image', { skip, timeout: 300_000 }, (
     })
 
     it('turns pages that were scanned upside down or sideways', async () => {
-      const { lines } = await text('turned.pdf')
-      assert.deepEqual(lines.slice(2), [1, 2, 3].flatMap(number => [...(number > 1 ? [''] : []), `## 第 ${number} 页`, ...page]))
+      for (const angle of [180, 90, 270]) assert.deepEqual((await text(`turned-${angle}.pdf`)).lines.slice(3), page, `${angle}`)
+      assert.deepEqual((await text('few-turned.pdf')).lines.slice(3), ['编号 HT-48806', '908'])
     })
 
     it('reads at most ten pages and says how many, and still refuses scans without readable text', async () => {
@@ -108,8 +108,49 @@ describe('text extraction in the execution image', { skip, timeout: 300_000 }, (
       assert.equal(await failure('nomap.pdf'), 'PDF_TEXT_UNDECODABLE', 'not a scan')
     })
 
+    it('reads two columns one after the other', async () => {
+      const column = (side: string) => [...'一二三四五六七八'].map(row => `${side}栏第${row}行，双方应当按照约定履行义务`)
+      assert.deepEqual((await text('columns.pdf')).lines.slice(3), ['采购框架合同双栏排版补充条款', ...column('左'), ...column('右')])
+    })
+
+    it('keeps the pages it read when a later one cannot be read or takes too long', async () => {
+      assert.deepEqual((await text('strip.pdf')).lines.slice(2), ['## 第 1 页', ...page, '', '## 第 2 页', '（没有识别出可用的文字）'])
+      // The first page counts as read at once, the second never ends.
+      const output = join(root, 'late')
+      await mkdir(output)
+      const slow = [
+        'import runpy, time', 'script = runpy.run_path("/skill/extract_artifact_text.py")', 'scope = script["recognize_pdf"].__globals__',
+        'box = [[0, 0], [90, 0], [90, 9], [0, 9]]', 'calls = []',
+        'def read(engine, image):', '    calls.append(1)', '    if len(calls) > 1: time.sleep(60)', '    return [(1.0, "第一页正文", box)]',
+        'scope["recognize_page"] = read', 'scope["FILE_SECONDS"] = 12', 'script["main"](["--recognize", "recognized.pdf"])',
+      ].join('\n')
+      const run = spawnSync('docker', [
+        'run', '--rm', '--pull', 'never', '--network', 'none', '--user', resolveExecutionContainerUser(), '--tmpfs', '/tmp:mode=1777', '-e', 'HOME=/tmp',
+        '--mount', `type=bind,src=${join(projectRoot, 'server/config/execution')},dst=/skill,readonly`,
+        '--mount', `type=bind,src=${samples},dst=/input,readonly`, '--mount', `type=bind,src=${output},dst=/output`,
+        '--entrypoint', 'python', image!, '-I', '-B', '-c', slow,
+      ], { encoding: 'utf8', timeout: 60_000 })
+      assert.equal(run.status, 0, run.stderr)
+      assert.equal(await readFile(join(output, '0.txt'), 'utf8'), '（由扫描件识别，可能有错漏；仅含部分内容：共 2 页，只识别了前 1 页。）\n\n## 第 1 页\n第一页正文')
+    })
+
+    it('holds the container to its memory, swap included', async () => {
+      const scan = text('recognized.pdf')
+      const docker = (...args: string[]) => spawnSync('docker', args, { encoding: 'utf8', timeout: 15_000 }).stdout.trim()
+      let limits = ''
+      for (const until = Date.now() + 20_000; !limits && Date.now() < until;) {
+        for (const name of docker('ps', '--filter', 'name=dsh-py-', '--format', '{{.Names}}').split('\n').filter(Boolean)) {
+          const found = docker('inspect', name, '--format', '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}')
+          if (found.startsWith('1610612736')) limits = found
+        }
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
+      await scan
+      assert.equal(limits, '1610612736 1610612736')
+    })
+
     it('parses other files while a scan is being read', async () => {
-      const scan = text('turned.pdf').then(() => 'scan')
+      const scan = text('turned-90.pdf').then(() => 'scan')
       assert.equal(await Promise.race([scan, text('small.xlsx').then(() => 'workbook')]), 'workbook')
       await scan
     })

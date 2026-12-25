@@ -55,9 +55,16 @@ RECOGNITION_SECONDS = 40
 PAGE_PIXELS = 2340
 # Threads must match the CPU limit of the container: more of them are throttled and take several times longer.
 RECOGNITION_THREADS = 2
-# Average confidence, from 0 to 1. Upright pages reach 0.95 and more, upside-down ones stay below 0.8.
+# A longer strip, such as a long screenshot, would be shrunk beyond recognition and use up the memory.
+MAX_PAGE_RATIO = 4
+# Average confidence, from 0 to 1. Full upright pages reach 0.95 and more, upside-down ones stay below 0.8;
+# with less text than this both are tried, as a few digits may read well either way.
 UPRIGHT_CONFIDENCE = 0.88
+UPRIGHT_CHARACTERS = 60
 USABLE_CONFIDENCE = 0.75
+# A page has two columns when each side has at least this many lines of at least this many characters.
+COLUMN_LINES = 6
+COLUMN_CHARACTERS = 12
 
 
 class Unusable(Exception):
@@ -66,6 +73,10 @@ class Unusable(Exception):
     def __init__(self, code):
         super().__init__(code)
         self.code = code
+
+
+class OutOfTime(Unusable):
+    """The time for one file is over."""
 
 
 def size(text):
@@ -588,10 +599,18 @@ def recognize(engine, image):
     return [(float(score), text.strip(), box) for score, text, box in zip(result.scores, result.txts, result.boxes) if text.strip()]
 
 
+def character_count(lines):
+    return sum(len(text) for _, text, _ in lines)
+
+
 def confidence(lines):
     """Average over characters, so that specks read as a letter hardly count."""
-    characters = sum(len(text) for _, text, _ in lines)
-    return sum(score * len(text) for score, text, _ in lines) / characters if characters else 0.0
+    return sum(score * len(text) for score, text, _ in lines) / character_count(lines) if lines else 0.0
+
+
+def weight(lines):
+    """How much was read well. Upside down, a few digits may read as others with full confidence, but most text is lost."""
+    return sum(max(score - 0.6, 0) * len(text) for score, text, _ in lines)
 
 
 def sideways(lines):
@@ -600,7 +619,7 @@ def sideways(lines):
 
 
 def recognize_page(engine, image):
-    """Reads a page as it is and, when that goes badly, turned: scanners often feed pages upside down or sideways."""
+    """Reads a page as it is and, unless that surely was upright, turned: scanners often feed pages upside down or sideways."""
     import numpy
 
     lines = recognize(engine, image)
@@ -608,14 +627,14 @@ def recognize_page(engine, image):
         # Turned text is still found, only read badly: this page is blank or a picture.
         return lines
     on_its_side = sideways(lines)
-    if not on_its_side and confidence(lines) >= UPRIGHT_CONFIDENCE:
+    if not on_its_side and character_count(lines) >= UPRIGHT_CHARACTERS and confidence(lines) >= UPRIGHT_CONFIDENCE:
         return lines
-    # Lines on their side may be read well one by one, but in the wrong order: a turned page wins a tie.
-    best, best_confidence = lines, confidence(lines) - (0.05 if on_its_side else 0)
+    # Lines on their side may be read well one by one, but in the wrong order: a turned page wins a close call.
+    best, best_weight = lines, weight(lines) * (0.95 if on_its_side else 1)
     for turns in ((1, 3) if on_its_side else (2,)):
         turned = recognize(engine, numpy.ascontiguousarray(numpy.rot90(image, turns)))
-        if not sideways(turned) and confidence(turned) > best_confidence:
-            best, best_confidence = turned, confidence(turned)
+        if not sideways(turned) and weight(turned) > best_weight:
+            best, best_weight = turned, weight(turned)
     return best
 
 
@@ -631,6 +650,39 @@ def page_text(lines):
         xs, ys = [float(point[0]) for point in box], [float(point[1]) for point in box]
         middle = sum(ys) / 4 - slope * sum(xs) / 4
         pieces.append((middle, min(xs), max(xs), math.dist(box[0], box[3]), text))
+    return "\n".join(rows_text(block) for block in reading_blocks(pieces))
+
+
+def reading_blocks(pieces):
+    """Splits a page set in two columns, or two pages scanned side by side, so that each is read from top to bottom."""
+    left_edge, right_edge = min(piece[1] for piece in pieces), max(piece[2] for piece in pieces)
+    width = right_edge - left_edge
+    best = None
+    for step in range(35, 66):
+        gutter = left_edge + width * step / 100
+        crossing = [piece for piece in pieces if piece[1] < gutter < piece[2]]
+        if len(crossing) * 10 <= len(pieces) and (best is None or len(crossing) < len(best[1])):
+            best = gutter, crossing
+    if best is None:
+        return [pieces]
+    gutter, crossing = best
+    sides = [[piece for piece in pieces if piece[2] <= gutter], [piece for piece in pieces if piece[1] >= gutter]]
+    # Running text fills its column line after line; the cells of a table do not.
+    for side in sides:
+        long = [piece for piece in side if len(piece[4]) >= COLUMN_CHARACTERS]
+        if len(long) < COLUMN_LINES or len(long) * 2 < len(side):
+            return [pieces]
+    blocks, top = [], -math.inf
+    # Titles across both columns separate what is above them from what is below.
+    for bottom, title in [*((piece[0], piece) for piece in sorted(crossing)), (math.inf, None)]:
+        blocks += [[piece for piece in side if top < piece[0] <= bottom] for side in sides]
+        if title:
+            blocks.append([title])
+        top = bottom
+    return [block for block in blocks if block]
+
+
+def rows_text(pieces):
     rows = []
     for piece in sorted(pieces):
         # Compared with the first piece of the row, so that a row cannot drift into the next one.
@@ -648,6 +700,26 @@ def page_text(lines):
     return "\n".join(output)
 
 
+def page_image(path, number):
+    """One page as a grey picture, or None when it cannot be drawn or is a strip too long to be read as a page."""
+    from PIL import Image
+    import numpy
+
+    # JPEG: noisy scans as PNG exceed the largest file the container may write.
+    code, _ = tool(["pdftoppm", "-f", str(number), "-l", str(number), "-singlefile", "-scale-to", str(PAGE_PIXELS),
+                    "-gray", "-jpeg", "-jpegopt", "quality=92", path, "/tmp/page"], 20)
+    if code != 0:
+        return None
+    try:
+        with Image.open("/tmp/page.jpg") as picture:
+            if max(picture.size) > min(picture.size) * MAX_PAGE_RATIO:
+                return None
+            grey = numpy.asarray(picture.convert("L"))
+    finally:
+        os.unlink("/tmp/page.jpg")
+    return numpy.repeat(grey[:, :, None], 3, axis=2)
+
+
 def recognize_pdf(path):
     started = time.monotonic()
     code, info = tool(["pdfinfo", path], 15)
@@ -655,8 +727,6 @@ def recognize_pdf(path):
     if code != 0 or not pages:
         raise Unusable("PDF_UNREADABLE")
     page_count = int(pages.group(1))
-    import numpy
-    from PIL import Image
 
     # The inference library prints a warning about unknown CPUs while it loads; stderr is for failures.
     stderr, quiet = os.dup(2), os.open(os.devnull, os.O_WRONLY)
@@ -673,30 +743,39 @@ def recognize_pdf(path):
         # Judging the direction line by line drops long upright lines without a trace.
         "Global.use_cls": False,
         "Global.log_level": "error",
+        # Text is looked for in a smaller picture, which is faster and overlooks fewer lines on nearly empty pages, and read in the full one.
+        "Global.max_side_len": PAGE_PIXELS,
+        "Det.limit_type": "max",
+        "Det.limit_side_len": 1280,
         "EngineConfig.onnxruntime.intra_op_num_threads": RECOGNITION_THREADS,
         "EngineConfig.onnxruntime.inter_op_num_threads": 1,
     })
-    texts, read, usable, slowest = [], 0, 0, 0.0
-    for number in range(1, min(page_count, MAX_RECOGNIZED_PAGES) + 1):
-        page_started = time.monotonic()
-        if read and page_started - started + slowest > RECOGNITION_SECONDS:
-            break
-        code, _ = tool(["pdftoppm", "-f", str(number), "-l", str(number), "-singlefile", "-scale-to", str(PAGE_PIXELS), "-png", path, "/tmp/page"], 20)
-        if code != 0:
-            raise Unusable("PDF_UNREADABLE")
-        with Image.open("/tmp/page.png") as picture:
-            # Blue, green, red: the order the models were trained with.
-            image = numpy.ascontiguousarray(numpy.asarray(picture.convert("RGB"))[:, :, ::-1])
-        os.unlink("/tmp/page.png")
-        lines = recognize_page(engine, image)
-        if lines and confidence(lines) >= USABLE_CONFIDENCE:
-            usable += 1
-            texts.append(f"## 第 {number} 页\n{page_text(lines)}")
-        else:
-            # Said rather than left out: a page that is missing without notice reads as if it did not exist.
-            texts.append(f"## 第 {number} 页\n（没有识别出可用的文字）")
-        read = number
-        slowest = max(slowest, time.monotonic() - page_started)
+    texts, usable, slowest = [], 0, 0.0
+    try:
+        for number in range(1, min(page_count, MAX_RECOGNIZED_PAGES) + 1):
+            page_started = time.monotonic()
+            if texts and page_started - started + slowest > RECOGNITION_SECONDS:
+                break
+            try:
+                image = page_image(path, number)
+                lines = [] if image is None else recognize_page(engine, image)
+            except OutOfTime:
+                raise
+            except Exception as error:  # noqa: BLE001 - one page that cannot be read does not cost the others
+                print(f"page {number}: {type(error).__name__}", file=sys.stderr)
+                lines = []
+            if lines and confidence(lines) >= USABLE_CONFIDENCE:
+                usable += 1
+                texts.append(f"## 第 {number} 页\n{page_text(lines)}")
+            else:
+                # Said rather than left out: a page that is missing without notice reads as if it did not exist.
+                texts.append(f"## 第 {number} 页\n（没有识别出可用的文字）")
+            slowest = max(slowest, time.monotonic() - page_started)
+    except OutOfTime:
+        # The pages read so far are worth more than none.
+        if not usable:
+            raise
+    read = len(texts)
     if not usable:
         raise Unusable("PDF_SCANNED")
     partial = f"；{PARTIAL_MARK}：共 {page_count} 页，只识别了前 {read} 页" if read < page_count else ""
@@ -723,7 +802,7 @@ def write_meta(index, meta):
 
 
 def out_of_time(_signal, _frame):
-    raise Unusable("TOO_COMPLEX")
+    raise OutOfTime("TOO_COMPLEX")
 
 
 def main(names):

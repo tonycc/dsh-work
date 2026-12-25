@@ -80,8 +80,9 @@ export class ScanRecognizingExtractor implements ArtifactTextExtractorPort {
       if (!result || result.ok || result.code !== 'PDF_SCANNED') continue
       const [recognized] = await this.recognizer.extract([files[index]!])
       // Whatever kept recognition from reading it, to the employee it remains a scan without usable text.
-      if (recognized?.ok) results[index] = recognized
-      else if (recognized && recognized.code !== 'PDF_SCANNED') console.warn(`text recognition failed: ${recognized.code}`)
+      if (!recognized) results[index] = null // not tried: may be uploaded again later
+      else if (recognized.ok) results[index] = recognized
+      else if (recognized.code !== 'PDF_SCANNED') console.warn(`text recognition failed: ${recognized.code}`)
     }
     return results
   }
@@ -101,7 +102,9 @@ export function createTextExtractor(options: {
   recognizeScans?: boolean
 }): RecoveringTextExtractor {
   try {
-    const createExecutor = (maxContainers: number) => new ContainerExecutor(new DockerExecutionBackend(), { pythonImage: options.image ?? '', maxContainers })
+    // One backend for both: the check below also finds out which limits the daemon supports.
+    const backend = new DockerExecutionBackend()
+    const createExecutor = (maxContainers: number) => new ContainerExecutor(backend, { pythonImage: options.image ?? '', maxContainers })
     const executor = createExecutor(options.maxContainers)
     const recognitionExecutor = options.recognizeScans ? createExecutor(1) : undefined
     const user = resolveExecutionContainerUser()

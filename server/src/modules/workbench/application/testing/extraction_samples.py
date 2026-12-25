@@ -136,9 +136,25 @@ for row, cells in enumerate([("物料名称", "数量", "金额"), ("不锈钢�
         draw.text((220 + column * 420, 400 + row * 70), cell, font=font, fill="black")
 page = page.rotate(0.8, fillcolor="white", resample=Image.Resampling.BICUBIC)
 blank = Image.new("RGB", page.size, "white")
+few = blank.copy()
+draw = ImageDraw.Draw(few)
+draw.text((300, 300), "编号 HT-48806", font=font, fill="black")
+draw.text((700, 900), "908", font=font, fill="black")
+columns = blank.copy()
+draw = ImageDraw.Draw(columns)
+draw.text((620, 150), "采购框架合同双栏排版补充条款", font=font, fill="black")
+for side in range(2):
+    for row in range(8):
+        draw.text((120 + side * 780, 300 + row * 60), f"{'左右'[side]}栏第{'一二三四五六七八'[row]}行，双方应当按照约定履行义务", font=font, fill="black")
 for name, pages in (
     ("recognized.pdf", [page, blank]),
-    ("turned.pdf", [page.rotate(180), page.rotate(90, expand=True), page.rotate(-90, expand=True)]),
+    ("turned-180.pdf", [page.rotate(180)]),
+    ("turned-90.pdf", [page.rotate(90, expand=True)]),
+    ("turned-270.pdf", [page.rotate(-90, expand=True)]),
+    # A few digits read upside down look like others: 908 as 806.
+    ("few-turned.pdf", [few.rotate(180)]),
+    ("columns.pdf", [columns]),
+    ("strip.pdf", [page, Image.new("RGB", (400, 6000), "white")]),
     ("many-scans.pdf", [page, *[blank] * 11]),
     ("blank-scans.pdf", [blank]),
 ):
