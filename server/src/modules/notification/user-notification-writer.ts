@@ -12,8 +12,8 @@ export type UserNotificationKind =
 
 export type UserNotificationObjectType = 'message' | 'project_task' | 'workspace' | 'automation' | 'skill_submission' | 'dingtalk_binding'
 
-/** 定时任务一次执行没有成功的方式（NC-S3）：执行失败、被跳过、停机错过、受理后未能开始。 */
-export type AutomationOutcome = 'failed' | 'skipped' | 'missed' | 'interrupted'
+/** 定时任务一次执行没有成功的方式（NC-S3）：执行失败、被跳过、停机错过、受理后未能开始、连续被拒后自动暂停。 */
+export type AutomationOutcome = 'failed' | 'skipped' | 'missed' | 'interrupted' | 'paused'
 
 export interface UserNotificationInput {
   recipientUserId: string
