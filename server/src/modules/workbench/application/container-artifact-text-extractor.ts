@@ -64,6 +64,8 @@ export class ContainerArtifactTextExtractor implements ArtifactTextExtractorPort
   private readonly options: {
     user: string; scriptRoot: string; workRoot: string
     queueTimeoutMs: number; runTimeoutMs: number
+    /** Reads scanned PDFs by text recognition instead of extracting text (attachment parsing plan 4.8). */
+    recognize: boolean
   }
 
   constructor(
@@ -73,7 +75,7 @@ export class ContainerArtifactTextExtractor implements ArtifactTextExtractorPort
       & Partial<ContainerArtifactTextExtractor['options']>,
   ) {
     this.executor = executor
-    this.options = { queueTimeoutMs: QUEUE_TIMEOUT_MS, runTimeoutMs: RUN_TIMEOUT_MS, ...options }
+    this.options = { queueTimeoutMs: QUEUE_TIMEOUT_MS, runTimeoutMs: RUN_TIMEOUT_MS, recognize: false, ...options }
   }
 
   async extract(files: BinaryTextFile[], options: { budgetMs?: number } = {}): Promise<Array<ArtifactTextExtraction | null>> {
@@ -114,8 +116,9 @@ export class ContainerArtifactTextExtractor implements ArtifactTextExtractorPort
       // The output directory is the only host path the container can write: the start mark and two plain files per input at most.
       const limits = { files: files.length * 2 + 1, bytes: files.length * (MAX_EXTRACTED_TEXT_BYTES + MAX_META_BYTES) }
       const { result, started } = await this.runContainer({
-        user: this.options.user, skillRoot: this.options.scriptRoot, inputRoot, outputRoot, entry: ENTRY, args: names,
-        profile: 'extraction', shouldStop: () => outputOverLimit(outputRoot, limits),
+        user: this.options.user, skillRoot: this.options.scriptRoot, inputRoot, outputRoot, entry: ENTRY,
+        args: this.options.recognize ? ['--recognize', ...names] : names,
+        profile: this.options.recognize ? 'recognition' : 'extraction', shouldStop: () => outputOverLimit(outputRoot, limits),
       }, outputRoot, deadline)
       if (typeof result === 'string') return { ended: result, results: await finishedResults(outputRoot, files) }
       // Stopped for writing more than it may: no file of this batch is trusted, and none is retried.

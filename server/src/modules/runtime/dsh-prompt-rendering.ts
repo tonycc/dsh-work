@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 
 import { formatExecutionTime } from '../../domain/execution-time.ts'
-import { PARTIAL_TEXT_MARK } from '../../domain/partial-text.ts'
+import { PARTIAL_TEXT_MARK, RECOGNIZED_TEXT_MARK } from '../../domain/partial-text.ts'
 import { describeExecutionToolchain, type ExecutionTool } from './execution-toolchain.ts'
 import { isAdminRunPurpose, type RuntimeManifest } from './runtime-types.ts'
 import { WEB_FETCH_MAX_PER_ATTEMPT } from './web-fetch-check.ts'
@@ -66,8 +66,8 @@ export const PLACEHOLDER_INSTRUCTION = [
   '- 从占位符看不出的信息（位数、归属地、具体内容等），如实说无法判断，不要猜测。',
 ].join('\n\n')
 
-function isPartialText(content: string | undefined) {
-  return (content ?? '').split('\n', 1)[0]!.includes(PARTIAL_TEXT_MARK)
+function firstLineSays(content: string | undefined, mark: string) {
+  return (content ?? '').split('\n', 1)[0]!.includes(mark)
 }
 
 /** 回答由员工直接阅读的运行：员工对话、定时任务与发布试运行；不含管理运行与会话摘要。 */
@@ -364,8 +364,11 @@ export function renderTurnContext(manifest: RuntimeManifest, options: TurnContex
     sections.push([
       '# 当前 Run 输入文件',
       '以下文件已经过权限校验，并以只读方式挂载到当前会话工作目录。需要读取附件时，必须直接使用给出的路径，不得猜测文件名或扫描未授权目录。',
-      ...(manifest.input.file_mounts.some(file => isPartialText(file.content)) ? [
+      ...(manifest.input.file_mounts.some(file => firstLineSays(file.content, PARTIAL_TEXT_MARK) && !firstLineSays(file.content, RECOGNIZED_TEXT_MARK)) ? [
         `解析文本首行标明“${PARTIAL_TEXT_MARK}”的文件，解析文本只有开头或样例，不得据此给出整体结论（总数、合计、是否存在某内容等）：${manifest.input.original_mounts?.length ? '需要全文或整体数据时，先在 bash 中用程序读取原始文件。' : '本次不能运行命令，回答时须说明只看到了文件的部分内容。'}`,
+      ] : []),
+      ...(manifest.input.file_mounts.some(file => firstLineSays(file.content, RECOGNIZED_TEXT_MARK)) ? [
+        `解析文本首行标明“${RECOGNIZED_TEXT_MARK}”的文件是扫描件，文字由程序识别，可能有错字、漏字或错位；引用其中的金额、数量、编号、日期、姓名时，须在回答中提醒用户核对原件。${manifest.input.file_mounts.some(file => firstLineSays(file.content, RECOGNIZED_TEXT_MARK) && firstLineSays(file.content, PARTIAL_TEXT_MARK)) ? `其中同时标明“${PARTIAL_TEXT_MARK}”的，只识别了首行写明的页数，原始文件里也没有可提取的文字：不得据此给出整体结论，回答时说明只看到了哪些页。` : ''}`,
       ] : []),
       ...([...inputFiles.values()].some(spreadsheetWithOriginal) ? [
         '表格附件需要计算、汇总、统计、去重或核对数据时，先在 bash 中用程序（如 pandas、openpyxl）读取原始文件，以程序算出的结果作答，不要凭解析文本心算或估算；解析文本只用于了解表格结构、快速浏览或摘录少量内容。',

@@ -6,6 +6,7 @@ import zipfile
 
 import docx
 import openpyxl
+from PIL import Image, ImageDraw, ImageFont
 
 
 def book(name, rows, columns, sheets=1, unique=False):
@@ -123,3 +124,38 @@ with zipfile.ZipFile("bomb.xlsx", "w", zipfile.ZIP_DEFLATED) as archive:
     with archive.open("xl/worksheets/sheet1.xml", "w", force_zip64=True) as entry:
         for _ in range(600):
             entry.write(b"A" * 1048576)
+
+# Pages as a scanner produces them: pictures only, slightly turned.
+font_file = subprocess.run(["fc-match", "-f", "%{file}", "Noto Sans CJK SC"], check=True, capture_output=True, text=True).stdout
+font = ImageFont.truetype(font_file, 30)
+page = Image.new("RGB", (1654, 2339), "white")
+draw = ImageDraw.Draw(page)
+draw.text((200, 200), "本合同自双方签字盖章之日起生效，有效期为三年，期满前可以书面续签。", font=font, fill="black")
+for row, cells in enumerate([("物料名称", "数量", "金额"), ("不锈钢法兰", "334", "66,539.48"), ("无缝钢管", "567", "316,340.64"), ("密封垫片", "53", "15,437.31")]):
+    for column, cell in enumerate(cells):
+        draw.text((220 + column * 420, 400 + row * 70), cell, font=font, fill="black")
+page = page.rotate(0.8, fillcolor="white", resample=Image.Resampling.BICUBIC)
+blank = Image.new("RGB", page.size, "white")
+few = blank.copy()
+draw = ImageDraw.Draw(few)
+draw.text((300, 300), "编号 HT-48806", font=font, fill="black")
+draw.text((700, 900), "908", font=font, fill="black")
+columns = blank.copy()
+draw = ImageDraw.Draw(columns)
+draw.text((620, 150), "采购框架合同双栏排版补充条款", font=font, fill="black")
+for side in range(2):
+    for row in range(8):
+        draw.text((120 + side * 780, 300 + row * 60), f"{'左右'[side]}栏第{'一二三四五六七八'[row]}行，双方应当按照约定履行义务", font=font, fill="black")
+for name, pages in (
+    ("recognized.pdf", [page, blank]),
+    ("turned-180.pdf", [page.rotate(180)]),
+    ("turned-90.pdf", [page.rotate(90, expand=True)]),
+    ("turned-270.pdf", [page.rotate(-90, expand=True)]),
+    # A few digits read upside down look like others: 908 as 806.
+    ("few-turned.pdf", [few.rotate(180)]),
+    ("columns.pdf", [columns]),
+    ("strip.pdf", [page, Image.new("RGB", (400, 6000), "white")]),
+    ("many-scans.pdf", [page, *[blank] * 11]),
+    ("blank-scans.pdf", [blank]),
+):
+    pages[0].save(name, save_all=True, append_images=pages[1:], resolution=200)

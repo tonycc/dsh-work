@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ArtifactTextExtraction } from './container-artifact-text-extractor.ts'
-import { RecoveringTextExtractor, createTextExtractor } from './extraction-container.ts'
+import { RecoveringTextExtractor, ScanRecognizingExtractor, createTextExtractor } from './extraction-container.ts'
 
 const file = { name: 'a.pdf', type: 'pdf' as const, bytes: Buffer.from('%PDF-') }
 const parsed: ArtifactTextExtraction = { ok: true, detectedType: 'pdf', text: '正文', pageCount: 1, sheetCount: null, rowCount: null }
@@ -41,8 +41,35 @@ test('a run that failed is followed by a check before the next one', async () =>
   assert.equal(checks, 2)
 })
 
+const failed = (code: string): ArtifactTextExtraction => ({ ok: false, detectedType: 'pdf', code, message: code })
+
+test('only scans go to recognition, and one it cannot read stays a scan', async () => {
+  const files = ['text', 'scan', 'locked', 'blurred', 'huge'].map(name => ({ ...file, name }))
+  const recognizedNames: string[] = []
+  const recognized: ArtifactTextExtraction = { ...parsed, text: '识别的正文' }
+  const extractor = new ScanRecognizingExtractor(
+    { extract: async () => [parsed, failed('PDF_SCANNED'), failed('PDF_UNREADABLE'), failed('PDF_SCANNED'), failed('PDF_SCANNED')] },
+    { extract: async ([scan]) => {
+      recognizedNames.push(scan!.name)
+      return [scan!.name === 'scan' ? recognized : failed(scan!.name === 'huge' ? 'TOO_COMPLEX' : 'PDF_SCANNED')]
+    } },
+  )
+  assert.deepEqual(await extractor.extract(files), [parsed, recognized, failed('PDF_UNREADABLE'), failed('PDF_SCANNED'), failed('PDF_SCANNED')])
+  assert.deepEqual(recognizedNames, ['scan', 'blurred', 'huge'])
+})
+
+test('a scan that got no container can be uploaded again later instead of being refused', async () => {
+  const busy = new ScanRecognizingExtractor(
+    { extract: async () => [failed('PDF_SCANNED')] },
+    { extract: async () => { throw new Error('queue timeout') } },
+  )
+  await assert.rejects(busy.extract([file]), /queue timeout/)
+  const stopped = new ScanRecognizingExtractor({ extract: async () => [failed('PDF_SCANNED')] }, { extract: async () => [null] })
+  assert.deepEqual(await stopped.extract([file]), [null], 'not tried is not the fault of the file')
+})
+
 test('a missing or unpinned image setting makes extraction unavailable instead of stopping the service', async () => {
-  const extractor = createTextExtractor({ image: undefined, scriptRoot: '/s', workRoot: '/nonexistent/dsh-extraction-test', maxContainers: 1 })
+  const extractor = createTextExtractor({ image: undefined, scriptRoot: '/s', workRoot: '/nonexistent/dsh-extraction-test', maxContainers: 1, recognizeScans: true })
   assert.equal(await extractor.available(), false)
   await assert.rejects(extractor.extract([file]), { status: 503 })
   extractor.close()

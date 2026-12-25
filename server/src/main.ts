@@ -416,13 +416,15 @@ async function start() {
   if (containerPythonRunner) pythonCapability = { status: 'available' }
   // Office 与 PDF 的解析文本只在一次性容器中生成（附件解析方案 4.1）。上传与成果各有 2 个槽位，互不争抢；
   // 容器不可用时上传提示稍后重试，成果照常发布但没有解析文本，恢复后无需重启。
-  const createExtractor = (workDirectory: string) => createTextExtractor({
+  // 上传的扫描件另用一个识别容器，一次一份（4.8）；成果不识别。
+  const createExtractor = (workDirectory: string, recognizeScans = false) => createTextExtractor({
     image: process.env.DSH_WORK_EXECUTION_IMAGE,
     scriptRoot: resolve(projectRoot, 'server/config/execution'),
     workRoot: resolve(dataRoot, workDirectory),
     maxContainers: 2,
+    recognizeScans,
   })
-  const uploadTextExtractor = createExtractor('upload-extraction')
+  const uploadTextExtractor = createExtractor('upload-extraction', true)
   const artifactTextExtractor = createExtractor('artifact-extraction')
   void uploadTextExtractor.available()
   const conversations = new PostgresConversationRepository(database)

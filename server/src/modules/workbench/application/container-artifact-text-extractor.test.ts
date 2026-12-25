@@ -73,6 +73,17 @@ test('runs the platform script on index-named read-only copies and returns valid
   assert.deepEqual(await readdir(workRoot), [], 'per-call directories are removed')
 })
 
+test('scans are read by the same script in recognition mode, with the resources that needs', async t => {
+  const { scriptRoot, workRoot } = await setup(t)
+  const executor = fakeExecutor(async output => {
+    await writeFile(join(output, '0.json'), JSON.stringify({ ok: true, detected_type: 'pdf', page_count: 2 }))
+    await writeFile(join(output, '0.txt'), '（由扫描件识别，可能有错漏。）\n\n正文')
+  })
+  const [result] = await new ContainerArtifactTextExtractor(executor, { user: '501:20', scriptRoot, workRoot, recognize: true }).extract(files.slice(3))
+  assert.deepEqual(executor.requests.map(request => [request.args, request.profile]), [[['--recognize', '0.pdf'], 'recognition']])
+  assert.equal(result?.ok && result.text, '（由扫描件识别，可能有错漏。）\n\n正文')
+})
+
 test('output the platform did not ask for is not trusted', async t => {
   const { scriptRoot, workRoot, root } = await setup(t)
   const secret = join(root, 'host-secret.txt')
