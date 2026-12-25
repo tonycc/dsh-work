@@ -46,7 +46,30 @@ describe('document extractor', () => {
     assert.equal(cutUtf8('中', 0), '')
   })
 
-  it('rejects invalid UTF-8, unterminated CSV quotes and empty files with actionable codes', () => {
+  it('reads UTF-16 and GB18030 files and names the encoding of the original', () => {
+    const utf16le = Buffer.from('\uFEFF物料\t说明\nA-01\t华东,成品\n', 'utf16le')
+    const expected = '# CSV 文件摘要\n行数：2；最大列数：2；原始文件编码：UTF-16\n\n物料\t说明\nA-01\t华东,成品'
+    assert.equal(extractDocument('unicode.csv', utf16le).text, expected)
+    assert.equal(extractDocument('unicode.csv', Buffer.from(utf16le).swap16()).text, expected)
+
+    // “名称,数量\n物料甲,3\n”，中文 Excel 另存 CSV 的默认编码。
+    const gbk = Buffer.from('c3fbb3c62ccafdc1bf0aceefc1cfbcd72c330a', 'hex')
+    assert.equal(extractDocument('gbk.csv', gbk).text, '# CSV 文件摘要\n行数：2；最大列数：2；原始文件编码：GB18030\n\n名称\t数量\n物料甲\t3')
+    assert.equal(extractDocument('gbk.txt', gbk).text, '名称,数量\n物料甲,3')
+    const long = Buffer.concat([gbk, Buffer.alloc(MAX_EXTRACTED_TEXT_BYTES, 'x')])
+    assert.match(extractDocument('gbk.md', long).text, /^（仅含部分内容：[^\n]*读取原始文件，原始文件编码：GB18030。）/)
+  })
+
+  it('reports damaged or unknown text instead of returning gibberish', () => {
+    const damaged = Buffer.concat([Buffer.from('名称,数量\n物料甲,3\n'), Buffer.from([0xff])])
+    const damagedInside = Buffer.concat([Buffer.from('名称,数量\n物料'), Buffer.from([0xe7, 0x94]), Buffer.from(',3个\n')])
+    for (const bytes of [damaged, damagedInside, Buffer.from([0x61, 0xff, 0x62]), Buffer.from([0xc3, 0xfb, 0x01])]) {
+      assert.throws(() => extractDocument('a.csv', bytes), errorWithCode('TEXT_ENCODING_UNSUPPORTED'))
+    }
+    assert.throws(() => extractDocument('改名.csv', Buffer.from([0x50, 0x4b, 3, 4, 20, 0, 0, 0])), errorWithCode('TEXT_BINARY_CONTENT'))
+  })
+
+  it('rejects binary content, unterminated CSV quotes and empty files with actionable codes', () => {
     assert.throws(() => extractDocument('binary.txt', Buffer.from([0xff, 0xfe, 0x00])), errorWithCode('TEXT_BINARY_CONTENT'))
     assert.throws(() => extractDocument('broken.csv', Buffer.from('name,value\n"broken,1')), errorWithCode('CSV_QUOTE_INVALID'))
     for (const name of ['a.txt', 'a.csv']) assert.throws(() => extractDocument(name, Buffer.from(' \n,\n'.slice(0, name === 'a.txt' ? 2 : 4))), errorWithCode('FILE_NO_EXTRACTABLE_TEXT'))
