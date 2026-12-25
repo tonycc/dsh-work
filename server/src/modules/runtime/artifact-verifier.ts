@@ -834,7 +834,6 @@ async function renderDocumentPreview(params: {
         sourceFile,
       ],
       cwd: workspaceDirectory,
-      env: { HOME: '/tmp' },
       maxOutputBytes: Math.min(EXECUTION_CONTAINER_LIMITS.maxOutputBytes, 128 * 1024),
       timeoutMs: SOFFICE_TIMEOUT_MS,
       mayLeaveProcesses: true,
@@ -870,7 +869,6 @@ async function renderDocumentPreview(params: {
       join(previewDir, 'page'),
     ],
     cwd: workspaceDirectory,
-    env: { HOME: '/tmp' },
     maxOutputBytes: Math.min(EXECUTION_CONTAINER_LIMITS.maxOutputBytes, 128 * 1024),
     timeoutMs: PDFTOPPM_TIMEOUT_MS,
   }, signal)

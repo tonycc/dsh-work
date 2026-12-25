@@ -262,6 +262,27 @@ test('MODE-E2E-07: a 1:1 chat shows its sessions with topic dividers and offers 
   await expect(page.getByLabel('对话输入')).toBeVisible()
 })
 
+test('MODE-E2E-21: chats open and send in browsers without Array.at and crypto.randomUUID (Chrome 86)', async ({ page }) => {
+  await page.addInitScript(() => {
+    for (const target of [Array.prototype, String.prototype]) Reflect.deleteProperty(target, 'at')
+    Reflect.deleteProperty(Crypto.prototype, 'randomUUID')
+  })
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  // 冒烟服务不创建会话：这里应答创建，只核对随后发出的提问。
+  await page.route(/\/api\/workbench\/v1\/sessions$/, async route => route.request().method() === 'POST'
+    ? route.fulfill({ status: 201, json: { data: { id: 'session-legacy-browser' } } })
+    : route.fallback())
+  await switchToCollab(page)
+  await page.getByRole('list', { name: '对话' }).getByRole('button', { name: /^dsh-work Assistant/ }).click()
+  await expect(page.getByText('公司的委外加工业务应该如何处理发料和库存扣减？')).toBeVisible()
+  await page.getByLabel('对话输入').fill('旧浏览器也能提问')
+  const started = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/sessions/session-legacy-browser/runs'))
+  await page.getByRole('button', { name: '发送消息' }).click()
+  expect((await started).postDataJSON()).toMatchObject({ prompt: '旧浏览器也能提问', idempotencyKey: expect.stringMatching(/^[0-9a-f-]{36}$/) })
+  expect(errors).toEqual([])
+})
+
 test('MODE-E2E-06/07: narrow screens go from the list to a full-screen chat and back', async ({ page }) => {
   await openNarrow(page, 390, 844)
   const navigation = page.getByRole('navigation', { name: '协作模式主导航' })

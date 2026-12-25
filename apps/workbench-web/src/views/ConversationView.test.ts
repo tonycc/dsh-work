@@ -6,11 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '@/stores/auth'
 import { useContentStore } from '@/stores/content'
 import { useTaskStore } from '@/stores/tasks'
-import { ref, type Ref } from 'vue'
+import { reactive, ref, type Ref } from 'vue'
 import type { Artifact, ProjectTask, ProjectTaskEvent, ProjectTaskPage, SessionThread, TaskResult, TaskRun, Workspace } from '@/types/domain'
 import { projectTaskDetailKey, type ProjectTaskDetailBridge } from '@/composables/project-task-detail'
 import TaskComposer from '@/components/TaskComposer.vue'
 import RunMessageList from '@/components/conversation/RunMessageList.vue'
+import * as feedback from '@/utils/feedback'
 import ConversationView from './ConversationView.vue'
 
 function page(items: ProjectTask[], nextCursor: string | null = null): ProjectTaskPage {
@@ -43,7 +44,10 @@ const api = vi.hoisted(() => ({
   workspaceSessionEventsUrl: vi.fn((workspaceId: string) => `/session-events/${workspaceId}`),
 }))
 
-vi.mock('vue-router', () => ({ useRouter: () => router, useRoute: () => route }))
+vi.mock('vue-router', async () => {
+  const { reactive } = await import('vue')
+  return { useRouter: () => router, useRoute: () => reactive(route) }
+})
 vi.mock('@/api/client', () => ({ workbenchApi: api }))
 
 // 视图 onBeforeUnmount 会释放空间会话流订阅；不自动卸载会让模块级引用计数跨用例泄漏。
@@ -817,6 +821,64 @@ describe('ConversationView 归档只读态（design §2.7 / AC-23）', () => {
     done()
     await flushPromises()
     expect(list.props('answeringQuestions')).toBe(false)
+  })
+
+  it('stays on the conversation opened while a message was still being sent', async () => {
+    const first = task({ workspaceId: 'ws-personal', workspaceType: 'personal', status: 'succeeded', result: result({ execution: 'succeeded', outcome: 'achieved', error: null }) })
+    const { wrapper, taskStore } = await mountView({ item: first, workspace: workspace({ id: 'ws-personal', type: 'personal' }) })
+    const other = task({ ...first, id: 'run-009', sessionId: 'session-009', title: '另一段对话' })
+    taskStore.tasks.push(other)
+    api.getRun.mockImplementation(async (id: string) => id === 'run-009' ? other : first)
+    const send = vi.spyOn(taskStore, 'sendMessage')
+    const payload = { prompt: '按华东汇总', files: [], workspaceId: 'ws-personal', mentions: [], confirm: vi.fn() }
+    const open = async (id: string) => { reactive(route).params = { id }; await flushPromises() }
+
+    let done!: () => void
+    send.mockImplementationOnce(() => new Promise((resolve) => { done = () => resolve(task({ ...first, id: 'run-002' })) }))
+    wrapper.getComponent(TaskComposer).vm.$emit('submit', payload)
+    await open('run-009')
+    router.replace.mockClear()
+    done()
+    await flushPromises()
+    expect(router.replace).not.toHaveBeenCalled()
+    expect(payload.confirm).toHaveBeenCalledTimes(1)
+
+    // 失败时说明的是发送的那段对话，即使当前页面还没有加载出来。
+    await open('run-001')
+    let fail!: () => void
+    send.mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject(new Error('上传失败')) }))
+    wrapper.getComponent(TaskComposer).vm.$emit('submit', payload)
+    api.getRun.mockImplementation(() => new Promise(() => undefined))
+    await open('run-404')
+    const notice = vi.spyOn(feedback, 'notifyActionFailure').mockImplementation(() => undefined as never)
+    fail()
+    await flushPromises()
+    expect(notice).toHaveBeenCalledWith('发送消息', '对话“库存分析”', expect.any(Error), expect.any(String))
+
+    // 没有离开时照常进入新的一轮。
+    api.getRun.mockResolvedValue(first)
+    await open('run-001')
+    send.mockResolvedValueOnce(task({ ...first, id: 'run-003' }))
+    router.replace.mockClear()
+    wrapper.getComponent(TaskComposer).vm.$emit('submit', payload)
+    await flushPromises()
+    expect(router.replace).toHaveBeenCalledWith('/conversations/run-003')
+    notice.mockRestore()
+  })
+
+  it('keeps the thread opened while a discussion message was still being sent', async () => {
+    route.params = { id: 'session-001' }
+    api.getSessionThread.mockImplementation(async (id: string) => sessionThread({ sessionId: id, title: id }))
+    let done!: () => void
+    api.postSessionMessage.mockImplementationOnce(() => new Promise((resolve) => { done = () => resolve({ messageId: 'm3', sessionId: 'session-001' }) }))
+    const { wrapper } = await mountView({ item: null })
+    wrapper.getComponent(TaskComposer).vm.$emit('submit', { prompt: '收到', files: [], workspaceId: 'ws-team', mentions: [], confirm: vi.fn() })
+    reactive(route).params = { id: 'session-002' }
+    await flushPromises()
+    done()
+    await flushPromises()
+    expect(wrapper.text()).toContain('session-002')
+    expect(wrapper.text()).not.toContain('session-001')
   })
 
   it('asks what a bare “继续” means after a deliverable, and attaches it on “继续修改” (EX-02)', async () => {

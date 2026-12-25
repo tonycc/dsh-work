@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { zip } from '../../testing/office-fixtures.ts'
 import { verifyWorkspaceArtifacts } from './artifact-verifier.ts'
+import { commandEnvironment } from './docker-execution-backend.ts'
 
 async function withWorkspace(fn: (workspace: string) => Promise<void>) {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-verify-artifact-'))
@@ -229,6 +230,7 @@ test('verifyWorkspaceArtifacts renders visual preview PNGs via execution contain
       attemptId: 'attempt-1',
       remoteExecution: {
         async exec(_attemptId, _ws, command) {
+          commandEnvironment(command) // 真实容器会拒绝不允许的环境变量
           commands.push(command.argv)
           if (command.argv[0] === 'soffice') {
             const outdir = command.argv[command.argv.indexOf('--outdir') + 1]!
