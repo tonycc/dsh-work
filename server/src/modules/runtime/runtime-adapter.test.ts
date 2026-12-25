@@ -858,7 +858,11 @@ describe('DSH ACP Runtime Adapter', () => {
     assert.doesNotMatch(renderUserPrompt(withPython), /# 本次工作区/)
     assert.match(containerPython, /这些路径只用于脚本参数，不要写进给用户的回答/)
     assert.doesNotMatch(renderSystemPrompt(withPython), /# Python 脚本/, 'no workspace path, no Python section')
-    assert.match(withBash, /中间文件放在工作区其他目录/)
+    // 与工具策略一致：write、edit 只能写 output/，文件工具读不到容器内的 /tmp。
+    assert.match(withBash, /中间文件用 bash 写到工作区其他目录（例如 work\/）/)
+    assert.match(withBash, /不要用 write、edit 写（它们只能写 output 中的成果）/)
+    assert.match(withBash, /\/tmp 只在 bash 中可用/)
+    assert.doesNotMatch(withBash, /或 \/tmp/)
     assert.match(withBash, /xlsx、docx、pptx、pdf、png、jpg/)
     assert.doesNotMatch(withBash, /执行镜像中已安装的程序/, 'no list without a startup check result')
     assert.doesNotMatch(renderSystemPrompt(compileRuntimeManifest(base).manifest), /# 运行命令/)

@@ -225,7 +225,7 @@ export function renderSystemPrompt(manifest: RuntimeManifest, options: {
         ? 'bash 在本次运行专用的执行容器中执行：只能访问下方“出站白名单”中的主机，其他网络都不可达；只能使用镜像中已安装的程序与 Python 包，不能安装新依赖；每次一条前台命令，单条命令有时限，不支持后台运行；工作目录就是当前会话工作区，文件读写与工具看到的是同一份。'
         : 'bash 在本次运行专用的执行容器中执行：不能联网，只能使用镜像中已安装的程序与 Python 包，不能安装新依赖；每次一条前台命令，单条命令有时限，不支持后台运行；工作目录就是当前会话工作区，文件读写与工具看到的是同一份。',
       `工作区（输入、中间文件与成果合计）不能超过 ${formatBytes(WORKSPACE_LIMITS.maxBytes)}，超出时命令会被终止；不再需要的中间文件及时删除。本次运行结束后，未登记为成果的文件不会保留。`,
-      '命令产生的中间文件放在工作区其他目录（例如 work/）或 /tmp，不要放进 output。output 只放要交付给用户的顶层文件：Markdown、纯文本、CSV、HTML，以及 xlsx、docx、pptx、pdf、png、jpg；单个不超过 20 MB、合计不超过 50 MB、最多 20 个。含宏、脚本或会访问外部内容的文件，以及其他格式、子目录和隐藏文件都不会登记为成果，回答下方会列出未登记的文件。',
+      '脚本、中间结果等中间文件用 bash 写到工作区其他目录（例如 work/），不要放进 output，也不要用 write、edit 写（它们只能写 output 中的成果）。read、read_image 等文件工具只能访问工作区，路径用相对工作区的写法（例如 work/结果.txt）；/tmp 只在 bash 中可用，之后要用文件工具读取的文件不要放在那里。output 只放要交付给用户的顶层文件：Markdown、纯文本、CSV、HTML，以及 xlsx、docx、pptx、pdf、png、jpg；单个不超过 20 MB、合计不超过 50 MB、最多 20 个。含宏、脚本或会访问外部内容的文件，以及其他格式、子目录和隐藏文件都不会登记为成果，回答下方会列出未登记的文件。',
       ...(options.executionToolchain?.length ? [
         '执行镜像中已安装的程序（平台启动时检查得出；清单之外的程序不要假定存在，需要时先用 command -v 确认）：',
         ...describeExecutionToolchain(options.executionToolchain),
