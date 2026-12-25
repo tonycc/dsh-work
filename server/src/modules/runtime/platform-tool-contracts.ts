@@ -50,7 +50,7 @@ export const platformToolContracts = {
     effect: 'write', retryPolicy: 'never', concurrencyPolicy: 'serialized', timeoutMs: 30_000,
   }),
   prepare_admin_action: contract({
-    description: 'Prepare an exact pending plan; never execute it. Each Run can save one plan, so put every requested change into the same call. The general assistant may change only existing draft name, description, welcomeMessage and examplePrompts for one final confirmation. A delegated specialist Run already has the first confirmation and prepares the other supported changes, including systemPrompt; the server enforces this boundary.',
+    description: 'Prepare an exact pending plan; never execute it. Each Run can save one plan, for one target and one actionType: put all field changes of that target into the same call, and tell the administrator to send anything else separately. The general assistant may change only existing draft name, description, welcomeMessage and examplePrompts for one final confirmation. A delegated specialist Run already has the first confirmation and prepares the other supported changes, including systemPrompt; the server enforces this boundary.',
     inputSchema: {
       type: 'object',
       properties: {
