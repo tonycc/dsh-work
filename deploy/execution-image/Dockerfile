@@ -69,7 +69,7 @@ RUN ln -s soffice /usr/local/bin/libreoffice
 
 LABEL org.opencontainers.image.title="dsh-work execution" \
       org.opencontainers.image.description="Toolchain for dsh-work per-Attempt execution containers" \
-      ai.dsh-work.execution.toolchain="bash rg soffice pdftoppm pdftotext pandoc python3 pandas openpyxl python-docx python-pptx"
+      ai.dsh-work.execution.toolchain="bash rg soffice pdftoppm pdftotext pandoc python3 pandas openpyxl python-docx python-pptx rapidocr"
 
 # The platform always sets the user, workdir and entrypoint; these defaults only serve manual checks.
 ENV HOME=/home/exec LANG=C.UTF-8

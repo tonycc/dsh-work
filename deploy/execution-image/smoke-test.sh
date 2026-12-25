@@ -99,6 +99,17 @@ open('gbk.pdf', 'wb').write(data)
 PY
 pdftotext gbk.pdf - | grep '增值税发票'
 
+step 'text recognition'
+# Models come with the package and the root is read-only, so this also proves nothing is downloaded.
+pdftoppm -png -r 200 -singlefile out/report.pdf out/scan
+python -I - <<'PY'
+from rapidocr import RapidOCR
+result = RapidOCR(params={'Global.use_cls': False, 'Global.log_level': 'error'})('out/scan.png')
+text = ''.join(result.txts or ())
+print(text)
+assert '季度经营报告' in text and '12%' in text, 'text recognition did not read the page'
+PY
+
 step 'glob and grep'
 rg --files --sort=modified /tmp/smoke | grep 'report.docx'
 CHECKS
