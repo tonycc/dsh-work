@@ -233,7 +233,7 @@ flowchart LR
 | Run Event | 面向产品的标准运行事件 | 先落库后发送；稳定 ID 与全 Run 顺序；不暴露隐藏推理 |
 | Agent/Skill/Tool Version | 已发布治理版本 | 发布后不可修改或删除；运行引用精确版本 |
 | File/Artifact Version | 输入与交付成果 | 存储键不使用用户文件名；版本不可覆盖；Artifact 明确归属 Session 或 Task，下载再次鉴权 |
-| External Operation | 一次可能产生外部效果的受控动作 | Task 内操作键唯一；参数摘要固定；受理、完成、失败和效果未知分开记录 |
+| External Operation | 一次可能产生外部效果的受控动作 | Task 内操作键唯一；参数摘要固定；确认未生效的操作可由重试的新 Attempt 重新受理，旧记录保留；受理、完成、失败和效果未知分开记录 |
 | Audit/Operational Event | 安全与运营事实 | 结构化、可追踪、脱敏；不保存业务正文和凭据 |
 
 详细逻辑关系见 [数据模型](../design/data-model.md)，物理约束见 `server/migrations/`。

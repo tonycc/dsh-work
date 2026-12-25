@@ -1224,7 +1224,7 @@ test('platform write effect blocks generic retry until reconciled as not applied
     assert.ok(run?.currentAttemptId)
     const { operation } = await tasks.acceptOperation({
       tenantId: 'tenant-dsh-work', taskId: run.taskId, runId, attemptId: run.currentAttemptId,
-      operationKey: `tool:${randomUUID()}`, actionType: 'platform-tool-write', actionRef: 'propose_memory',
+      operationKey: `tool:${runId}`, actionType: 'platform-tool-write', actionRef: 'project_task_create',
       parameterDigest: taskOperationParameterDigest({ runId }), receipt: { callId: 'call-1' },
     })
     return operation
@@ -1277,11 +1277,19 @@ test('platform write effect blocks generic retry until reconciled as not applied
   const finished = await start(failedPrompt)
   await waitForTask(finished, 'failed')
   await settle((await register(finished)).id, 'completed', { result: 'ok' })
+  assert.equal((await register(notApplied)).id, notAppliedOperation.id, '同一 Attempt 内不重新登记')
   for (const runId of [notApplied, finished]) {
     assert.deepEqual(await effects(runId), [])
     await orchestration.retry(runId, 'U00001')
     await waitForTask(runId, 'succeeded')
   }
+  // 重试中参数相同的写入：确认未生效的重新执行并保留旧记录，已完成的只返回原回执。
+  const reaccepted = await register(notApplied)
+  assert.notEqual(reaccepted.id, notAppliedOperation.id)
+  assert.equal(reaccepted.status, 'accepted')
+  assert.equal((await tasks.getOperation('tenant-dsh-work', notAppliedOperation.id))?.status, 'failed')
+  assert.equal((await register(notApplied)).id, reaccepted.id)
+  assert.equal((await register(finished)).status, 'completed')
 })
 
 test('MCP Attempt cannot retry until its invocation audit is finalized', async () => {
