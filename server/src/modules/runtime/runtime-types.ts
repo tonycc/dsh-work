@@ -56,6 +56,8 @@ export interface RuntimeModelRoute {
   /** 平台加密凭据引用，只供网关解析；不含密钥值。 */
   credential_ref_id: string
   trust_level: 'internal' | 'external'
+  /** 模型标注了“图片理解”能力时为 true；不支持或升级前创建的快照没有这个字段。 */
+  image_input?: true
 }
 
 export interface RuntimeManifest {
@@ -106,11 +108,12 @@ export interface RuntimeManifest {
    */
   /**
    * Agent 开启了但本次没有装配的工具：默认路由不支持联网搜索（D12 补充），或 DSH 有代理配置时
-   * 不装配读取网页（读取网页方案 6.3：走代理时 DSH 不做公网地址校验）。
+   * 不装配读取网页（读取网页方案 6.3：走代理时 DSH 不做公网地址校验）；默认模型没有标注“图片理解”时不装配读取图片。
    */
   unavailable_tools?: Array<
     | { tool: 'web_search'; reason: 'model_route_unsupported' }
     | { tool: 'web_fetch'; reason: 'proxy_configured' }
+    | { tool: 'read_image'; reason: 'model_route_unsupported' }
   >
   user_context: {
     user_id: string
@@ -470,4 +473,9 @@ export interface RuntimeModelGatewayPort {
   }>
   /** 读取网页方案 6.2：本 Attempt 联网搜索回复中结构化结果条目的网址。 */
   searchResultUrls?(attemptId: string): ReadonlySet<string>
+}
+
+/** 本次运行能否让模型看图：模型支持图片输入，且装配了 read_image。 */
+export function canReadImages(manifest: Pick<RuntimeManifest, 'model_route' | 'tools'>): boolean {
+  return manifest.model_route?.image_input === true && manifest.tools.some(tool => tool.id === 'read_image')
 }

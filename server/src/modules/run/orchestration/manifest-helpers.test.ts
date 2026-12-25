@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import type { ModelRouteSnapshot } from '../../model/model-types.ts'
-import { removeProxiedWebFetch, removeUnsupportedWebSearch, toRuntimeModelRoute } from './manifest-helpers.ts'
+import type { RuntimeManifest } from '../../runtime/runtime-types.ts'
+import { alignImageReading, removeProxiedWebFetch, removeUnsupportedImageReading, removeUnsupportedWebSearch, toRuntimeModelRoute } from './manifest-helpers.ts'
 
 const snapshot: ModelRouteSnapshot = {
   routeId: 'route-default', routeKey: 'default', providerId: 'provider-deepseek', providerKey: 'deepseek-official',
@@ -62,5 +63,38 @@ describe('联网搜索随默认路由装配（数据防护方案 D12 补充）',
   it('没有开启联网搜索时不写说明', () => {
     const tools = ['read']
     assert.deepEqual(removeUnsupportedWebSearch(tools, { baseUrl: 'https://llm.acme.example/v1', modelKey: 'qwen3.8-flash' }), [])
+  })
+})
+
+describe('默认模型没有标注“图片理解”时不装配读取图片', () => {
+  const vision = { ...snapshot, modelCapabilities: ['text', 'vision'] }
+
+  it('路由快照只在标注时写 image_input', () => {
+    assert.equal(toRuntimeModelRoute(vision).image_input, true)
+    assert.equal(Object.hasOwn(toRuntimeModelRoute({ ...snapshot, modelCapabilities: ['text', 'thinking'] }), 'image_input'), false)
+  })
+
+  it('未标注时移除 read_image 并说明原因，标注时保留；Runtime 已停用时不写说明', () => {
+    const textOnly = ['read', 'read_image', 'bash']
+    assert.deepEqual(removeUnsupportedImageReading(textOnly, snapshot), [{ tool: 'read_image', reason: 'model_route_unsupported' }])
+    assert.deepEqual(textOnly, ['read', 'bash'])
+    const supported = ['read', 'read_image']
+    assert.deepEqual(removeUnsupportedImageReading(supported, vision), [])
+    assert.deepEqual(supported, ['read', 'read_image'])
+    assert.deepEqual(removeUnsupportedImageReading(['read'], snapshot), [])
+  })
+
+  it('重试改用当前默认模型时，读取图片随新模型装配或移除，其他说明保留', () => {
+    const search = { tool: 'web_search' as const, reason: 'model_route_unsupported' as const }
+    const read = { id: 'read', version: '1.0.0' }
+    const image = { id: 'read_image', version: '1.0.0' }
+    const manifest = (tools: RuntimeManifest['tools'], unavailable?: RuntimeManifest['unavailable_tools']) =>
+      ({ tools, ...(unavailable ? { unavailable_tools: unavailable } : {}) }) as RuntimeManifest
+    const removed = manifest([read], [search, { tool: 'read_image', reason: 'model_route_unsupported' }])
+    assert.deepEqual(alignImageReading(manifest([read, image], [search]), snapshot), removed)
+    assert.deepEqual(alignImageReading(removed, snapshot), removed)
+    assert.deepEqual(alignImageReading(removed, vision), manifest([read, image], [search]))
+    assert.deepEqual(alignImageReading(manifest([read, image]), vision), manifest([read, image]))
+    assert.deepEqual(alignImageReading(manifest([read]), vision), manifest([read]), '原本停用的保持停用')
   })
 })

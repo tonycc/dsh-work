@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { formatExecutionTime } from '../../domain/execution-time.ts'
 import { PARTIAL_TEXT_MARK, RECOGNIZED_TEXT_MARK } from '../../domain/partial-text.ts'
 import { describeExecutionToolchain, type ExecutionTool } from './execution-toolchain.ts'
-import { isAdminRunPurpose, type RuntimeManifest } from './runtime-types.ts'
+import { canReadImages, isAdminRunPurpose, type RuntimeManifest } from './runtime-types.ts'
 import { WEB_FETCH_MAX_PER_ATTEMPT } from './web-fetch-check.ts'
 import { formatBytes, WORKSPACE_LIMITS } from './workspace-usage.ts'
 
@@ -210,7 +210,9 @@ export function renderSystemPrompt(manifest: RuntimeManifest, options: {
         + (hasBash ? 'HTML 以及 xlsx、docx、pptx、pdf、png、jpg 用 bash 中的程序生成到 output/<文件名>.<扩展名>。' : ''),
       'output 是本次运行的临时工作区目录，不是用户电脑或共享盘上的文件夹。运行结束后平台检查其中的文件，合格的登记为成果，显示在本条回复下方的成果卡片中供用户查看或下载；工作区随后删除。未通过检查的文件由平台在回复下方列出原因。',
       ...(hasVerifyArtifact ? [
-        '交付前必须调用 verify_artifact 检查 output/ 下的成果文件是否合规、无外链/占位符/公式错误等质量问题；对 .docx、.pptx、.xlsx、.pdf 传 renderPreview: true 生成视觉预览图，并立即用 read_image 逐页核对排版、截断与清晰度。发现错误或排版缺陷须当场修复并重新校验后再回复用户。',
+        '交付前必须调用 verify_artifact 检查 output/ 下的成果文件是否合规、无外链/占位符/公式错误等质量问题；'
+          + (canReadImages(manifest) ? '对 .docx、.pptx、.xlsx、.pdf 传 renderPreview: true 生成视觉预览图，并立即用 read_image 逐页核对排版、截断与清晰度。' : '')
+          + '发现错误或排版缺陷须当场修复并重新校验后再回复用户。',
       ] : []),
       `面向用户的回答以成果名称说明交付内容，例如“已生成成果《${hasBash ? '销售汇总.xlsx' : '销售汇总.md'}》，可在下方成果卡片中查看或下载”；不要在回答中写 output/、input/、/workspace/ 或其他工作区路径，也不要让用户到某个目录中找文件。此要求优先于 Agent 说明和历史消息中的写法。`,
       '此前轮次 output 中的文件不在本次工作区；需要基于此前成果继续工作时，只能使用本轮上下文“当前 Run 输入文件”中列出的成果，没有列出时请用户在该成果卡片上点“继续修改”。',
@@ -269,6 +271,9 @@ export function renderSystemPrompt(manifest: RuntimeManifest, options: {
       // 读取网页方案 6.3：DSH 有代理配置时不装配。
       ...(manifest.unavailable_tools.some(item => item.tool === 'web_fetch')
         ? ['当前 AI 同事开启了读取网页，但运行环境配置了网络代理，平台无法确认网页地址是否安全，本次没有装配。用户需要读取网页内容时，说明读取网页暂时不可用、需要平台管理员处理，并请用户把网页内容作为附件上传；不要假装已经打开网页，也不要编造网页内容。']
+        : []),
+      ...(manifest.unavailable_tools.some(item => item.tool === 'read_image')
+        ? ['平台当前的默认模型不能看图，本次没有装配 read_image，不要尝试查看图片或预览图，也不要声称看过图片或核对过视觉效果。用户的请求必须理解画面内容时，说明当前不能看图、需要平台管理员更换支持图片的模型；可以用程序完成的图片处理不受影响。']
         : []),
     ].join('\n\n'))
   }

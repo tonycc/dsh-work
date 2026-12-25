@@ -1,4 +1,4 @@
-import { ApiError, createApiClient, errorReporter, redirectToLogin, type ApiErrorPayload, type FailedRequest } from '@dsh-work/ui-core'
+import { ApiError, createApiClient, errorReporter, redirectToLogin, uploadTimeoutMs, type ApiErrorPayload, type FailedRequest } from '@dsh-work/ui-core'
 import type {
   KnowledgeAdminBaseList,
   KnowledgeAdminDepartment,
@@ -216,7 +216,7 @@ export const adminApi = {
   prepareZipSkillInstallation: (file: File) => request<SkillInstallation>('/skill-installations', {
     method: 'POST',
     headers: { 'Content-Type': 'application/zip', 'X-File-Name': encodeURIComponent(file.name) },
-    body: file,
+    body: file, timeoutMs: uploadTimeoutMs(file),
   }),
   confirmZipSkillInstallation: (installationId: string, planSha256: string) => request<SkillInstallation>(`/skill-installations/${encodeURIComponent(installationId)}/confirm`, { method: 'POST', body: JSON.stringify({ planSha256 }) }),
   cancelAssistantRun: (runId: string) => request<AdminConversation>(`/assistant/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' }),

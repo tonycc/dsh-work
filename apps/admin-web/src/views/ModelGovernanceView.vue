@@ -34,9 +34,9 @@ const providerTypeOptions: { value: ProviderType; label: string; disabled: boole
 
 const providerForm = reactive({ key: '', name: '', providerType: 'openai-completions' as ProviderType, trustLevel: '' as ProviderTrustLevel | '', baseUrl: '', apiKey: '' })
 const providerEditForm = reactive({ name: '', baseUrl: '', trustLevel: 'external' as ProviderTrustLevel })
-// 厂商的 /models 接口不返回模型能力，默认全选平台已知能力，由管理员按厂商文档取消不具备的项。
-const ALL_MODEL_CAPABILITIES = ['text', 'thinking', 'tool-calling']
-const modelForm = reactive({ modelKey: '', displayName: '', capabilities: [...ALL_MODEL_CAPABILITIES] })
+// 厂商的 /models 接口不返回模型能力，默认选中常见能力，由管理员按厂商文档调整；图片理解不默认选中，误选会让看图的请求被厂商拒绝。
+const DEFAULT_MODEL_CAPABILITIES = ['text', 'thinking', 'tool-calling']
+const modelForm = reactive({ modelKey: '', displayName: '', capabilities: [...DEFAULT_MODEL_CAPABILITIES] })
 // 厂商模型目录：只是输入建议；拉取失败或厂商不支持时仍可手动输入。
 const catalogKeys = ref<string[]>([])
 const catalogLoading = ref(false)
@@ -127,7 +127,7 @@ function openProviderEditDialog(provider: ModelProvider) {
 
 function openModelDialog(provider: ModelProvider) {
   selectedProvider.value = provider
-  Object.assign(modelForm, { modelKey: '', displayName: '', capabilities: [...ALL_MODEL_CAPABILITIES] })
+  Object.assign(modelForm, { modelKey: '', displayName: '', capabilities: [...DEFAULT_MODEL_CAPABILITIES] })
   autoDisplayName = ''
   modelDialogOpen.value = true
   void loadModelCatalog()
@@ -466,7 +466,7 @@ onMounted(() => void load())
     </el-dialog>
 
     <el-dialog v-model="capabilityDialogOpen" :title="`编辑能力：${editingModel?.displayName ?? ''}（${editingModel?.modelKey ?? ''}）`" width="520px" destroy-on-close>
-      <el-form label-position="top"><el-form-item label="能力"><el-select v-model="capabilityForm.capabilities" class="capability-select" multiple allow-create filterable aria-label="编辑能力"><el-option label="文本" value="text" /><el-option label="深度思考" value="thinking" /><el-option label="工具调用" value="tool-calling" /></el-select><div class="catalog-hint">按厂商文档勾选该模型实际具备的能力。修改只影响之后新建的运行，已开始的运行不变。</div></el-form-item></el-form>
+      <el-form label-position="top"><el-form-item label="能力"><el-select v-model="capabilityForm.capabilities" class="capability-select" multiple allow-create filterable aria-label="编辑能力"><el-option label="文本" value="text" /><el-option label="深度思考" value="thinking" /><el-option label="工具调用" value="tool-calling" /><el-option label="图片理解" value="vision" /></el-select><div class="catalog-hint">按厂商文档勾选该模型实际具备的能力。修改只影响之后新建的运行，已开始的运行不变。</div></el-form-item></el-form>
       <template #footer><el-button @click="capabilityDialogOpen = false">取消</el-button><el-button type="primary" @click="saveCapabilities">保存能力</el-button></template>
     </el-dialog>
     <el-dialog v-model="modelDialogOpen" :title="`为 ${selectedProvider?.name ?? ''} 添加模型`" width="600px" destroy-on-close>
@@ -476,7 +476,7 @@ onMounted(() => void load())
           <el-button :icon="Refresh" :loading="catalogLoading" :disabled="!selectedProvider || !usableCredential(selectedProvider)" aria-label="重新获取模型列表" @click="loadModelCatalog" />
         </div>
         <div class="catalog-hint" role="status">{{ catalogLoading ? '正在从厂商获取模型列表…' : catalogMessage }}</div>
-      </el-form-item><el-form-item label="模型名称" required><el-input v-model="modelForm.displayName" placeholder="例如：DeepSeek V4 Pro" /></el-form-item></div><el-form-item label="能力"><el-select v-model="modelForm.capabilities" multiple allow-create filterable aria-label="能力"><el-option label="文本" value="text" /><el-option label="深度思考" value="thinking" /><el-option label="工具调用" value="tool-calling" /></el-select><div class="catalog-hint">默认全选。厂商接口不提供模型能力，请按厂商文档取消该模型不具备的能力（例如不支持深度思考）；Agent 声明的能力要求按这里的勾选校验，添加后可在模型卡片上“编辑能力”。</div></el-form-item></el-form>
+      </el-form-item><el-form-item label="模型名称" required><el-input v-model="modelForm.displayName" placeholder="例如：DeepSeek V4 Pro" /></el-form-item></div><el-form-item label="能力"><el-select v-model="modelForm.capabilities" multiple allow-create filterable aria-label="能力"><el-option label="文本" value="text" /><el-option label="深度思考" value="thinking" /><el-option label="工具调用" value="tool-calling" /><el-option label="图片理解" value="vision" /></el-select><div class="catalog-hint">厂商接口不提供模型能力，请按厂商文档核对，模型支持图片时加选“图片理解”；Agent 声明的能力要求按这里的勾选校验，添加后可在模型卡片上“编辑能力”。</div></el-form-item></el-form>
       <template #footer><el-button @click="modelDialogOpen = false">取消</el-button><el-button type="primary" @click="createModel">添加模型</el-button></template>
     </el-dialog>
 

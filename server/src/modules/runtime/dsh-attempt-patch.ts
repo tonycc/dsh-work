@@ -54,6 +54,8 @@ export interface AttemptModelRoutePatch {
   token: string
   /** Attempt 目录内的平台设置文件，隔离共享 `DSH_HOME/settings.yaml`（模型路由方案第 3 节事实 3）。 */
   settingsPath: string
+  /** Attempt 目录内保存 read_image 所读图片的位置；DSH 默认写入共享 `DSH_HOME/attachments`，且从不清理。 */
+  imagesHome: string
 }
 
 /**
@@ -126,6 +128,11 @@ function modelRouteRows(input: AttemptModelRoutePatch): string[] {
     '  config:',
     `    path: ${q(input.settingsPath)}`,
     '',
+    '- id: attachment-local',
+    "  name: '@deepseek-ai/dsh-attachment-local'",
+    '  config:',
+    `    dshHome: ${q(input.imagesHome)}`,
+    '',
     '- id: llm-pi-ai',
     "  name: '@deepseek-ai/dsh-llm-pi-ai'",
     '  config:',
@@ -144,6 +151,8 @@ function modelRouteRows(input: AttemptModelRoutePatch): string[] {
     ...(deepSeek ? [`        reasoning: ${q(DEEPSEEK_ROUTE_DEFAULTS.reasoning)}`] : []),
     '        models:',
     `          - id: ${q(route.model_key)}`,
+    // DSH 把未声明的模型当作只接受文本，read_image 会被拒绝。
+    ...(route.image_input ? ['            input: [text, image]'] : []),
     ...(deepSeek ? [
       `            contextWindow: ${DEEPSEEK_ROUTE_DEFAULTS.contextWindow}`,
       `            maxTokens: ${DEEPSEEK_ROUTE_DEFAULTS.maxTokens}`,

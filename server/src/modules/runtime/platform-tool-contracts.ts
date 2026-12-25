@@ -389,12 +389,12 @@ export const platformToolContracts = {
     effect: 'write', retryPolicy: 'safe', concurrencyPolicy: 'serialized', timeoutMs: 30_000,
   }),
   verify_artifact: contract({
-    description: 'Inspect deliverable files under output/ before replying to the user. Checks platform artifact compliance (format, size, header, active-content policy) plus format-specific quality checks (HTML external links/placeholders, Excel formula errors/empty sheets, Word/PPT structure and text density, CSV column consistency, Markdown fences, image dimensions). For .docx/.pptx/.xlsx/.pdf, set renderPreview: true to render PNG pages into work/verify-preview/ and immediately inspect them with read_image.',
+    description: 'Inspect deliverable files under output/ before replying to the user. Checks platform artifact compliance (format, size, header, active-content policy) plus format-specific quality checks (HTML external links/placeholders, Excel formula errors/empty sheets, Word/PPT structure and text density, CSV column consistency, Markdown fences, image dimensions). When read_image is available in this run, set renderPreview: true for .docx/.pptx/.xlsx/.pdf to render PNG pages into work/verify-preview/ and immediately inspect them with read_image.',
     inputSchema: {
       type: 'object', additionalProperties: false,
       properties: {
         path: { type: 'string', minLength: 1, maxLength: 220, description: 'Optional top-level filename inside output/ (for example report.xlsx or output/report.xlsx). Omit to check all files in output/.' },
-        renderPreview: { type: 'boolean', description: 'When true, render .docx/.pptx/.xlsx/.pdf pages to PNG under work/verify-preview/ inside the execution container so you can visually inspect them with read_image.' },
+        renderPreview: { type: 'boolean', description: 'When true, render .docx/.pptx/.xlsx/.pdf pages to PNG under work/verify-preview/ inside the execution container so you can visually inspect them with read_image. Ignored when read_image is not available in this run.' },
         maxPreviewPages: { type: 'integer', minimum: 1, maximum: 12, description: 'Optional maximum number of pages to render when renderPreview is true (default 6, max 12).' },
       },
     },

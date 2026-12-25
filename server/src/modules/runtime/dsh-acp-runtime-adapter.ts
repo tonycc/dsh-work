@@ -17,7 +17,7 @@ import { assertRealWorkspaceDirectory } from '../../infrastructure/storage/works
 import type { ContainerCommand, ContainerCommandResult } from './execution-backend.ts'
 import type { ExecutionTool } from './execution-toolchain.ts'
 import { formatBytes, WORKSPACE_LIMITS } from './workspace-usage.ts'
-import { retireAttemptWorkspace, sweepAttemptWorkspaces } from './attempt-workspace-retention.ts'
+import { ATTEMPT_IMAGES_DIRECTORY, retireAttemptWorkspace, sweepAttemptWorkspaces } from './attempt-workspace-retention.ts'
 import { collectDiagnosticMatches, type DiagnosticRuleMatch } from './dsh-diagnostic-rules.ts'
 import {
   MAX_TOOL_CALL_EVENTS,
@@ -57,7 +57,7 @@ import type {
   RuntimeToolDescriptor,
   RuntimeModelGatewayPort,
 } from './runtime-types.ts'
-import { isAdminRunPurpose, isPersonalMcpAuthType } from './runtime-types.ts'
+import { canReadImages, isAdminRunPurpose, isPersonalMcpAuthType } from './runtime-types.ts'
 import { RequestError, dependencyTimeout, dependencyUnavailable, invalidRequest, stateConflict } from '../../domain/request-errors.ts'
 import { isDshBuiltinTool } from './builtin-tools.ts'
 import type { PlatformSettingsReader } from '../../domain/platform-settings.ts'
@@ -811,6 +811,7 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
           workspaceDirectory,
           attemptId: record.manifest.attempt_id,
           remoteExecution: this.configuration.remoteExecution,
+          imageReading: canReadImages(record.manifest),
           signal,
         }))
       }
@@ -1181,6 +1182,7 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
       gatewayBaseUrl: gateway.baseUrl,
       token,
       settingsPath: join(record.snapshot.attemptDirectory, 'dsh-settings.yaml'),
+      imagesHome: join(record.snapshot.attemptDirectory, ATTEMPT_IMAGES_DIRECTORY),
     }
   }
 

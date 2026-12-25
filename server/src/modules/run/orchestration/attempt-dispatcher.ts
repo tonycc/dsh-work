@@ -11,7 +11,7 @@ import { invalidRequest } from '../../../domain/request-errors.ts'
 import type { JsonObject, RunRecord } from '../run-types.ts'
 import type { AttemptBudget } from './attempt-budget.ts'
 import type { AttemptScheduler } from './attempt-scheduler.ts'
-import { removeProxiedWebFetch, removeUnsupportedWebSearch, toCapabilityReference, toRuntimeManifestSkill, toRuntimeModelRoute } from './manifest-helpers.ts'
+import { removeProxiedWebFetch, removeUnsupportedImageReading, removeUnsupportedWebSearch, toCapabilityReference, toRuntimeManifestSkill, toRuntimeModelRoute } from './manifest-helpers.ts'
 import { dshHomeProxyConfigured } from '../../runtime/dsh-home-proxy.ts'
 import type { ModelRouteSnapshot } from '../../model/model-types.ts'
 import type { KnowledgeResolution } from '../../knowledge/knowledge-provider.ts'
@@ -231,6 +231,7 @@ export class AttemptDispatcher {
     }
     const unavailableTools = [
       ...removeUnsupportedWebSearch(toolNames, route),
+      ...removeUnsupportedImageReading(toolNames, route),
       ...removeProxiedWebFetch(toolNames, toolNames.includes('web_fetch') && await dshHomeProxyConfigured()),
     ]
     // 执行隔离 2b-4：有解析文本的输入照常挂文本；装配了 bash 时另挂原始文件。二进制成果没有解析文本，

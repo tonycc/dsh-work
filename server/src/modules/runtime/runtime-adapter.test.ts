@@ -2141,7 +2141,18 @@ describe('DSH ACP Runtime Adapter', () => {
     const withVerify = structuredClone(input)
     withVerify.tools = [{ id: 'write', version: '1.0.0' }, { id: 'verify_artifact', version: '1.0.0' }]
     assert.match(renderSystemPrompt(withVerify), /交付前必须调用 verify_artifact/)
-    assert.match(renderSystemPrompt(withVerify), /renderPreview: true/)
+    // 旧快照没有 image_input：即使装配了 read_image 也不要求看图。
+    withVerify.tools.push({ id: 'read_image', version: '1.0.0' })
+    assert.doesNotMatch(renderSystemPrompt(withVerify), /renderPreview|read_image 逐页核对/)
+    withVerify.model_route = {
+      route_id: 'route-default', route_key: 'default', provider_key: 'acme-llm', provider_type: 'openai-completions',
+      model_key: 'acme-vision', base_url: 'https://llm.acme.example/v1', credential_ref_id: 'credential-acme', trust_level: 'internal', image_input: true,
+    }
+    assert.match(renderSystemPrompt(withVerify), /renderPreview: true[\s\S]*read_image 逐页核对/)
+    withVerify.tools.pop()
+    withVerify.unavailable_tools = [{ tool: 'read_image', reason: 'model_route_unsupported' }]
+    assert.doesNotMatch(renderSystemPrompt(withVerify), /renderPreview/)
+    assert.match(renderSystemPrompt(withVerify), /默认模型不能看图/)
   })
 
   it('flags assistant output truncated at the byte cap instead of presenting it as complete', async () => {

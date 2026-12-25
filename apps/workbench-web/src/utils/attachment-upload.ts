@@ -1,4 +1,7 @@
-import { ApiError } from '@dsh-work/ui-core'
+import { ApiError, REQUEST_TIMEOUT_CODE } from '@dsh-work/ui-core'
+
+/** 每条消息最多同时上传的附件数：解析容器数量有限，一次全部上传会占满排队，影响其他人。 */
+export const SESSION_UPLOAD_CONCURRENCY = 2
 
 export interface AttachmentFailure {
   name: string
@@ -23,8 +26,8 @@ export class AttachmentUploadError extends Error {
     this.uploadedFileIds = uploadedFileIds
     // 文件本身不被接受时优先给它的建议：其余文件重试能成功，这个不会。
     const causes = failures.map(failure => failure.cause).filter(cause => cause instanceof ApiError)
-    const primary = causes.find(cause => cause.status < 500) ?? causes[0]
-    this.suggestion = primary?.suggestion ?? '请检查网络后重新发送。'
+    const primary = causes.find(cause => cause.status >= 400 && cause.status < 500) ?? causes[0]
+    this.suggestion = primary && primary.code !== REQUEST_TIMEOUT_CODE ? primary.suggestion : '请检查网络后重新发送。'
     if (primary) {
       this.code = primary.code
       this.status = primary.status

@@ -380,13 +380,13 @@ describe('ModelGovernanceView', () => {
       expect(update).toHaveBeenCalledWith({ modelId: 'model-1', capabilities: ['text'] })
     })
 
-    it('添加模型时能力默认全选', async () => {
+    it('添加模型时默认选中常见能力，不含图片理解', async () => {
       vi.spyOn(adminApi, 'listProviderModelCatalog').mockResolvedValue({ modelKeys: [] })
       const create = vi.spyOn(adminApi, 'createProviderModel').mockResolvedValue(provider)
       const wrapper = await render()
       await buttonByText(wrapper, '添加模型').trigger('click')
       await flushPromises()
-      expect(wrapper.text()).toContain('默认全选')
+      expect(wrapper.text()).toContain('模型支持图片时加选“图片理解”')
       const inputs = wrapper.findAll('.catalog-field input')
       await inputs[0]!.setValue('qwen-max')
       const footer = wrapper.findAll('button').filter(item => item.text() === '添加模型')

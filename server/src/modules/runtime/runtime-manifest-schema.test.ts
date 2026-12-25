@@ -463,6 +463,25 @@ describe('Runtime Manifest Schema / compiler boundary', () => {
     assert.throws(() => compileRuntimeManifest(mismatched), /unavailable_tools.reason is invalid/)
   })
 
+  it('记录默认模型不能看图时未装配的读取图片；image_input 只接受 true', () => {
+    const unavailable = baseManifest()
+    unavailable.tools = unavailable.tools.filter(tool => tool.id !== 'read_image')
+    unavailable.unavailable_tools = [{ tool: 'read_image', reason: 'model_route_unsupported' }]
+    assertBothAccept(unavailable, 'unavailable read_image')
+    unavailable.tools.push({ id: 'read_image', version: '1.0.0' })
+    assert.throws(() => compileRuntimeManifest(unavailable), /both unavailable and assembled: read_image/)
+    const route = {
+      route_id: 'route-default', route_key: 'default', provider_key: 'acme-llm', provider_type: 'openai-completions' as const,
+      model_key: 'acme-vision', base_url: 'https://llm.acme.example/v1', credential_ref_id: 'credential-acme', trust_level: 'external' as const,
+    }
+    const vision = baseManifest()
+    vision.model_route_id = route.route_id
+    vision.model_route = { ...route, image_input: true }
+    assertBothAccept(vision, 'image input route')
+    vision.model_route = { ...route, image_input: false as never }
+    assert.throws(() => compileRuntimeManifest(vision), /model_route.image_input is invalid/)
+  })
+
   it('pins model requirements and rejects unknown, repeated or malformed declarations', () => {
     assertBothAccept({ ...baseManifest(), model_requirements: ['long-context', 'structured-output'] }, 'declared requirements')
     assertBothAccept({ ...baseManifest(), model_requirements: [] }, 'no extra requirements')
