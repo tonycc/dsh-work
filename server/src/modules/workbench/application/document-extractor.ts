@@ -41,7 +41,7 @@ function extractCsv(source: string, encoding: TextEncodingName): DocumentExtract
   let columns = 0
   let partial = false
   // Rows are counted to the end but kept only up to the limit, so a large file is not held twice.
-  readCsv(source, csvDelimiter(source), row => {
+  readCsv(source, csvDelimiter(source, encoding), row => {
     rows += 1
     columns = Math.max(columns, row.length)
     if (partial) return
@@ -62,10 +62,36 @@ function extractCsv(source: string, encoding: TextEncodingName): DocumentExtract
   return { detectedType: 'csv', text: normalizeExtractedText(`${summary}\n\n${lines.join('\n')}`), rowCount: rows }
 }
 
-/** Excel's "Unicode text" separates columns with tabs even when the file is named .csv. */
-function csvDelimiter(source: string) {
-  const header = /^[^\r\n]*/.exec(source.trimStart())![0]
-  return header.includes('\t') && !header.includes(',') ? '\t' : ','
+const DELIMITER_SAMPLE_ROWS = 20
+const DELIMITER_SAMPLE_CHARACTERS = 64 * 1024
+
+/**
+ * Excel's "Unicode text" (UTF-16) separates columns with tabs even when the file is named .csv.
+ * Tabs win when more of the first rows have one outside quotes than have a comma; otherwise commas.
+ */
+function csvDelimiter(source: string, encoding: TextEncodingName) {
+  let tabRows = 0
+  let commaRows = 0
+  let rows = 0
+  let quoted = false
+  let tab = false
+  let comma = false
+  const finishRow = () => {
+    if (tab) tabRows += 1
+    if (comma) commaRows += 1
+    if (tab || comma) rows += 1
+    tab = comma = false
+  }
+  for (let index = 0; index < source.length && index < DELIMITER_SAMPLE_CHARACTERS && rows < DELIMITER_SAMPLE_ROWS; index += 1) {
+    const character = source[index]
+    if (character === '"') quoted = !quoted
+    else if (quoted) continue
+    else if (character === '\t') tab = true
+    else if (character === ',') comma = true
+    else if (character === '\n' || character === '\r') finishRow()
+  }
+  if (rows < DELIMITER_SAMPLE_ROWS) finishRow()
+  return tabRows > commaRows || (encoding === 'UTF-16' && tabRows > 0 && tabRows === commaRows) ? '\t' : ','
 }
 
 function readCsv(source: string, delimiter: string, onRow: (row: string[]) => void) {
@@ -109,9 +135,8 @@ function decodeText(bytes: Buffer): { text: string; encoding: TextEncodingName }
   if (bytes.includes(0)) throw binaryContent()
   const utf8 = decodeStrictly('utf-8', bytes)
   if (utf8 !== null) return { text: utf8, encoding: 'UTF-8' }
-  const gb18030 = isDamagedUtf8(bytes) ? null : decodeStrictly('gb18030', bytes)
-  // Private-use and control characters mean the bytes only happened to fit the encoding.
-  if (gb18030 === null || /[\uE000-\uF8FF]|(?![\t\n\f\r])\p{Cc}/u.test(gb18030)) {
+  const gb18030 = decodeStrictly('gb18030', bytes)
+  if (gb18030 === null || !isMostlyCommonChinese(bytes) || hasReadableUtf8Line(bytes)) {
     throw extractionError('TEXT_ENCODING_UNSUPPORTED', '无法识别文件的文字编码，请另存为 UTF-8 编码后重新上传')
   }
   return { text: gb18030, encoding: 'GB18030' }
@@ -125,15 +150,37 @@ function decodeStrictly(encoding: string, bytes: Buffer) {
   }
 }
 
-/** Mostly readable UTF-8 with a few bad bytes also fits GB18030, but as gibberish. */
-function isDamagedUtf8(bytes: Buffer) {
-  let readable = 0
-  let broken = 0
-  for (const character of new TextDecoder('utf-8').decode(bytes)) {
-    if (character === '\uFFFD') broken += 1
-    else if (character >= '\u0800') readable += 1
+/**
+ * Western, Japanese and damaged UTF-8 bytes often fit GB18030 too, but as rare characters. Real
+ * Chinese text is mostly level 1 hanzi (B0–D7) and symbols (A1–A9) of GB2312. Expects bytes that
+ * already decoded as GB18030.
+ */
+function isMostlyCommonChinese(bytes: Buffer) {
+  let common = 0
+  let total = 0
+  for (let index = 0; index < bytes.length;) {
+    const lead = bytes[index]!
+    if (lead <= 0x80) { index += 1; continue }
+    const trail = bytes[index + 1]!
+    total += 1
+    if (trail >= 0xa1 && ((lead >= 0xa1 && lead <= 0xa9) || (lead >= 0xb0 && lead <= 0xd7))) common += 1
+    index += trail >= 0x30 && trail <= 0x39 ? 4 : 2
   }
-  return readable > broken
+  return common * 3 >= total * 2
+}
+
+/** A line that reads as Chinese in UTF-8 means a damaged file or one that mixes both encodings. */
+function hasReadableUtf8Line(bytes: Buffer) {
+  let wide = false
+  let broken = false
+  for (const character of new TextDecoder('utf-8').decode(bytes)) {
+    if (character === '\n') {
+      if (wide && !broken) return true
+      wide = broken = false
+    } else if (character === '\uFFFD') broken = true
+    else if (character >= '\u0800') wide = true
+  }
+  return wide && !broken
 }
 
 function encodingNote(encoding: TextEncodingName, separator: string) {

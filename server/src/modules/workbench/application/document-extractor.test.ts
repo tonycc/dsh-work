@@ -60,11 +60,36 @@ describe('document extractor', () => {
     assert.match(extractDocument('gbk.md', long).text, /^（仅含部分内容：[^\n]*读取原始文件，原始文件编码：GB18030。）/)
   })
 
+  it('chooses tabs or commas from the first rows, ignoring quoted ones', () => {
+    const utf16 = (value: string) => extractDocument('a.csv', Buffer.from(`\uFEFF${value}`, 'utf16le')).text
+    const utf8 = (value: string) => extractDocument('a.csv', Buffer.from(value)).text
+    assert.match(utf16('"名称,规格"\t数量\t金额\n甲\t2\t1,200\n'), /最大列数：3；.*\n\n名称,规格\t数量\t金额\n甲\t2\t1,200$/)
+    assert.match(utf16('甲\t1,200\n'), /最大列数：2；/)
+    assert.match(utf16('名称,数量\n甲,3\n'), /最大列数：2；/)
+    assert.match(utf16('销售明细\n名称\t数量\n甲\t3\n'), /最大列数：2；/)
+    assert.match(utf8('\t数量\n甲\t3\n'), /最大列数：2\n\n\t数量\n甲\t3$/)
+    assert.match(utf8('报表\t2026\n"甲,乙",3\n'), /最大列数：2\n\n报表 2026\n甲,乙\t3$/)
+    // 部分系统导出时在编号后加制表符，防止 Excel 转成科学计数。
+    assert.match(utf8('编号,名称\n001\t,甲\n002\t,乙\n'), /最大列数：2\n\n编号\t名称\n001 \t甲/)
+  })
+
   it('reports damaged or unknown text instead of returning gibberish', () => {
-    const damaged = Buffer.concat([Buffer.from('名称,数量\n物料甲,3\n'), Buffer.from([0xff])])
-    const damagedInside = Buffer.concat([Buffer.from('名称,数量\n物料'), Buffer.from([0xe7, 0x94]), Buffer.from(',3个\n')])
-    for (const bytes of [damaged, damagedInside, Buffer.from([0x61, 0xff, 0x62]), Buffer.from([0xc3, 0xfb, 0x01])]) {
-      assert.throws(() => extractDocument('a.csv', bytes), errorWithCode('TEXT_ENCODING_UNSUPPORTED'))
+    const utf8 = (value: string) => Buffer.from(value)
+    const latin1 = (value: string) => Buffer.from(value, 'latin1')
+    const gbkRow = Buffer.from('cefac1cfbcd72c330a', 'hex')
+    const cases: Record<string, Buffer> = {
+      'UTF-8 with a bad last byte': Buffer.concat([utf8('名称,数量\n物料甲,3\n'), Buffer.from([0xff])]),
+      'UTF-8 with a cut character': Buffer.concat([utf8('名称,数量\n物料'), Buffer.from([0xe7, 0x94]), utf8(',3个\n')]),
+      'English UTF-8 with a cut character': Buffer.concat([utf8('item,count\n'.repeat(50)), Buffer.from([0xe4, 0xb8])]),
+      'Latin-1 name': latin1('Müller,Berlin\n'),
+      'Latin-1 unit': latin1('25°C\n'),
+      'Shift-JIS': Buffer.from('96bc914f2c909497ca0a', 'hex'),
+      'Big5': Buffer.from('a657bad92cbcc6b6710a', 'hex'),
+      'UTF-8 header before GBK rows': Buffer.concat([utf8('名称,数量\n'), ...Array<Buffer>(20).fill(gbkRow)]),
+      'stray byte': Buffer.from([0x61, 0xff, 0x62]),
+    }
+    for (const [name, bytes] of Object.entries(cases)) {
+      assert.throws(() => extractDocument('a.csv', bytes), errorWithCode('TEXT_ENCODING_UNSUPPORTED'), name)
     }
     assert.throws(() => extractDocument('改名.csv', Buffer.from([0x50, 0x4b, 3, 4, 20, 0, 0, 0])), errorWithCode('TEXT_BINARY_CONTENT'))
   })
