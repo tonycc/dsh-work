@@ -40,7 +40,7 @@ describe('useRunActions', () => {
     const { actions, onRetried, store } = setup()
     vi.spyOn(store, 'retryTask').mockResolvedValue(run({ id: 'run-2' }))
     await expect(actions.retryRun()).resolves.toBe(true)
-    expect(onRetried).toHaveBeenCalledWith(expect.objectContaining({ id: 'run-2' }))
+    expect(onRetried).toHaveBeenCalledWith(expect.objectContaining({ id: 'run-2' }), expect.objectContaining({ id: 'run-1' }))
   })
 
   it('fails closed without write permission', async () => {

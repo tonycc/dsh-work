@@ -360,7 +360,9 @@ const {
   removeReferencedArtifact,
 } = useRunActions(task, {
   canOperate: canOperateRun,
-  onRetried: async next => { await router.replace(conversationPath(next.id)) },
+  onRetried: async (next, previous) => {
+    if (routeTargetId.value === previous.id) await router.replace(conversationPath(next.id))
+  },
 })
 // 模板里内联 .map 每次渲染都会给成果卡片一个新数组；缓存成 computed。
 const referencedArtifactFileIds = computed(() => referencedArtifacts.value.map(item => item.fileId))
@@ -500,7 +502,9 @@ async function refreshTaskConversation() {
   const sessionId = sessionThread.value?.sessionId
   if (!sessionId) return
   try {
-    sessionThread.value = await taskStore.loadSessionThread(sessionId)
+    const refreshed = await taskStore.loadSessionThread(sessionId)
+    if (sessionThread.value?.sessionId !== sessionId) return
+    sessionThread.value = refreshed
     await nextTick(() => scrollToBottom())
   } catch {
     ElMessage.warning('已发送，但对话刷新失败，请稍后手动刷新。')
@@ -518,6 +522,7 @@ async function submitTaskConversation(
   sessionId: string,
   payload: { prompt: string; files: File[]; mentions?: string[]; confirm?: () => void },
 ) {
+  const stillHere = trackTarget()
   const title = conversationTask.value?.title ?? sessionThread.value?.title ?? ''
   const toAgent = Boolean(taskThreadAgentId.value)
     && splitMentions(payload.mentions).agentMemberIds.includes(taskThreadAgentId.value!)
@@ -538,13 +543,14 @@ async function submitTaskConversation(
         }
         if (!(await taskDetail.start(payload.prompt))) return
       } else {
+        const references = referencedArtifacts.value.map(item => item.fileId)
         const createdRun = await taskStore.startRunWithSessionFiles(sessionId, {
           prompt: payload.prompt,
           attachments: payload.files,
-          referencedFileIds: referencedArtifacts.value.map(item => item.fileId),
+          referencedFileIds: references,
           workspaceAgentMemberId: taskThreadAgentId.value,
         })
-        referencedArtifacts.value = []
+        references.forEach(removeReferencedArtifact)
         taskStore.subscribe(createdRun.id)
       }
     } else {
@@ -562,7 +568,7 @@ async function submitTaskConversation(
       await taskStore.postSessionMessage(sessionId, payload.prompt)
     }
     payload.confirm?.()
-    await refreshTaskConversation()
+    if (stillHere()) await refreshTaskConversation()
   } catch (error) {
     notifyActionFailure('发送', `任务“${title}”`, error, '检查输入后重试；已有对话内容不会丢失。')
   }
@@ -594,10 +600,21 @@ async function askContinueIntent(choice: ContinueChoice): Promise<'primary' | 'm
   }
 }
 
+/**
+ * 发送可能要数十秒（上传附件），期间员工可以打开别的对话：完成后只有仍停留在发送时的页面，
+ * 才跳转、刷新或滚动；`task`、`sessionThread` 此时可能已是另一段对话。
+ */
+function trackTarget() {
+  const target = routeTargetId.value
+  return () => routeTargetId.value === target
+}
+
 async function submitFollowUp(payload: { prompt: string; files: File[]; workspaceId: string; mentions: string[]; confirm?: () => void }) {
   // TW-10 防线：身份未知不允许发言或触发执行，不能只靠模板不渲染
   // composer——函数本身也要 fail-closed。服务端写轨仍是最终裁决。
-  if (!task.value || workspaceArchived.value || isRunViewer.value) return
+  const current = task.value
+  if (!current || workspaceArchived.value || isRunViewer.value) return
+  const stillHere = trackTarget()
   // 任务线程识别完成前不把回复当讨论消息发送：那会静默不触发承接 Agent。
   if (isTeamSession.value && (projectTaskLoading.value || projectTaskError.value)) {
     ElMessage.warning(projectTaskError.value
@@ -615,10 +632,10 @@ async function submitFollowUp(payload: { prompt: string; files: File[]; workspac
         ElMessage.warning('带附件或引用成果的消息需要 @Agent 发起执行；纯讨论消息不支持附件。')
         return
       }
-      await taskStore.postSessionMessage(task.value.sessionId, payload.prompt, mentionedUserIds)
+      await taskStore.postSessionMessage(current.sessionId, payload.prompt, mentionedUserIds)
       payload.confirm?.()
       try {
-        await taskStore.refreshRun(task.value.id)
+        await taskStore.refreshRun(current.id)
         ElMessage.success('讨论消息已发送，如需 Agent 处理请 @ 对应成员')
       } catch {
         ElMessage.warning('讨论消息已发送，但对话状态刷新失败，请稍后手动刷新。')
@@ -627,9 +644,9 @@ async function submitFollowUp(payload: { prompt: string; files: File[]; workspac
       const choice = continueChoice({
         prompt: payload.prompt,
         hasAttachments: payload.files.length > 0 || referencedArtifacts.value.length > 0,
-        status: task.value.status,
+        status: current.status,
         canRetry: canRetry.value,
-        artifacts: task.value.result.artifacts,
+        artifacts: current.result.artifacts,
       })
       if (choice) {
         const decision = await askContinueIntent(choice)
@@ -640,20 +657,22 @@ async function submitFollowUp(payload: { prompt: string; files: File[]; workspac
         }
         if (decision === 'primary' && choice.kind === 'revise') referencedArtifacts.value = [...choice.artifacts]
       }
+      const references = referencedArtifacts.value.map(item => item.fileId)
       const nextTask = await taskStore.sendMessage(
-        task.value.id, payload.prompt, payload.files, mentionedMemberId,
-        referencedArtifacts.value.map(item => item.fileId),
-        mentionedUserIds,
+        current.id, payload.prompt, payload.files, mentionedMemberId, references, mentionedUserIds,
       )
-      referencedArtifacts.value = []
-      if (nextTask) await router.replace(conversationPath(nextTask.id))
+      references.forEach(removeReferencedArtifact)
+      const here = stillHere()
+      if (here && nextTask) await router.replace(conversationPath(nextTask.id))
       payload.confirm?.()
+      if (here) await nextTick(() => scrollToBottom())
+      return
     }
-    await nextTick(() => scrollToBottom())
+    if (stillHere()) await nextTick(() => scrollToBottom())
   } catch (error) {
     // 被拦截的消息要刷新才看得到；输入框和附件不清空，员工删掉密钥后可直接重发。
-    if ((error as { code?: string }).code === 'DATA_POLICY_BLOCKED') await taskStore.loadTask(task.value.id).catch(() => undefined)
-    notifyActionFailure('发送消息', `对话“${task.value.title}”`, error, '检查输入和附件后重试；已有对话内容不会丢失。')
+    if ((error as { code?: string }).code === 'DATA_POLICY_BLOCKED') await taskStore.loadTask(current.id).catch(() => undefined)
+    notifyActionFailure('发送消息', `对话“${current.title}”`, error, '检查输入和附件后重试；已有对话内容不会丢失。')
   }
 }
 
@@ -668,6 +687,7 @@ async function answerQuestions(prompt: string) {
 async function submitSessionMessage(payload: { prompt: string; files: File[]; workspaceId: string; mentions: string[]; confirm?: () => void }) {
   const thread = sessionThread.value
   if (!thread || !canWriteSession.value) return
+  const stillHere = trackTarget()
   if (inTaskConversation.value) {
     if (projectTaskLoading.value || projectTaskError.value) {
       ElMessage.warning(projectTaskError.value ? '任务信息读取失败，请先重试读取' : '正在读取任务信息，请稍候再发送')
@@ -695,7 +715,7 @@ async function submitSessionMessage(payload: { prompt: string; files: File[]; wo
         mentionedUserIds,
       })
       taskStore.subscribe(createdRun.id)
-      await router.replace(conversationPath(createdRun.id))
+      if (stillHere()) await router.replace(conversationPath(createdRun.id))
       payload.confirm?.()
       return
     }
@@ -706,7 +726,9 @@ async function submitSessionMessage(payload: { prompt: string; files: File[]; wo
     await taskStore.postSessionMessage(thread.sessionId, payload.prompt, mentionedUserIds)
     payload.confirm?.()
     try {
-      sessionThread.value = await taskStore.loadSessionThread(thread.sessionId)
+      const refreshed = await taskStore.loadSessionThread(thread.sessionId)
+      if (!stillHere()) return
+      sessionThread.value = refreshed
       await nextTick(() => scrollToBottom())
     } catch {
       ElMessage.warning('讨论消息已发送，但会话刷新失败，请稍后手动刷新。')
