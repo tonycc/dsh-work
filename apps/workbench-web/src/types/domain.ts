@@ -1008,6 +1008,7 @@ export interface WorkbenchAgent {
   examplePrompts: string[]
   /** 当前启用版本开启了“可创建 Skill”（功能规则 5.6）；旧服务端缺省。 */
   canCreateSkills?: boolean
+  canRecommendAgents?: boolean
 }
 
 export interface WorkbenchSkill {

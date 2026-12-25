@@ -29,6 +29,8 @@ export interface WorkbenchAgentDefinition {
   examplePrompts: string[]
   /** 当前启用版本开启了“可创建 Skill”：Skill 广场的“创建 Skill”入口据此找到 Skill 创建专家（功能规则 5.6）。 */
   canCreateSkills: boolean
+  /** 开启推荐的 AI 同事会把创建 Skill 转给专门的同事，“创建 Skill”入口据此避开它。 */
+  canRecommendAgents: boolean
 }
 
 /** 工作台 Agent 加上解析运行版本需要的当前版本信息（不对外返回）。 */
@@ -72,6 +74,7 @@ export async function listWorkbenchAgentEntries(
            av.agent_spec #>> '{catalog,welcomeMessage}' as "welcomeMessage",
            av.version, av.agent_spec #> '{catalog,examplePrompts}' as "examplePrompts",
            coalesce((av.agent_spec #>> '{capabilities,skillCreation}')::boolean, false) as "canCreateSkills",
+           coalesce((av.agent_spec #>> '{capabilities,agentRecommendation}')::boolean, false) as "canRecommendAgents",
            av.id as "activeVersionId", av.agent_spec -> 'capabilities' as "capabilities"
       from agents a
       join agent_versions av on av.tenant_id = a.tenant_id and av.id = a.active_version_id
