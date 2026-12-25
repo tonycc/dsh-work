@@ -19,6 +19,7 @@ import {
 } from './artifact-text-preview.ts'
 import { notFound, stateConflict } from '../../../domain/request-errors.ts'
 import type { ContextMessage, MessagePosition, StoredConversationSummary } from '../../../domain/conversation-context.ts'
+import { RECONCILED_RECEIPT_KEY } from '../../task/task-types.ts'
 import { recordMentionNotifications } from '../../notification/user-notification-writer.ts'
 import { stripCitationFooters } from '../../../domain/citation-footer.ts'
 import { formatHourMinuteZh, formatMonthDayTimeZh } from '../../../domain/date-format.ts'
@@ -1306,14 +1307,23 @@ export class PostgresConversationRepository {
     return row ? (await this.mapTasks([row], userId, { skipResultEvidence: options.justAccepted === true }))[0] ?? null : null
   }
 
-  /** A retry must not repeat an external action that is unreconciled or reconciled as already applied. */
+  /** 管理员核对为已生效的平台写操作（`task_operations`）。 */
+  private reconciledAsAppliedSql() {
+    return this.database`(status = 'completed' and receipt->>${RECONCILED_RECEIPT_KEY} = 'true')`
+  }
+
+  /**
+   * A retry must not repeat an external action that is unreconciled or reconciled as already applied.
+   * 只在 Run 已失败或取消时调用：此时仍为 `accepted` 的写入可能还在落库，也可能随进程中断丢了结果，效果同样未知。
+   */
   async hasUnresolvedExternalEffects(runId: string, attemptId: string): Promise<boolean> {
     const [row] = await this.database<{ pending: boolean }[]>`
       select (
         exists (
           select 1 from task_operations
            where tenant_id = ${tenantId} and run_id = ${runId}
-             and attempt_id = ${attemptId} and status = 'unknown'
+             and attempt_id = ${attemptId}
+             and (status in ('accepted', 'unknown') or ${this.reconciledAsAppliedSql()})
         ) or exists (
           select 1 from mcp_invocation_audits
            where tenant_id = ${tenantId} and run_id = ${runId}
@@ -1926,12 +1936,17 @@ export class PostgresConversationRepository {
         ), '[]'::jsonb) as "toolAudits",
         coalesce((
           select jsonb_agg(to_jsonb(op)) from (
-            select 'unknown'::text as kind, id, action_ref as "actionRef",
-                   run_id as "runId", attempt_id as "attemptId"
+            select case when status = 'completed' then 'applied'::text else 'unknown'::text end as kind,
+                   id, action_ref as "actionRef", run_id as "runId", attempt_id as "attemptId"
               from task_operations
              where ${evidenceRunIds.length > 0 && evidenceAttemptIds.length > 0}
                and tenant_id = ${tenantId} and run_id = any(${evidenceRunIds}::text[])
-               and attempt_id = any(${evidenceAttemptIds}::text[]) and status = 'unknown'
+               and attempt_id = any(${evidenceAttemptIds}::text[])
+               and (status = 'unknown' or ${this.reconciledAsAppliedSql()}
+                 -- 执行中的写入本来就是 accepted，只有 Run 已失败或取消时才算效果未知。
+                 or (status = 'accepted' and exists (
+                   select 1 from runs where runs.tenant_id = task_operations.tenant_id
+                      and runs.id = task_operations.run_id and runs.status in ('failed', 'cancelled'))))
             union all
             select case when resolved_result is null then 'unknown'::text else 'applied'::text end as kind,
                    id, concat('MCP ', capability_name, ' (', connector_id, ')') as "actionRef",

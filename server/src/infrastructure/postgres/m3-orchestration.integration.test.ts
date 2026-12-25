@@ -1212,6 +1212,86 @@ test('unknown MCP effect appears in every result projection and blocks generic r
   assert.equal(completedOutcomes.get(completed.id), 'unverified')
 })
 
+test('platform write effect blocks generic retry until reconciled as not applied', async () => {
+  const start = async (prompt: string) => {
+    const session = await orchestration.createSession({ userId: 'U00001', title: '平台写操作重试门禁' })
+    const created = await orchestration.startRun({ userId: 'U00001', sessionId: session.id, prompt, idempotencyKey: randomUUID() })
+    assert.ok(created)
+    return created.id
+  }
+  const register = async (runId: string) => {
+    const run = await runs.getRun('tenant-dsh-work', runId)
+    assert.ok(run?.currentAttemptId)
+    const { operation } = await tasks.acceptOperation({
+      tenantId: 'tenant-dsh-work', taskId: run.taskId, runId, attemptId: run.currentAttemptId,
+      operationKey: `tool:${runId}`, actionType: 'platform-tool-write', actionRef: 'project_task_create',
+      parameterDigest: taskOperationParameterDigest({ runId }), receipt: { callId: 'call-1' },
+    })
+    return operation
+  }
+  const settle = (operationId: string, status: 'completed' | 'unknown', receipt: Record<string, string>) =>
+    tasks.resolveOperation({ tenantId: 'tenant-dsh-work', operationId, status, receipt })
+  const reconcile = async (operation: { id: string; taskId: string }, body: Record<string, unknown>) => {
+    const response = await fetch(`${apiBaseUrl}/api/admin/v1/task-executions/${operation.taskId}/operations/${operation.id}/resolve`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    })
+    assert.equal(response.status, 200)
+  }
+  const effects = async (runId: string) => {
+    const task = await conversations.getTask(runId, 'U00001')
+    return task?.result.pendingItems.map(item => item.kind).filter(kind => kind.startsWith('external_effect_'))
+  }
+  const failedPrompt = '超时中断保留部分回答'
+
+  // 取消时写入仍在处理：执行中不提示，取消后按效果未知拦截；直接核对为已生效后继续拦截。
+  const cancelled = await start('等待取消')
+  await waitForTask(cancelled, 'running')
+  const inFlight = await register(cancelled)
+  assert.deepEqual(await effects(cancelled), [])
+  await orchestration.cancel(cancelled, 'U00001')
+  await waitForTask(cancelled, 'cancelled')
+  assert.deepEqual(await effects(cancelled), ['external_effect_unknown'])
+  await assert.rejects(orchestration.retry(cancelled, 'U00001'), /外部操作结果可能未确定/)
+  await reconcile(inFlight, { status: 'completed', receipt: { note: '已落库' } })
+  // 同一核对结果重复提交仍是幂等的。
+  await reconcile(inFlight, { status: 'completed', receipt: { note: '已落库' } })
+  assert.deepEqual(await effects(cancelled), ['external_effect_applied'])
+  await assert.rejects(orchestration.retry(cancelled, 'U00001'), /已确认生效/)
+
+  const applied = await start(failedPrompt)
+  await waitForTask(applied, 'failed')
+  const appliedOperation = await register(applied)
+  await settle(appliedOperation.id, 'unknown', { reason: 'timeout' })
+  await assert.rejects(orchestration.retry(applied, 'U00001'), /外部操作结果可能未确定/)
+  await reconcile(appliedOperation, { status: 'completed', receipt: { reconciled: 'false' } })
+  assert.deepEqual(await effects(applied), ['external_effect_applied'])
+  assert.equal((await conversations.getTask(applied, 'U00001'))?.result.error?.retryable, false)
+  await assert.rejects(orchestration.retry(applied, 'U00001'), /已确认生效/)
+
+  // 核对为未生效，或工具自己正常写完后运行才失败：可以重试。
+  const notApplied = await start(failedPrompt)
+  await waitForTask(notApplied, 'failed')
+  const notAppliedOperation = await register(notApplied)
+  await settle(notAppliedOperation.id, 'unknown', { reason: 'timeout' })
+  await reconcile(notAppliedOperation, { status: 'failed', receipt: { note: '未落库' }, errorCode: 'NOT_EXECUTED' })
+  const finished = await start(failedPrompt)
+  await waitForTask(finished, 'failed')
+  await settle((await register(finished)).id, 'completed', { result: 'ok' })
+  assert.equal((await register(notApplied)).id, notAppliedOperation.id, '同一 Attempt 内不重新登记')
+  for (const runId of [notApplied, finished]) {
+    assert.deepEqual(await effects(runId), [])
+    await orchestration.retry(runId, 'U00001')
+    await waitForTask(runId, 'succeeded')
+  }
+  // 重试中参数相同的写入：确认未生效的重新执行并保留旧记录，已完成的只返回原回执。
+  const reaccepted = await register(notApplied)
+  assert.notEqual(reaccepted.id, notAppliedOperation.id)
+  assert.equal(reaccepted.status, 'accepted')
+  assert.equal((await tasks.getOperation('tenant-dsh-work', notAppliedOperation.id))?.status, 'failed')
+  assert.equal((await register(notApplied)).id, reaccepted.id)
+  assert.equal((await register(finished)).status, 'completed')
+})
+
 test('MCP Attempt cannot retry until its invocation audit is finalized', async () => {
   const session = await orchestration.createSession({ userId: 'U00001', title: 'MCP 撤权审计竞态' })
   const created = await orchestration.startRun({
