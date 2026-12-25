@@ -1,5 +1,8 @@
 import { ApiError, REQUEST_TIMEOUT_CODE } from '@dsh-work/ui-core'
 
+/** 每条消息最多同时上传的附件数：解析容器数量有限，一次全部上传会占满排队，影响其他人。 */
+export const SESSION_UPLOAD_CONCURRENCY = 2
+
 export interface AttachmentFailure {
   name: string
   cause: unknown

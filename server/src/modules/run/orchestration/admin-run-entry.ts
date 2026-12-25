@@ -152,6 +152,7 @@ export class AdminRunEntry implements AdminRunLauncher {
       manifest.tools = [...new Set(testCatalog.flatMap(skill => skill.tools))].map(toCapabilityReference).concat({ id: 'activate_skill', version: '1.0.0' })
     }
     manifest.budget = await this.budget.manifest(run, manifest.limits)
-    await this.dispatcher.submit(run, manifest, route)
+    // Skill 可声明 read_image：与员工运行一样按当前默认模型决定是否装配。
+    await this.dispatcher.submit(run, alignImageReading(manifest, route), route)
   }
 }

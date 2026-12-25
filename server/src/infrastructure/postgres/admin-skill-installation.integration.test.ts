@@ -653,6 +653,14 @@ test('one confirmed plan atomically installs, tests and publishes same-source Sk
     where root.skill_id = ${rootId} and root.status = 'draft'`
   assert.equal(lockedDependency?.status, 'published')
   assert.equal((await skills.testSkill({ skillId: rootId, actor })).status, 'passed')
+
+  // Skill 声明了 read_image，而默认模型没有标注“图片理解”：首次测试就不装配并说明原因，不只在重试时处理。
+  const withImages = resolved.map(skill => ({ ...skill, tools: [...skill.tools, 'read_image@1.0.0'] }))
+  const imageTest = await service.testPackage(actor, withImages.find(skill => skill.name === 'grilling')!, 'verify')
+  const [tested] = await database.client<{ manifest: { tools: { id: string }[]; unavailable_tools?: unknown } }[]>`
+    select manifest from run_attempts where run_id = ${imageTest.runId}`
+  assert.equal(tested!.manifest.tools.some(tool => tool.id === 'read_image'), false)
+  assert.deepEqual(tested!.manifest.unavailable_tools, [{ tool: 'read_image', reason: 'model_route_unsupported' }])
 })
 test('cancellation blocks confirmation, retries keep Run identity, and permission is rechecked', { skip: real }, async () => {
   const cancelled = await send('[hang] https://example.org/skill.zip')

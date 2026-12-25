@@ -51,13 +51,14 @@ describe('每 Attempt patch 生成器（模型路由方案 4.4）', () => {
       const settingsPath = join(directory, 'settings.yaml')
       const prepared = await prepareAttemptProcess(base, {
         connections: [],
-        modelRoute: { route: deepSeekRoute, gatewayBaseUrl: 'http://127.0.0.1:48123', token: 'attempt-token-value', settingsPath },
+        modelRoute: { route: deepSeekRoute, gatewayBaseUrl: 'http://127.0.0.1:48123', token: 'attempt-token-value', settingsPath, imagesHome: join(directory, 'images') },
       }, patchPath)
       const content = await readFile(patchPath, 'utf8')
       const entries = parse(content) as PatchEntry[]
       const byId = new Map(entries.map(entry => [entry.id, entry]))
 
       assert.deepEqual(byId.get('settings')?.config, { path: settingsPath })
+      assert.deepEqual(byId.get('attachment-local')?.config, { dshHome: join(directory, 'images') })
       const routeName = dshRouteName('deepseek-official')
       assert.equal(routeName, 'dshw-deepseek-official')
       const providers = (byId.get('llm-pi-ai')?.config as { providers: Record<string, Record<string, unknown>> }).providers
@@ -109,7 +110,7 @@ describe('每 Attempt patch 生成器（模型路由方案 4.4）', () => {
           route: { ...deepSeekRoute, provider_key: 'acme-llm', base_url: 'https://llm.acme.example/v1', model_key: 'acme-large' },
           gatewayBaseUrl: 'http://127.0.0.1:48123/',
           token: 't',
-          settingsPath: join(directory, 'settings.yaml'),
+          settingsPath: join(directory, 'settings.yaml'), imagesHome: join(directory, 'images'),
         },
       }, patchPath)
       const entries = parse(await readFile(patchPath, 'utf8')) as PatchEntry[]
@@ -125,7 +126,7 @@ describe('每 Attempt patch 生成器（模型路由方案 4.4）', () => {
       for (const route of [deepSeekRoute, { ...deepSeekRoute, provider_key: 'acme-llm', base_url: 'https://llm.acme.example/v1' }]) {
         await prepareAttemptProcess(base, {
           connections: [],
-          modelRoute: { route: { ...route, image_input: true }, gatewayBaseUrl: 'http://127.0.0.1:1', token: 't', settingsPath: join(directory, 's.yaml') },
+          modelRoute: { route: { ...route, image_input: true }, gatewayBaseUrl: 'http://127.0.0.1:1', token: 't', settingsPath: join(directory, 's.yaml'), imagesHome: join(directory, 'images') },
         }, patchPath)
         const entries = parse(await readFile(patchPath, 'utf8')) as PatchEntry[]
         const providers = (entries.find(entry => entry.id === 'llm-pi-ai')?.config as { providers: Record<string, { models: { input?: string[] }[] }> }).providers
@@ -139,7 +140,7 @@ describe('每 Attempt patch 生成器（模型路由方案 4.4）', () => {
       const patchPath = join(directory, 'attempt.patch.yml')
       const prepared = await prepareAttemptProcess(base, {
         connections: [mcpConnection],
-        modelRoute: { route: deepSeekRoute, gatewayBaseUrl: 'http://127.0.0.1:1', token: 't', settingsPath: join(directory, 's.yaml') },
+        modelRoute: { route: deepSeekRoute, gatewayBaseUrl: 'http://127.0.0.1:1', token: 't', settingsPath: join(directory, 's.yaml'), imagesHome: join(directory, 'images') },
       }, patchPath)
       const content = await readFile(patchPath, 'utf8')
       const entries = parse(content) as PatchEntry[]
@@ -200,7 +201,7 @@ describe('每 Attempt patch 生成器（模型路由方案 4.4）', () => {
       await assert.rejects(
         prepareAttemptProcess({ ...base, args: ['legacy.js'] }, {
           connections: [],
-          modelRoute: { route: deepSeekRoute, gatewayBaseUrl: 'http://127.0.0.1:1', token: 't', settingsPath: join(directory, 's.yaml') },
+          modelRoute: { route: deepSeekRoute, gatewayBaseUrl: 'http://127.0.0.1:1', token: 't', settingsPath: join(directory, 's.yaml'), imagesHome: join(directory, 'images') },
         }, join(directory, 'p.yml')),
         /不支持平台模型路由/,
       )
@@ -212,7 +213,7 @@ describe('每 Attempt patch 生成器（模型路由方案 4.4）', () => {
       await assert.rejects(
         prepareAttemptProcess(base, {
           connections: [],
-          modelRoute: { route: deepSeekRoute, gatewayBaseUrl: 'file:///tmp/gw', token: 't', settingsPath: join(directory, 's.yaml') },
+          modelRoute: { route: deepSeekRoute, gatewayBaseUrl: 'file:///tmp/gw', token: 't', settingsPath: join(directory, 's.yaml'), imagesHome: join(directory, 'images') },
         }, join(directory, 'p.yml')),
         /模型网关地址无效/,
       )

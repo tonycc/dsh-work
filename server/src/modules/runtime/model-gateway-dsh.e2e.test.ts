@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -10,6 +11,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 
 import { DataProtectionService, MemoryDataProtectionStore } from '../data-protection/data-protection-service.ts'
 import { DshAcpRuntimeAdapter } from './dsh-acp-runtime-adapter.ts'
+import { safeSegment } from './dsh-prompt-rendering.ts'
 import { preflightDshRuntime, resolveDshRuntimeInstallation } from './dsh-runtime-installation.ts'
 import type { RuntimeManifest, RuntimeModelRoute } from './runtime-types.ts'
 import { ModelGateway } from '../model-gateway/model-gateway.ts'
@@ -47,6 +49,7 @@ describe('受控 DSH 经平台模型网关执行（MR-S2 P1）', { skip, timeout
   let silenceLimitMs = 120_000
   const requests: UpstreamRequest[] = []
   const upstreamBodies: string[] = []
+  let imageStoredDuringRun = false
   let gateway: ModelGateway
   let log: MemoryModelGatewayRequestLog
   let adapter: DshAcpRuntimeAdapter
@@ -174,6 +177,7 @@ describe('受控 DSH 经平台模型网关执行（MR-S2 P1）', { skip, timeout
     const toolResults = (parsed.messages ?? []).filter(message => message.role === 'tool').length
     const searching = behaviour === 'search-then-answer' && toolResults === 0
     const readingImage = behaviour === 'read-image-then-answer' && toolResults === 0
+    if (body.includes('data:image/')) imageStoredDuringRun = existsSync(join(imageAttempt(), 'images', 'attachments', 'v1'))
     if (readingImage) await placeImage()
     const delta = readingImage
       ? { role: 'assistant', content: null, tool_calls: [{ index: 0, id: 'call_image', type: 'function', function: { name: 'read_image', arguments: JSON.stringify({ file_path: 'work/page-1.png' }) } }] }
@@ -192,6 +196,8 @@ describe('受控 DSH 经平台模型网关执行（MR-S2 P1）', { skip, timeout
     chunk([], { usage: { prompt_tokens: 120, completion_tokens: 8, total_tokens: 128, prompt_tokens_details: { cached_tokens: 64 } } })
     response.end('data: [DONE]\n\n')
   }
+
+  const imageAttempt = () => join(root, 'attempts', ...['tenant-p1', 'run-p1-image-true', 'run-p1-image-true-attempt'].map(safeSegment))
 
   /** 把一张 PNG 放进正在执行的 Attempt 工作区，相当于 verify_artifact 渲染出的预览图。 */
   async function placeImage() {
@@ -347,6 +353,12 @@ describe('受控 DSH 经平台模型网关执行（MR-S2 P1）', { skip, timeout
       assert.equal(upstreamBodies.at(-1)?.includes('data:image/'), imageInput, upstreamBodies.at(-1)?.slice(-1500))
       assert.equal(upstreamBodies.at(-1)?.includes('does not declare image input'), !imageInput)
     }
+    // 看过的图片不留在共享 DSH_HOME，也随 Attempt 工作区删除。
+    assert.equal(existsSync(join(root, 'dsh-home', 'attachments')), false)
+    assert.equal(imageStoredDuringRun, true, '图片写入 Attempt 目录')
+    const attempt = imageAttempt()
+    assert.equal(existsSync(join(attempt, 'manifest.json')), true)
+    assert.equal(existsSync(join(attempt, 'images')), false)
   })
 
   it('工具目录探测与 MCP 连接检查不发出模型请求', async () => {

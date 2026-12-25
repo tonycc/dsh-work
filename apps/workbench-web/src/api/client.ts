@@ -68,6 +68,7 @@ import type {
   KnowledgeStatus,
   SessionKnowledgeBase,
 } from '../types/knowledge'
+import { SESSION_UPLOAD_CONCURRENCY } from '../utils/attachment-upload'
 
 export const baseUrl = import.meta.env.VITE_WORKBENCH_API_BASE_URL ?? '/api/workbench/v1'
 
@@ -307,7 +308,7 @@ export const workbenchApi = {
         'Content-Type': file.type || 'application/octet-stream',
         'X-File-Name': encodeURIComponent(file.name),
       },
-      body: file, timeoutMs: uploadTimeoutMs(file),
+      body: file, timeoutMs: uploadTimeoutMs(file, SESSION_UPLOAD_CONCURRENCY),
     },
   ),
   deleteSessionFile: (sessionId: string, fileId: string) =>

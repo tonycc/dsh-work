@@ -628,8 +628,8 @@ describe('workbench API client', () => {
       const file = new File([new Uint8Array(1_000_000)], 'a.pdf', { type: 'application/pdf' })
       let failure: unknown
       const pending = workbenchApi.uploadSessionFile('session-1', file).catch((cause: unknown) => { failure = cause })
-      // 5 分钟加 1 MB 的 10 秒传输时间。
-      await vi.advanceTimersByTimeAsync(309_000)
+      // 5 分钟加 1 MB 的 20 秒传输时间（可能有 2 个附件同时上传）。
+      await vi.advanceTimersByTimeAsync(319_000)
       expect(failure).toBeUndefined()
       await vi.advanceTimersByTimeAsync(1_000)
       await pending

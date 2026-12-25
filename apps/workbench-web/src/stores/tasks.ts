@@ -4,7 +4,7 @@ import { defineStore } from 'pinia'
 
 import { workbenchApi } from '../api/client'
 import type { RunStatus, TaskRun } from '../types/domain'
-import { AttachmentUploadError, leavesEmptySession, type AttachmentFailure } from '@/utils/attachment-upload'
+import { AttachmentUploadError, SESSION_UPLOAD_CONCURRENCY, leavesEmptySession, type AttachmentFailure } from '@/utils/attachment-upload'
 import { isMissingResource } from '@/utils/missing-resource'
 import { runAgentName } from '@/utils/run-agent-name'
 import { settleInOrder } from '@/utils/settle-in-order'
@@ -230,8 +230,7 @@ export const useTaskStore = defineStore('tasks', () => {
 
   async function uploadSessionFiles(sessionId: string, attachments: File[]) {
     const current = generation
-    // 每条消息最多同时上传 2 个：解析容器数量有限，一次全部上传会占满排队，影响其他人。
-    const results = await settleInOrder(attachments, 2, file => workbenchApi.uploadSessionFile(sessionId, file))
+    const results = await settleInOrder(attachments, SESSION_UPLOAD_CONCURRENCY, file => workbenchApi.uploadSessionFile(sessionId, file))
     requireGeneration(current)
     const fileIds: string[] = []
     const failures: AttachmentFailure[] = []

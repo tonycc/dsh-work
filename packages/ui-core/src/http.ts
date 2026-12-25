@@ -60,9 +60,9 @@ export const REQUEST_TIMEOUT_CODE = 'REQUEST_TIMEOUT'
 
 export type ApiRequestInit = RequestInit & { timeoutMs?: number }
 
-/** 上传时限：服务端排队、解析与识别最长约 4 分钟，留到 5 分钟，再按 100 KB/s 加上传输时间。 */
-export function uploadTimeoutMs(file: Blob): number {
-  return 5 * 60_000 + Math.ceil(file.size / 100)
+/** 上传时限：服务端排队、解析与识别最长约 4 分钟，留到 5 分钟，再按总带宽 100 KB/s 加上传输时间；`concurrent` 为同时上传的文件数。 */
+export function uploadTimeoutMs(file: Blob, concurrent = 1): number {
+  return 5 * 60_000 + Math.ceil(file.size * concurrent / 100)
 }
 
 /** 失败请求的方法、路径（不含基础地址与查询参数）与耗时，随接口失败上报（错误记录定位优化 EL1）。 */

@@ -17,7 +17,7 @@ import { assertRealWorkspaceDirectory } from '../../infrastructure/storage/works
 import type { ContainerCommand, ContainerCommandResult } from './execution-backend.ts'
 import type { ExecutionTool } from './execution-toolchain.ts'
 import { formatBytes, WORKSPACE_LIMITS } from './workspace-usage.ts'
-import { retireAttemptWorkspace, sweepAttemptWorkspaces } from './attempt-workspace-retention.ts'
+import { ATTEMPT_IMAGES_DIRECTORY, retireAttemptWorkspace, sweepAttemptWorkspaces } from './attempt-workspace-retention.ts'
 import { collectDiagnosticMatches, type DiagnosticRuleMatch } from './dsh-diagnostic-rules.ts'
 import {
   MAX_TOOL_CALL_EVENTS,
@@ -1182,6 +1182,7 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
       gatewayBaseUrl: gateway.baseUrl,
       token,
       settingsPath: join(record.snapshot.attemptDirectory, 'dsh-settings.yaml'),
+      imagesHome: join(record.snapshot.attemptDirectory, ATTEMPT_IMAGES_DIRECTORY),
     }
   }
 
