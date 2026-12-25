@@ -455,6 +455,38 @@ test('PF-01 write operations persist completion and replay the receipt without a
   }
 })
 
+test('a write whose Attempt ends while it is being registered is recorded as not executed', async () => {
+  let calls = 0
+  let registering!: () => void
+  let finishRegistration!: () => void
+  const registrationStarted = new Promise<void>(resolve => { registering = resolve })
+  const registrationGate = new Promise<void>(resolve => { finishRegistration = resolve })
+  const resolved: Array<{ status: string; errorCode?: string }> = []
+  const bridge = await createPlatformToolBridge({ write: {
+    contract: { ...baseContract, effect: 'write', retryPolicy: 'never' },
+    async handler(input) { calls += 1; return { result: input['value'] } },
+  } }, 3, undefined, {
+    async begin() {
+      registering()
+      await registrationGate
+      return { id: 'operation-late', status: 'accepted' as const, receipt: {}, errorCode: null, execute: true }
+    },
+    async resolve(input) { resolved.push({ status: input.status, errorCode: input.errorCode }) },
+  })
+  try {
+    const pending = call(bridge.socket, 'write', { value: 'late' }, 'call-late')
+    await registrationStarted
+    bridge.abort()
+    finishRegistration()
+    assert.equal(requireError((await pending).body).code, 'TOOL_PERMISSION_DENIED')
+    assert.equal(calls, 0)
+    assert.deepEqual(resolved, [{ status: 'failed', errorCode: 'TOOL_PERMISSION_DENIED' }])
+  } finally {
+    finishRegistration()
+    await bridge.close()
+  }
+})
+
 test('PF-01 asynchronous writes remain accepted after acknowledgement and cannot execute twice', async () => {
   let calls = 0
   let stored: import('./platform-tool-bridge.ts').PlatformToolOperationRecord | undefined

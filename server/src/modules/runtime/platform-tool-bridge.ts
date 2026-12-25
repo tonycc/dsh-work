@@ -216,6 +216,12 @@ export async function createPlatformToolBridge(
               effectState: 'unknown',
             })
           }
+          // 登记期间 Attempt 已结束：不再执行。此时 Run 可能已取消并被允许重试，晚到的写入会与重试重复。
+          if (controller.signal.aborted) {
+            throw new PlatformToolError({
+              status: 403, code: 'TOOL_PERMISSION_DENIED', message: 'Attempt 已结束，工具未执行', effectState: 'not_started',
+            })
+          }
         }
         const value = await executeWithConcurrencyPolicy(toolName!, registration, input, controller.signal, activeSerializedTools)
         await authorizeTool(
