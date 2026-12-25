@@ -2,10 +2,11 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { after, before, test } from 'node:test'
 
+import { authorizationDenied } from '../../domain/authorization-errors.ts'
 import { nextSlotUtc } from '../../domain/execution-schedule.ts'
 import { PostgresAgentService } from '../../modules/agent/postgres-agent-service.ts'
 import { PostgresAuthorizationService } from '../../modules/authorization/postgres-authorization-service.ts'
-import { AutomationService } from '../../modules/automation/automation-service.ts'
+import { AutomationService, type AutomationInputPolicy } from '../../modules/automation/automation-service.ts'
 import { AutomationTriggerSweep } from '../../modules/automation/automation-trigger-sweep.ts'
 import { PostgresAutomationRepository } from '../../modules/automation/postgres-automation-repository.ts'
 import { defaultAutomationConfig } from '../../modules/automation/automation-types.ts'
@@ -96,7 +97,7 @@ before(async () => {
   sweep = new AutomationTriggerSweep(database, automations, service, defaultAutomationConfig)
 })
 
-function automationServiceWith(subjectAuthorization: PostgresAuthorizationService) {
+function automationServiceWith(subjectAuthorization: PostgresAuthorizationService, inputPolicy?: AutomationInputPolicy) {
   return new AutomationService(
     database,
     automations,
@@ -108,6 +109,7 @@ function automationServiceWith(subjectAuthorization: PostgresAuthorizationServic
     content,
     undefined,
     defaultAutomationConfig,
+    inputPolicy,
   )
 }
 
@@ -477,6 +479,133 @@ test('NC-04 定时执行失败、被跳过或错过时通知所有者；本人�
   await database`update user_notifications set read_at = now() where tenant_id = ${tenantId} and recipient_user_id = ${userId}`
   await insert({ kind: 'scheduled', reasonCode: 'overlap' })
   assert.equal((await automationNotifications(userId)).filter(item => item.outcome === 'skipped').length, 2)
+})
+
+/** 已启用的每日任务；`trigger` 按当前游标处理下一个时间点。 */
+async function seedDaily(prefix: string, target = service) {
+  const owner = await seedOwner(prefix)
+  const task = await target.create(owner.userId, {
+    name: '每日任务', agentId: owner.agentId, workspaceId: owner.workspaceId,
+    schedule: { kind: 'daily', timezone: 'UTC', timeOfDay: '00:00' }, inputTemplate: { prompt: '执行' },
+  })
+  await target.enable(owner.userId, task.id)
+  const current = async () => (await automations.getById(task.id))!
+  const trigger = async () => {
+    const { nextSlotUtc: cursor, schedule } = await current()
+    const slot = new Date(cursor!)
+    return target.processScheduledSlot(task.id, slot, cursor!, nextSlotUtc(schedule, slot)!.toISOString())
+  }
+  const setAgent = (status: 'published' | 'disabled') => database`
+    update agents set status = ${status} where tenant_id = ${tenantId} and id = ${owner.agentId}
+  `
+  return { ...owner, id: task.id, current, trigger, setAgent }
+}
+
+test('自动暂停：定时触发连续 3 次被拒后暂停，只发一条暂停通知；重新启用后从 0 计数', async () => {
+  const task = await seedDaily('auto-pause')
+  await task.setAgent('disabled')
+  await task.trigger()
+  await task.trigger()
+  assert.equal((await task.current()).status, 'enabled')
+  assert.equal((await task.current()).consecutiveDenials, 2)
+
+  // 手动触发被当场拒绝不计入。
+  assert.equal((await service.runNow(task.userId, task.id, randomUUID())).reasonCode, 'authorization_denied')
+  assert.equal((await task.current()).consecutiveDenials, 2)
+
+  // 同一时间点并发处理只计一次。
+  await Promise.allSettled([task.trigger(), task.trigger()])
+  const paused = await task.current()
+  assert.equal(paused.status, 'paused')
+  assert.equal(paused.pauseReason, 'authorization_denied')
+  assert.equal((await service.listExecutions(task.userId, task.id)).filter(item => item.kind === 'scheduled').length, 3)
+  // 前两次合并为一条“被跳过”，第 3 次只有“已自动暂停”。
+  assert.deepEqual((await automationNotifications(task.userId)).map(item => item.outcome), ['skipped', 'paused'])
+  assert.equal(await task.trigger(), null)
+
+  // 未恢复时不能启用，状态与原因保留。
+  await assert.rejects(service.enable(task.userId, task.id), /未发布或 Agent 执行身份已停用/)
+  assert.equal((await task.current()).pauseReason, 'authorization_denied')
+  // 试运行被拒不计入。
+  await service.trialRun(task.userId, task.id, randomUUID())
+  await task.setAgent('published')
+  const enabled = await service.enable(task.userId, task.id)
+  assert.equal(enabled.pauseReason, null)
+  assert.equal(enabled.consecutiveDenials, 0)
+  // 前面提前处理了未来的时间点；真实运行中重新启用后的时间点总是新的，这里把游标移到未处理过的一天。
+  await database`update agent_automations set next_slot_utc = next_slot_utc + interval '30 days' where id = ${task.id}`
+  assert.equal((await task.trigger())?.admissionStatus, 'accepted')
+})
+
+test('自动暂停：成功受理清零；重叠与停机错过不改变次数；手动暂停没有原因', async () => {
+  const task = await seedDaily('auto-pause-reset')
+  await task.setAgent('disabled')
+  await task.trigger()
+  await task.trigger()
+  const cursor = (await task.current()).nextSlotUtc!
+  const next = new Date(Date.parse(cursor) + 86_400_000).toISOString()
+  await service.recordMissedRange(task.id, new Date(cursor), new Date(cursor), cursor, next)
+  assert.equal((await task.current()).consecutiveDenials, 2)
+
+  await task.setAgent('published')
+  assert.equal((await task.trigger())?.admissionStatus, 'accepted')
+  assert.equal((await task.current()).consecutiveDenials, 0)
+
+  await database`update agent_automations set consecutive_denials = 2 where id = ${task.id}`
+  assert.equal((await task.trigger())?.reasonCode, 'overlap')
+  assert.equal((await task.current()).consecutiveDenials, 2)
+  assert.equal((await task.current()).status, 'enabled')
+
+  const paused = await service.pause(task.userId, task.id)
+  assert.equal(paused.pauseReason, null)
+  assert.equal(paused.consecutiveDenials, 0)
+})
+
+test('自动暂停：账号停用与输入含密钥同样计入，原因取最后一次；含密钥时不能启用', async () => {
+  let blocked = false
+  const guarded = automationServiceWith(authorization, {
+    check: async () => ({ blocked }), blockedError: () => new Error('输入包含密钥'),
+  })
+  const task = await seedDaily('auto-pause-policy', guarded)
+  await database`update users set status = 'disabled' where tenant_id = ${tenantId} and id = ${task.userId}`
+  assert.equal((await task.trigger())?.reasonCode, 'subject_invalid')
+  await database`update users set status = 'active' where tenant_id = ${tenantId} and id = ${task.userId}`
+  blocked = true
+  await task.trigger()
+  assert.equal((await task.trigger())?.reasonCode, 'data_policy_blocked')
+  assert.equal((await task.current()).status, 'paused')
+  assert.equal((await task.current()).pauseReason, 'data_policy_blocked')
+  assert.deepEqual((await automationNotifications(task.userId)).map(item => item.outcome), ['skipped', 'paused'])
+  await assert.rejects(guarded.enable(task.userId, task.id), /输入包含密钥/)
+  blocked = false
+  assert.equal((await guarded.enable(task.userId, task.id)).status, 'enabled')
+})
+
+test('启用被拒且固定的不是当前版本时，提示编辑保存后改用最新版本', async () => {
+  const task = await seedDaily('auto-pause-version')
+  await service.pause(task.userId, task.id)
+  const nextVersion = `${task.versionId}-2`
+  await database`
+    insert into agent_versions (id, tenant_id, agent_id, version, status, created_by, agent_spec)
+    select ${nextVersion}, tenant_id, agent_id, '2.0.0', 'published', created_by,
+           ${database.json(fixtureAgentSpec({ agentId: task.agentId, version: '2.0.0', name: '自动任务测试 Agent', description: '', systemPrompt: '你是自动任务集成测试 Agent，请准确完成任务输入。', skills: [] }))}
+      from agent_versions where id = ${task.versionId}
+  `
+  await database`update agents set active_version_id = ${nextVersion} where id = ${task.agentId}`
+  const denying = new Proxy(authorization, {
+    get(target, prop, receiver) {
+      if (prop === 'authorizeRuntime') return async () => { throw authorizationDenied('Agent 有未批准的能力：测试') }
+      return Reflect.get(target, prop, receiver)
+    },
+  })
+  await assert.rejects(automationServiceWith(denying).enable(task.userId, task.id), (error: Error & { suggestion?: string; status?: number }) => {
+    assert.match(error.message, /未批准的能力/)
+    assert.equal(error.status, 403)
+    assert.match(error.suggestion ?? '', /编辑并保存后可改用最新版本/)
+    return true
+  })
+  await service.update(task.userId, task.id, { agentId: task.agentId })
+  assert.equal((await service.enable(task.userId, task.id)).agentVersionId, nextVersion)
 })
 
 /** 本人的定时任务通知（站内通知 NC-S3），按产生顺序。 */

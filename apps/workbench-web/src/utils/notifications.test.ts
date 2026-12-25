@@ -29,7 +29,7 @@ describe('notification text and destination (NC-S3)', () => {
     })
     expect(notificationPlainText(failed)).toBe('定时任务 「周一销售周报」 本次执行失败')
     expect(notificationLocation(failed)).toEqual({ name: 'session-detail', params: { id: 'session-9' } })
-    for (const [outcome, text] of [['skipped', '本次执行被跳过'], ['missed', '因服务停机错过了执行'], ['interrupted', '本次执行未能开始']]) {
+    for (const [outcome, text] of [['skipped', '本次执行被跳过'], ['missed', '因服务停机错过了执行'], ['interrupted', '本次执行未能开始'], ['paused', '连续 3 次未能执行，已自动暂停']]) {
       expect(notificationPlainText({ ...failed, detail: { outcome: outcome! } })).toContain(text!)
     }
     // 没有对话（错过、未能开始）时打开定时任务页。

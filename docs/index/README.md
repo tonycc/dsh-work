@@ -22,7 +22,7 @@
 | 已实现（CD1～CD9，迁移 0190）：对话删除（单聊按轮删除、删除与 AI 同事的全部对话、群聊从列表移除） | [对话删除方案](../design/chat-delete-plan.md)、[交互原型](../design/chat-delete-prototype.html) |
 | 已实现（迁移 0182）：员工端流式语音输入（云端 ASR，音频不经数据防护、结束自动发送、总开关默认开启） | [语音输入方案](../design/voice-input-plan.md)、[开发计划](../design/voice-input-dev-plan.md)、[交互原型](../design/voice-input-prototype.html) |
 | 方案已确认（FP-1～FP-5），FP-S0、FP-S1a 已实现，FP-S1b 已实现，FP-S2 不做，FP-S3（扫描件识别）已实现：上传附件统一到容器解析（修复中文 PDF 读不对、大表格取样、长文档截取） | [附件解析方案](../design/attachment-parsing-plan.md) |
-| 方案待确认（TP-1～TP-6），未开发：定时任务因权限不足等原因连续无法执行时自动暂停并通知 | [定时任务自动暂停方案](../design/automation-auto-pause-plan.md) |
+| 已实现（TP-1～TP-6，迁移 0191）：定时任务因权限不足等原因连续 3 次无法执行时自动暂停并通知 | [定时任务自动暂停方案](../design/automation-auto-pause-plan.md) |
 | 独立账号登录 | [独立登录](../release/local-authentication.md) |
 | 安装、验证与升级执行内核 | [DSH Runtime](../release/dsh-runtime-delivery.md) |
 | 发布、首次安装、升级、备份、恢复及地址变更 | [Mac mini 部署手册](../release/mac-mini-deployment-runbook.md) |

@@ -64,6 +64,7 @@ const automationOutcomes: Record<string, string> = {
   skipped: ' 本次执行被跳过',
   missed: ' 因服务停机错过了执行',
   interrupted: ' 本次执行未能开始',
+  paused: ' 连续 3 次未能执行，已自动暂停',
 }
 
 /** 无障碍名称与测试用的纯文本正文。 */

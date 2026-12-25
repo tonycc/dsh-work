@@ -1087,6 +1087,8 @@ export interface Automation {
   confirmedConfigRevision: string
   revision: number
   status: AutomationStatus
+  /** 平台自动暂停的原因；手动暂停时为 null。 */
+  pauseReason?: 'authorization_denied' | 'subject_invalid' | 'data_policy_blocked' | null
   createdAt: string
   updatedAt: string
   /** 仅列表接口返回；从未执行为 null。 */
