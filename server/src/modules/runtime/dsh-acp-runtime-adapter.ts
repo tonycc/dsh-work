@@ -57,7 +57,7 @@ import type {
   RuntimeToolDescriptor,
   RuntimeModelGatewayPort,
 } from './runtime-types.ts'
-import { isAdminRunPurpose, isPersonalMcpAuthType } from './runtime-types.ts'
+import { canReadImages, isAdminRunPurpose, isPersonalMcpAuthType } from './runtime-types.ts'
 import { RequestError, dependencyTimeout, dependencyUnavailable, invalidRequest, stateConflict } from '../../domain/request-errors.ts'
 import { isDshBuiltinTool } from './builtin-tools.ts'
 import type { PlatformSettingsReader } from '../../domain/platform-settings.ts'
@@ -811,6 +811,7 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
           workspaceDirectory,
           attemptId: record.manifest.attempt_id,
           remoteExecution: this.configuration.remoteExecution,
+          imageReading: canReadImages(record.manifest),
           signal,
         }))
       }

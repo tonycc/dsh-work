@@ -1,4 +1,4 @@
-import { ApiError } from '@dsh-work/ui-core'
+import { ApiError, REQUEST_TIMEOUT_CODE } from '@dsh-work/ui-core'
 
 export interface AttachmentFailure {
   name: string
@@ -23,8 +23,8 @@ export class AttachmentUploadError extends Error {
     this.uploadedFileIds = uploadedFileIds
     // 文件本身不被接受时优先给它的建议：其余文件重试能成功，这个不会。
     const causes = failures.map(failure => failure.cause).filter(cause => cause instanceof ApiError)
-    const primary = causes.find(cause => cause.status < 500) ?? causes[0]
-    this.suggestion = primary?.suggestion ?? '请检查网络后重新发送。'
+    const primary = causes.find(cause => cause.status >= 400 && cause.status < 500) ?? causes[0]
+    this.suggestion = primary && primary.code !== REQUEST_TIMEOUT_CODE ? primary.suggestion : '请检查网络后重新发送。'
     if (primary) {
       this.code = primary.code
       this.status = primary.status

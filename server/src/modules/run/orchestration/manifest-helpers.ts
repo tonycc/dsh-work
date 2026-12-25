@@ -5,6 +5,7 @@ import type { TaskBudgetLimits } from '../../task/task-budget-types.ts'
 import type { ModelRouteSnapshot } from '../../model/model-types.ts'
 import { dependencyUnavailable } from '../../../domain/request-errors.ts'
 import { supportsDeepSeekWebSearch } from '../../../domain/deepseek-official.ts'
+import { builtinToolReference } from '../../runtime/builtin-tools.ts'
 import { platformToolsForPurpose } from '../../runtime/platform-tool-contracts.ts'
 import { requestInvalid } from '../../../domain/authorization-errors.ts'
 
@@ -104,6 +105,45 @@ export function toRuntimeModelRoute(route: ModelRouteSnapshot): NonNullable<Runt
     base_url: route.baseUrl,
     credential_ref_id: route.credentialRefId,
     trust_level: route.trustLevel,
+    ...(supportsImageInput(route) ? { image_input: true as const } : {}),
+  }
+}
+
+/** 管理端“模型治理”中表示“图片理解”的能力值；没有标注按不支持处理。 */
+const IMAGE_INPUT_CAPABILITY = 'vision'
+
+function supportsImageInput(route: Pick<ModelRouteSnapshot, 'modelCapabilities'>): boolean {
+  return route.modelCapabilities.includes(IMAGE_INPUT_CAPABILITY)
+}
+
+/** 默认模型不支持图片时 read_image 每次都会失败：原地从 toolNames 中移除，并返回写入 Manifest 的说明。 */
+export function removeUnsupportedImageReading(
+  toolNames: string[],
+  route: Pick<ModelRouteSnapshot, 'modelCapabilities'>,
+): NonNullable<RuntimeManifest['unavailable_tools']> {
+  const index = toolNames.indexOf('read_image')
+  if (index < 0 || supportsImageInput(route)) return []
+  toolNames.splice(index, 1)
+  return [{ tool: 'read_image', reason: 'model_route_unsupported' }]
+}
+
+/** 沿用旧 Manifest 但改用当前默认路由的重试：让读取图片与新模型一致；原本停用该工具的保持停用。 */
+export function alignImageReading(manifest: RuntimeManifest, route: Pick<ModelRouteSnapshot, 'modelCapabilities'>): RuntimeManifest {
+  const removed = manifest.unavailable_tools?.some(item => item.tool === 'read_image') ?? false
+  const assembled = manifest.tools.some(tool => tool.id === 'read_image')
+  if (!removed && !assembled) return manifest
+  const supported = supportsImageInput(route)
+  const { unavailable_tools: previous = [], ...rest } = manifest
+  const unavailable = [
+    ...previous.filter(item => item.tool !== 'read_image'),
+    ...(supported ? [] : [{ tool: 'read_image' as const, reason: 'model_route_unsupported' as const }]),
+  ]
+  return {
+    ...rest,
+    tools: supported
+      ? assembled ? manifest.tools : [...manifest.tools, toCapabilityReference(builtinToolReference('read_image'))]
+      : manifest.tools.filter(tool => tool.id !== 'read_image'),
+    ...(unavailable.length ? { unavailable_tools: unavailable } : {}),
   }
 }
 

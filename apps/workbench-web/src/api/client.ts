@@ -1,4 +1,4 @@
-import { ApiError, createApiClient, redirectToLogin, searchParams, type ApiErrorPayload } from '@dsh-work/ui-core'
+import { ApiError, createApiClient, redirectToLogin, searchParams, uploadTimeoutMs, type ApiErrorPayload } from '@dsh-work/ui-core'
 import { handOffAuthExpired } from '../container/android'
 import type {
   NewSpaceDisclosureImpact,
@@ -104,7 +104,7 @@ export const workbenchApi = {
   downloadPersonalFile: (id: string) => requestBlob(`/files/${encodeURIComponent(id)}/download`),
   uploadPersonalFile: (file: File) => request<WorkspaceFile>('/files', { method: 'POST', headers: {
     'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name),
-  }, body: file }),
+  }, body: file, timeoutMs: uploadTimeoutMs(file) }),
 
   listSessions: (query: UserSessionQuery = {}) => {
     const params = searchParams(query)
@@ -296,7 +296,7 @@ export const workbenchApi = {
         'Content-Type': file.type || 'application/octet-stream',
         'X-File-Name': encodeURIComponent(file.name),
       },
-      body: file,
+      body: file, timeoutMs: uploadTimeoutMs(file),
     },
   ),
   uploadSessionFile: async (sessionId: string, file: File) => request<WorkspaceFile>(
@@ -307,7 +307,7 @@ export const workbenchApi = {
         'Content-Type': file.type || 'application/octet-stream',
         'X-File-Name': encodeURIComponent(file.name),
       },
-      body: file,
+      body: file, timeoutMs: uploadTimeoutMs(file),
     },
   ),
   deleteSessionFile: (sessionId: string, fileId: string) =>
@@ -341,7 +341,7 @@ export const workbenchApi = {
           'X-File-Name': encodeURIComponent(file.name),
           ...(trimmedNote ? { 'X-File-Note': encodeURIComponent(trimmedNote) } : {}),
         },
-        body: file,
+        body: file, timeoutMs: uploadTimeoutMs(file),
       },
     )
   },
@@ -645,7 +645,7 @@ export const workbenchApi = {
   uploadKnowledgeDocument: (knowledgeBaseId: string, file: File) => request<KnowledgeDocument>(`${`/knowledge-bases/${encodeURIComponent(knowledgeBaseId)}`}/documents`, {
     method: 'POST',
     headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) },
-    body: file,
+    body: file, timeoutMs: uploadTimeoutMs(file),
   }),
   updateKnowledgeDocument: (knowledgeBaseId: string, documentId: string, title: string) =>
     request<{ updated: true }>(`${`/knowledge-bases/${encodeURIComponent(knowledgeBaseId)}`}/documents/${encodeURIComponent(documentId)}`, { method: 'PATCH', body: JSON.stringify({ title }) }),

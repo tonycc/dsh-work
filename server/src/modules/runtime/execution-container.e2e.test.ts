@@ -351,7 +351,7 @@ test('verify_artifact renders the preview pages of an Office file in the Attempt
     }, new AbortController().signal)
     assert.equal(made.exitCode, 0, made.stderr)
     const result = await verifyWorkspaceArtifacts({ path: '营收.xlsx', renderPreview: true }, {
-      workspaceDirectory: workspace, attemptId: 'verify-e2e-attempt', remoteExecution: containers, signal: new AbortController().signal,
+      workspaceDirectory: workspace, attemptId: 'verify-e2e-attempt', remoteExecution: containers, imageReading: true, signal: new AbortController().signal,
     })
     assert.equal(result.files[0]?.previewError, undefined)
     assert.equal(result.files[0]?.previewImages.length, 1)

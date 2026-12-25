@@ -144,6 +144,8 @@ function modelRouteRows(input: AttemptModelRoutePatch): string[] {
     ...(deepSeek ? [`        reasoning: ${q(DEEPSEEK_ROUTE_DEFAULTS.reasoning)}`] : []),
     '        models:',
     `          - id: ${q(route.model_key)}`,
+    // DSH 把未声明的模型当作只接受文本，read_image 会被拒绝。
+    ...(route.image_input ? ['            input: [text, image]'] : []),
     ...(deepSeek ? [
       `            contextWindow: ${DEEPSEEK_ROUTE_DEFAULTS.contextWindow}`,
       `            maxTokens: ${DEEPSEEK_ROUTE_DEFAULTS.maxTokens}`,

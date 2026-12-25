@@ -119,6 +119,21 @@ describe('每 Attempt patch 生成器（模型路由方案 4.4）', () => {
     })
   })
 
+  it('支持图片的模型声明图片输入，未声明的模型 DSH 只按文本处理', async () => {
+    await withDirectory(async (directory) => {
+      const patchPath = join(directory, 'attempt.patch.yml')
+      for (const route of [deepSeekRoute, { ...deepSeekRoute, provider_key: 'acme-llm', base_url: 'https://llm.acme.example/v1' }]) {
+        await prepareAttemptProcess(base, {
+          connections: [],
+          modelRoute: { route: { ...route, image_input: true }, gatewayBaseUrl: 'http://127.0.0.1:1', token: 't', settingsPath: join(directory, 's.yaml') },
+        }, patchPath)
+        const entries = parse(await readFile(patchPath, 'utf8')) as PatchEntry[]
+        const providers = (entries.find(entry => entry.id === 'llm-pi-ai')?.config as { providers: Record<string, { models: { input?: string[] }[] }> }).providers
+        assert.deepEqual(providers[dshRouteName(route.provider_key)]?.models[0]?.input, ['text', 'image'])
+      }
+    })
+  })
+
   it('带路由与 MCP 合并为同一个文件', async () => {
     await withDirectory(async (directory) => {
       const patchPath = join(directory, 'attempt.patch.yml')

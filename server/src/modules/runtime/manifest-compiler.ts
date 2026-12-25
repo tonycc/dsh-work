@@ -27,7 +27,7 @@ function assertId(name: string, value: string): void {
   if (typeof value !== 'string' || !ID_PATTERN.test(value)) throw new TypeError(`${name} is invalid`)
 }
 
-const MODEL_ROUTE_FIELDS = new Set(['route_id', 'route_key', 'provider_key', 'provider_type', 'model_key', 'base_url', 'credential_ref_id', 'trust_level'])
+const MODEL_ROUTE_FIELDS = new Set(['route_id', 'route_key', 'provider_key', 'provider_type', 'model_key', 'base_url', 'credential_ref_id', 'trust_level', 'image_input'])
 const PROVIDER_KEY_PATTERN = /^[a-z][a-z0-9-]{2,47}$/
 
 /** 模型路由方案 4.2：路由快照的内容校验；结构由 Schema 约束，这里保证生成 patch 与网关转发时安全。 */
@@ -52,6 +52,7 @@ function assertModelRoute(route: NonNullable<RuntimeManifest['model_route']>, ro
   }
   assertId('model_route.credential_ref_id', route.credential_ref_id)
   if (route.trust_level !== 'internal' && route.trust_level !== 'external') throw new TypeError('model_route.trust_level is invalid')
+  if (route.image_input !== undefined && route.image_input !== true) throw new TypeError('model_route.image_input is invalid')
 }
 
 export function compileRuntimeManifest(input: RuntimeManifest): CompiledRuntimeManifest {
@@ -179,7 +180,7 @@ export function compileRuntimeManifest(input: RuntimeManifest): CompiledRuntimeM
       for (const key of Object.keys(item)) {
         if (!['tool', 'reason'].includes(key)) throw new TypeError(`unavailable_tools contains unsupported field: ${key}`)
       }
-      const expectedReason = { web_search: 'model_route_unsupported', web_fetch: 'proxy_configured' }[item.tool as string]
+      const expectedReason = { web_search: 'model_route_unsupported', web_fetch: 'proxy_configured', read_image: 'model_route_unsupported' }[item.tool as string]
       if (!expectedReason) throw new TypeError('unavailable_tools.tool is invalid')
       if (item.reason !== expectedReason) throw new TypeError('unavailable_tools.reason is invalid')
       if (toolIds.has(item.tool)) throw new TypeError(`Tool is both unavailable and assembled: ${item.tool}`)

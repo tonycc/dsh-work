@@ -464,7 +464,7 @@
     },
     "unavailable_tools": {
       "type": "array",
-      "description": "本次未装配的平台工具及原因，运行说明告知模型：默认路由既不是 DeepSeek 官方、模型也不是 DeepSeek 模型时联网搜索不可用（数据防护方案 D12 补充）；DSH 有代理配置时读取网页不可用（读取网页方案 6.3）。",
+      "description": "本次未装配的平台工具及原因，运行说明告知模型：默认路由既不是 DeepSeek 官方、模型也不是 DeepSeek 模型时联网搜索不可用（数据防护方案 D12 补充）；DSH 有代理配置时读取网页不可用（读取网页方案 6.3）；默认模型没有标注“图片理解”时读取图片不可用。",
       "minItems": 1,
       "maxItems": 8,
       "items": {
@@ -486,6 +486,15 @@
               "tool": { "const": "web_fetch" },
               "reason": { "const": "proxy_configured" }
             }
+          },
+          {
+            "type": "object",
+            "required": ["tool", "reason"],
+            "additionalProperties": false,
+            "properties": {
+              "tool": { "const": "read_image" },
+              "reason": { "const": "model_route_unsupported" }
+            }
           }
         ]
       }
@@ -503,7 +512,8 @@
         "model_key": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$" },
         "base_url": { "type": "string", "pattern": "^https?://" },
         "credential_ref_id": { "type": "string", "minLength": 1 },
-        "trust_level": { "enum": ["internal", "external"] }
+        "trust_level": { "enum": ["internal", "external"] },
+        "image_input": { "const": true, "description": "模型标注了“图片理解”能力；不支持时省略。" }
       }
     },
     "input": {
