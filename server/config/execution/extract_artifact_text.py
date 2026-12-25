@@ -4,11 +4,12 @@ Runs in a disposable container from the execution image under the Python sandbox
 network, read-only root, memory, CPU and time limits. Uploads and files produced in an execution
 container may be crafted to attack a parser, so they are never parsed in the service process.
 
-Usage: python -I -B extract_artifact_text.py <name>...
+Usage: python -I -B extract_artifact_text.py [--recognize] <name>...
+With --recognize the files are scanned PDFs, whose pages are read by text recognition (plan 4.8).
 Writes /output/started first, which tells the service that a timeout is not the container runtime's fault.
 Reads /input/<name> and writes, when text was found, /output/<index>.txt (UTF-8, at most MAX_TEXT_BYTES)
 and then /output/<index>.json (metadata): finished files keep their result when a later one uses up the container. Text that leaves something out says so in its
-first line with PARTIAL_MARK; the Runtime instructions refer to that wording. The service validates
+first line with PARTIAL_MARK, and recognized text with RECOGNIZED_MARK; the Runtime instructions refer to that wording. The service validates
 and caps everything it reads back.
 """
 
@@ -16,13 +17,16 @@ import datetime
 import io
 import itertools
 import json
+import math
 import os
 import posixpath
 import re
 import signal
+import statistics
 import subprocess
 import sys
 import threading
+import time
 import unicodedata
 import warnings
 import zipfile
@@ -43,6 +47,17 @@ FILE_SECONDS = 45
 # A PDF whose pages mostly carry images and hold fewer characters than this is a scan with a header or watermark.
 SCANNED_MAX_CHARACTERS_PER_PAGE = 30
 UNDECODABLE_RATIO = 0.1
+RECOGNIZED_MARK = "由扫描件识别"
+MAX_RECOGNIZED_PAGES = 10
+# No new page is started when it would probably end after this many seconds; FILE_SECONDS still applies.
+RECOGNITION_SECONDS = 40
+# The long side of a rendered page in pixels: about 200 dpi for A4, whatever size the PDF claims.
+PAGE_PIXELS = 2340
+# Threads must match the CPU limit of the container: more of them are throttled and take several times longer.
+RECOGNITION_THREADS = 2
+# Average confidence, from 0 to 1. Upright pages reach 0.95 and more, upside-down ones stay below 0.8.
+UPRIGHT_CONFIDENCE = 0.88
+USABLE_CONFIDENCE = 0.75
 
 
 class Unusable(Exception):
@@ -565,6 +580,134 @@ def extract_pdf(path):
     return {"detected_type": "pdf", "text": limited(text.replace("\f", "\n\n"), partial), "page_count": page_count}
 
 
+def recognize(engine, image):
+    """Text lines of one page as (confidence, text, corners)."""
+    result = engine(image)
+    if result.boxes is None or not result.txts:
+        return []
+    return [(float(score), text.strip(), box) for score, text, box in zip(result.scores, result.txts, result.boxes) if text.strip()]
+
+
+def confidence(lines):
+    """Average over characters, so that specks read as a letter hardly count."""
+    characters = sum(len(text) for _, text, _ in lines)
+    return sum(score * len(text) for score, text, _ in lines) / characters if characters else 0.0
+
+
+def sideways(lines):
+    tall = sum(len(text) for _, text, box in lines if len(text) > 1 and math.dist(box[0], box[3]) > math.dist(box[0], box[1]) * 1.5)
+    return tall * 2 > sum(len(text) for _, text, _ in lines if len(text) > 1)
+
+
+def recognize_page(engine, image):
+    """Reads a page as it is and, when that goes badly, turned: scanners often feed pages upside down or sideways."""
+    import numpy
+
+    lines = recognize(engine, image)
+    if not lines:
+        # Turned text is still found, only read badly: this page is blank or a picture.
+        return lines
+    on_its_side = sideways(lines)
+    if not on_its_side and confidence(lines) >= UPRIGHT_CONFIDENCE:
+        return lines
+    # Lines on their side may be read well one by one, but in the wrong order: a turned page wins a tie.
+    best, best_confidence = lines, confidence(lines) - (0.05 if on_its_side else 0)
+    for turns in ((1, 3) if on_its_side else (2,)):
+        turned = recognize(engine, numpy.ascontiguousarray(numpy.rot90(image, turns)))
+        if not sideways(turned) and confidence(turned) > best_confidence:
+            best, best_confidence = turned, confidence(turned)
+    return best
+
+
+def page_text(lines):
+    """Puts recognized pieces back into rows, with tabs between the columns of a table."""
+    if not lines:
+        return ""
+    wide = [box for _, text, box in lines if len(text) > 3 and box[1][0] > box[0][0]]
+    # Scans are rarely straight: over the width of a page a small angle moves a row by its own height.
+    slope = statistics.median((box[1][1] - box[0][1]) / (box[1][0] - box[0][0]) for box in wide) if wide else 0.0
+    pieces = []
+    for _, text, box in lines:
+        xs, ys = [float(point[0]) for point in box], [float(point[1]) for point in box]
+        middle = sum(ys) / 4 - slope * sum(xs) / 4
+        pieces.append((middle, min(xs), max(xs), math.dist(box[0], box[3]), text))
+    rows = []
+    for piece in sorted(pieces):
+        # Compared with the first piece of the row, so that a row cannot drift into the next one.
+        if rows and piece[0] - rows[-1][0][0] < min(piece[3], rows[-1][0][3]) * 0.5:
+            rows[-1].append(piece)
+        else:
+            rows.append([piece])
+    output = []
+    for row in rows:
+        row.sort(key=lambda piece: piece[1])
+        text = row[0][4]
+        for before, piece in itertools.pairwise(row):
+            text += ("\t" if piece[1] - before[2] > piece[3] * 0.4 else " ") + piece[4]
+        output.append(text)
+    return "\n".join(output)
+
+
+def recognize_pdf(path):
+    started = time.monotonic()
+    code, info = tool(["pdfinfo", path], 15)
+    pages = re.search(rb"^Pages:\s+(\d+)", info, re.MULTILINE)
+    if code != 0 or not pages:
+        raise Unusable("PDF_UNREADABLE")
+    page_count = int(pages.group(1))
+    import numpy
+    from PIL import Image
+
+    # The inference library prints a warning about unknown CPUs while it loads; stderr is for failures.
+    stderr, quiet = os.dup(2), os.open(os.devnull, os.O_WRONLY)
+    os.dup2(quiet, 2)
+    try:
+        import onnxruntime  # noqa: F401 - RapidOCR would load it later, outside this block
+        from rapidocr import RapidOCR
+    finally:
+        os.dup2(stderr, 2)
+        os.close(stderr)
+        os.close(quiet)
+
+    engine = RapidOCR(params={
+        # Judging the direction line by line drops long upright lines without a trace.
+        "Global.use_cls": False,
+        "Global.log_level": "error",
+        "EngineConfig.onnxruntime.intra_op_num_threads": RECOGNITION_THREADS,
+        "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+    })
+    texts, read, usable, slowest = [], 0, 0, 0.0
+    for number in range(1, min(page_count, MAX_RECOGNIZED_PAGES) + 1):
+        page_started = time.monotonic()
+        if read and page_started - started + slowest > RECOGNITION_SECONDS:
+            break
+        code, _ = tool(["pdftoppm", "-f", str(number), "-l", str(number), "-singlefile", "-scale-to", str(PAGE_PIXELS), "-png", path, "/tmp/page"], 20)
+        if code != 0:
+            raise Unusable("PDF_UNREADABLE")
+        with Image.open("/tmp/page.png") as picture:
+            # Blue, green, red: the order the models were trained with.
+            image = numpy.ascontiguousarray(numpy.asarray(picture.convert("RGB"))[:, :, ::-1])
+        os.unlink("/tmp/page.png")
+        lines = recognize_page(engine, image)
+        if lines and confidence(lines) >= USABLE_CONFIDENCE:
+            usable += 1
+            texts.append(f"## 第 {number} 页\n{page_text(lines)}")
+        else:
+            # Said rather than left out: a page that is missing without notice reads as if it did not exist.
+            texts.append(f"## 第 {number} 页\n（没有识别出可用的文字）")
+        read = number
+        slowest = max(slowest, time.monotonic() - page_started)
+    if not usable:
+        raise Unusable("PDF_SCANNED")
+    partial = f"；{PARTIAL_MARK}：共 {page_count} 页，只识别了前 {read} 页" if read < page_count else ""
+    text = "\n\n".join(texts)
+    room = MAX_TEXT_BYTES - 1024
+    if size(text) > room:
+        text = cut(text, room)
+        partial = f"；{PARTIAL_MARK}：共 {page_count} 页，文字较多，以下为开头部分"
+    return {"detected_type": "pdf", "text": f"（{RECOGNIZED_MARK}，可能有错漏{partial}。）\n\n{text}", "page_count": page_count}
+
+
 EXTRACTORS = {".docx": extract_docx, ".xlsx": extract_xlsx, ".pptx": extract_pptx, ".pdf": extract_pdf}
 
 
@@ -585,12 +728,15 @@ def out_of_time(_signal, _frame):
 
 def main(names):
     write("/output/started", "")
+    extractors = EXTRACTORS
+    if names[:1] == ["--recognize"]:
+        names, extractors = names[1:], {".pdf": recognize_pdf}
     # Libraries warn about harmless oddities of a file; stderr is for failures.
     warnings.simplefilter("ignore")
     signal.signal(signal.SIGALRM, out_of_time)
     for index, name in enumerate(names):
         try:
-            extractor = EXTRACTORS.get(os.path.splitext(name)[1].lower())
+            extractor = extractors.get(os.path.splitext(name)[1].lower())
             if extractor is None:
                 raise Unusable("FILE_TYPE_UNSUPPORTED")
             signal.alarm(FILE_SECONDS)

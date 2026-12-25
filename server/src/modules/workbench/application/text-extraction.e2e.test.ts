@@ -72,6 +72,49 @@ describe('text extraction in the execution image', { skip, timeout: 300_000 }, (
     assert.match((await text('slides.pdf')).text, /Quarterly revenue/, 'full-page pictures with real text are not a scan')
   })
 
+  describe('with recognition of scans', () => {
+    let plain: RecoveringTextExtractor
+    before(() => {
+      plain = extractor
+      extractor = createTextExtractor({ image, scriptRoot: join(projectRoot, 'server/config/execution'), workRoot: join(root, 'scans'), maxContainers: 2, recognizeScans: true })
+    })
+    after(() => {
+      extractor.close()
+      extractor = plain
+    })
+    const page = [
+      '本合同自双方签字盖章之日起生效，有效期为三年，期满前可以书面续签。',
+      '物料名称\t数量\t金额', '不锈钢法兰\t334\t66,539.48', '无缝钢管\t567\t316,340.64', '密封垫片\t53\t15,437.31',
+    ]
+
+    it('reads the pages of a scan in rows, says where the text comes from and names pages without text', async () => {
+      const { lines, pageCount } = await text('recognized.pdf')
+      assert.deepEqual(lines, ['（由扫描件识别，可能有错漏。）', '', '## 第 1 页', ...page, '', '## 第 2 页', '（没有识别出可用的文字）'])
+      assert.equal(pageCount, 2)
+    })
+
+    it('turns pages that were scanned upside down or sideways', async () => {
+      const { lines } = await text('turned.pdf')
+      assert.deepEqual(lines.slice(2), [1, 2, 3].flatMap(number => [...(number > 1 ? [''] : []), `## 第 ${number} 页`, ...page]))
+    })
+
+    it('reads at most ten pages and says how many, and still refuses scans without readable text', async () => {
+      const { lines } = await text('many-scans.pdf')
+      // Fewer than ten when the machine is too busy to read them in time.
+      const read = Number(/^（由扫描件识别，可能有错漏；仅含部分内容：共 12 页，只识别了前 (\d+) 页。）$/.exec(lines[0]!)?.[1])
+      assert.ok(read >= 1 && read <= 10, lines[0])
+      assert.equal(lines.filter(line => line.startsWith('## 第 ')).length, read)
+      assert.equal(await failure('blank-scans.pdf'), 'PDF_SCANNED')
+      assert.equal(await failure('nomap.pdf'), 'PDF_TEXT_UNDECODABLE', 'not a scan')
+    })
+
+    it('parses other files while a scan is being read', async () => {
+      const scan = text('turned.pdf').then(() => 'scan')
+      assert.equal(await Promise.race([scan, text('small.xlsx').then(() => 'workbook')]), 'workbook')
+      await scan
+    })
+  })
+
   it('keeps the beginning of long documents and says so in the first line', async () => {
     const pages = await text('pages.pdf')
     assert.equal(pages.pageCount, 260)

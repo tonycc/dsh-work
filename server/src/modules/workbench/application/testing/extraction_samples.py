@@ -6,6 +6,7 @@ import zipfile
 
 import docx
 import openpyxl
+from PIL import Image, ImageDraw, ImageFont
 
 
 def book(name, rows, columns, sheets=1, unique=False):
@@ -123,3 +124,22 @@ with zipfile.ZipFile("bomb.xlsx", "w", zipfile.ZIP_DEFLATED) as archive:
     with archive.open("xl/worksheets/sheet1.xml", "w", force_zip64=True) as entry:
         for _ in range(600):
             entry.write(b"A" * 1048576)
+
+# Pages as a scanner produces them: pictures only, slightly turned.
+font_file = subprocess.run(["fc-match", "-f", "%{file}", "Noto Sans CJK SC"], check=True, capture_output=True, text=True).stdout
+font = ImageFont.truetype(font_file, 30)
+page = Image.new("RGB", (1654, 2339), "white")
+draw = ImageDraw.Draw(page)
+draw.text((200, 200), "本合同自双方签字盖章之日起生效，有效期为三年，期满前可以书面续签。", font=font, fill="black")
+for row, cells in enumerate([("物料名称", "数量", "金额"), ("不锈钢法兰", "334", "66,539.48"), ("无缝钢管", "567", "316,340.64"), ("密封垫片", "53", "15,437.31")]):
+    for column, cell in enumerate(cells):
+        draw.text((220 + column * 420, 400 + row * 70), cell, font=font, fill="black")
+page = page.rotate(0.8, fillcolor="white", resample=Image.Resampling.BICUBIC)
+blank = Image.new("RGB", page.size, "white")
+for name, pages in (
+    ("recognized.pdf", [page, blank]),
+    ("turned.pdf", [page.rotate(180), page.rotate(90, expand=True), page.rotate(-90, expand=True)]),
+    ("many-scans.pdf", [page, *[blank] * 11]),
+    ("blank-scans.pdf", [blank]),
+):
+    pages[0].save(name, save_all=True, append_images=pages[1:], resolution=200)

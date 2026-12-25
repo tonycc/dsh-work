@@ -62,6 +62,32 @@ export class RecoveringTextExtractor implements ArtifactTextExtractorPort {
 }
 
 /**
+ * Reads scanned PDFs by text recognition after extraction found no text in them (attachment parsing plan 4.8).
+ * One scan at a time, in containers of its own: other files never wait for it.
+ */
+export class ScanRecognizingExtractor implements ArtifactTextExtractorPort {
+  private readonly extractor: ArtifactTextExtractorPort
+  private readonly recognizer: ArtifactTextExtractorPort
+
+  constructor(extractor: ArtifactTextExtractorPort, recognizer: ArtifactTextExtractorPort) {
+    this.extractor = extractor
+    this.recognizer = recognizer
+  }
+
+  async extract(files: BinaryTextFile[], options?: { budgetMs?: number }): Promise<Array<ArtifactTextExtraction | null>> {
+    const results = await this.extractor.extract(files, options)
+    for (const [index, result] of results.entries()) {
+      if (!result || result.ok || result.code !== 'PDF_SCANNED') continue
+      const [recognized] = await this.recognizer.extract([files[index]!])
+      // Whatever kept recognition from reading it, to the employee it remains a scan without usable text.
+      if (recognized?.ok) results[index] = recognized
+      else if (recognized && recognized.code !== 'PDF_SCANNED') console.warn(`text recognition failed: ${recognized.code}`)
+    }
+    return results
+  }
+}
+
+/**
  * Container extraction with its own slots. Image and user are resolved here rather than taken from the
  * Attempt containers, which stay unavailable until a restart when their startup check failed.
  */
@@ -71,18 +97,27 @@ export function createTextExtractor(options: {
   /** Only holds the working copies of files being parsed; emptied before the first use. */
   workRoot: string
   maxContainers: number
+  /** Also read scanned PDFs, one at a time. */
+  recognizeScans?: boolean
 }): RecoveringTextExtractor {
   try {
-    const executor = new ContainerExecutor(new DockerExecutionBackend(), { pythonImage: options.image ?? '', maxContainers: options.maxContainers })
+    const createExecutor = (maxContainers: number) => new ContainerExecutor(new DockerExecutionBackend(), { pythonImage: options.image ?? '', maxContainers })
+    const executor = createExecutor(options.maxContainers)
+    const recognitionExecutor = options.recognizeScans ? createExecutor(1) : undefined
     const user = resolveExecutionContainerUser()
     executor.startMaintenance()
+    recognitionExecutor?.startMaintenance()
     // Copies left by a process that was killed; nothing else writes here.
     const cleaned = rm(options.workRoot, { recursive: true, force: true })
     void cleaned.catch(() => undefined)
+    const paths = { user, scriptRoot: options.scriptRoot, workRoot: options.workRoot }
+    const extractor = new ContainerArtifactTextExtractor(executor, paths)
     return new RecoveringTextExtractor(
-      new ContainerArtifactTextExtractor(executor, { user, scriptRoot: options.scriptRoot, workRoot: options.workRoot }),
+      recognitionExecutor
+        ? new ScanRecognizingExtractor(extractor, new ContainerArtifactTextExtractor(recognitionExecutor, { ...paths, recognize: true }))
+        : extractor,
       async () => { await cleaned; await executor.checkAvailable() },
-      { onClose: () => executor.close() },
+      { onClose: () => { executor.close(); recognitionExecutor?.close() } },
     )
   } catch (error) {
     // A setting is wrong: every check reports it, and fixing it needs a restart anyway.

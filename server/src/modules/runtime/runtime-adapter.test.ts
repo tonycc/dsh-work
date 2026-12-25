@@ -556,6 +556,7 @@ describe('Runtime Manifest compiler', () => {
     // 文档类附件即使有原始文件也保持原来的说法，不追加表格引导。
     input.input.file_mounts = [{ ...workbook, file_id: 'file-contract', source_name: '合同.docx', media_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }]
     input.input.original_mounts = [{ ...input.input.original_mounts[0]!, file_id: 'file-contract', source_name: '合同.docx', mount_path: '/workspace/input/original/01-contract.docx' }]
+    const withOriginalMount = input.input.original_mounts[0]!
     const documentOnly = renderTurnContext(compileRuntimeManifest(input).manifest)
     assert.match(documentOnly, /读取路径（解析文本）：input\/01-revenue\.txt/)
     assert.doesNotMatch(documentOnly, /计算、汇总、统计或核对数据以它为准/)
@@ -567,6 +568,18 @@ describe('Runtime Manifest compiler', () => {
     assert.match(renderTurnContext(compileRuntimeManifest(input).manifest), /标明“仅含部分内容”的文件[^\n]*不得据此给出整体结论[^\n]*先在 bash 中用程序读取原始文件/)
     input.input.original_mounts = []
     assert.match(renderTurnContext(compileRuntimeManifest(input).manifest), /不得据此给出整体结论[^\n]*本次不能运行命令，回答时须说明只看到了文件的部分内容/)
+    // 识别出的扫描件：提醒核对原件；只识别了前几页时说明范围，不让它去读没有文字的原始文件。
+    input.input.original_mounts = [{ ...withOriginalMount, file_id: 'file-contract', source_name: '合同.pdf', mount_path: '/workspace/input/original/01-contract.pdf' }]
+    const scan = (notice: string) => ({ ...fileMount('/workspace/input/01-contract.txt', `（由扫描件识别，可能有错漏${notice}。）\n\n第一条`), file_id: 'file-contract', source_name: '合同.pdf' })
+    input.input.file_mounts = [scan('')]
+    const recognized = renderTurnContext(compileRuntimeManifest(input).manifest)
+    assert.match(recognized, /标明“由扫描件识别”的文件[^\n]*须在回答中提醒用户核对原件/)
+    assert.doesNotMatch(recognized, /不得据此给出整体结论/)
+    input.input.file_mounts = [scan('；仅含部分内容：共 30 页，只识别了前 10 页')]
+    const firstPages = renderTurnContext(compileRuntimeManifest(input).manifest)
+    assert.match(firstPages, /核对原件。其中同时标明“仅含部分内容”的[^\n]*说明只看到了哪些页/)
+    assert.doesNotMatch(firstPages, /先在 bash 中用程序读取原始文件/)
+    input.input.original_mounts = []
     // 正文中间出现同样的字不算。
     input.input.file_mounts = [fileMount('/workspace/input/01-contract.txt', '第一条\n仅含部分内容')]
     assert.doesNotMatch(renderTurnContext(compileRuntimeManifest(input).manifest), /不得据此给出整体结论/)
