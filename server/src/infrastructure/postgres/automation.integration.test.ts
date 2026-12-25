@@ -529,6 +529,12 @@ test('自动暂停：定时触发连续 3 次被拒后暂停，只发一条暂�
   // 试运行被拒不计入。
   await service.trialRun(task.userId, task.id, randomUUID())
   await task.setAgent('published')
+  // 试运行成功也不清除暂停原因，仍由所有者重新启用。
+  const trial = await service.trialRun(task.userId, task.id, randomUUID())
+  assert.equal(trial.admissionStatus, 'accepted')
+  assert.equal((await task.current()).status, 'paused')
+  assert.equal((await task.current()).pauseReason, 'authorization_denied')
+  await runs.transitionRun(tenantId, trial.runId!, 'failed')
   const enabled = await service.enable(task.userId, task.id)
   assert.equal(enabled.pauseReason, null)
   assert.equal(enabled.consecutiveDenials, 0)

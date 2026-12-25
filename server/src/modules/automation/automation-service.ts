@@ -694,7 +694,8 @@ export class AutomationService {
         admissionStatus: 'accepted',
         retryOfExecutionId: request.retryOfExecutionId ?? null,
       })
-      if (task.consecutiveDenials > 0) await this.automations.recordDenials(transaction, task.id, 0)
+      // 暂停中的任务试运行成功不清除自动暂停原因，由重新启用清除。
+      if (task.status === 'enabled' && task.consecutiveDenials > 0) await this.automations.recordDenials(transaction, task.id, 0)
       await this.advanceCursorInTx(transaction, request, task)
       if (!execution) throw new Error('执行记录创建失败')
       return { kind: 'recorded' as const, execution, run, decision, timezone: task.schedule.timezone }
