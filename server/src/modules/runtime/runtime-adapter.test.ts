@@ -1073,6 +1073,9 @@ describe('DSH ACP Runtime Adapter', () => {
     input.tools = [...input.tools, { id: 'list_available_skills', version: '1.0.0' }, { id: 'skill_draft_save', version: '1.0.0' }]
     const prompt = renderSystemPrompt(input)
     assert.match(prompt, /# 保存 Skill 草稿[\s\S]*先调用 list_available_skills/)
+    assert.doesNotMatch(prompt, /推荐 AI 同事/, '不能推荐同事时（如 Skill 创建专家本身）直接创建')
+    const recommending = renderSystemPrompt({ ...input, tools: [...input.tools, { id: 'recommend_agents', version: '1.0.0' }] })
+    assert.match(recommending, /# 保存 Skill 草稿\n员工想创建 Skill，或想把某种做法固定下来重复使用时，同样先按“推荐 AI 同事”判断[\s\S]*先调用 list_available_skills/)
     assert.match(prompt, /用 bash 在工作区新建目录写这些文件[\s\S]*不要放在 output\/、input\/ 或 skills\/ 下/)
     assert.match(prompt, /试运行不提供业务输入文件[\s\S]*完全没有提供输入时[\s\S]*改用写在脚本里的一小份内置样例运行[\s\S]*以退出码 0 结束/)
     assert.match(prompt, /指定了输入文件却找不到或读不了时，要报出明确错误并以非 0 退出码结束，不能改跑样例/)

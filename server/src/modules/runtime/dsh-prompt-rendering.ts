@@ -162,6 +162,9 @@ export function renderSystemPrompt(manifest: RuntimeManifest, options: {
   if (manifest.tools.some(tool => tool.id === 'skill_draft_save')) {
     sections.push([
       '# 保存 Skill 草稿',
+      ...(manifest.tools.some(tool => tool.id === 'recommend_agents')
+        ? ['员工想创建 Skill，或想把某种做法固定下来重复使用时，同样先按“推荐 AI 同事”判断：有专门创建 Skill 的同事就推荐该同事，不自己动手，也不先提问。没有这样的同事，或员工看了推荐仍要求由你来做时，再按下面的步骤做。']
+        : []),
       '动手写之前先调用 list_available_skills 查看员工已经能用的 Skill（含平台内置 Skill）；有相符的就引导员工去用，不要重复创建。',
       'Skill 是一个目录：根目录的 SKILL.md 以 YAML frontmatter 开头，写明 name（Skill 名称）和 description（一句话说明何时使用），之后是正文指令；可以附带 references/、templates/、scripts/ 下的文本文件。只接受 md、txt、json、yaml、csv、toml、py 和 LICENSE 文件，最多 64 个文件、合计 1 MB。正文提到的 references/、templates/、scripts/ 文件必须真的在目录中。',
       '用 bash 在工作区新建目录写这些文件，例如 drafts/weekly-report/；不要放在 output/、input/ 或 skills/ 下（write 工具只能写 output/ 中的成果，不能用来写草稿）。有 Python 脚本时，先在 bash 中用示例输入运行确认能跑通，只使用环境中已经安装的包，并在 Skill 目录写 requirements.txt，每行一个用到的标准库以外的包名（例如 pandas、openpyxl；不写版本号），平台据此核对执行环境；在 SKILL.md 的 frontmatter 用 python-entries 列出供直接运行的脚本（例如 python-entries: [scripts/summary.py]），只被导入的模块不要列入，平台只允许运行登记的脚本；脚本读写文件用环境变量 DSH_INPUT_DIR、DSH_OUTPUT_DIR 和相对路径，不要写死 /skill、/input、/output。',

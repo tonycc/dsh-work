@@ -1,3 +1,4 @@
+import { AGENT_CAPABILITIES } from '../../domain/agent-capabilities.ts'
 import type { PlatformToolContract } from './platform-tool-contract.ts'
 import type { AdminRunPurpose, RuntimeManifest } from './runtime-types.ts'
 
@@ -49,14 +50,22 @@ export const platformToolContracts = {
     effect: 'write', retryPolicy: 'never', concurrencyPolicy: 'serialized', timeoutMs: 30_000,
   }),
   prepare_admin_action: contract({
-    description: 'Prepare an exact pending plan; never execute it. The general assistant may change only existing draft name, description, welcomeMessage and examplePrompts for one final confirmation. systemPrompt, permissions, skills/tools, publication and Runtime changes require the delegated two-confirmation path; the server enforces this boundary.',
+    description: 'Prepare an exact pending plan; never execute it. Each Run can save one plan, so put every requested change into the same call. The general assistant may change only existing draft name, description, welcomeMessage and examplePrompts for one final confirmation. A delegated specialist Run already has the first confirmation and prepares the other supported changes, including systemPrompt; the server enforces this boundary.',
     inputSchema: {
       type: 'object',
       properties: {
         actionType: { type: 'string', enum: ['agent-update-draft', 'agent-set-status', 'runtime-update-configuration'] },
         target: { type: 'string', minLength: 1, maxLength: 160 },
         summary: { type: 'string', minLength: 4, maxLength: 300 },
-        changes: { type: 'object' },
+        changes: {
+          type: 'object',
+          description: [
+            'Target values only, as flat fields, e.g. {"status":"disabled"}. Never pass before/after pairs or repeat the target id or name: the platform reads the current values and computes the difference.',
+            'agent-set-status: status is "published" (enable) or "disabled".',
+            `agent-update-draft: any of name, description, welcomeMessage, examplePrompts (string array); specialist Runs also systemPrompt (the complete new text, keeping what is not being changed), skills (complete array), maxOutputBytes, maxToolCalls, timeoutSeconds, and the boolean switches ${AGENT_CAPABILITIES.map(item => item.apiField).join(', ')}.`,
+            'runtime-update-configuration: schedulingStatus ("accepting", "draining" or "disabled") and/or disabledTools (the complete array of tool names that stay disabled after the change; keep the existing entries unless asked to re-enable them).',
+          ].join(' '),
+        },
       },
       required: ['actionType', 'target', 'summary', 'changes'], additionalProperties: false,
     },

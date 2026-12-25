@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 
 import type { ModelRouteSnapshot } from '../../model/model-types.ts'
 import type { RuntimeManifest } from '../../runtime/runtime-types.ts'
-import { alignImageReading, removeProxiedWebFetch, removeUnsupportedImageReading, removeUnsupportedWebSearch, toRuntimeModelRoute } from './manifest-helpers.ts'
+import { adminSystemPrompt, alignImageReading, removeProxiedWebFetch, removeUnsupportedImageReading, removeUnsupportedWebSearch, toRuntimeModelRoute } from './manifest-helpers.ts'
 
 const snapshot: ModelRouteSnapshot = {
   routeId: 'route-default', routeKey: 'default', providerId: 'provider-deepseek', providerKey: 'deepseek-official',
@@ -96,5 +96,21 @@ describe('默认模型没有标注“图片理解”时不装配读取图片', (
     assert.deepEqual(alignImageReading(removed, vision), manifest([read, image], [search]))
     assert.deepEqual(alignImageReading(manifest([read, image]), vision), manifest([read, image]))
     assert.deepEqual(alignImageReading(manifest([read]), vision), manifest([read]), '原本停用的保持停用')
+  })
+})
+
+describe('管理助手提示词', () => {
+  it('文案混入执行配置时整体走提案，并如实说明验证不产生外部效果', () => {
+    const prompt = adminSystemPrompt('admin-assistant')
+    assert.match(prompt, /既有展示文案又有这些变更时，不拆分，也不调用 prepare_admin_action，全部放进一个任务提案/)
+    assert.match(prompt, /发布前验证不产生外部效果/)
+    assert.match(prompt, /单次执行超时任何助手都不能修改：不创建提案，直接说明需在管理端“平台配置”页修改/)
+  })
+
+  it('专用助手知道自己可以准备 systemPrompt，并把全部变更放进同一份计划', () => {
+    const prompt = adminSystemPrompt('admin-agent-manage')
+    assert.match(prompt, /包括 systemPrompt、技能与能力开关/)
+    assert.match(prompt, /changes 只填变更后的目标值[\s\S]*全部变更放进同一次调用/)
+    assert.match(adminSystemPrompt('admin-platform-operations'), /changes 只填变更后的目标值/)
   })
 })

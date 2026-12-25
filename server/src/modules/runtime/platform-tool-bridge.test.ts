@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { AGENT_CAPABILITIES } from '../../domain/agent-capabilities.ts'
 import { builtinTools } from './builtin-tools.ts'
 import { request } from 'node:http'
 import { test } from 'node:test'
@@ -92,6 +93,13 @@ test('platform tools are registered once and injected only for their run purpose
     { id: 'prepare_skill_installation', version: '1.0.0' },
   ])
   assert.deepEqual(platformToolsForPurpose('admin-skill-test'), [])
+})
+
+test('prepare_admin_action tells the model which target values each action accepts', () => {
+  const schema = platformToolContracts['prepare_admin_action']!.inputSchema as { properties: { changes: { description: string } } }
+  const text = schema.properties.changes.description
+  assert.match(text, /Target values only[\s\S]*Never pass before\/after pairs/)
+  for (const field of ['status', 'systemPrompt', 'schedulingStatus', 'disabledTools', ...AGENT_CAPABILITIES.map(item => item.apiField)]) assert.ok(text.includes(field), field)
 })
 
 test('dsh-work platform tools are rejected outside their approved run purpose', () => {
