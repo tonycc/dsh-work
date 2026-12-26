@@ -669,6 +669,11 @@ describe('TaskComposer', () => {
       ['以 Agent 名开头的另一个英文词不算', '@采购助手 看下 @Bottle 的口径', ['wam-1']],
       ['大小写与名称不同', '@bot 看下排期', ['wam-3']],
       ['英文名紧挨着同事', '@Bot@周航 看下排期', ['wam-3', 'user:U2']],
+      ['写在括号里', '这个找对接人（@周航）确认', ['user:U2']],
+      ['写在引号里', '请“@周航”和"@林岚"确认', ['user:U2', 'user:U3']],
+      ['用斜杠、加号分开', '@周航/@林岚+@采购助手~看下', ['user:U2', 'user:U3', 'wam-1']],
+      ['后面是句点、省略号', 'Thanks @林岚. @周航…', ['user:U3', 'user:U2']],
+      ['后面是表情', '收到@周航👍', ['user:U2']],
     ])('%s可以发送', async (_label, text, mentions) => {
       const { wrapper, type, alert, send } = mountGroup()
       await type(text)
@@ -681,6 +686,8 @@ describe('TaskComposer', () => {
       ['Agent 后漏空格', '@采购助手看下排期', '在“@采购助手”后加一个空格', '@采购助手 看下排期', ['wam-1']],
       ['同事后漏空格', '麻烦@周航看下', '在“@周航”后加一个空格', '麻烦@周航 看下', ['user:U2']],
       ['前一个写对、后一个漏了', '@采购助手 请@林岚确认', '在“@林岚”后加一个空格', '@采购助手 请@林岚 确认', ['wam-1', 'user:U3']],
+      ['连字符后还有文字', '@采购助手-二期看下', '在“@采购助手”后加一个空格', '@采购助手 -二期看下', ['wam-1']],
+      ['英文名后接版本号', '@Bot.v2 看下', '在“@Bot”后加一个空格', '@Bot v2 看下', ['wam-3']],
       ['按较长的名称提示', '@采购助手二号看下', '在“@采购助手二号”后加一个空格', '@采购助手二号 看下', ['wam-2']],
     ])('%s：提示并禁止发送，补上空格后恢复', async (_label, wrong, message, fixed, mentions) => {
       const { wrapper, input, type, alert, send } = mountGroup()
@@ -695,6 +702,19 @@ describe('TaskComposer', () => {
       expect(alert().exists()).toBe(false)
       await send().trigger('click')
       expect(submitPayload(wrapper).mentions).toEqual(mentions)
+    })
+
+    it('名称带括号：手打或从菜单选了较短的名称后又改成较长的，都算较长的那个', async () => {
+      const wrapper = mountComposer({ mentionOptions: [{ id: 'wam-1', name: '采购助手', kind: 'agent' }, { id: 'wam-2', name: '采购助手（华东）', kind: 'agent' }] })
+      const input = wrapper.get<HTMLTextAreaElement>('[aria-label="对话输入"]')
+      await input.setValue('@')
+      await wrapper.vm.$nextTick()
+      await wrapper.findAll('.composer__mention-option')[0]!.trigger('mousedown')
+      expect(input.element.value).toBe('@采购助手 ')
+      await input.setValue('@采购助手（华东） 看下排期')
+      expect(wrapper.find('[data-testid="composer-mention-hint"]').exists()).toBe(false)
+      await wrapper.get('[aria-label="发送消息"]').trigger('click')
+      expect(submitPayload(wrapper).mentions).toEqual(['wam-2'])
     })
 
     it('漏空格：同时 @ 了两个 Agent 时只提示后者；菜单还有候选时不提示', async () => {

@@ -232,9 +232,9 @@ function isBlockedMention(option: { id: string; kind?: 'agent' | 'member' }) {
 const filteredMentions = computed(() => matchedMentions.value.filter(option => !isBlockedMention(option)).slice(0, 8))
 const blockedMentions = computed(() => matchedMentions.value.filter(isBlockedMention).slice(0, 8))
 const mentionOpen = computed(() => mentionQuery.value !== null && matchedMentions.value.length > 0)
-/** 浮层面板本身只要有 `@` 片段就打开（含空态提示）；键盘导航仍按 mentionOpen 收敛。已提示漏空格时不再显示空态。 */
+/** 浮层面板本身只要有 `@` 片段就打开（含空态提示）；键盘导航仍按 mentionOpen 收敛。`@` 后已是认得出的名称时不显示空态。 */
 const mentionPanelOpen = computed(() => mentionQuery.value !== null && props.mentionOptions.length > 0
-  && (mentionOpen.value || !unspacedMention.value))
+  && (mentionOpen.value || !mentionStarts(prompt.value).get(mentionStart.value)))
 
 watch(filteredMentions, () => { mentionIndex.value = 0 })
 const hasMemberMentions = computed(() => props.mentionOptions.some(option => option.kind === 'member'))
@@ -274,7 +274,8 @@ function applyMention(option: { id: string; name: string }) {
   mentionStart.value = -1
 }
 
-const MENTION_BOUNDARY = String.raw`[\s,，、。！？!?；;：:@]`
+/** 名称到此为止：结尾、空白、标点或表情；`.`、`-`、`_`、`·` 后面还连着文字时是另一个词（`@Bot.v2`）。 */
+const MENTION_END = String.raw`(?=$|\s|(?![._·-][\p{L}\p{N}])[\p{P}\p{S}])`
 /** `@` 左侧若是单词字符/`.`/`@`/`-`，说明它嵌在邮箱、句柄等 token 内部，不算提及起点。 */
 const MENTION_LEFT_TOKEN = /[\w.@-]/
 
@@ -302,15 +303,17 @@ function mentionStarts(text: string) {
   return starts
 }
 
+/** 同一处能对上多个名称时只算最长的：`@采购助手（华东）` 不是 `@采购助手`。 */
 function findMentionPositions(text: string, name: string) {
-  const pattern = new RegExp(`@${escapeRegExp(name)}(?=$|${MENTION_BOUNDARY})`, 'gi')
+  const pattern = new RegExp(`@${escapeRegExp(name)}${MENTION_END}`, 'giu')
   const starts = mentionStarts(text)
-  return [...text.matchAll(pattern)].map(match => match.index).filter(pos => starts.has(pos))
+  return [...text.matchAll(pattern)].map(match => match.index)
+    .filter(pos => starts.get(pos)?.name.toLowerCase() === name.toLowerCase())
 }
 
 /** 文本里的提及及其位置，不改动选择记录；`retained` 是仍然有效的下拉选择。 */
 function locateMentions(text: string) {
-  // `@名称` 后必须紧跟空白/中英文标点或结尾，避免「@助手汇总」误命中「@助手」；
+  // `@名称` 后必须断开（MENTION_END），避免「@助手汇总」误命中「@助手」；
   // `@` 左侧不能紧跟单词字符，避免 `user@example.com` / `@@助手` 误判。
   const resolved: Array<{ id: string; pos: number }> = []
   const retained: typeof appliedMentions.value = []

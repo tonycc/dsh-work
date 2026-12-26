@@ -459,10 +459,11 @@ export class PostgresRunRepository implements RunRepository {
       if (!updated) throw new Error(`Run 状态更新失败：${runId}`)
       // 站内通知 NC-S3：定时任务的执行失败通知所有者，与失败状态同一事务；不是定时任务的 Run 无操作。
       if (to === 'failed') await recordAutomationOutcomeNotification(transaction, { runId }, 'failed')
-      // 群聊讨论的执行结果通知提问的人（GC-S2），其他执行无操作。员工已请求停止、收尾时落为失败的不通知。
+      // 群聊讨论的执行结果通知提问的人（GC-S2），其他执行无操作。被人停止、收尾时落为失败的不通知。
       if (to === 'succeeded') await recordAgentRunNotification(transaction, runId, { kind: 'agent_replied' })
-      else if (to === 'failed' && current.status !== 'cancel_requested') await recordAgentRunNotification(transaction, runId, { kind: 'agent_run_failed' })
-      else if (to === 'waiting') await recordAgentRunNotification(transaction, runId, { kind: 'agent_waiting', waitKey: current.currentAttemptId ?? runId })
+      else if (to === 'failed' && !(current.status === 'cancel_requested' && await stoppedOnRequest(transaction, tenantId, current.currentAttemptId))) {
+        await recordAgentRunNotification(transaction, runId, { kind: 'agent_run_failed' })
+      } else if (to === 'waiting') await recordAgentRunNotification(transaction, runId, { kind: 'agent_waiting', waitKey: current.currentAttemptId ?? runId })
       return { record: mapRun(updated), changed: true }
     })
     if (result.changed) notifyRunEvent(runId)
@@ -976,7 +977,9 @@ export class PostgresRunRepository implements RunRepository {
            where tenant_id = ${tenantId} and id = ${row.runId}
         `
         await recordAutomationOutcomeNotification(transaction, { runId: row.runId }, 'failed')
-        if (row.runStatus !== 'cancel_requested') await recordAgentRunNotification(transaction, row.runId, { kind: 'agent_run_failed' })
+        if (!(row.runStatus === 'cancel_requested' && await stoppedOnRequest(transaction, tenantId, row.id))) {
+          await recordAgentRunNotification(transaction, row.runId, { kind: 'agent_run_failed' })
+        }
         await transaction`
           insert into run_events (
             id, tenant_id, run_id, attempt_id, sequence, event_type,
@@ -1009,7 +1012,9 @@ export class PostgresRunRepository implements RunRepository {
         // 很久以前留下的只补状态，不再打扰所有者与提问的人。
         if (row.status === 'failed' && row.recent) await recordAutomationOutcomeNotification(transaction, { runId: row.runId }, 'failed')
         if (row.status === 'succeeded' && row.recent) await recordAgentRunNotification(transaction, row.runId, { kind: 'agent_replied' })
-        if (row.status === 'failed' && row.recent && !row.stopping) await recordAgentRunNotification(transaction, row.runId, { kind: 'agent_run_failed' })
+        if (row.status === 'failed' && row.recent && !(row.stopping && await stoppedOnRequest(transaction, tenantId, row.attemptId))) {
+          await recordAgentRunNotification(transaction, row.runId, { kind: 'agent_run_failed' })
+        }
         // 运行中得出的终态先写事件；启动前失败等则先写状态，可能还没有终态事件，页面会一直等它。
         await transaction`
           insert into run_events (
@@ -1148,6 +1153,21 @@ export class PostgresRunRepository implements RunRepository {
     `
     return rows.map(row => ({ ...mapRun(row), agentVersionId: row.agentVersionId, dataScopes: row.dataScopes }))
   }
+}
+
+/**
+ * 这次 Attempt 是不是员工停止或因撤权停止的。执行超时与服务停机也会先进入 `cancel_requested` 再落为失败，但事件里
+ * 没有 `cause`。不看 `runs.cancel_requested_by`：停止后本人重试是同一个 Run 的新 Attempt，那一列不清空。
+ */
+async function stoppedOnRequest(transaction: DatabaseTransaction, tenantId: string, attemptId: string | null): Promise<boolean> {
+  const [row] = await transaction<{ stopped: boolean }[]>`
+    select exists (
+      select 1 from run_events
+       where tenant_id = ${tenantId} and attempt_id = ${attemptId} and event_type = 'run.cancel_requested'
+         and safe_metadata ->> 'cause' in ('user', 'system_revoke')
+    ) as stopped
+  `
+  return row?.stopped ?? false
 }
 
 /**

@@ -111,8 +111,10 @@ const replyNotice = computed(() => reply.value?.unavailableAgent && !composer.va
   ? `${reply.value.unavailableAgent}不可用，这条只作为讨论发送` : '')
 const canReply = computed(() => props.canWrite && props.hasAgentMembers)
 
+/** 发送途中不能换引用、取消引用或增减附件：已提交的内容不会跟着变。 */
 function startReply(item: MessageItem) {
   pressMenu.value = undefined
+  if (sending.value) return
   const text = item.content.replace(/\s+/g, ' ').trim()
   const target = item.role === 'assistant'
     ? props.mentionOptions.find(option => option.id === item.agentMemberId)
@@ -137,11 +139,21 @@ function removeReplyFile(fileId: string) {
   if (reply.value) reply.value = { ...reply.value, files: reply.value.files.filter(file => file.id !== fileId) }
 }
 
-/** 手机上长按同事的消息弹出“回复”；Agent 的回复在底部一直显示“回复”。 */
+async function copyMessage(item: MessageItem) {
+  pressMenu.value = undefined
+  try {
+    await navigator.clipboard.writeText(item.content)
+    ElMessage.success('消息已复制')
+  } catch {
+    ElMessage.warning('复制失败，请重试')
+  }
+}
+
+/** 手机上长按员工的消息弹出“回复”“复制”（长按不再选中文字）；Agent 的回复在底部一直显示“回复”。 */
 const { open: pressMenu, cancel: cancelPress, onPointerDown, onPointerMove, onContextMenu } = useLongPress<MessageItem>()
 /** 菜单显示在手指上方，不超出屏幕。 */
 const pressMenuStyle = computed(() => pressMenu.value && {
-  left: `${Math.min(Math.max(8, pressMenu.value.x - 36), window.innerWidth - 100)}px`,
+  left: `${Math.min(Math.max(8, pressMenu.value.x - 76), window.innerWidth - 164)}px`,
   top: `${Math.max(8, pressMenu.value.y - 60)}px`,
 })
 
@@ -884,13 +896,13 @@ onBeforeUnmount(() => {
               <div v-if="reply" class="collab-group-timeline__context" data-testid="group-reply-context">
                 <div class="collab-group-timeline__context-quote">
                   <MessageQuote plain :quote="reply.quote" />
-                  <button type="button" aria-label="取消引用" title="取消引用" @click="cancelReply"><el-icon><Close /></el-icon></button>
+                  <button type="button" aria-label="取消引用" title="取消引用" :disabled="sending" @click="cancelReply"><el-icon><Close /></el-icon></button>
                 </div>
                 <div v-if="replyFiles.length" class="collab-group-timeline__context-files" aria-label="引用的附件">
                   <span v-for="file in replyFiles" :key="file.id">
                     <el-icon><Paperclip /></el-icon>
                     <span :title="file.name">{{ file.name }}</span>
-                    <button type="button" :aria-label="`移除 ${file.name}`" @click="removeReplyFile(file.id)"><el-icon><Close /></el-icon></button>
+                    <button type="button" :aria-label="`移除 ${file.name}`" :disabled="sending" @click="removeReplyFile(file.id)"><el-icon><Close /></el-icon></button>
                   </span>
                 </div>
               </div>
@@ -911,7 +923,8 @@ onBeforeUnmount(() => {
     <Teleport v-if="pressMenu" to="body">
       <div class="collab-group-timeline__press-scrim" @pointerdown="pressMenu = undefined"></div>
       <div class="collab-group-timeline__press-menu" role="menu" :style="pressMenuStyle" data-testid="group-press-menu">
-        <button type="button" role="menuitem" @click="startReply(pressMenu.target)">回复</button>
+        <button type="button" role="menuitem" :disabled="sending" @click="startReply(pressMenu.target)">回复</button>
+        <button type="button" role="menuitem" @click="copyMessage(pressMenu.target)">复制</button>
       </div>
     </Teleport>
   </section>
@@ -1256,6 +1269,7 @@ onBeforeUnmount(() => {
 .collab-group-timeline__press-menu {
   position: fixed;
   z-index: 41;
+  display: flex;
   padding: 4px;
   border: 1px solid var(--dsh-color-border);
   border-radius: 10px;
@@ -1274,6 +1288,8 @@ onBeforeUnmount(() => {
   font: inherit;
   cursor: pointer;
 }
+
+.collab-group-timeline__press-menu button:disabled { opacity: .45; }
 
 /* 跳转到的消息或执行短暂高亮。 */
 .collab-group-timeline__message { position: relative; border-radius: 12px; }

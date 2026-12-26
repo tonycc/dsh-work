@@ -317,17 +317,30 @@ test('GC-S2 群聊审批：每次等待各通知发起人一次；被拒绝或�
   ])
 })
 
-test('GC-S2 群聊执行被服务重启中断：通知失败；员工已请求停止的不通知', async () => {
+test('GC-S2 群聊执行被服务重启中断：通知失败，正在超时终止的也通知；员工已请求停止的不通知', async () => {
   const group = await groupFixture('group-restart')
   const interrupted = await runningFixture('group-restart', group)
+  const requestStop = async (fixture: Awaited<ReturnType<typeof runningFixture>>, metadata: Record<string, string>) => {
+    const attemptId = fixture.manifest.attempt_id
+    await runs.appendEvent({
+      id: `event-${randomUUID()}`, tenantId, runId: fixture.run.id, attemptId, sequence: 1,
+      eventType: 'run.cancel_requested', displayMessage: '正在取消', safeMetadata: metadata, traceId: 'trace-stop', occurredAt: new Date().toISOString(),
+    })
+    await runs.transitionRun(tenantId, fixture.run.id, 'cancel_requested')
+  }
   const stopping = await runningFixture('group-stopping', group)
-  await runs.transitionRun(tenantId, stopping.run.id, 'cancel_requested')
+  await requestStop(stopping, { cause: 'user' })
+  const timingOut = await runningFixture('group-timing-out', group)
+  await requestStop(timingOut, { reason: 'timeout' })
   // Attempt 已失败、Run 还没收尾时重启：一条照常通知，一条在员工请求停止之后。
   const unsettled = await runningFixture('group-unsettled', group)
   await runs.transitionAttempt(tenantId, unsettled.manifest.attempt_id, 'failed', 'RUNTIME_EXECUTION_FAILED')
   const stoppedLate = await runningFixture('group-stopped-late', group)
-  await runs.transitionRun(tenantId, stoppedLate.run.id, 'cancel_requested')
+  await requestStop(stoppedLate, { cause: 'user' })
   await runs.transitionAttempt(tenantId, stoppedLate.manifest.attempt_id, 'failed', 'RUNTIME_EXECUTION_FAILED')
+  const timedOut = await runningFixture('group-timed-out', group)
+  await requestStop(timedOut, { reason: 'timeout' })
+  await runs.transitionAttempt(tenantId, timedOut.manifest.attempt_id, 'failed', 'RUN_TIMEOUT')
   // 已受理、还没建立 Attempt。
   const undispatched = await runs.createRun({
     tenantId, sessionId: group.sessionId, requestedBy: group.requester, idempotencyKey: `undispatched-${randomUUID()}`,
@@ -338,6 +351,8 @@ test('GC-S2 群聊执行被服务重启中断：通知失败；员工已请求�
   const both = [`${group.requester}:agent_run_failed`, `${group.asker}:agent_run_failed`]
   assert.deepEqual(await group.notified(interrupted.run.id), both)
   assert.deepEqual(await group.notified(unsettled.run.id), both)
+  assert.deepEqual(await group.notified(timingOut.run.id), both)
+  assert.deepEqual(await group.notified(timedOut.run.id), both)
   assert.deepEqual(await group.notified(undispatched.id), [`${group.requester}:agent_run_failed`])
   assert.deepEqual(await group.notified(stopping.run.id), [])
   assert.deepEqual(await group.notified(stoppedLate.run.id), [])

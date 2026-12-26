@@ -734,6 +734,36 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
       expect(context(wrapper).text()).toContain('报价.xlsx')
     })
 
+    it('发送途中不能取消引用、移除附件或换成回复别的消息；长按仍可复制', async () => {
+      timeline(user('u1', 0, 'U2', '周航', '周五能到货吗？'), agent('a1', 1, 'run-1', '最低 128 元。', { files }))
+      const wrapper = await mountTimeline({ mentionOptions, colleagueOptions })
+      const { start } = spies()
+      let finish!: (run: TaskRun) => void
+      start.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+      await replyTo(wrapper, 'a1')
+      await send(wrapper, '@定价助手 再算一次')
+
+      for (const button of context(wrapper).findAll('button')) {
+        expect(button.attributes('disabled')).toBeDefined()
+        await button.trigger('click')
+      }
+      const press = (wrapper.vm.$ as unknown as { setupState: { pressMenu: unknown; startReply: (item: unknown) => void } }).setupState
+      press.pressMenu = { target: { id: 'm:u1', content: '周五能到货吗？', role: 'user' }, x: 60, y: 200 }
+      await flushPromises()
+      const items = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="group-press-menu"] button')]
+      expect(items.map(item => item.disabled)).toEqual([true, false])
+      press.startReply({ id: 'm:u1', content: '周五能到货吗？', role: 'user' })
+      await flushPromises()
+      expect(context(wrapper).text()).toContain('定价助手：')
+      expect(context(wrapper).text()).toContain('报价.xlsx')
+      expect(input(wrapper)).toBe('@定价助手 再算一次')
+
+      finish({ id: 'run-new' } as TaskRun)
+      await flushPromises()
+      expect(context(wrapper).exists()).toBe(false)
+      expect(input(wrapper)).toBe('')
+    })
+
     it('只读成员没有“回复”', async () => {
       timeline(user('u1', 0, 'U2', '周航', '周五能到货吗？'), agent('a1', 1, 'run-1', '可以。'))
       const wrapper = await mountTimeline({ canWrite: false })
@@ -782,10 +812,13 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
       expect(wrapper.emitted('run-focused')).toHaveLength(2)
     })
 
-    it('手机上长按同事的消息弹出“回复”；移动手指、按在按钮上或用鼠标都不弹', async () => {
+    it('手机上长按员工的消息弹出“回复”“复制”；移动手指、按在按钮上或用鼠标都不弹', async () => {
       timeline(user('u1', 0, 'U2', '周航', '周五能到货吗？', { replyTo: { messageId: 'x', senderName: '林岚', text: '到货时间' } }))
       const wrapper = await mountTimeline({ mentionOptions, colleagueOptions })
       const menu = () => document.querySelector('[data-testid="group-press-menu"] button') as HTMLButtonElement | null
+      const writeText = vi.fn().mockResolvedValue(undefined)
+      const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
       const entry = wrapper.get('[data-entry-id="m:u1"]').element
       const fire = (type: string, target: Element, init: PointerEventInit = {}) => {
         const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: init.clientX ?? 60, clientY: init.clientY ?? 200 })
@@ -806,9 +839,18 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
         expect(menu()).toBeNull()
 
         fire('pointerdown', bubble); await hold()
+        const copy = document.querySelectorAll<HTMLButtonElement>('[data-testid="group-press-menu"] button')[1]!
+        expect(copy.textContent).toBe('复制')
+        copy.click(); await wrapper.vm.$nextTick()
+        expect(writeText).toHaveBeenCalledWith('周五能到货吗？')
+        expect(menu()).toBeNull()
+
+        fire('pointerdown', bubble); await hold()
         expect(menu()?.textContent).toBe('回复')
       } finally {
         vi.useRealTimers()
+        if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard)
+        else Reflect.deleteProperty(navigator, 'clipboard')
       }
       menu()!.click()
       await flushPromises()

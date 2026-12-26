@@ -249,14 +249,14 @@ test('GC-S2 回复：引用可跨讨论并在执行时读取原文，时间线�
   const record = items.find(item => item.kind === 'run' && item.runId === runId)
   assert.deepEqual(record?.kind === 'run' && record.question, answer.question)
 
-  // 回复 Agent 的回答；资料页脚不算原文，超过 4000 字只留开头。
+  // 回复 Agent 的回答；资料页脚不算原文，超过 4000 字只留开头，正好落在表情中间时不留半个（数据库拒收）。
   await database`
-    update messages set content = ${`${'长'.repeat(4100)}`} where tenant_id = ${tenantId} and id = ${answer.id.slice(2)}
+    update messages set content = ${`${'长'.repeat(3999)}😀${'长'.repeat(100)}`} where tenant_id = ${tenantId} and id = ${answer.id.slice(2)}
   `
   const second = await waitForManifest(await askAgent(latest, ws.owner, agentMemberId, '@项目助手 展开说说', { replyToMessageId: answer.id.slice(2) }))
   const quotedAnswer = second.input.quoted_message
   assert.ok(quotedAnswer && !('unavailable' in quotedAnswer))
-  assert.deepEqual([quotedAnswer.role, quotedAnswer.sender, quotedAnswer.content.length, quotedAnswer.truncated], ['assistant', '项目助手', 4000, true])
+  assert.deepEqual([quotedAnswer.role, quotedAnswer.sender, quotedAnswer.content.length, quotedAnswer.truncated], ['assistant', '项目助手', 3999, true])
 
   // 同一条消息的重放须带同样的引用。
   const key = randomUUID()
@@ -426,6 +426,19 @@ test('GC-S2 通知：每次执行每人各一条，被人停止不通知，停�
   assert.equal(replied.objectName, '项目助手')
   assert.equal(replied.workspace?.id, ws.id)
   assert.deepEqual(replied.target, { type: 'run', id: runId, sessionId: session })
+
+  // 超时与停机也先“请求停止”再落为失败，不是人停的，照常通知；员工在收尾间隙点了停止、落为失败的不通知。
+  for (const [stop, expected] of [
+    [{ reason: 'timeout', timeout_phase: 'execution' }, ['agent_run_failed']],
+    [{ requested_by: 'runtime-shutdown' }, ['agent_run_failed']],
+    [{ requested_by: ws.member, cause: 'user' }, []],
+  ] as const) {
+    const stopped = await askAgent(session, ws.member, agentMemberId, '@项目助手 再查一下')
+    await waitForManifest(stopped)
+    runtime.failAll(stop)
+    await waitForRun(stopped)
+    assert.deepEqual(await runNotifications(ws.member, stopped), expected, JSON.stringify(stop))
+  }
 
   // 任务对话里的执行有自己的提醒方式，不登记这三类。
   const task = (await api('POST', `${base}/workspaces/${ws.id}/project-tasks`, {
@@ -1760,7 +1773,7 @@ class ControlledRuntime implements AgentRuntimePort {
     events: RuntimeEvent[]
     finish?: () => void
     cancel?: () => void
-    fail?: () => void
+    fail?: (stop?: RuntimeEvent['safe_metadata']) => void
   }>()
 
   manifest(runId: string): RuntimeManifest | undefined {
@@ -1771,22 +1784,22 @@ class ControlledRuntime implements AgentRuntimePort {
     for (const state of this.executions.values()) state.finish?.()
   }
 
-  /** 让所有进行中的执行失败（S4 连续失败暂停）。 */
-  failAll() {
-    for (const state of this.executions.values()) state.fail?.()
+  /** 让所有进行中的执行失败（S4 连续失败暂停）；`stop` 是失败前“请求停止”事件的内容，如超时、停机。 */
+  failAll(stop?: RuntimeEvent['safe_metadata']) {
+    for (const state of this.executions.values()) state.fail?.(stop)
   }
 
   async execute(manifest: RuntimeManifest): Promise<RuntimeExecutionHandle> {
     const now = new Date().toISOString()
-    const state: { manifest: RuntimeManifest; listeners: Set<(event: RuntimeEvent) => void>; events: RuntimeEvent[]; finish?: () => void; cancel?: () => void; fail?: () => void } = {
+    const state: { manifest: RuntimeManifest; listeners: Set<(event: RuntimeEvent) => void>; events: RuntimeEvent[]; finish?: () => void; cancel?: () => void; fail?: (stop?: RuntimeEvent['safe_metadata']) => void } = {
       manifest, listeners: new Set(), events: [],
     }
     this.executions.set(manifest.run_id, state)
-    const emit = (eventType: RuntimeEvent['event_type'], display: string) => {
+    const emit = (eventType: RuntimeEvent['event_type'], display: string, metadata: RuntimeEvent['safe_metadata'] = {}) => {
       const event: RuntimeEvent = {
         event_id: randomUUID(), run_id: manifest.run_id, attempt_id: manifest.attempt_id,
         sequence: state.events.length + 1, event_type: eventType, occurred_at: new Date().toISOString(),
-        display_message: display, safe_metadata: {}, trace_id: `trace-${manifest.run_id}`,
+        display_message: display, safe_metadata: metadata, trace_id: `trace-${manifest.run_id}`,
         parent_event_id: state.events.at(-1)?.event_id ?? null,
       }
       state.events.push(event)
@@ -1799,7 +1812,7 @@ class ControlledRuntime implements AgentRuntimePort {
         state.finish = undefined
         state.cancel = undefined
         state.fail = undefined
-        emit('run.cancel_requested', '已请求停止')
+        emit('run.cancel_requested', '已请求停止', { cause: 'user' })
         emit('run.cancelled', '已停止')
         resolve({
           runId: manifest.run_id, attemptId: manifest.attempt_id, status: 'cancelled', acceptedAt: now,
@@ -1807,10 +1820,11 @@ class ControlledRuntime implements AgentRuntimePort {
           attemptDirectory: '/tmp/test', errorCode: null, errorMessage: null,
         })
       }
-      state.fail = () => {
+      state.fail = (stop) => {
         state.finish = undefined
         state.cancel = undefined
         state.fail = undefined
+        if (stop) emit('run.cancel_requested', '已请求停止', stop)
         emit('run.failed', '执行失败')
         resolve({
           runId: manifest.run_id, attemptId: manifest.attempt_id, status: 'failed', acceptedAt: now,
