@@ -18,7 +18,8 @@ import {
   TEXT_EXTRACTOR_VERSIONS,
 } from './artifact-text-preview.ts'
 import { notFound, stateConflict } from '../../../domain/request-errors.ts'
-import type { ContextMessage, HistoryMessage, MessagePosition, StoredConversationSummary } from '../../../domain/conversation-context.ts'
+import { quotedMessage, type ContextMessage, type HistoryMessage, type MessagePosition, type QuotedMessage, type StoredConversationSummary } from '../../../domain/conversation-context.ts'
+import { groupDiscussionPredicate } from '../../notification/group-discussion.ts'
 import { RECONCILED_RECEIPT_KEY } from '../../task/task-types.ts'
 import { recordMentionNotifications } from '../../notification/user-notification-writer.ts'
 import { stripCitationFooters } from '../../../domain/citation-footer.ts'
@@ -678,13 +679,15 @@ export class PostgresConversationRepository {
     mentionedUserIds?: string[]
     /** 输入预检拦截的消息：不进入会话历史（数据防护 D10）。 */
     notSentToModel?: boolean
+    /** GC-S2：回复的消息；调用方已用 assertQuotableMessage 核对，或从原执行的提问带过来。 */
+    replyToMessageId?: string | null
   }) {
     const id = input.messageId ?? `message-${randomUUID()}`
     const workspaceId = await this.database.begin(async (transaction) => {
       await transaction`
-        insert into messages (id, tenant_id, session_id, run_id, role, content, sender_user_id, not_sent_to_model)
+        insert into messages (id, tenant_id, session_id, run_id, role, content, sender_user_id, not_sent_to_model, reply_to_message_id)
         values (${id}, ${tenantId}, ${input.sessionId}, ${input.runId ?? null}, ${input.role}, ${input.content},
-                ${input.senderUserId ?? null}, ${input.notSentToModel ?? false})
+                ${input.senderUserId ?? null}, ${input.notSentToModel ?? false}, ${input.replyToMessageId ?? null})
         on conflict (id) do nothing
       `
       const [sessionRow] = await transaction<{ workspaceId: string | null }[]>`
@@ -717,6 +720,8 @@ export class PostgresConversationRepository {
     messageId: string
     /** D38：@ 的同事；只为现任成员登记提醒。 */
     mentionedUserIds?: string[]
+    /** GC-S2：回复的消息，调用方已用 assertQuotableMessage 核对。 */
+    replyToMessageId?: string | null
     /** 新消息写入后、同一事务内执行（如项目任务的自动推进与当前进展）；抛错时消息一并回滚。重放不执行。 */
     afterInsert?: (transaction: DatabaseTransaction) => Promise<void>
   }): Promise<{ messageId: string; created: boolean }> {
@@ -748,8 +753,9 @@ export class PostgresConversationRepository {
         throw authorizationDenied('当前空间身份没有权限在该会话中发言')
       }
       const [inserted] = await transaction<{ id: string }[]>`
-        insert into messages (id, tenant_id, session_id, run_id, role, content, sender_user_id)
-        values (${input.messageId}, ${tenantId}, ${input.sessionId}, null, 'user', ${input.content}, ${input.userId})
+        insert into messages (id, tenant_id, session_id, run_id, role, content, sender_user_id, reply_to_message_id)
+        values (${input.messageId}, ${tenantId}, ${input.sessionId}, null, 'user', ${input.content}, ${input.userId},
+                ${input.replyToMessageId ?? null})
         on conflict (id) do nothing
         returning id
       `
@@ -772,8 +778,9 @@ export class PostgresConversationRepository {
         senderId: string | null
         role: string
         content: string
+        replyToMessageId: string | null
       }[]>`
-        select session_id as "sessionId", sender_user_id as "senderId", role, content
+        select session_id as "sessionId", sender_user_id as "senderId", role, content, reply_to_message_id as "replyToMessageId"
           from messages
          where tenant_id = ${tenantId} and id = ${input.messageId}
       `
@@ -781,7 +788,8 @@ export class PostgresConversationRepository {
         || existing.sessionId !== input.sessionId
         || existing.senderId !== input.userId
         || existing.role !== 'user'
-        || existing.content !== input.content) {
+        || existing.content !== input.content
+        || existing.replyToMessageId !== (input.replyToMessageId ?? null)) {
         throw workspaceStateConflict('幂等键已被其他消息占用，请更换 idempotencyKey 后重试')
       }
       return { messageId: input.messageId, created: false, workspaceId: null as string | null }
@@ -808,6 +816,63 @@ export class PostgresConversationRepository {
       select removed_at is not null as removed from runs where tenant_id = ${tenantId} and id = ${runId}
     `
     return row?.removed ?? false
+  }
+
+  /**
+   * GC-S2：核对回复的消息属于同一个群的讨论（可以在另一段讨论里），不能是任务对话或其他空间的消息。
+   * 原消息已删除、所在讨论已删除或未发送给模型时仍可回复，显示与执行时说明原文不可用。
+   */
+  async assertQuotableMessage(messageId: string, workspaceId: string): Promise<void> {
+    const [row] = await this.database<{ id: string }[]>`
+      select m.id from messages m
+        join sessions s on s.tenant_id = m.tenant_id and s.id = m.session_id
+       where m.tenant_id = ${tenantId} and m.id = ${messageId} and m.role in ('user', 'assistant')
+         and s.workspace_id = ${workspaceId} and ${groupDiscussionPredicate(this.database)}
+    `
+    if (!row) throw requestInvalid('只能回复本群讨论中的消息')
+  }
+
+  /** 会话是群聊里的讨论（不是任务对话）：群聊的附件延续与回复只在这里适用（GC-S2）。 */
+  async isGroupDiscussion(sessionId: string): Promise<boolean> {
+    const [row] = await this.database<{ id: string }[]>`
+      select s.id from sessions s
+       where s.tenant_id = ${tenantId} and s.id = ${sessionId} and ${groupDiscussionPredicate(this.database)}
+    `
+    return Boolean(row)
+  }
+
+  /** GC-S2：这次执行最初由谁提问、提问时回复了哪条消息；他人重试时带到新的执行。 */
+  async getRunOrigin(runId: string): Promise<{ askerId: string; replyToMessageId: string | null }> {
+    const [row] = await this.database<{ askerId: string; replyToMessageId: string | null }[]>`
+      select coalesce(r.original_asker_id, r.requested_by) as "askerId", (
+               select m.reply_to_message_id from messages m
+                where m.tenant_id = r.tenant_id and m.run_id = r.id and m.role = 'user'
+                order by m.created_at, m.id limit 1
+             ) as "replyToMessageId"
+        from runs r
+       where r.tenant_id = ${tenantId} and r.id = ${runId}
+    `
+    if (!row) throw notFound(`Run 不存在：${runId}`)
+    return row
+  }
+
+  /**
+   * GC-S2：这次提问引用的原文，执行时读取。没有引用时为 null；原消息已删除、所在讨论已删除或未发送给
+   * 模型时只说明不可用。Agent 回复去掉平台追加的资料页脚，与历史消息一致。
+   */
+  async getRunQuotedMessage(runId: string): Promise<QuotedMessage | null> {
+    const [row] = await this.database<Array<AttributedMessageRow & { available: boolean }>>`
+      select m.role, m.content, ${this.attributionColumns()},
+             m.removed_at is null and not m.not_sent_to_model and s.status = 'active' as available
+        from messages question
+        join messages m on m.tenant_id = question.tenant_id and m.id = question.reply_to_message_id
+        ${this.attributionJoins()}
+       where question.tenant_id = ${tenantId} and question.run_id = ${runId} and question.role = 'user'
+       order by question.created_at, question.id
+       limit 1
+    `
+    if (!row) return null
+    return row.available ? quotedMessage(toHistoryMessage(row)) : { unavailable: true }
   }
 
   async getRunPrompt(runId: string) {
@@ -843,7 +908,10 @@ export class PostgresConversationRepository {
     return rows.map(toHistoryMessage)
   }
 
-  /** 发言人与时间（{@link AttributedMessageRow}）：Agent 名与群聊时间线同一取法，与 @ 用的名称一致。 */
+  /**
+   * 发言人与时间（{@link AttributedMessageRow}）：Agent 名与群聊时间线同一取法，与 @ 用的名称一致。
+   * 由别人重试的提问仍算原提问者说的（GC-S2）。
+   */
   private attributionColumns() {
     return this.database`
       (w.workspace_type = 'team') as team,
@@ -857,7 +925,7 @@ export class PostgresConversationRepository {
       left join sessions s on s.tenant_id = m.tenant_id and s.id = m.session_id
       left join workspaces w on w.tenant_id = s.tenant_id and w.id = s.workspace_id
       left join runs mr on mr.tenant_id = m.tenant_id and mr.id = m.run_id
-      left join users su on su.tenant_id = m.tenant_id and su.id = coalesce(m.sender_user_id, mr.requested_by, s.created_by)
+      left join users su on su.tenant_id = m.tenant_id and su.id = coalesce(mr.original_asker_id, m.sender_user_id, mr.requested_by, s.created_by)
       left join run_attempts ma on ma.tenant_id = mr.tenant_id and ma.id = mr.current_attempt_id
       left join agent_versions mav on mav.tenant_id = mr.tenant_id and mav.id = ma.manifest_agent_version_id
       left join agents ag on ag.tenant_id = mav.tenant_id and ag.id = mav.agent_id

@@ -255,7 +255,7 @@ export function registerConversationRoutes(
   router.post(`${basePath}/sessions/:sessionId/messages`, async (request, context) => {
     const identity = requireRequestIdentity(context, 'workbench')
     const userId = identity.userId
-    const body = await readJsonBody<{ content?: unknown; idempotencyKey?: unknown; mentionedUserIds?: unknown } | null>(request)
+    const body = await readJsonBody<{ content?: unknown; idempotencyKey?: unknown; mentionedUserIds?: unknown; replyToMessageId?: unknown } | null>(request)
     if (body === null || typeof body !== 'object' || Array.isArray(body)) {
       throw routeValidationFailed('请求体必须是 JSON 对象')
     }
@@ -276,6 +276,7 @@ export function registerConversationRoutes(
       content: body.content,
       idempotencyKey,
       mentionedUserIds: body.mentionedUserIds,
+      replyToMessageId: body.replyToMessageId,
     })
     return httpResult(201, envelope('workbench', result, 'postgres'))
   })
@@ -292,6 +293,8 @@ export function registerConversationRoutes(
       cumulativeBudget?: unknown
       /** D38：同时 @ 的同事；只登记站内提醒。 */
       mentionedUserIds?: unknown
+      /** GC-S2：回复的消息；只限群聊讨论。 */
+      replyToMessageId?: unknown
     } | null>(request)
     if (body === null || typeof body !== 'object' || Array.isArray(body)) {
       throw routeValidationFailed('请求体必须是 JSON 对象')
@@ -323,6 +326,7 @@ export function registerConversationRoutes(
       cumulativeBudget: parseTaskBudget(body.cumulativeBudget),
       authorizationContext: sessionAuthorizationContext(identity),
       mentionedUserIds: body.mentionedUserIds,
+      replyToMessageId: body.replyToMessageId,
       clientTerminal: requestTerminal(request, identity),
     })
     if (!run) throw new Error('Run 创建失败')

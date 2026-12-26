@@ -277,14 +277,18 @@ export class RunOrchestrationService {
     skipProjectTaskSync?: boolean
     /** D38：@ 的同事（用户 id）；只为现任成员登记站内提醒。 */
     mentionedUserIds?: unknown
+    /** GC-S2：回复的消息；只限群聊讨论，可以是本群另一段讨论里的消息。 */
+    replyToMessageId?: unknown
   }) {
     const mentionedUserIds = assertMentionedUserIds(input.mentionedUserIds)
+    const replyToMessageId = assertReplyToMessageId(input.replyToMessageId)
     if (typeof input.content !== 'string') throw requestInvalid('消息内容必须是字符串')
     const content = input.content.trim()
     if (!content) throw requestInvalid('消息内容不能为空')
     if (content.length > 20_000) throw requestInvalid('消息长度必须为 1～20000 个字符')
     const session = await this.requireSessionAccess(input.sessionId, input.userId, 'write')
     if (session.workspaceType !== 'team') throw requestInvalid('仅团队空间会话支持讨论消息')
+    if (replyToMessageId) await this.requireQuotable(session, replyToMessageId)
     // 幂等键必须显式提供且非空白（与路由强制一致）：空白退化随机 ID 等于
     // 没有幂等保护。键做完整哈希而非截断拼接——前缀相同的过长键不会被
     // 人为合并；会话 ID 入键，同键跨会话不会误命中别人的消息（评审中1）。
@@ -304,12 +308,21 @@ export class RunOrchestrationService {
       content,
       messageId,
       mentionedUserIds,
+      replyToMessageId,
       // 项目空间 S3 / TK-S1：任务对话中承接人的发言推进员工任务状态并写为当前进展，与发言同一事务。
       afterInsert: projectTasks && !input.skipProjectTaskSync
         ? (transaction) => projectTasks.noteTaskConversationMessage(transaction, session.id, input.userId, content)
         : undefined,
     })
     return { messageId: committed.messageId, sessionId: session.id, created: committed.created }
+  }
+
+  /** GC-S2：回复只用于群聊讨论；任务对话与个人对话都不支持。 */
+  private async requireQuotable(session: { id: string; workspaceId: string; workspaceType: string | null }, replyToMessageId: string) {
+    if (session.workspaceType !== 'team' || !await this.deps.conversations.isGroupDiscussion(session.id)) {
+      throw requestInvalid('只有群聊讨论可以回复消息')
+    }
+    await this.deps.conversations.assertQuotableMessage(replyToMessageId, session.workspaceId)
   }
 
   async startRun(input: {
@@ -332,11 +345,14 @@ export class RunOrchestrationService {
     authorizationContext?: SessionAuthorizationContext
     /** D38：同一条消息同时 @ 的同事；只为现任成员登记站内提醒，不影响执行。 */
     mentionedUserIds?: unknown
+    /** GC-S2：回复的消息；带引用时只用 fileIds，不再沿用以前的附件。 */
+    replyToMessageId?: unknown
     /** 发起的终端（UO4）；定时触发等不来自终端的执行不传，记为 `none`。 */
     clientTerminal?: ClientTerminal
   }) {
     const prompt = assertPrompt(input.prompt)
     const mentionedUserIds = assertMentionedUserIds(input.mentionedUserIds)
+    const replyToMessageId = assertReplyToMessageId(input.replyToMessageId)
     const normalizedBudget = normalizeTaskBudget(input.cumulativeBudget)
     if (typeof input.idempotencyKey !== 'string' || !input.idempotencyKey.trim()) {
       throw requestInvalid('idempotencyKey 必须是非空字符串')
@@ -348,6 +364,7 @@ export class RunOrchestrationService {
       throw requestInvalid('fileIds 必须是文件标识数组')
     }
     const session = await this.requireSessionAccess(input.sessionId, input.userId, 'write')
+    if (replyToMessageId) await this.requireQuotable(session, replyToMessageId)
     let agentVersionId = session.agentVersionId
     let taskThread = false
     if (session.workspaceType === 'team') {
@@ -412,9 +429,14 @@ export class RunOrchestrationService {
     })
     await this.deps.runtime.assertAvailable?.()
     // 附件跨轮延续：本轮没有选择文件时沿用上一轮的会话附件，追问仍能就同一文件作答。本轮选择了
-    // 文件时只用本轮文件，“这个文件”不会指代不清；定时触发无人在场，不隐式带入。
-    const carriedFileIds = this.deps.content && !input.scheduled && !input.fileIds?.length
-      ? await this.deps.content.listCarriedSessionFileIds({ sessionId: session.id, userId: input.userId })
+    // 文件时只用本轮文件，“这个文件”不会指代不清；定时触发无人在场，不隐式带入。带引用时附件由员工在
+    // 输入框里确认过，移除的不再补回；群聊讨论里只沿用本人上传的（GC-S2）。
+    const carriedFileIds = this.deps.content && !input.scheduled && !input.fileIds?.length && !replyToMessageId
+      ? await this.deps.content.listCarriedSessionFileIds({
+          sessionId: session.id,
+          userId: input.userId,
+          ownUploadsOnly: session.workspaceType === 'team' && !taskThread,
+        })
       : []
     const preparedFiles = this.deps.content
       ? await this.deps.content.prepareRuntimeFiles({
@@ -444,6 +466,7 @@ export class RunOrchestrationService {
       content: prompt,
       senderUserId: input.userId,
       messageId: `message-user-${run.id}`,
+      replyToMessageId,
       ...(session.workspaceType === 'team' ? { mentionedUserIds } : {}),
     })
     await this.dispatcher.failUndispatchedRun(run, async () => {
@@ -692,9 +715,11 @@ export class RunOrchestrationService {
         })
     const question = await this.deps.conversations.getRunQuestion(run.id)
     const prompt = question.content
+    // 原提问者与引用从来源带过来：别人多次重试后，“我”仍指最初提问的人，通知也仍发给对方（GC-S2）。
+    const origin = await this.deps.conversations.getRunOrigin(run.id)
     // “我”仍指原来提问的人，不是点重试的人；多次重试沿用上次执行固定的发问人（GC-S1）。
     const groupConversation = workspaceType === 'team'
-      ? { groupConversation: { askerUserId: run.requestedBy, asker: (lastAttempt?.manifest as RuntimeManifest | undefined)?.group_context?.asker } }
+      ? { groupConversation: { askerUserId: origin.askerId, asker: (lastAttempt?.manifest as RuntimeManifest | undefined)?.group_context?.asker } }
       : {}
     // 输入文件固定到已校验的来源 Attempt，而不是可变 current 指针（评审中2）。
     const fileIds = this.deps.content ? await this.deps.content.getRunInputFileIds(run.id, run.currentAttemptId) : []
@@ -712,6 +737,7 @@ export class RunOrchestrationService {
         sessionId: session.id,
         requestedBy: userId,
         idempotencyKey: `retry-of-${run.id}-${run.currentAttemptId ?? 'none'}`,
+        originalAskerId: origin.askerId,
         ...(taskThread ? { requireIdleSession: { conflictMessage: TASK_THREAD_BUSY } } : {}),
         ...(clientTerminal ? { clientTerminal } : {}),
       })
@@ -726,6 +752,7 @@ export class RunOrchestrationService {
           content: prompt,
           senderUserId: userId,
           messageId: `message-user-${retried.id}`,
+          replyToMessageId: origin.replyToMessageId,
         })
         const context = await this.conversationContext(session.id, retried.id)
         await this.dispatcher.dispatch(retried, {
@@ -846,6 +873,13 @@ export class RunOrchestrationService {
     }
     return run
   }
+}
+
+/** GC-S2：回复的消息；归属与范围在写入前核对。 */
+function assertReplyToMessageId(value: unknown): string | null {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string' || !value.trim()) throw requestInvalid('replyToMessageId 必须是非空字符串')
+  return value
 }
 
 /** D38：@ 同事的接收人列表；成员资格在写入事务内按现任成员复核。 */

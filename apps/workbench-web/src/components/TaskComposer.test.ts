@@ -558,7 +558,7 @@ describe('TaskComposer', () => {
         type: async (text: string) => { await input.setValue(text); await wrapper.vm.$nextTick() },
         names: (selector: string) => wrapper.findAll(`${selector} .composer__mention-name`).map(item => item.text()),
         send: () => wrapper.get('[aria-label="发送消息"]'),
-        alert: () => wrapper.find('[data-testid="composer-one-agent"]'),
+        alert: () => wrapper.find('[data-testid="composer-mention-hint"]'),
       }
     }
     const selectable = '.composer__mention-option:not([aria-disabled])'
@@ -669,12 +669,93 @@ describe('TaskComposer', () => {
       ['以 Agent 名开头的另一个英文词不算', '@采购助手 看下 @Bottle 的口径', ['wam-1']],
       ['大小写与名称不同', '@bot 看下排期', ['wam-3']],
       ['英文名紧挨着同事', '@Bot@周航 看下排期', ['wam-3', 'user:U2']],
+      ['写在括号里', '这个找对接人（@周航）确认', ['user:U2']],
+      ['写在引号里', '请“@周航”和"@林岚"确认', ['user:U2', 'user:U3']],
+      ['用斜杠、加号分开', '@周航/@林岚+@采购助手~看下', ['user:U2', 'user:U3', 'wam-1']],
+      ['后面是句点、省略号', 'Thanks @林岚. @周航…', ['user:U3', 'user:U2']],
+      ['后面是表情', '收到@周航👍', ['user:U2']],
     ])('%s可以发送', async (_label, text, mentions) => {
       const { wrapper, type, alert, send } = mountGroup()
       await type(text)
       expect(alert().exists()).toBe(false)
       await send().trigger('click')
       expect(submitPayload(wrapper).mentions).toEqual(mentions)
+    })
+
+    it.each([
+      ['Agent 后漏空格', '@采购助手看下排期', '在“@采购助手”后加一个空格', '@采购助手 看下排期', ['wam-1']],
+      ['同事后漏空格', '麻烦@周航看下', '在“@周航”后加一个空格', '麻烦@周航 看下', ['user:U2']],
+      ['前一个写对、后一个漏了', '@采购助手 请@林岚确认', '在“@林岚”后加一个空格', '@采购助手 请@林岚 确认', ['wam-1', 'user:U3']],
+      ['连字符后还有文字', '@采购助手-二期看下', '在“@采购助手”后加一个空格', '@采购助手 -二期看下', ['wam-1']],
+      ['英文名后接版本号', '@Bot.v2 看下', '在“@Bot”后加一个空格', '@Bot v2 看下', ['wam-3']],
+      ['按较长的名称提示', '@采购助手二号看下', '在“@采购助手二号”后加一个空格', '@采购助手二号 看下', ['wam-2']],
+    ])('%s：提示并禁止发送，补上空格后恢复', async (_label, wrong, message, fixed, mentions) => {
+      const { wrapper, input, type, alert, send } = mountGroup()
+      await type(wrong)
+      expect(alert().text()).toBe(message)
+      expect(wrapper.find('[data-testid="mention-options"]').exists()).toBe(false)
+      expect(wrapper.text()).not.toContain('没有匹配')
+      expect(send().attributes('disabled')).toBeDefined()
+      await input.trigger('keydown', { key: 'Enter' })
+      expect(wrapper.emitted('submit')).toBeUndefined()
+      await type(fixed)
+      expect(alert().exists()).toBe(false)
+      await send().trigger('click')
+      expect(submitPayload(wrapper).mentions).toEqual(mentions)
+    })
+
+    it('名称带括号：手打或从菜单选了较短的名称后又改成较长的，都算较长的那个', async () => {
+      const wrapper = mountComposer({ mentionOptions: [{ id: 'wam-1', name: '采购助手', kind: 'agent' }, { id: 'wam-2', name: '采购助手（华东）', kind: 'agent' }] })
+      const input = wrapper.get<HTMLTextAreaElement>('[aria-label="对话输入"]')
+      await input.setValue('@')
+      await wrapper.vm.$nextTick()
+      await wrapper.findAll('.composer__mention-option')[0]!.trigger('mousedown')
+      expect(input.element.value).toBe('@采购助手 ')
+      await input.setValue('@采购助手（华东） 看下排期')
+      expect(wrapper.find('[data-testid="composer-mention-hint"]').exists()).toBe(false)
+      await wrapper.get('[aria-label="发送消息"]').trigger('click')
+      expect(submitPayload(wrapper).mentions).toEqual(['wam-2'])
+    })
+
+    it('漏空格：同时 @ 了两个 Agent 时只提示后者；菜单还有候选时不提示', async () => {
+      const { type, alert } = mountGroup()
+      await type('@采购助手和@Bot看下排期')
+      expect(alert().text()).toBe(hint)
+      await type('@采购助手看下 @周')
+      expect(alert().exists()).toBe(false)
+    })
+
+    it('回复自动写的 @：重名时交给被回复的那一个，员工接着写的内容与已选的提及不受影响', async () => {
+      const wrapper = mountComposer({ mentionOptions: [{ id: 'user:U2', name: '周航', kind: 'member' }, { id: 'user:U9', name: '周航', kind: 'member' }, { id: 'wam-1', name: '采购助手', kind: 'agent' }] })
+      const input = wrapper.get<HTMLTextAreaElement>('[aria-label="对话输入"]')
+      const composer = wrapper.vm as unknown as { setAutoMention: (option?: { id: string; name: string }) => void; mentionedAgentId?: string }
+      await input.setValue('请确认')
+      composer.setAutoMention({ id: 'user:U9', name: '周航' })
+      await wrapper.vm.$nextTick()
+      expect(input.element.value).toBe('@周航 请确认')
+      composer.setAutoMention({ id: 'wam-1', name: '采购助手' })
+      await wrapper.vm.$nextTick()
+      expect(input.element.value).toBe('@采购助手 请确认')
+      expect(composer.mentionedAgentId).toBe('wam-1')
+      composer.setAutoMention({ id: 'user:U9', name: '周航' })
+      await wrapper.vm.$nextTick()
+      await wrapper.get('[aria-label="发送消息"]').trigger('click')
+      expect(submitPayload(wrapper).mentions).toEqual(['user:U9'])
+    })
+
+    it('回复自动写的 @：正文已 @ 同一个对象时不重复写；员工改过开头后取消引用不再改动', async () => {
+      const { wrapper, input, type } = mountGroup()
+      const composer = wrapper.vm as unknown as { setAutoMention: (option?: { id: string; name: string }) => void }
+      await type('请 @周航 确认')
+      composer.setAutoMention({ id: 'user:U2', name: '周航' })
+      await wrapper.vm.$nextTick()
+      expect(input.element.value).toBe('请 @周航 确认')
+      composer.setAutoMention({ id: 'wam-1', name: '采购助手' })
+      await wrapper.vm.$nextTick()
+      await type('你好 @采购助手 请 @周航 确认')
+      composer.setAutoMention(undefined)
+      await wrapper.vm.$nextTick()
+      expect(input.element.value).toBe('你好 @采购助手 请 @周航 确认')
     })
 
     it('重名的 Agent：菜单选过一个后又手打同名，按两个处理，不悄悄换成另一个', async () => {
@@ -684,7 +765,7 @@ describe('TaskComposer', () => {
       await wrapper.vm.$nextTick()
       await wrapper.findAll(selectable)[1]!.trigger('mousedown')
       await input.setValue('@助手 汇总，@助手 再看')
-      expect(wrapper.find('[data-testid="composer-one-agent"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="composer-mention-hint"]').exists()).toBe(true)
     })
   })
 

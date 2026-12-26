@@ -925,6 +925,16 @@ docker compose --env-file "${DWP_ROOT}/runtime.env" \
 
 只加两列，不改已有任务的状态，可与上一版本同时运行。升级前已在连续跳过的定时任务从 0 开始计数，再被拒 3 次后自动暂停，并通知所有者。
 
+### 12.16 群聊回复与执行通知（迁移 0192）
+
+只加列、通知类型与索引，不回填历史，可与上一版本同时运行。升级前已打开的页面不认识新的通知类型，通知面板可能打不开，刷新即可。
+
+如需回退到上一版本，旧页面同样不认识这三类通知；回退前先删除它们，业务数据不受影响：
+
+```sql
+delete from user_notifications where kind in ('agent_replied', 'agent_waiting', 'agent_run_failed');
+```
+
 ## 13. 多 IP、固定域名与证书
 
 入口配置由 dsh-work 自己管理，不改写同机其他应用的配置、数据库或网络；同机维护仍需协调共同的 Docker Desktop 和宿主机故障域。

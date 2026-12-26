@@ -596,6 +596,27 @@ describe('Runtime Manifest Schema / compiler boundary', () => {
     assertBothReject(withGroup({ ...group, departments: ['采购部'] }), /group_context/, 'only names are carried')
   })
 
+  it('GC-S2 quoted_message 只随群组出现，最多 4000 字；原文不可用时不带其他字段', () => {
+    const group = { name: '华东到货跟踪', asker: '林岚', members: ['林岚', '周启明'], agents: ['采购助手'], self: '采购助手' }
+    const quoted = { role: 'user', sender: '周启明', sent_at: '2026-12-26T06:05:00.000Z', content: '报价 12.5 元' }
+    const withQuote = (value: unknown) => {
+      const manifest = { ...baseManifest(), group_context: group }
+      return { ...manifest, input: { ...manifest.input, quoted_message: value } } as unknown as RuntimeManifest
+    }
+    assertBothAccept(withQuote(quoted), 'quoted message')
+    assertBothAccept(withQuote({ ...quoted, role: 'assistant', content: '长'.repeat(4000), truncated: true }), 'truncated quote')
+    assertBothAccept(withQuote({ unavailable: true }), 'unavailable quote')
+    assertBothReject(withQuote({ ...quoted, content: '长'.repeat(4001) }), /quoted_message/, 'too long')
+    assertBothReject(withQuote({ ...quoted, content: ' ' }), /quoted_message/, 'blank content')
+    assertBothReject(withQuote({ ...quoted, sender: '' }), /quoted_message/, 'blank sender')
+    assertBothReject(withQuote({ ...quoted, sent_at: '昨天' }), /quoted_message/, 'invalid time')
+    assertBothReject(withQuote({ ...quoted, truncated: false }), /quoted_message/, 'truncated only true')
+    assertBothReject(withQuote({ ...quoted, message_id: 'm-1' }), /quoted_message/, 'unknown field')
+    assertBothReject(withQuote({ unavailable: true, content: '原文' }), /quoted_message/, 'unavailable with content')
+    const { group_context: _group, ...personal } = withQuote(quoted)
+    assert.throws(() => compileRuntimeManifest(personal as RuntimeManifest), /quoted_message requires group_context/)
+  })
+
   it('project_task_thread 只接受 true', () => {
     assertBothAccept({ ...baseManifest(), project_task_thread: true }, 'project task thread')
     assertBothReject({ ...baseManifest(), project_task_thread: false } as unknown as RuntimeManifest, /project_task_thread/, 'false marker')

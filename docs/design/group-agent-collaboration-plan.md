@@ -1,6 +1,6 @@
 # 群聊中员工与 Agent 协作方案
 
-状态：2026-12-26 用户确认；GC-S1 已实现，GC-S2～S5 尚未开发。原型：[group-agent-collaboration-prototype.html](group-agent-collaboration-prototype.html)。
+状态：2026-12-26 用户确认；GC-S1、GC-S2 已实现（迁移 0192），GC-S3～S5 尚未开发。原型：[group-agent-collaboration-prototype.html](group-agent-collaboration-prototype.html)。
 
 ## 1. 目标
 

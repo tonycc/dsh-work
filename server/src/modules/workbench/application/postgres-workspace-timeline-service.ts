@@ -5,6 +5,13 @@ import { decodeTargetCursor, encodeTargetCursor, previewText } from './conversat
 import type { PostgresWorkspaceService } from './postgres-workspace-service.ts'
 import { activitySubjectNameSql } from './workspace-activity-subject.ts'
 
+/** 时间线里的引用（GC-S2）：回复的消息，或 Agent 所答的问题。 */
+export interface TimelineMessageQuote {
+  messageId: string
+  senderName: string
+  /** 单行预览；原消息或它所在的讨论已删除时为 null。 */
+  text: string | null
+}
 
 /**
  * 群聊时间线（员工端双模式 S5d，项目空间方案 12.6，D26～D28）：一个群组（项目空间）的讨论话题
@@ -33,6 +40,14 @@ export type WorkspaceTimelineItem =
       runRequesterName: string | null
       /** 用户发言触发 Run 时附带的输入文件名；无文件时为 null。 */
       attachments?: string[] | null
+      /** GC-S2：用户发言回复的消息；没有回复时为 null。 */
+      replyTo?: TimelineMessageQuote | null
+      /** GC-S2：Agent 回复所答的问题。 */
+      question?: TimelineMessageQuote | null
+      /** GC-S2：Agent 回复对应的 Agent 成员；已移出时为 null。 */
+      agentMemberId?: string | null
+      /** GC-S2：Agent 回复那次执行用的附件，已移除的不返回；回复它时带上。 */
+      files?: Array<{ id: string; name: string }> | null
       /** D38：该发言 @ 并登记了提醒的同事（用户 id）。 */
       mentionedUserIds: string[]
     }
@@ -47,6 +62,8 @@ export type WorkspaceTimelineItem =
       requesterName: string
       agentName: string | null
       stoppedByName: string | null
+      /** GC-S2：这次执行所答的问题。 */
+      question?: TimelineMessageQuote | null
     }
   | {
       kind: 'task'
@@ -221,7 +238,8 @@ export class PostgresWorkspaceTimelineService {
                  'mentionedUserIds', array(select mm.mentioned_user_id from message_mentions mm
                     where mm.tenant_id = m.tenant_id and mm.message_id = m.id order by mm.mentioned_user_id),
                  -- 输入文件取该 Run 所有 Attempt 的去重并集（审批恢复的 Attempt 不重新登记输入文件）；
-                 -- 同一会话更早的 Run 已用过的文件是跨轮延续带入的，不算本条发言发送。
+                 -- 同一会话更早的 Run 已用过的文件是跨轮延续带入的，不算本条发言发送。带引用的发言不延续
+                 -- 附件，输入文件都是发送者确认过的，全部显示（GC-S2）。
                  'attachments', case when m.role = 'user' then (
                    select jsonb_agg(input.name order by input.at, input.name)
                      from (
@@ -229,13 +247,30 @@ export class PostgresWorkspaceTimelineService {
                          from run_input_files rif
                          join file_objects f on f.tenant_id = rif.tenant_id and f.id = rif.file_id
                         where rif.tenant_id = r.tenant_id and rif.run_id = r.id
-                          and not exists (
+                          and (m.reply_to_message_id is not null or not exists (
                             select 1 from run_input_files earlier
                               join runs er on er.tenant_id = earlier.tenant_id and er.id = earlier.run_id
                              where earlier.tenant_id = rif.tenant_id and earlier.file_id = rif.file_id
                                and er.session_id = r.session_id and er.created_at < r.created_at
-                          )
+                          ))
                         group by rif.file_id, f.original_name
+                     ) input
+                 ) end,
+                 'replyTo', case when m.role = 'user' then (${messageQuoteSql(sql, sql`q.id = m.reply_to_message_id`)}) end,
+                 'question', case when m.role = 'assistant' then (${messageQuoteSql(sql, sql`q.run_id = r.id and q.role = 'user'`)}) end,
+                 'agentMemberId', case when m.role = 'assistant' then (
+                   select wam.id from workspace_agent_members wam
+                    where wam.tenant_id = m.tenant_id and wam.workspace_id = ${workspaceId} and wam.agent_id = mag.id
+                      and wam.status <> 'removed'
+                 ) end,
+                 'files', case when m.role = 'assistant' then (
+                   select jsonb_agg(jsonb_build_object('id', input.id, 'name', input.name) order by input.at, input.name)
+                     from (
+                       select f.id, f.original_name as name, min(rif.created_at) as at
+                         from run_input_files rif
+                         join file_objects f on f.tenant_id = rif.tenant_id and f.id = rif.file_id
+                        where rif.tenant_id = r.tenant_id and rif.run_id = r.id and f.removed_at is null
+                        group by f.id, f.original_name
                      ) input
                  ) end) as payload
           from page p
@@ -253,7 +288,8 @@ export class PostgresWorkspaceTimelineService {
                jsonb_build_object(
                  'sessionId', d.id, 'sessionTitle', d.title, 'runId', r.id, 'status', r.status,
                  'requesterName', ru.display_name, 'agentName', rag.name,
-                 'stoppedByName', case when r.status = 'cancelled' then stopper.display_name end)
+                 'stoppedByName', case when r.status = 'cancelled' then stopper.display_name end,
+                 'question', (${messageQuoteSql(sql, sql`q.run_id = r.id and q.role = 'user'`)}))
           from page p
           join runs r on r.tenant_id = ${tenantId} and r.id = p.ref_id
           join discussions d on d.id = r.session_id
@@ -346,6 +382,37 @@ export class PostgresWorkspaceTimelineService {
   }
 }
 
+/** 引用的原文只取开头一段，足够生成单行预览；`q` 是被引用的消息。 */
+const quoteSourceLength = 2_000
+
+/**
+ * 一条被引用的消息（GC-S2）：发送者与正文开头；原消息或它所在的讨论已删除时不返回正文。
+ * 多条符合时取最早一条。
+ */
+function messageQuoteSql(sql: DatabaseClient, condition: ReturnType<DatabaseClient>) {
+  return sql`
+    select jsonb_build_object('messageId', q.id,
+             'senderName', case when q.role = 'assistant' then coalesce(qag.name, 'Agent') else coalesce(qu.display_name, '成员') end,
+             'text', case when q.removed_at is null and not q.not_sent_to_model and qs.status = 'active'
+               then left(q.content, ${quoteSourceLength}) end)
+      from messages q
+      join sessions qs on qs.tenant_id = q.tenant_id and qs.id = q.session_id
+      left join runs qr on qr.tenant_id = q.tenant_id and qr.id = q.run_id
+      left join users qu on qu.tenant_id = q.tenant_id and qu.id = coalesce(q.sender_user_id, qr.requested_by)
+      left join run_attempts qa on qa.tenant_id = qr.tenant_id and qa.id = qr.current_attempt_id
+      left join agent_versions qav on qav.tenant_id = qr.tenant_id and qav.id = qa.manifest_agent_version_id
+      left join agents qag on qag.tenant_id = qav.tenant_id and qag.id = qav.agent_id
+     where q.tenant_id = ${tenantId} and ${condition}
+     order by q.created_at, q.id
+     limit 1
+  `
+}
+
+function toQuote(value: unknown): TimelineMessageQuote | null {
+  const quote = value as TimelineMessageQuote | null | undefined
+  return quote ? { ...quote, text: quote.text === null ? null : previewText(quote.text) } : null
+}
+
 function taskJson(sql: DatabaseClient) {
   return sql`jsonb_build_object('id', t.id, 'title', t.title, 'status', t.status,
     'assigneeType', t.assignee_type, 'assigneeName', t.assignee_name, 'schedule', t.schedule,
@@ -363,6 +430,13 @@ function toItem(row: TimelineRow): WorkspaceTimelineItem {
       at,
       ...payload,
       run: run ? { ...run, summary: run.summary ? previewText(run.summary) : null } : null,
+    } as WorkspaceTimelineItem
+  }
+  if (row.kind === 'message' || row.kind === 'run') {
+    return {
+      kind: row.kind, id: row.id, at, ...payload,
+      ...('replyTo' in payload ? { replyTo: toQuote(payload['replyTo']) } : {}),
+      question: toQuote(payload['question']),
     } as WorkspaceTimelineItem
   }
   return { kind: row.kind, id: row.id, at, ...payload } as WorkspaceTimelineItem

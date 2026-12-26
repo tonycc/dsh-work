@@ -912,6 +912,8 @@ export interface ConversationTarget {
   muted: boolean
   /** D38：群组中有 @ 本人的未读提醒（不受静音影响）；单聊恒为 false。 */
   mentioned?: boolean
+  /** GC-S2：群组中有本人未读的 Agent 执行结果通知；没有未读消息时，打开群组也据此标记已读。 */
+  agentNotice?: boolean
   /** 对话删除：与这位 AI 同事有运行在途的对话，暂不能删除全部对话。 */
   hasActiveRun?: boolean
 }
@@ -935,6 +937,13 @@ export interface AgentConversation {
   continueSessionId: string | null
 }
 
+/** 群聊里的引用（GC-S2）：回复的消息，或 Agent 所答的问题。原消息不可用时 text 为 null。 */
+export interface TimelineMessageQuote {
+  messageId: string
+  senderName: string
+  text: string | null
+}
+
 /** 群聊时间线的一项（S5d，GET /workspaces/:id/timeline）。 */
 export type WorkspaceTimelineItem =
   | {
@@ -944,10 +953,20 @@ export type WorkspaceTimelineItem =
       attachments?: string[] | null
       /** D38：该发言 @ 并登记了提醒的同事。 */
       mentionedUserIds?: string[]
+      /** GC-S2：用户发言回复的消息。 */
+      replyTo?: TimelineMessageQuote | null
+      /** GC-S2：Agent 回复所答的问题。 */
+      question?: TimelineMessageQuote | null
+      /** GC-S2：Agent 回复对应的 Agent 成员；已移出时为 null。 */
+      agentMemberId?: string | null
+      /** GC-S2：Agent 回复那次执行用的附件；回复它时带上。 */
+      files?: Array<{ id: string; name: string }> | null
     }
   | {
       kind: 'run'; id: string; at: string; sessionId: string; sessionTitle: string; runId: string
       status: string; requesterName: string; agentName: string | null; stoppedByName: string | null
+      /** GC-S2：这次执行所答的问题。 */
+      question?: TimelineMessageQuote | null
     }
   | {
       kind: 'task'; id: string; at: string
@@ -1178,6 +1197,7 @@ export interface UserNotification {
     | 'mention' | 'task_assigned' | 'task_completed' | 'workspace_member_added'
     | 'task_schedule_stopped' | 'automation_failed' | 'skill_review_result'
     | 'dingtalk_bound_by_admin' | 'dingtalk_binding_revoked' | 'dingtalk_bind_reminder'
+    | 'agent_replied' | 'agent_waiting' | 'agent_run_failed'
   createdAt: string
   read: boolean
   visible: boolean
@@ -1187,7 +1207,7 @@ export interface UserNotification {
   /** 事件代码（NC-S3）：`state`、`reason`、`outcome`、`result`。 */
   detail: Record<string, string> | null
   target: {
-    type: 'message' | 'project_task' | 'workspace' | 'automation' | 'skill_submission' | 'dingtalk_binding'
+    type: 'message' | 'project_task' | 'workspace' | 'automation' | 'skill_submission' | 'dingtalk_binding' | 'run'
     id: string
     sessionId: string | null
   } | null

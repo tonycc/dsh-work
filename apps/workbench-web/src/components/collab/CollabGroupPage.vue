@@ -25,6 +25,8 @@ const draftRequest = ref<{ seq: number; text: string } | null>(null)
 let draftSeq = 0
 const pendingFile = ref<WorkspaceFile | null>(null)
 const focusSessionId = computed(() => typeof route.query.session === 'string' ? route.query.session : undefined)
+/** 通知带来的执行：时间线定位后清掉参数，再点同一条通知仍会定位（GC-S2）。 */
+const focusRunId = computed(() => typeof route.query.run === 'string' ? route.query.run : undefined)
 
 function withQuery(patch: Record<string, string | undefined>) {
   const query = { ...route.query }
@@ -96,12 +98,14 @@ function useFile(file: WorkspaceFile) {
           :colleague-options="scope.colleagueOptions"
           :has-agent-members="scope.hasAgentMembers"
           :focus-session-id="focusSessionId"
+          :focus-run-id="focusRunId"
           :pending-file="pendingFile"
           :draft-request="draftRequest"
           :refresh-request="scope.refreshRequest"
           @clear-file="pendingFile = null"
           @draft-applied="draftRequest = null"
           @open-info="setInfoOpen(true)"
+          @run-focused="router.replace({ query: withQuery({ run: undefined }) })"
         />
       </template>
     </WorkspaceEntryView>

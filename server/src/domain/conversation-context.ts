@@ -50,6 +50,37 @@ export interface HistoryMessage {
   content: string
 }
 
+/** 引用的原文最多交给模型这么多字（GC-S2）。 */
+export const quotedMessageMaxChars = 4_000
+
+/** 当前消息回复的原消息（GC-S2），在执行时读取；原文已删除或未发送给模型时只说明不可用。 */
+export type QuotedMessage =
+  | { role: 'user' | 'assistant'; sender: string; sent_at: string; content: string; truncated?: true }
+  | { unavailable: true }
+
+/** 开头或结尾最多 `max` 个 UTF-16 单元，不切开表情等由两个单元组成的字：剩下半个时 PostgreSQL 拒收 Manifest，执行无法开始。 */
+function headOf(text: string, max: number): string {
+  return text.slice(0, max).replace(/[\uD800-\uDBFF]$/, '')
+}
+
+function tailOf(text: string, max: number): string {
+  return text.slice(-max).replace(/^[\uDC00-\uDFFF]/, '')
+}
+
+/** 从原消息生成引用：去掉平台追加的资料页脚，超长时只留开头。取不到发送者、时间或正文时按不可用处理。 */
+export function quotedMessage(message: HistoryMessage): QuotedMessage {
+  const stripped = message.role === 'assistant' ? stripCitationFooters(message.content) : message.content
+  const content = (stripped.trim() ? stripped : message.content).trim()
+  if (!content || !message.sender || !message.sent_at) return { unavailable: true }
+  return {
+    role: message.role,
+    sender: message.sender,
+    sent_at: message.sent_at,
+    content: headOf(content, quotedMessageMaxChars),
+    ...(content.length > quotedMessageMaxChars ? { truncated: true as const } : {}),
+  }
+}
+
 export interface ContextMessage extends HistoryMessage {
   id: string
   /** Database timestamp as an ISO string with microseconds; ordering key with `id`. */
@@ -131,6 +162,15 @@ export function renderHistory(messages: readonly HistoryMessage[], timezone?: st
     : message))
 }
 
+/** 引用的消息写进提示词的形式；时间与历史消息一样换算为执行时区。 */
+export function renderQuotedMessage(quoted: Exclude<QuotedMessage, { unavailable: true }>, timezone?: string): string {
+  return JSON.stringify({
+    sender: quoted.sender,
+    sent_at: timezone ? formatMessageTime(quoted.sent_at, timezone) : quoted.sent_at,
+    content: quoted.content,
+  })
+}
+
 /**
  * Assembles one turn's history from chronologically ordered messages (all
  * messages before the current Run, or the whole session when deciding whether
@@ -149,14 +189,14 @@ export function buildConversationContext(
     : message)
   const firstIndex = Math.max(0, messages.findIndex(message => message.role === 'user'))
   const first = messages[firstIndex]!
-  const firstContent = first.content.slice(0, budget.firstMessageChars)
+  const firstContent = headOf(first.content, budget.firstMessageChars)
   const rest = messages.slice(firstIndex + 1)
 
   // A summary is usable only when it covers part of what follows the first message.
   const usable = summary && summary.content.trim()
     && comparePosition(summary.coveredThrough, first) > 0
     ? summary : null
-  const summaryContent = usable ? usable.content.slice(0, budget.summaryChars) : ''
+  const summaryContent = usable ? headOf(usable.content, budget.summaryChars) : ''
   const uncovered = usable ? rest.filter(message => comparePosition(message, usable.coveredThrough) > 0) : rest
 
   let remaining = budget.totalChars - firstContent.length - attributionSize(first) - summaryContent.length
@@ -170,7 +210,7 @@ export function buildConversationContext(
     }
     // Only the newest message may be cut: an older partial message would read as complete.
     const room = remaining - attributionSize(message)
-    if (!recent.length && room > 0) recent.unshift(historyMessage(message, message.content.slice(-room)))
+    if (!recent.length && room > 0) recent.unshift(historyMessage(message, tailOf(message.content, room)))
     break
   }
 
@@ -222,7 +262,7 @@ function cutMiddle(content: string, limit: number): string {
   if (content.length <= limit) return content
   const marker = '\n[…省略…]\n'
   const half = Math.floor((limit - marker.length) / 2)
-  return `${content.slice(0, half)}${marker}${content.slice(-half)}`
+  return `${headOf(content, half)}${marker}${tailOf(content, half)}`
 }
 
 /** The fixed instructions and input of one summary run; message times are shown in `timezone`. */

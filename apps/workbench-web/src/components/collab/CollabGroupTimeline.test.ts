@@ -99,7 +99,7 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     // 没有回复的已结束执行以 Agent 条目出现，不再是问题与回复之间的执行记录。
     const entry = wrapper.get('[data-testid="group-run-entry"]')
     expect(entry.text()).toContain('库存助手')
-    expect(entry.text()).toContain('由 周航 发起')
+    expect(entry.text()).not.toContain('发起')
     expect(entry.text()).toContain('执行已结束，没有生成回复')
     const cards = wrapper.findAll('[data-testid="group-task-card"]')
     expect(cards).toHaveLength(3)
@@ -443,7 +443,7 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     const start = vi.spyOn(store, 'startRunWithSessionFiles')
     await wrapper.get('.collab-group-timeline__preset-toggle').trigger('click')
     const confirm = await submit(wrapper, '大家怎么看')
-    expect(post).toHaveBeenCalledWith('s-new', '大家怎么看', [])
+    expect(post).toHaveBeenCalledWith('s-new', '大家怎么看', [], undefined)
     expect(start).not.toHaveBeenCalled()
     expect(confirm).toHaveBeenCalled()
   })
@@ -498,7 +498,7 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     vi.spyOn(store, 'subscribe').mockImplementation(() => undefined)
 
     await submit(wrapper, '@周航 看下排期', ['user:U2'])
-    expect(post).toHaveBeenLastCalledWith('s-new', '@周航 看下排期', ['U2'])
+    expect(post).toHaveBeenLastCalledWith('s-new', '@周航 看下排期', ['U2'], undefined)
     expect(start).not.toHaveBeenCalled()
 
     await submit(wrapper, '@排产助手 @周航 排一下', ['wam-2', 'user:U2'])
@@ -514,7 +514,7 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     expect(wrapper.find('[data-testid="group-preset"]').exists()).toBe(false)
     expect(wrapper.findComponent(TaskComposer).props('filesRequireMention')).toBe(true)
     await submit(wrapper, '分析一下')
-    expect(post).toHaveBeenCalledWith('s-new', '分析一下', [])
+    expect(post).toHaveBeenCalledWith('s-new', '分析一下', [], undefined)
     expect(start).not.toHaveBeenCalled()
 
     await submit(wrapper, '@库存助手 分析一下', ['wam-1'])
@@ -569,7 +569,7 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     const post = vi.spyOn(store, 'postSessionMessage').mockResolvedValue(undefined as never)
     await submit(wrapper, '开个头')
     expect(api.createSession).toHaveBeenCalledWith({ title: '开个头', workspaceId: 'ws-1' })
-    expect(post).toHaveBeenCalledWith('s-first', '开个头', [])
+    expect(post).toHaveBeenCalledWith('s-first', '开个头', [], undefined)
   })
 
   it('requires @Agent for a referenced workspace file', async () => {
@@ -597,6 +597,269 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     await noAgent.get('[data-testid="group-no-agent-notice"] .el-button').trigger('click')
     expect(noAgent.emitted('open-info')).toHaveLength(1)
   })
+  describe('回复、引用与跳转（GC-S2）', () => {
+    const at = (minutes: number) => new Date(Date.UTC(2026, 9, 28, 12, minutes)).toISOString()
+    const base = { sessionId: 's-g', sessionTitle: '报价', runRequesterName: null, mentionedUserIds: [] }
+    const user = (id: string, minutes: number, senderId: string, senderName: string, content: string, extra = {}): WorkspaceTimelineItem =>
+      ({ kind: 'message', id: `m:${id}`, at: at(minutes), ...base, role: 'user', content, senderId, senderName, agentName: null, runId: null, ...extra })
+    const agent = (id: string, minutes: number, runId: string, content: string, extra = {}): WorkspaceTimelineItem =>
+      ({ kind: 'message', id: `m:${id}`, at: at(minutes), ...base, role: 'assistant', content, senderId: null, senderName: null, agentName: '定价助手', runId, agentMemberId: 'wam-1', ...extra })
+    const run = (runId: string, minutes: number, status: string, extra = {}): WorkspaceTimelineItem =>
+      ({ kind: 'run', id: `r:${runId}`, at: at(minutes), ...base, runId, status, requesterName: '周航', agentName: '定价助手', stoppedByName: null, ...extra })
+    const timeline = (...entries: WorkspaceTimelineItem[]) =>
+      api.getWorkspaceTimeline.mockResolvedValue({ workspaceId: 'ws-1', items: [...entries].reverse(), nextCursor: null })
+    const colleagueOptions = [{ id: 'user:U2', name: '周航', kind: 'member' as const }]
+    const mentionOptions = [{ id: 'wam-1', name: '定价助手' }, { id: 'wam-2', name: '排产助手' }]
+    const files = [{ id: 'f1', name: '报价.xlsx' }, { id: 'f2', name: '交期.pdf' }]
+    const question = { messageId: 'q1', senderName: '周航', text: '@定价助手 最低报多少？' }
+
+    const input = (wrapper: Awaited<ReturnType<typeof mountTimeline>>) => wrapper.get<HTMLTextAreaElement>('[aria-label="对话输入"]').element.value
+    const context = (wrapper: Awaited<ReturnType<typeof mountTimeline>>) => wrapper.find('[data-testid="group-reply-context"]')
+    async function replyTo(wrapper: Awaited<ReturnType<typeof mountTimeline>>, id: string) {
+      const entry = wrapper.get(`[data-entry-id="m:${id}"]`)
+      await entry.findAll('button').find(button => button.text() === '回复' || button.attributes('aria-label')?.startsWith('回复 '))!.trigger('click')
+      await flushPromises()
+    }
+    async function send(wrapper: Awaited<ReturnType<typeof mountTimeline>>, text: string) {
+      await wrapper.get('[aria-label="对话输入"]').setValue(text)
+      await wrapper.get('[aria-label="发送消息"]').trigger('click')
+      await flushPromises()
+    }
+    function spies() {
+      const store = useTaskStore()
+      vi.spyOn(store, 'subscribe').mockImplementation(() => undefined)
+      vi.spyOn(store, 'loadTask').mockResolvedValue(undefined as never)
+      return {
+        start: vi.spyOn(store, 'startRunWithSessionFiles').mockResolvedValue({ id: 'run-new' } as TaskRun),
+        post: vi.spyOn(store, 'postSessionMessage').mockResolvedValue(undefined as never),
+      }
+    }
+    beforeEach(() => { Element.prototype.scrollIntoView = vi.fn() })
+
+    it('回复 Agent：自动 @ 它、引用原文并带上那次执行的附件，附件可以移除，发送后清空', async () => {
+      timeline(user('q1', 0, 'U2', '周航', '@定价助手 最低报多少？'), agent('a1', 1, 'run-1', '最低 **128** 元。', { question, files }))
+      const wrapper = await mountTimeline({ mentionOptions, colleagueOptions })
+      const { start } = spies()
+      await replyTo(wrapper, 'a1')
+      expect(input(wrapper)).toBe('@定价助手 ')
+      expect(context(wrapper).text()).toContain('定价助手：')
+      expect(context(wrapper).text()).toContain('报价.xlsx')
+      expect(wrapper.findComponent(TaskComposer).props('reservedFileCount')).toBe(2)
+
+      await context(wrapper).get('[aria-label="移除 交期.pdf"]').trigger('click')
+      await send(wrapper, '@定价助手 按这个口径再算')
+      expect(start).toHaveBeenCalledWith('s-g', expect.objectContaining({ workspaceAgentMemberId: 'wam-1', referencedFileIds: ['f1'], replyToMessageId: 'a1', mentionedUserIds: [] }))
+      expect(context(wrapper).exists()).toBe(false)
+      expect(input(wrapper)).toBe('')
+    })
+
+    it('删掉自动带上的 @：附件不显示也不提交，只作为带引用的讨论发送', async () => {
+      timeline(agent('a1', 1, 'run-1', '最低 128 元。', { files }))
+      const wrapper = await mountTimeline({ mentionOptions, colleagueOptions })
+      const { start, post } = spies()
+      await replyTo(wrapper, 'a1')
+      await wrapper.get('[aria-label="对话输入"]').setValue('这个价格偏低')
+      expect(context(wrapper).text()).not.toContain('报价.xlsx')
+      expect(wrapper.findComponent(TaskComposer).props('reservedFileCount')).toBe(0)
+      await send(wrapper, '这个价格偏低')
+      expect(start).not.toHaveBeenCalled()
+      expect(post).toHaveBeenCalledWith('s-g', '这个价格偏低', [], 'a1')
+    })
+
+    it('回复同事自动 @ 对方，换成回复自己时去掉 @、保留已写的内容；取消引用同样去掉', async () => {
+      timeline(user('u1', 0, 'U2', '周航', '周五能到货吗？'), user('u2', 1, 'U1', '林岚', '我问下工厂'))
+      const wrapper = await mountTimeline({ mentionOptions, colleagueOptions })
+      const { post } = spies()
+      await wrapper.get('[aria-label="对话输入"]').setValue('可以')
+      await replyTo(wrapper, 'u1')
+      expect(input(wrapper)).toBe('@周航 可以')
+      await replyTo(wrapper, 'u2')
+      expect(input(wrapper)).toBe('可以')
+      expect(context(wrapper).text()).toContain('林岚：我问下工厂')
+
+      await replyTo(wrapper, 'u1')
+      await context(wrapper).get('[aria-label="取消引用"]').trigger('click')
+      expect(input(wrapper)).toBe('可以')
+      expect(context(wrapper).exists()).toBe(false)
+
+      await replyTo(wrapper, 'u1')
+      await send(wrapper, '@周航 可以')
+      expect(post).toHaveBeenCalledWith('s-g', '@周航 可以', ['U2'], 'u1')
+    })
+
+    it.each([
+      ['已移出', null],
+      ['自己不能使用', 'wam-9'],
+    ])('被回复的 Agent %s：只引用、不带附件，也不交给默认选中的 Agent', async (_label, agentMemberId) => {
+      timeline(agent('a1', 1, 'run-1', '最低 128 元。', { files, agentMemberId }))
+      const wrapper = await mountTimeline({ mentionOptions: [{ id: 'wam-2', name: '排产助手' }] })
+      const { start, post } = spies()
+      expect(wrapper.find('[data-testid="group-preset"]').exists()).toBe(true)
+      await replyTo(wrapper, 'a1')
+      expect(input(wrapper)).toBe('')
+      expect(wrapper.get('.collab-group-timeline__reply-notice').text()).toBe('定价助手不可用，这条只作为讨论发送')
+      expect(wrapper.find('[data-testid="group-preset"]').exists()).toBe(false)
+      expect(context(wrapper).text()).not.toContain('报价.xlsx')
+      await send(wrapper, '先按这个报')
+      expect(start).not.toHaveBeenCalled()
+      expect(post).toHaveBeenCalledWith('s-g', '先按这个报', [], 'a1')
+      expect(wrapper.find('[data-testid="group-preset"]').exists()).toBe(true)
+    })
+
+    it('点“回复”后输入框变高：原本停在底部的保持贴底，上翻阅读时不动', async () => {
+      timeline(agent('a1', 1, 'run-1', '最低 128 元。', { files }))
+      const wrapper = await mountTimeline({ mentionOptions, colleagueOptions })
+      const scroller = wrapper.get('.collab-group-timeline__scroll').element
+      const scrollTo = vi.mocked(Element.prototype.scrollTo)
+      scrollTo.mockClear()
+      await replyTo(wrapper, 'a1')
+      expect(scrollTo).toHaveBeenCalled()
+
+      await context(wrapper).get('[aria-label="取消引用"]').trigger('click')
+      await flushPromises()
+      Object.defineProperties(scroller, { scrollHeight: { value: 2000, configurable: true }, clientHeight: { value: 500, configurable: true } })
+      scrollTo.mockClear()
+      await replyTo(wrapper, 'a1')
+      expect(scrollTo).not.toHaveBeenCalled()
+    })
+
+    it('发送失败时保留引用与附件，便于重试', async () => {
+      timeline(agent('a1', 1, 'run-1', '最低 128 元。', { files }))
+      const wrapper = await mountTimeline({ mentionOptions, colleagueOptions })
+      const { start } = spies()
+      start.mockRejectedValue(new Error('网络错误'))
+      await replyTo(wrapper, 'a1')
+      await send(wrapper, '@定价助手 再算一次')
+      expect(input(wrapper)).toBe('@定价助手 再算一次')
+      expect(context(wrapper).text()).toContain('报价.xlsx')
+    })
+
+    it('发送途中不能取消引用、移除附件或换成回复别的消息；长按仍可复制', async () => {
+      timeline(user('u1', 0, 'U2', '周航', '周五能到货吗？'), agent('a1', 1, 'run-1', '最低 128 元。', { files }))
+      const wrapper = await mountTimeline({ mentionOptions, colleagueOptions })
+      const { start } = spies()
+      let finish!: (run: TaskRun) => void
+      start.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+      await replyTo(wrapper, 'a1')
+      await send(wrapper, '@定价助手 再算一次')
+
+      for (const button of context(wrapper).findAll('button')) {
+        expect(button.attributes('disabled')).toBeDefined()
+        await button.trigger('click')
+      }
+      const press = (wrapper.vm.$ as unknown as { setupState: { pressMenu: unknown; startReply: (item: unknown) => void } }).setupState
+      press.pressMenu = { target: { id: 'm:u1', content: '周五能到货吗？', role: 'user' }, x: 60, y: 200 }
+      await flushPromises()
+      const items = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="group-press-menu"] button')]
+      expect(items.map(item => item.disabled)).toEqual([true, false])
+      press.startReply({ id: 'm:u1', content: '周五能到货吗？', role: 'user' })
+      await flushPromises()
+      expect(context(wrapper).text()).toContain('定价助手：')
+      expect(context(wrapper).text()).toContain('报价.xlsx')
+      expect(input(wrapper)).toBe('@定价助手 再算一次')
+
+      finish({ id: 'run-new' } as TaskRun)
+      await flushPromises()
+      expect(context(wrapper).exists()).toBe(false)
+      expect(input(wrapper)).toBe('')
+    })
+
+    it('只读成员没有“回复”', async () => {
+      timeline(user('u1', 0, 'U2', '周航', '周五能到货吗？'), agent('a1', 1, 'run-1', '可以。'))
+      const wrapper = await mountTimeline({ canWrite: false })
+      expect(wrapper.findAll('button').filter(button => button.text() === '回复' || button.attributes('aria-label')?.startsWith('回复 '))).toHaveLength(0)
+    })
+
+    it('Agent 的回复与执行不紧跟所答的问题时显示一行引用，去掉其中 @ 它的部分；紧跟时不显示', async () => {
+      timeline(
+        user('q1', 0, 'U2', '周航', '@定价助手 最低报多少？'),
+        user('q2', 1, 'U1', '林岚', '@定价助手 交期呢？'),
+        agent('a2', 2, 'run-2', '两周。', { question: { messageId: 'q2', senderName: '林岚', text: '@定价助手 交期呢？' } }),
+        agent('a1', 3, 'run-1', '最低 128 元。', { question }),
+        run('run-3', 4, 'failed', { question: { messageId: 'gone', senderName: '周航', text: null } }),
+      )
+      const wrapper = await mountTimeline({ mentionOptions, colleagueOptions })
+      const quote = (id: string) => wrapper.get(`[data-entry-id="${id}"]`).find('[data-testid="message-quote"]')
+      expect(quote('m:a2').exists()).toBe(false)
+      expect(quote('m:a1').text()).toBe('周航：最低报多少？')
+      expect(quote('r:run-3').text()).toBe('原消息不可用')
+      expect(quote('r:run-3').element.tagName).toBe('SPAN')
+    })
+
+    it('点引用跳回原消息并高亮；原消息在更早一页时先加载', async () => {
+      const older = user('q0', 0, 'U2', '周航', '周五能到货吗？')
+      const newer = user('u1', 9, 'U1', '林岚', '可以', { replyTo: { messageId: 'q0', senderName: '周航', text: '周五能到货吗？' } })
+      api.getWorkspaceTimeline.mockImplementation(async (_id: string, before?: string) => before
+        ? { workspaceId: 'ws-1', items: [older], nextCursor: null }
+        : { workspaceId: 'ws-1', items: [newer], nextCursor: 'c1' })
+      const wrapper = await mountTimeline({ mentionOptions, colleagueOptions })
+      await wrapper.get('[data-testid="message-quote"]').trigger('click')
+      await flushPromises()
+      const target = wrapper.get('[data-entry-id="m:q0"]')
+      expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
+      expect(target.classes()).toContain('is-highlighted')
+    })
+
+    it('通知带来的执行：定位到它的回复，没有回复时定位到执行条目，完成后告知宿主', async () => {
+      timeline(user('q1', 0, 'U2', '周航', '问'), run('run-1', 1, 'succeeded'), agent('a1', 2, 'run-1', '答'), run('run-2', 3, 'failed'))
+      const wrapper = await mountTimeline({ mentionOptions, colleagueOptions, focusRunId: 'run-1' } as never)
+      expect(wrapper.get('[data-entry-id="m:a1"]').classes()).toContain('is-highlighted')
+      expect(wrapper.emitted('run-focused')).toHaveLength(1)
+      await wrapper.setProps({ focusRunId: undefined } as never)
+      await wrapper.setProps({ focusRunId: 'run-2' } as never)
+      await flushPromises()
+      expect(wrapper.get('[data-entry-id="r:run-2"]').classes()).toContain('is-highlighted')
+      expect(wrapper.emitted('run-focused')).toHaveLength(2)
+    })
+
+    it('手机上长按员工的消息弹出“回复”“复制”；移动手指、按在按钮上或用鼠标都不弹', async () => {
+      timeline(user('u1', 0, 'U2', '周航', '周五能到货吗？', { replyTo: { messageId: 'x', senderName: '林岚', text: '到货时间' } }))
+      const wrapper = await mountTimeline({ mentionOptions, colleagueOptions })
+      const menu = () => document.querySelector('[data-testid="group-press-menu"] button') as HTMLButtonElement | null
+      const writeText = vi.fn().mockResolvedValue(undefined)
+      const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+      const entry = wrapper.get('[data-entry-id="m:u1"]').element
+      const fire = (type: string, target: Element, init: PointerEventInit = {}) => {
+        const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: init.clientX ?? 60, clientY: init.clientY ?? 200 })
+        Object.defineProperty(event, 'pointerType', { value: init.pointerType ?? 'touch' })
+        target.dispatchEvent(event)
+      }
+      const bubble = entry.querySelector('.message-bubble > p')!
+      vi.useFakeTimers()
+      try {
+        const hold = async () => { vi.advanceTimersByTime(450); await wrapper.vm.$nextTick() }
+        fire('pointerdown', bubble, { pointerType: 'mouse' }); await hold()
+        expect(menu()).toBeNull()
+        fire('pointerdown', entry.querySelector('.message-quote')!); await hold()
+        expect(menu()).toBeNull()
+        fire('pointerdown', bubble); fire('pointermove', bubble, { clientY: 240 }); await hold()
+        expect(menu()).toBeNull()
+        fire('pointerdown', bubble); fire('pointerup', bubble); await hold()
+        expect(menu()).toBeNull()
+
+        fire('pointerdown', bubble); await hold()
+        const copy = document.querySelectorAll<HTMLButtonElement>('[data-testid="group-press-menu"] button')[1]!
+        expect(copy.textContent).toBe('复制')
+        copy.click(); await wrapper.vm.$nextTick()
+        expect(writeText).toHaveBeenCalledWith('周五能到货吗？')
+        expect(menu()).toBeNull()
+
+        fire('pointerdown', bubble); await hold()
+        expect(menu()?.textContent).toBe('回复')
+      } finally {
+        vi.useRealTimers()
+        if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard)
+        else Reflect.deleteProperty(navigator, 'clipboard')
+      }
+      menu()!.click()
+      await flushPromises()
+      expect(menu()).toBeNull()
+      expect(input(wrapper)).toBe('@周航 ')
+      expect(context(wrapper).text()).toContain('周航：周五能到货吗？')
+    })
+  })
+
   describe('执行并入 Agent 回复（D36）', () => {
     const at = (seconds: number) => new Date(Date.UTC(2026, 9, 28, 12, 2, seconds)).toISOString()
     const ask = { kind: 'message', id: 'm:ask', at: at(0), sessionId: 's-plan', sessionTitle: '排产计划', role: 'user', content: '@计划排产 目前有什么排产计划吗？', senderId: 'U9', senderName: '管理员', agentName: null, runId: 'run-p', runRequesterName: null } as const
@@ -612,9 +875,9 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
       expect(wrapper.find('[data-testid="group-run-entry"]').exists()).toBe(false)
       const answer = wrapper.findAll('.conversation-message--assistant')
       expect(answer).toHaveLength(1)
-      expect(answer[0]!.text()).toContain('由 管理员 发起')
+      expect(answer[0]!.text()).not.toContain('发起')
       expect(answer[0]!.text()).not.toContain('已完成')
-      await answer[0]!.get('.collab-group-timeline__run-link').trigger('click')
+      await answer[0]!.findAll('button').find(button => button.text() === '查看执行详情')!.trigger('click')
       expect(router.push).toHaveBeenLastCalledWith('/c/chats/group/ws-1/conversations/run-p')
     })
 
@@ -634,7 +897,7 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
       expect(api.getRun).toHaveBeenCalledWith('run-p')
       const entry = wrapper.get('[data-testid="group-run-entry"]')
       expect(entry.attributes('data-status')).toBe('running')
-      expect(entry.text()).toContain('由 管理员 发起')
+      expect(entry.text()).not.toContain('发起')
       // 有步骤时只用转圈与步骤计时表示执行中，不再重复状态标签，也不套卡片。
       expect(entry.text()).not.toMatch(/执行中 · 已用/)
       expect(entry.find('.assistant-answer').exists()).toBe(false)

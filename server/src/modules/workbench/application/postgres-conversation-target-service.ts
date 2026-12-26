@@ -17,7 +17,7 @@ import {
   unreadCountCap,
 } from './conversation-targets.ts'
 import { readableWorkspacePredicate } from './postgres-workspace-service.ts'
-import { markMentionNotificationsRead } from '../../notification/user-notification-writer.ts'
+import { markAgentRunNotificationsRead, markMentionNotificationsRead } from '../../notification/user-notification-writer.ts'
 
 
 /** 当前员工可用的 AI 同事（与 AI 同事页、新对话同一口径：已发布、角色可见、执行身份有效）。 */
@@ -40,6 +40,7 @@ interface TargetRow {
   unreadCount: number
   muted: boolean
   mentioned: boolean
+  agentNotice: boolean
   hasActiveRun: boolean
 }
 
@@ -129,6 +130,13 @@ export class PostgresConversationTargetService implements ConversationTargetStor
                 where mm.tenant_id = ${tenantId} and mm.mentioned_user_id = ${input.userId}
                   and mm.workspace_id = t.id and mm.read_at is null
              ) as mentioned,
+             -- GC-S2：本人未读的 Agent 执行结果通知；没有未读消息时打开群组也据此清掉。
+             t.type = 'group' and exists (
+               select 1 from user_notifications an
+                where an.tenant_id = ${tenantId} and an.recipient_user_id = ${input.userId}
+                  and an.workspace_id = t.id and an.read_at is null
+                  and an.kind in ('agent_replied', 'agent_waiting', 'agent_run_failed')
+             ) as "agentNotice",
              t.type = 'agent' and exists (
                select 1 from runs ar
                  join sessions ars on ars.tenant_id = ar.tenant_id and ars.id = ar.session_id
@@ -199,6 +207,7 @@ export class PostgresConversationTargetService implements ConversationTargetStor
       unreadCount: Number(row.unreadCount),
       muted: row.type === 'group' && row.muted,
       mentioned: row.type === 'group' && row.mentioned,
+      agentNotice: row.type === 'group' && row.agentNotice,
       hasActiveRun: row.type === 'agent' && row.hasActiveRun,
     }))
     const last = rows[items.length - 1]
@@ -339,6 +348,7 @@ export class PostgresConversationTargetService implements ConversationTargetStor
         returning mm.message_id as "messageId"
       `
       await markMentionNotificationsRead(transaction, input.userId, read.map(row => row.messageId))
+      await markAgentRunNotificationsRead(transaction, input.userId, input.id)
     })
     return { type: input.type, id: input.id, lastReadAt: row!.lastReadAt.toISOString() }
   }

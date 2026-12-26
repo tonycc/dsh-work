@@ -10,6 +10,11 @@ export interface MentionOption {
 
 const memberPrefix = 'user:'
 
+/** 同事用户 id 对应的 @ 候选 id。 */
+export function colleagueMentionId(userId: string | null) {
+  return userId === null ? undefined : `${memberPrefix}${userId}`
+}
+
 /** 群内同事的 @ 候选：现任成员中除本人以外的人。 */
 export function colleagueMentionOptions(
   members: Array<{ userId: string; displayName: string }>,

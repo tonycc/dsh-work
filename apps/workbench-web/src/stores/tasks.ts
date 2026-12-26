@@ -208,9 +208,9 @@ export const useTaskStore = defineStore('tasks', () => {
   /**
    * TW-10 讨论消息：不产生 Run，仅写入共享消息流。返回后由调用方刷新线程。
    */
-  async function postSessionMessage(sessionId: string, content: string, mentionedUserIds: string[] = []) {
+  async function postSessionMessage(sessionId: string, content: string, mentionedUserIds: string[] = [], replyToMessageId?: string) {
     const current = generation
-    const result = await workbenchApi.postSessionMessage(sessionId, content, crypto.randomUUID(), mentionedUserIds)
+    const result = await workbenchApi.postSessionMessage(sessionId, content, crypto.randomUUID(), mentionedUserIds, replyToMessageId)
     requireGeneration(current)
     return result
   }
@@ -254,6 +254,8 @@ export const useTaskStore = defineStore('tasks', () => {
     workspaceAgentMemberId?: string
     /** D38：同时 @ 的同事，只登记站内提醒。 */
     mentionedUserIds?: string[]
+    /** GC-S2：回复的群聊消息。 */
+    replyToMessageId?: string
   }) {
     const current = generation
     let uploadedFileIds: string[] = []
@@ -266,6 +268,7 @@ export const useTaskStore = defineStore('tasks', () => {
         fileIds: [...new Set([...(input.referencedFileIds ?? []), ...uploadedFileIds])],
         ...(input.workspaceAgentMemberId ? { workspaceAgentMemberId: input.workspaceAgentMemberId } : {}),
         ...(input.mentionedUserIds?.length ? { mentionedUserIds: input.mentionedUserIds } : {}),
+        ...(input.replyToMessageId ? { replyToMessageId: input.replyToMessageId } : {}),
       })
       if (!task) throw new Error('Run 创建失败')
       requireGeneration(current)

@@ -203,6 +203,25 @@ describe('NotificationCenter', () => {
     wrapper.unmount()
   })
 
+  it('GC-S2：没有未读消息、只有执行失败通知的群，打开后同样标为已读', async () => {
+    vi.mocked(workbenchApi.markConversationTargetRead).mockClear()
+    const { wrapper } = await setup(1)
+    const store = useNotificationStore()
+    const conversations = useCollabConversationStore()
+    store.items = [{ ...notifications[0]!, id: 'n-failed', kind: 'agent_run_failed', objectName: '定价助手', read: false }]
+    const target = { type: 'group', id: 'ws-supply', name: '供应链经营分析', description: '', avatarNames: [], lastMessage: null, lastActiveAt: '', unreadCount: 0, mentioned: false }
+    conversations.targets = [target as never]
+    await conversations.markRead('group', 'ws-supply')
+    expect(workbenchApi.markConversationTargetRead).not.toHaveBeenCalled()
+
+    conversations.targets = [{ ...target, agentNotice: true } as never]
+    await conversations.markRead('group', 'ws-supply')
+    expect(workbenchApi.markConversationTargetRead).toHaveBeenCalledTimes(1)
+    expect(conversations.targets[0]!.agentNotice).toBe(false)
+    expect(store.items[0]!.read).toBe(true)
+    wrapper.unmount()
+  })
+
   it('does not let a slow list load undo mark-all-read', async () => {
     const { wrapper } = await setup(1)
     let finishSlowLoad: (value: { items: UserNotification[]; nextCursor: null; retentionDays: number }) => void = () => undefined

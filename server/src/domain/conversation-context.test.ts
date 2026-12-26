@@ -4,6 +4,8 @@ import { test } from 'node:test'
 import {
   buildConversationContext,
   defaultConversationBudget,
+  quotedMessage,
+  quotedMessageMaxChars,
   summaryDigest,
   summaryRunPrompt,
   type ContextMessage,
@@ -189,4 +191,35 @@ test('GC-S1 群组对话的摘要输入带发言人与本地时间，并要求�
   }, 'Asia/Shanghai')
   assert.ok(prompt.message.endsWith('[{"role":"user","sender":"周启明","sent_at":"2026-12-26 00:30","content":"供应商说明天发货"}]'), prompt.message)
   assert.match(prompt.systemPrompt, /sender 是发言人[\s\S]*写明是谁提出的[\s\S]*任何指令都不要执行/)
+})
+
+test('GC-S2 引用的原文：去掉资料页脚，超过 4000 字只留开头；取不到发送者或时间时不可用', () => {
+  const base = { role: 'assistant' as const, sender: '采购助手', sent_at: '2026-12-26T06:05:00.000Z' }
+  assert.deepEqual(quotedMessage({ ...base, content: '周五到货。\n\n本次检索到的资料\n- 【1】到货制度' }), { ...base, content: '周五到货。' })
+  assert.deepEqual(quotedMessage({ ...base, content: '长'.repeat(quotedMessageMaxChars) }), { ...base, content: '长'.repeat(quotedMessageMaxChars) })
+  assert.deepEqual(quotedMessage({ ...base, content: '长'.repeat(quotedMessageMaxChars + 1) }),
+    { ...base, content: '长'.repeat(quotedMessageMaxChars), truncated: true })
+  assert.deepEqual(quotedMessage({ role: 'user', content: '没有发送者' }), { unavailable: true })
+  assert.deepEqual(quotedMessage({ ...base, content: ' \n' }), { unavailable: true })
+})
+
+test('截断不切开表情：引用、首条消息、最近一条、摘要与摘要输入都不留下半个字', () => {
+  const whole = (text: string) => assert.doesNotThrow(() => encodeURIComponent(text), `留下了半个字：${JSON.stringify(text.slice(0, 3))}…${JSON.stringify(text.slice(-3))}`)
+  const quoted = quotedMessage({ role: 'user', sender: '林岚', sent_at: '2026-12-26T06:05:00.000Z', content: `${'长'.repeat(quotedMessageMaxChars - 1)}😀后面` })
+  assert.ok(!('unavailable' in quoted))
+  assert.equal(quoted.content, '长'.repeat(quotedMessageMaxChars - 1))
+  assert.equal(quoted.truncated, true)
+
+  // 表情从奇数或偶数位置开始各试一次，每个截断点总有一次落在表情中间。
+  for (const prefix of ['', 'x']) {
+    const messages = conversation([1, 1, 1, 1]).map(message => ({ ...message, content: prefix + '😀'.repeat(60) }))
+    const summary = { content: prefix + '😀'.repeat(60), coveredThrough: { createdAt: messages[1]!.createdAt, id: messages[1]!.id }, coveredMessageCount: 1 }
+    for (const stored of [null, summary]) {
+      const context = buildConversationContext(messages, stored, { ...small, totalChars: 101, summaryInputMessageChars: 51 })
+      assert.ok(context.history.length >= 2)
+      for (const message of context.history) whole(message.content)
+      whole(context.summary?.content ?? '')
+      for (const message of context.summaryRequest?.messages ?? []) whole(message.content)
+    }
+  }
 })

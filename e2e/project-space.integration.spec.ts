@@ -398,7 +398,7 @@ test.describe('MODE-E2E-09/10 群聊（S5d）', () => {
     await expect(chat.locator('.user-message', { hasText: discussion })).toBeVisible()
     await expect(chat.getByTestId('group-run-entry')).toHaveCount(entriesBefore)
 
-    // @Agent：回复进入时间线并标注发起人，问题与回复之间不再单独显示执行记录（D36）；续写最近一段讨论（不新增话题）。
+    // @Agent：回复进入时间线，问题与回复之间不再单独显示执行记录（D36）；续写最近一段讨论（不新增话题）。
     const dividers = await chat.locator('.collab-group-timeline__divider').count()
     const ask = uniqueTitle('MODE-09 执行')
     await mention(page, '项目空间助手')
@@ -410,7 +410,7 @@ test.describe('MODE-E2E-09/10 群聊（S5d）', () => {
 
     // 回复下的“查看执行详情”进入群组内的执行详情。
     const reply = chat.locator('.conversation-message--assistant:not([data-testid="group-run-entry"])', { hasText: '受控测试运行已完成' }).last()
-    await expect(reply).toContainText('发起')
+    await expect(reply).not.toContainText('发起')
     await reply.getByRole('button', { name: '查看执行详情' }).click()
     await expect(page).toHaveURL(new RegExp(`/c/chats/group/${seed.workspaceId}/conversations/run-`))
     await page.getByRole('tab', { name: '对话' }).click()
@@ -613,6 +613,96 @@ test.describe('AMP-RO-01 项目空间不再出现数据范围（RO-S1）', () =>
   })
 })
 
+test.describe('MODE-E2E-22 群聊回复、引用与通知（GC-S2）', () => {
+  // 林岚（U00001，受控测试环境里页面的登录身份）与周衡（U00002）同时向同一个 Agent 提问。
+  test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00001' } })
+
+  test('两人同时提问各得到回复；点引用跳回所答的问题；回复 Agent 与同事；提问者从通知定位到回复', async ({ page, browser, baseURL }) => {
+    const seed = await loadSeed(page)
+    const colleague = await openAs(browser, baseURL, 'U00002')
+    try {
+      await page.goto(`/c/chats/group/${seed.workspaceId}`)
+      const chat = page.getByRole('region', { name: '群聊' })
+      const input = page.getByLabel('对话输入')
+      await expect(input).toBeVisible()
+      // 先留一条讨论，两次提问都接在这一段里。
+      const opening = uniqueTitle('MODE-22 开场')
+      await input.fill(opening)
+      await page.getByRole('button', { name: '发送消息', exact: true }).click()
+      await expect(chat.locator('.user-message', { hasText: opening })).toBeVisible()
+      type Entry = { id: string; role?: string; content?: string; sessionId: string; runId?: string | null }
+      const timeline = async () => (await (await page.request.get(`/api/workbench/v1/workspaces/${seed.workspaceId}/timeline`)).json()).data.items as Entry[]
+      const sessionId = (await timeline()).find(item => item.content === opening)!.sessionId
+      /** 某次执行的回复条目：同一夹具上重跑时，不与之前同文案的回复混淆。 */
+      const replyOf = async (runId: string) => {
+        let id: string | undefined
+        await expect.poll(async () => {
+          id = (await timeline()).find(item => item.role === 'assistant' && item.runId === runId)?.id
+          return Boolean(id)
+        }, { timeout: 20_000 }).toBe(true)
+        const entry = chat.locator(`[data-entry-id="${id}"]`)
+        await expect(entry).toBeVisible()
+        return entry
+      }
+
+      const [mine, theirs] = [uniqueTitle('MODE-22 林岚的问题'), uniqueTitle('MODE-22 周衡的问题')]
+      const ask = (from: Page, question: string) => from.request.post(`/api/workbench/v1/sessions/${sessionId}/runs`, {
+        data: { prompt: `@项目空间助手 ${question}`, idempotencyKey: question, workspaceAgentMemberId: seed.agentMemberId },
+      })
+      const started = await Promise.all([ask(page, mine), ask(colleague.page, theirs)])
+      for (const response of started) expect(response.ok()).toBeTruthy()
+      const [runId, theirRunId] = await Promise.all(started.map(async response => (await response.json()).data.id as string)) as [string, string]
+
+      // 两个回复都到齐后，其中一个回复与问题之间隔着别人的问题或回复：上方显示一行引用，点击跳回并高亮。
+      const [myReply, theirReply] = await Promise.all([replyOf(runId), replyOf(theirRunId)])
+      const quote = myReply.or(theirReply).getByTestId('message-quote').first()
+      await expect(quote).toBeVisible()
+      const quotedText = (await quote.innerText()).split('：')[1]!
+      expect(quotedText).not.toContain('@项目空间助手')
+      await quote.click()
+      const target = chat.locator('.is-highlighted')
+      await expect(target).toContainText(quotedText)
+      await expect(target).toBeInViewport()
+
+      // 回复 Agent：自动 @ 它、输入框里显示引用；发出后消息带引用并再次执行。
+      await theirReply.getByRole('button', { name: '回复', exact: true }).click()
+      await expect(input).toHaveValue('@项目空间助手 ')
+      await expect(page.getByTestId('group-reply-context')).toContainText('项目空间助手：')
+      const follow = uniqueTitle('MODE-22 追问')
+      await input.pressSequentially(follow)
+      await page.getByRole('button', { name: '发送消息', exact: true }).click()
+      const followed = chat.locator('.user-message', { hasText: follow })
+      await expect(followed.getByTestId('message-quote')).toContainText('项目空间助手：')
+      await expect(page.getByTestId('group-reply-context')).toHaveCount(0)
+      const followRunId = (await timeline()).find(item => item.role === 'user' && item.content?.includes(follow))!.runId!
+      await expect(await replyOf(followRunId)).toContainText('受控测试运行已完成')
+
+      // 回复同事：自动 @ 对方，只作为讨论；漏了空格时拦下。
+      const theirMessage = chat.locator('[data-entry-id^="m:"]', { has: page.locator('.user-message', { hasText: theirs }) })
+      await theirMessage.hover()
+      await theirMessage.getByRole('button', { name: '回复 周衡' }).click()
+      await expect(input).toHaveValue('@周衡 ')
+      await input.fill('@周衡这个我来跟')
+      await expect(page.getByTestId('composer-mention-hint')).toHaveText('在“@周衡”后加一个空格')
+      await expect(page.getByRole('button', { name: '发送消息', exact: true })).toBeDisabled()
+      const remind = uniqueTitle('MODE-22 我来跟')
+      await input.fill(`@周衡 ${remind}`)
+      await page.getByRole('button', { name: '发送消息', exact: true }).click()
+      await expect(chat.locator('.user-message', { hasText: remind }).getByTestId('message-quote')).toContainText('周衡：')
+      expect((await timeline()).find(item => item.content?.includes(remind))!.runId).toBeNull()
+
+      // 提问者的通知：打开群聊并定位到那次执行的回复。
+      const notices = (await (await page.request.get('/api/workbench/v1/me/notifications')).json()).data.items as Array<{ kind: string; target: { id: string } | null }>
+      expect(notices.filter(item => item.kind === 'agent_replied' && item.target?.id === runId)).toHaveLength(1)
+      await page.goto(`/c/chats/group/${seed.workspaceId}?run=${runId}`)
+      await expect(chat.locator('.is-highlighted')).toContainText('受控测试运行已完成')
+      await expect(page).toHaveURL(new RegExp(`/c/chats/group/${seed.workspaceId}$`))
+    } finally {
+      await colleague.context.close()
+    }
+  })
+})
+
 test.describe('MODE-E2E-17 @ 同事站内提醒（P1）', () => {
   // 发言人周衡（U00002）；接收人陈默（U00005）由创建人临时加入“P1 项目空间”，用例结束时移除。
   test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00002' } })
@@ -643,7 +733,7 @@ test.describe('MODE-E2E-17 @ 同事站内提醒（P1）', () => {
       await page.getByLabel('对话输入').pressSequentially(ask)
       await page.getByRole('button', { name: '发送消息', exact: true }).click()
       await expect(replies).toHaveCount(repliesBefore + 1, { timeout: 20_000 })
-      await expect(replies.last()).toContainText('由 周衡 发起')
+      await expect(replies.last()).not.toContainText('发起')
 
       await expect.poll(async () => {
         const response = await receiver.page.request.get('/api/workbench/v1/me/mentions')

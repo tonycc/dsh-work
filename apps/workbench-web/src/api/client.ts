@@ -214,10 +214,10 @@ export const workbenchApi = {
   getSessionThread: (sessionId: string, before?: string) =>
     request<SessionThread>(`/sessions/${encodeURIComponent(sessionId)}${before ? `?before=${encodeURIComponent(before)}` : ''}`),
   /** TW-10：不产生 Run 的讨论消息（仅团队空间会话）。幂等键由调用方提供。 */
-  postSessionMessage: (sessionId: string, content: string, idempotencyKey: string, mentionedUserIds: string[] = []) =>
+  postSessionMessage: (sessionId: string, content: string, idempotencyKey: string, mentionedUserIds: string[] = [], replyToMessageId?: string) =>
     request<{ messageId: string; sessionId: string }>(`/sessions/${encodeURIComponent(sessionId)}/messages`, {
       method: 'POST',
-      body: JSON.stringify({ content, idempotencyKey, ...(mentionedUserIds.length ? { mentionedUserIds } : {}) }),
+      body: JSON.stringify({ content, idempotencyKey, ...(mentionedUserIds.length ? { mentionedUserIds } : {}), ...(replyToMessageId ? { replyToMessageId } : {}) }),
     }),
   /**
    * 在会话中发起一次执行。团队会话按消息绑定 Agent 成员（@ 触发），传
@@ -230,6 +230,8 @@ export const workbenchApi = {
     workspaceAgentMemberId?: string
     /** D38：同一条消息同时 @ 的同事，只登记站内提醒。 */
     mentionedUserIds?: string[]
+    /** GC-S2：回复的群聊消息。 */
+    replyToMessageId?: string
   }) =>
     request<TaskRun>(`/sessions/${encodeURIComponent(sessionId)}/runs`, {
       method: 'POST',

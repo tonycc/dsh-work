@@ -597,7 +597,7 @@ describe('ConversationView 归档只读态（design §2.7 / AC-23）', () => {
     })
     await flushPromises()
 
-    expect(api.postSessionMessage).toHaveBeenCalledWith('session-001', '收到，我下午核对', expect.any(String), [])
+    expect(api.postSessionMessage).toHaveBeenCalledWith('session-001', '收到，我下午核对', expect.any(String), [], undefined)
     expect(api.startRun).not.toHaveBeenCalled()
   })
 
@@ -639,7 +639,7 @@ describe('ConversationView 归档只读态（design §2.7 / AC-23）', () => {
       prompt: '@周航 看下', files: [], workspaceId: 'ws-team', mentions: ['user:U00002'],
     })
     await flushPromises()
-    expect(api.postSessionMessage).toHaveBeenCalledWith('session-001', '@周航 看下', expect.any(String), ['U00002'])
+    expect(api.postSessionMessage).toHaveBeenCalledWith('session-001', '@周航 看下', expect.any(String), ['U00002'], undefined)
     expect(api.startRun).not.toHaveBeenCalled()
   })
 
@@ -1148,7 +1148,7 @@ describe('ConversationView 空间内嵌套视图（TW-10 导航）', () => {
 
       wrapper.getComponent(TaskComposer).vm.$emit('submit', { prompt: '口径要和上周一致', files: [], workspaceId: 'ws-team', mentions: [] })
       await flushPromises()
-      expect(api.postSessionMessage).toHaveBeenCalledWith('session-001', '口径要和上周一致', expect.any(String), [])
+      expect(api.postSessionMessage).toHaveBeenCalledWith('session-001', '口径要和上周一致', expect.any(String), [], undefined)
       expect(api.startRun).toHaveBeenCalledTimes(1)
     })
 
@@ -1271,7 +1271,7 @@ describe('ConversationView 空间内嵌套视图（TW-10 导航）', () => {
       const { wrapper } = await mountView({ item: null, bridge: bridge({ taskValue: projectTask({ status: 'in_progress' }) }) })
       wrapper.getComponent(TaskComposer).vm.$emit('submit', { prompt: '先别发给供应商', files: [], workspaceId: 'ws-team', mentions: [] })
       await flushPromises()
-      expect(api.postSessionMessage).toHaveBeenCalledWith('session-001', '先别发给供应商', expect.any(String), [])
+      expect(api.postSessionMessage).toHaveBeenCalledWith('session-001', '先别发给供应商', expect.any(String), [], undefined)
       wrapper.getComponent(TaskComposer).vm.$emit('submit', { prompt: '再跑一次', files: [], workspaceId: 'ws-team', mentions: ['wam-7'] })
       await flushPromises()
       expect(api.postSessionMessage).toHaveBeenCalledTimes(1)
@@ -1340,7 +1340,7 @@ describe('ConversationView 空间内嵌套视图（TW-10 导航）', () => {
 
       wrapper.getComponent(TaskComposer).vm.$emit('submit', { prompt: '明天完成剩余部分', files: [], workspaceId: 'ws-team', mentions: [] })
       await flushPromises()
-      expect(api.postSessionMessage).toHaveBeenCalledWith('session-001', '明天完成剩余部分', expect.any(String), [])
+      expect(api.postSessionMessage).toHaveBeenCalledWith('session-001', '明天完成剩余部分', expect.any(String), [], undefined)
       expect(api.startRun).not.toHaveBeenCalled()
       expect(wrapper.find('[data-testid="task-complete-from-conversation"]').exists()).toBe(false)
     })
@@ -1367,7 +1367,7 @@ describe('ConversationView 空间内嵌套视图（TW-10 导航）', () => {
       wrapper.getComponent(TaskComposer).vm.$emit('submit', { prompt: '等财务权限，预计明天核完', files: [], workspaceId: 'ws-team', mentions: [] })
       await flushPromises()
       expect(api.postSessionMessage).toHaveBeenCalledTimes(1)
-      expect(api.postSessionMessage).toHaveBeenCalledWith('session-001', '等财务权限，预计明天核完', expect.any(String), [])
+      expect(api.postSessionMessage).toHaveBeenCalledWith('session-001', '等财务权限，预计明天核完', expect.any(String), [], undefined)
       expect(detail.refresh).toHaveBeenCalled()
     })
   })
