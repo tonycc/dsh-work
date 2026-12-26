@@ -289,6 +289,16 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     after.forEach((message, index) => expect(message).toBe(before[index]))
   })
 
+  it('首次加载失败后，活动流重新连上即重新加载，不停在报错', async () => {
+    api.getWorkspaceTimeline.mockRejectedValueOnce(new Error('服务暂时不可用'))
+    const wrapper = await mountTimeline()
+    expect(wrapper.text()).toContain('服务暂时不可用')
+    const store = useTaskStore()
+    store.workspaceActivity = { ...store.workspaceActivity, 'ws-1': 'resync:1' }
+    await vi.waitFor(() => expect(wrapper.text()).toContain('大家看看'))
+    expect(wrapper.text()).not.toContain('服务暂时不可用')
+  })
+
   it('宿主请求刷新时重取最新一页：新的系统消息出现在底部，停在底部时贴底，上翻阅读时不动', async () => {
     const wrapper = await mountTimeline()
     expect(api.getWorkspaceTimeline).toHaveBeenCalledTimes(1)

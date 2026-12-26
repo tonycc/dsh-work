@@ -900,6 +900,44 @@ test.describe('MODE-E2E-26 群助手自动回复（GC-S5）', () => {
   })
 })
 
+test.describe('MODE-E2E-27 群聊断线后自动重连', () => {
+  test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00003' } })
+
+  test('后端重启期间代理返回 502：恢复后不切换群组也能看到期间与之后的新消息', async ({ page, browser, baseURL }) => {
+    const seed = await loadSeed(page)
+    const member = await openAs(browser, baseURL, 'U00002')
+    try {
+      let down = true
+      let rejected = 0
+      await page.route('**/session-events*', async (route) => {
+        if (!down) return route.continue()
+        rejected += 1
+        await route.fulfill({ status: 502, body: 'Bad Gateway' })
+      })
+      await page.goto(`/c/chats/group/${seed.workspaceId}`)
+      await member.page.goto(`/c/chats/group/${seed.workspaceId}`)
+      const say = async (text: string) => {
+        await composerInput(member.page).fill(text)
+        await member.page.getByRole('button', { name: '发送消息', exact: true }).click()
+        await expect(member.page.locator('.user-message', { hasText: text })).toBeVisible()
+      }
+      const during = uniqueTitle('MODE-27 断线期间')
+      await expect(composerInput(page)).toBeVisible()
+      await say(during)
+      await expect.poll(() => rejected, { timeout: 15_000 }).toBeGreaterThan(1)
+      await expect(page.locator('.user-message', { hasText: during })).toHaveCount(0)
+
+      down = false
+      await expect(page.locator('.user-message', { hasText: during })).toBeVisible({ timeout: 20_000 })
+      const after = uniqueTitle('MODE-27 恢复之后')
+      await say(after)
+      await expect(page.locator('.user-message', { hasText: after })).toBeVisible()
+    } finally {
+      await member.context.close()
+    }
+  })
+})
+
 test.describe('MODE-E2E-17 @ 同事站内提醒（P1）', () => {
   // 发言人周衡（U00002）；接收人陈默（U00005）由创建人临时加入“P1 项目空间”，用例结束时移除。
   test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00002' } })

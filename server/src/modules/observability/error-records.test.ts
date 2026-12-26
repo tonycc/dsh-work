@@ -211,7 +211,7 @@ test('api failures carry the endpoint template, failure type, background and tim
     { kind: 'api', message: '网络请求失败', endpoint: { method: 'POST', path: '/sessions/session-other/runs' }, failure: 'network' },
     { kind: 'api', message: '网络请求失败', endpoint: { method: 'POST', path: '/sessions/session-9f3/runs' }, failure: 'timeout' },
     { kind: 'api', message: '接口返回 503', endpoint: { method: 'GET', path: '/unknown/abc' }, failure: 'http', code: 'EXECUTION_CONTAINER_UNAVAILABLE' },
-    { kind: 'stream', message: '运行进度实时流已断开且不再重连', endpoint: { method: 'POST', path: '/sessions/s/runs' } },
+    { kind: 'stream', message: '运行进度实时流断开后未能重连', endpoint: { method: 'POST', path: '/sessions/s/runs' } },
   ] }, { resolveEndpoint })
   const [first, second, timeout, unknown, stream] = batch.reports
   assert.deepEqual(seen.slice(0, 2), ['POST /api/workbench/v1/sessions/session-9f3/runs', 'POST /api/workbench/v1/sessions/session-other/runs'])

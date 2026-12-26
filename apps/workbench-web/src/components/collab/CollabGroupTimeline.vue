@@ -758,8 +758,8 @@ watch(() => [props.workspaceId, taskStore.workspaceActivity[props.workspaceId]] 
   }, 300)
 })
 
-/** 重取最新一页；停在底部时贴底，新的内容随即可见。取不到时等下一次变化。 */
-const followNewest = () => reloadNewest({ follow: true }).catch(() => undefined)
+/** 重取最新一页；停在底部时贴底，新的内容随即可见。取不到时等下一次变化。首次加载没成功的重新加载。 */
+const followNewest = () => loadError.value ? load() : reloadNewest({ follow: true }).catch(() => undefined)
 
 // 添加或移除成员与 Agent、转交创建人、归档与恢复由宿主通知。
 watch(() => props.refreshRequest, () => void followNewest())

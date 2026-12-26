@@ -28,8 +28,31 @@ interface RuntimeEvent {
 }
 
 const streams = new Map<string, EventSource>()
+/** 运行事件流关闭后等待重连的运行；重新连上后移除。 */
+const runRetries = new Map<string, { failures: number; timer: ReturnType<typeof setTimeout> }>()
+
+interface WorkspaceStream {
+  source?: EventSource
+  refs: number
+  since?: string
+  /** 连续没连上的次数，连上后清零。 */
+  failures: number
+  retryTimer?: ReturnType<typeof setTimeout>
+}
 /** 空间级会话活动流按 workspaceId 共享一条连接，多个视图（线程/历史列表）引用计数复用。 */
-const sessionStreams = new Map<string, { source: EventSource; refs: number }>()
+const sessionStreams = new Map<string, WorkspaceStream>()
+
+/**
+ * 应答不是 200（后端重启时代理返回 502 等）时，浏览器关闭 EventSource 且不再自动重连，由这里接着重连：
+ * 等 3、6、12、24 秒，之后每 30 秒一次。
+ */
+const RECONNECT_FIRST_MS = 3_000
+const RECONNECT_MAX_MS = 30_000
+/** 前四次重连（约 45 秒）都没连上时上报。 */
+const RECONNECT_REPORT_AT = 5
+function reconnectDelay(failures: number) {
+  return Math.min(RECONNECT_MAX_MS, RECONNECT_FIRST_MS * 2 ** (failures - 1))
+}
 /** 会话活动标记的单调序号：保证每个事件产生唯一标记字符串。 */
 let sessionEventSeq = 0
 const runtimeEventTypes = [
@@ -46,10 +69,10 @@ export const useTaskStore = defineStore('tasks', () => {
   let generation = 0
   function reset() {
     generation++
-    for (const id of streams.keys()) closeStream(id)
+    for (const id of [...streams.keys(), ...runRetries.keys()]) closeStream(id)
     // 空间会话活动流同属本账号的连接：账号切换时必须一并关闭并清标记，
     // 否则旧凭据的 SSE 继续挂着消耗服务端轮询、还会向新账号视图写标记。
-    for (const entry of sessionStreams.values()) entry.source.close()
+    for (const entry of sessionStreams.values()) closeWorkspaceStream(entry)
     sessionStreams.clear()
     runtimeEventQueues.clear()
     sessionActivity.value = {}
@@ -73,7 +96,7 @@ export const useTaskStore = defineStore('tasks', () => {
   const workspaceActivity = ref<Record<string, string>>({})
   /** 群助手自动回复的提示（GC-S5），由会话活动流推送；没有连接时不含该空间。 */
   const autoReplyPrompts = ref<Record<string, AutoReplyPrompt | null>>({})
-  /** 活动流已断开、不会再有推送的空间；重新订阅后移除。 */
+  /** 活动流已断开、正在等待重连的空间；连上后移除。 */
   const closedWorkspaceStreams = ref<ReadonlySet<string>>(new Set())
 
   const activeTasks = computed(() =>
@@ -329,9 +352,11 @@ export const useTaskStore = defineStore('tasks', () => {
   function subscribe(runId: string, replace = false) {
     if (replace) closeStream(runId)
     if (streams.has(runId)) return
+    clearTimeout(runRetries.get(runId)?.timer)
     const current = generation
     const stream = new EventSource(workbenchApi.runEventsUrl(runId), { withCredentials: true })
     streams.set(runId, stream)
+    stream.onopen = () => { runRetries.delete(runId) }
     for (const eventType of runtimeEventTypes) {
       stream.addEventListener(eventType, (message) => {
         if (current !== generation) return
@@ -355,12 +380,33 @@ export const useTaskStore = defineStore('tasks', () => {
     }
     stream.onerror = () => {
       if (isTerminal(getTask(runId)?.status)) closeStream(runId)
-      // 服务端拒绝时 EventSource 置 CLOSED、不再自动重连：员工看不到后续进度，按“实时流”问题上报。
-      else if (stream.readyState === EventSource.CLOSED) errorReporter()?.report({
-        kind: 'stream', message: '运行进度实时流已断开且不再重连', runId,
-        endpoint: { method: 'GET', path: `/runs/${encodeURIComponent(runId)}/events` },
-      })
+      else if (stream.readyState === EventSource.CLOSED && streams.get(runId) === stream) {
+        streams.delete(runId)
+        retryRunStream(runId)
+      }
     }
+  }
+
+  /**
+   * 运行事件流关闭后重连。先重取这次运行再订阅：新连接从头推送事件，接在已显示的正文后面会重复；
+   * 断开期间可能已经结束或换了 Attempt。
+   */
+  function retryRunStream(runId: string) {
+    const failures = (runRetries.get(runId)?.failures ?? 0) + 1
+    // 员工一直看不到后续进度，按“实时流”问题上报；每次断开只报一次。
+    if (failures === RECONNECT_REPORT_AT) errorReporter()?.report({
+      kind: 'stream', message: '运行进度实时流断开后未能重连', runId,
+      endpoint: { method: 'GET', path: `/runs/${encodeURIComponent(runId)}/events` },
+    })
+    const timer = setTimeout(() => {
+      // 账号切换、对话删除、重试执行都会关掉这次等待；已删除或无权查看时 loadTask 也会关掉。
+      const waiting = () => runRetries.get(runId)?.timer === timer && !streams.has(runId)
+      loadTask(runId).then(
+        () => { if (waiting()) closeStream(runId) },
+        () => { if (waiting()) retryRunStream(runId) },
+      )
+    }, reconnectDelay(failures))
+    runRetries.set(runId, { failures, timer })
   }
 
   /**
@@ -372,17 +418,24 @@ export const useTaskStore = defineStore('tasks', () => {
     // 无 SSE 能力的环境（旧浏览器/测试环境）优雅降级为无实时更新，页面仍可手动刷新。
     if (typeof EventSource === 'undefined') return
     const entry = sessionStreams.get(workspaceId)
-    // 服务端拒绝（如成员/读权限撤销返回非 2xx）会把连接置为 CLOSED 且不再
-    // 自动重连。死连接不能继续加引用——否则新订阅者挂到一条永远收不到事件
-    // 的连接上。同一条目上原地重建，原消费者的引用计数随之转移到新连接。
-    if (entry && entry.source.readyState !== EventSource.CLOSED) {
+    if (entry) {
       entry.refs += 1
+      // 正在等待重连时不让新订阅者跟着等：立即重连。
+      if (entry.source?.readyState === EventSource.CLOSED) openWorkspaceStream(workspaceId, entry)
       return
     }
+    const created: WorkspaceStream = { refs: 1, since, failures: 0 }
+    sessionStreams.set(workspaceId, created)
+    openWorkspaceStream(workspaceId, created)
+  }
+
+  /** 建立连接，或在关闭后原地重建：引用计数不变，原消费者随之转到新连接。 */
+  function openWorkspaceStream(workspaceId: string, entry: WorkspaceStream) {
+    clearTimeout(entry.retryTimer)
     // since：客户端「会话状态为最新」的水位线（二审残留）。首拉列表到流
     // 建立之间归档的会话，服务端按此水位线补推 session.archived；不传则
     // 归档增量从流起点起算（不补历史）。
-    const source = new EventSource(workbenchApi.workspaceSessionEventsUrl(workspaceId, since), { withCredentials: true })
+    const source = new EventSource(workbenchApi.workspaceSessionEventsUrl(workspaceId, entry.since), { withCredentials: true })
     const bump = (sessionId: string, kind: string) => {
       // 标记必须对每个事件唯一：同一毫秒的连续事件若产生相同字符串，
       // 视图的 watch 不会触发、刷新会被静默丢弃。
@@ -400,15 +453,17 @@ export const useTaskStore = defineStore('tasks', () => {
     // EventSource 自动重连时服务端首轮只重建基线不补推——断开期间发生的
     // 变更永远不会到达。第二次及以后的 onopen 视为重连，用通配标记让
     // 各订阅视图整体重取一次当前状态。原地重建的死连接同样按重连处理：
-    // 旧连接死掉到重新订阅之间的事件无从知晓，必须补一次整体重取。
-    let connected = entry !== undefined
+    // 旧连接死掉到重新连上之间的事件无从知晓，必须补一次整体重取。
+    let connected = entry.source !== undefined
+    entry.source = source
     source.onopen = () => {
+      entry.failures = 0
+      reopenWorkspaceStream(workspaceId)
       if (connected) bump('*', 'resync')
       connected = true
     }
-    // 非 2xx（权限撤销等）时 EventSource 置 CLOSED 且不再自动重连；网络
-    // 断开则停在 CONNECTING 交给内置重连，重连成功由上面的 onopen 用
-    // resync 补缺口。CLOSED 条目留在 map 中，下次订阅按 readyState 重建。
+    // 网络断开停在 CONNECTING，交给内置重连；应答不是 200 时置 CLOSED，由这里定时重连。
+    // 两种情况连上后都由上面的 onopen 用 resync 补缺口。已被移出空间的成员会一直连不上，离开页面即停。
     source.onerror = () => {
       if (source.readyState !== EventSource.CLOSED) return
       source.close()
@@ -416,6 +471,8 @@ export const useTaskStore = defineStore('tasks', () => {
       // 推送的提示行不会再更新，不能一直盖住重取时间线读到的。
       dropAutoReplyPrompt(workspaceId)
       closedWorkspaceStreams.value = new Set(closedWorkspaceStreams.value).add(workspaceId)
+      entry.failures += 1
+      entry.retryTimer = setTimeout(() => openWorkspaceStream(workspaceId, entry), reconnectDelay(entry.failures))
     }
     source.addEventListener('session.updated', (message) => {
       const event = parseMarker(message)
@@ -435,13 +492,11 @@ export const useTaskStore = defineStore('tasks', () => {
     source.addEventListener('session.resync', () => {
       bump('*', 'resync')
     })
-    reopenWorkspaceStream(workspaceId)
-    if (entry) {
-      entry.source = source
-      entry.refs += 1
-    } else {
-      sessionStreams.set(workspaceId, { source, refs: 1 })
-    }
+  }
+
+  function closeWorkspaceStream(entry: WorkspaceStream) {
+    clearTimeout(entry.retryTimer)
+    entry.source?.close()
   }
 
   function unsubscribeWorkspaceSessions(workspaceId: string) {
@@ -449,7 +504,7 @@ export const useTaskStore = defineStore('tasks', () => {
     if (!entry) return
     entry.refs -= 1
     if (entry.refs <= 0) {
-      entry.source.close()
+      closeWorkspaceStream(entry)
       sessionStreams.delete(workspaceId)
       dropAutoReplyPrompt(workspaceId)
       reopenWorkspaceStream(workspaceId)
@@ -601,6 +656,8 @@ export const useTaskStore = defineStore('tasks', () => {
   function closeStream(runId: string) {
     streams.get(runId)?.close()
     streams.delete(runId)
+    clearTimeout(runRetries.get(runId)?.timer)
+    runRetries.delete(runId)
   }
 
   return {

@@ -1,5 +1,5 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { TaskResult, TaskRun } from '../types/domain'
 
@@ -17,7 +17,10 @@ const api = vi.hoisted(() => ({
   workspaceSessionEventsUrl: vi.fn((workspaceId: string) => `/session-events/${workspaceId}`),
 }))
 
+const report = vi.hoisted(() => vi.fn())
+
 vi.mock('../api/client', () => ({ workbenchApi: api }))
+vi.mock('@dsh-work/ui-core', async original => ({ ...await original<typeof import('@dsh-work/ui-core')>(), errorReporter: () => ({ report }) }))
 
 class FakeEventSource {
   static instances: FakeEventSource[] = []
@@ -41,6 +44,17 @@ class FakeEventSource {
   close() {
     this.closed = true
     this.readyState = FakeEventSource.CLOSED
+  }
+
+  open() {
+    this.readyState = FakeEventSource.OPEN
+    this.onopen?.()
+  }
+
+  /** 应答不是 200：浏览器关闭连接，不再自动重连。 */
+  reject() {
+    this.readyState = FakeEventSource.CLOSED
+    this.onerror?.()
   }
 
   emit(type: string, payload: unknown) {
@@ -690,12 +704,10 @@ describe('task store', () => {
     store.subscribeWorkspaceSessions('ws-team')
     expect(FakeEventSource.instances).toHaveLength(1)
 
-    // 服务端拒绝（成员/读权限撤销）把连接置为 CLOSED 且不再自动重连。
-    FakeEventSource.instances[0]!.readyState = FakeEventSource.CLOSED
-    FakeEventSource.instances[0]!.onerror?.()
+    FakeEventSource.instances[0]!.reject()
     expect(FakeEventSource.instances[0]?.closed).toBe(true)
 
-    // 新订阅者不得挂在死连接上：同一条目原地重建，引用计数随订阅关系延续。
+    // 新订阅者不得挂在死连接上，也不用等到下一次重连：同一条目原地重建，引用计数随订阅关系延续。
     store.subscribeWorkspaceSessions('ws-team')
     expect(FakeEventSource.instances).toHaveLength(2)
     expect(FakeEventSource.instances[1]?.url).toBe('/session-events/ws-team')
@@ -715,7 +727,7 @@ describe('task store', () => {
     expect(FakeEventSource.instances[1]?.closed).toBe(true)
   })
 
-  it('drops the pushed auto-reply prompt once the stream is closed for good, until the next subscription', async () => {
+  it('drops the pushed auto-reply prompt once the stream is closed, until it is connected again', async () => {
     const { useTaskStore } = await import('./tasks')
     const store = useTaskStore()
     store.subscribeWorkspaceSessions('ws-team')
@@ -730,12 +742,179 @@ describe('task store', () => {
     expect(store.autoReplyPrompts).toEqual({ 'ws-team': searching })
     expect(store.closedWorkspaceStreams.has('ws-team')).toBe(false)
 
-    stream.readyState = FakeEventSource.CLOSED
-    stream.onerror?.()
+    stream.reject()
     expect(store.autoReplyPrompts).toEqual({})
     expect(store.closedWorkspaceStreams.has('ws-team')).toBe(true)
+    // 正在重连、还没连上：不恢复，否则每试一次提示就闪一下。
     store.subscribeWorkspaceSessions('ws-team')
+    expect(store.closedWorkspaceStreams.has('ws-team')).toBe(true)
+    FakeEventSource.instances[1]!.open()
     expect(store.closedWorkspaceStreams.has('ws-team')).toBe(false)
+    store.reset()
+  })
+
+  describe('应答不是 200、浏览器不再重连时', () => {
+    const seconds = (value: number) => vi.advanceTimersByTimeAsync(value * 1000)
+    const latest = () => FakeEventSource.instances.at(-1)!
+
+    beforeEach(() => { vi.useFakeTimers() })
+    afterEach(async () => {
+      const { useTaskStore } = await import('./tasks')
+      useTaskStore().reset()
+      expect(vi.getTimerCount()).toBe(0)
+      vi.useRealTimers()
+    })
+
+    it('空间活动流按 3、6、12、24、30 秒重连，连上后整体重取并重新计时', async () => {
+      const { useTaskStore } = await import('./tasks')
+      const store = useTaskStore()
+      store.subscribeWorkspaceSessions('ws-down', '2026-12-26T08:00:00.000Z')
+      latest().open()
+      expect(store.workspaceActivity['ws-down']).toBeUndefined()
+
+      latest().reject()
+      let connections = 1
+      for (const delay of [3, 6, 12, 24, 30, 30]) {
+        await seconds(delay - 1)
+        expect(FakeEventSource.instances).toHaveLength(connections)
+        await seconds(1)
+        connections += 1
+        expect(FakeEventSource.instances).toHaveLength(connections)
+        expect(store.closedWorkspaceStreams.has('ws-down')).toBe(true)
+        if (connections < 7) latest().reject()
+      }
+      expect(api.workspaceSessionEventsUrl).toHaveBeenLastCalledWith('ws-down', '2026-12-26T08:00:00.000Z')
+
+      latest().open()
+      expect(store.closedWorkspaceStreams.has('ws-down')).toBe(false)
+      expect(store.sessionActivity['*']).toMatch(/^resync:/)
+      expect(store.workspaceActivity['ws-down']).toBe(store.sessionActivity['*'])
+
+      latest().reject()
+      await seconds(3)
+      expect(FakeEventSource.instances).toHaveLength(8)
+    })
+
+    it('第一次就没连上的，连上后同样整体重取', async () => {
+      const { useTaskStore } = await import('./tasks')
+      const store = useTaskStore()
+      store.subscribeWorkspaceSessions('ws-first')
+      latest().reject()
+      await seconds(3)
+      latest().open()
+      expect(store.workspaceActivity['ws-first']).toMatch(/^resync:/)
+    })
+
+    it('重连不改变订阅数：两个订阅者都离开才关闭，离开后不再重连', async () => {
+      const { useTaskStore } = await import('./tasks')
+      const store = useTaskStore()
+      store.subscribeWorkspaceSessions('ws-shared')
+      store.subscribeWorkspaceSessions('ws-shared')
+      latest().reject()
+      await seconds(3)
+      latest().open()
+      store.unsubscribeWorkspaceSessions('ws-shared')
+      expect(latest().closed).toBe(false)
+
+      latest().reject()
+      store.unsubscribeWorkspaceSessions('ws-shared')
+      await seconds(60)
+      expect(FakeEventSource.instances).toHaveLength(2)
+      expect(store.closedWorkspaceStreams.has('ws-shared')).toBe(false)
+    })
+
+    it('等待期间有新订阅时立即重连，且只有一条连接', async () => {
+      const { useTaskStore } = await import('./tasks')
+      const store = useTaskStore()
+      store.subscribeWorkspaceSessions('ws-again')
+      latest().reject()
+      store.subscribeWorkspaceSessions('ws-again')
+      expect(FakeEventSource.instances).toHaveLength(2)
+      latest().open()
+      await seconds(60)
+      expect(FakeEventSource.instances).toHaveLength(2)
+    })
+
+    it('运行事件流重连前先重取这次运行：正文不重复，新 Attempt 的进度继续显示', async () => {
+      const { useTaskStore } = await import('./tasks')
+      const store = useTaskStore()
+      const task = (attemptId: string) => ({ ...structuredClone(baseTask), id: 'run-drop', attemptId })
+      const delta = (attemptId: string, text: string) => latest().emit('assistant.delta', {
+        event_id: `event-${attemptId}`, run_id: 'run-drop', attempt_id: attemptId, sequence: 1, event_type: 'assistant.delta',
+        occurred_at: '2026-12-26T08:00:00.000Z', display_message: text, safe_metadata: {}, trace_id: 'trace-drop',
+      })
+      store.upsert(task('attempt-1'))
+      store.subscribe('run-drop')
+      latest().open()
+      delta('attempt-1', '库存')
+      await seconds(0)
+
+      // 后端还没起来：重取失败，继续等。
+      api.getRun.mockRejectedValueOnce(new Error('bad gateway'))
+      latest().reject()
+      await seconds(3)
+      expect(FakeEventSource.instances).toHaveLength(1)
+      expect(store.getTask('run-drop')?.messages.map(item => item.content)).toEqual(['库存'])
+
+      api.getRun.mockResolvedValue(task('attempt-1'))
+      await seconds(6)
+      expect(FakeEventSource.instances).toHaveLength(2)
+      latest().open()
+      delta('attempt-1', '库存')
+      await seconds(0)
+      expect(store.getTask('run-drop')?.messages.map(item => item.content)).toEqual(['库存'])
+
+      api.getRun.mockResolvedValue(task('attempt-2'))
+      latest().reject()
+      await seconds(3)
+      latest().open()
+      delta('attempt-2', '重新分析')
+      await seconds(0)
+      expect(store.getTask('run-drop')?.messages.map(item => item.content)).toEqual(['重新分析'])
+    })
+
+    it('断开期间已结束的运行显示结果，不再重连；已无权查看的移出，不再重试', async () => {
+      const { useTaskStore } = await import('./tasks')
+      const store = useTaskStore()
+      const task = (id: string, status: TaskRun['status'] = 'running') => ({ ...structuredClone(baseTask), id, status })
+      store.upsert(task('run-ended'))
+      store.subscribe('run-ended')
+      api.getRun.mockResolvedValueOnce(task('run-ended', 'failed'))
+      latest().reject()
+      await seconds(3)
+      expect(store.getTask('run-ended')?.status).toBe('failed')
+
+      store.upsert(task('run-denied'))
+      store.subscribe('run-denied')
+      api.getRun.mockRejectedValueOnce(Object.assign(new Error('无权访问'), { status: 403 }))
+      latest().reject()
+      await seconds(3)
+      expect(store.getTask('run-denied')).toBeUndefined()
+
+      const calls = api.getRun.mock.calls.length
+      await seconds(120)
+      expect(FakeEventSource.instances).toHaveLength(2)
+      expect(api.getRun).toHaveBeenCalledTimes(calls)
+    })
+
+    it('运行事件流四次都没重连上时上报一次', async () => {
+      const { useTaskStore } = await import('./tasks')
+      const store = useTaskStore()
+      store.upsert({ ...structuredClone(baseTask), id: 'run-lost' })
+      store.subscribe('run-lost')
+      api.getRun.mockRejectedValue(new Error('bad gateway'))
+      latest().reject()
+      await seconds(3 + 6 + 12)
+      expect(report).not.toHaveBeenCalled()
+      await seconds(24 + 300)
+      expect(report).toHaveBeenCalledTimes(1)
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({ kind: 'stream', runId: 'run-lost' }))
+      // 对话删除或账号切换后停止。
+      store.reset()
+      const calls = api.getRun.mock.calls.length
+      await seconds(120)
+      expect(api.getRun).toHaveBeenCalledTimes(calls)
+    })
   })
 
   it('measures the clock offset from live events and keeps it across refreshes (EX-PROGRESS-01)', async () => {
