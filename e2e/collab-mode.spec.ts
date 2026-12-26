@@ -346,8 +346,8 @@ test('MODE-E2E-09/10: a group shows its chat timeline, the shared tabs and the g
   const viaReassigned = chat.getByTestId('group-task-card').filter({ hasText: '改派了任务' })
   await expect(viaReassigned).toContainText('负责人 周衡 → 林岚')
   await expect(viaReassigned).not.toContainText('完成说明')
-  // 冒烟夹具的空间没有 Agent 成员：按 12.8 提示先添加 Agent。
-  await expect(page.getByTestId('group-no-agent-notice')).toBeVisible()
+  // 冒烟夹具的空间没有 Agent 成员：输入区照常可用（GC-S4）。
+  await expect(chat.getByLabel('对话输入')).toBeEnabled()
 
   // D36：执行记录并入 Agent 回复——有回复的执行不再单独占一行；执行中的执行以 Agent 条目显示进度。
   const answered = chat.locator('.conversation-message--assistant', { hasText: '本月华东区共有 126 张在制订单' })
@@ -547,24 +547,52 @@ test('MODE-E2E-11: AI colleague and group directories open the matching chats', 
   await expect(page).toHaveURL(/\/c\/chats\/group\/ws-supply\?info=1$/)
 })
 
-test('MODE-E2E-12: creating a group requires choosing an AI colleague', async ({ page }) => {
+test('MODE-E2E-12: a group can be created without an AI colleague', async ({ page }) => {
   await switchToCollab(page)
   await page.goto('/c/groups')
   await page.getByRole('button', { name: '新建群组' }).click()
   const dialog = page.getByRole('dialog', { name: '新建群组' })
   await dialog.getByLabel('群组名称').fill('MODE-12 新群组')
   const submit = dialog.getByRole('button', { name: '创建群组' })
-  // 只有一位 AI 同事时默认选中；取消选择后不能提交。
-  await expect(submit).toBeEnabled()
+  // 只有一位 AI 同事时默认选中；取消选择后仍可创建（GC-S4）。
   const agent = dialog.getByRole('checkbox', { name: /dsh-work Assistant/ })
   await expect(agent).toBeChecked()
   // Element Plus 复选框的原生 input 不可见，点击其可见标签切换。
   await dialog.getByRole('region', { name: 'AI 同事' }).getByText('dsh-work Assistant', { exact: true }).click()
   await expect(agent).not.toBeChecked()
-  await expect(dialog.getByText('至少选择一位 AI 同事')).toBeVisible()
-  await expect(submit).toBeDisabled()
-  await dialog.getByRole('button', { name: '取消' }).click()
+  await expect(submit).toBeEnabled()
+  // 冒烟服务不实现创建：核对提交内容后关闭。
+  await page.route('**/api/workbench/v1/workspaces', route => route.request().method() === 'POST' ? route.abort() : route.fallback())
+  const request = page.waitForRequest(item => item.method() === 'POST' && item.url().endsWith('/workspaces'))
+  await submit.click()
+  expect((await request).postDataJSON()).toMatchObject({ name: 'MODE-12 新群组', agentIds: [] })
+})
+
+test('MODE-E2E-25: any member adds and removes the group knowledge bases; joining colleagues who cannot see them are flagged first', async ({ page }) => {
+  await switchToCollab(page)
+  await page.goto('/c/chats/group/ws-supply?info=1')
+  const section = page.getByTestId('group-knowledge')
+  await section.getByRole('button', { name: '添加知识库' }).click()
+  const dialog = page.getByRole('dialog', { name: '添加知识库' })
+  // 有成员看不到的知识库不能选。
+  const unavailable = dialog.locator('.el-checkbox', { hasText: '部分成员无权访问' }).first()
+  await expect(unavailable).toHaveClass(/is-disabled/)
+  await dialog.getByText('计划组工作手册', { exact: true }).click()
+  await dialog.getByRole('button', { name: '添加', exact: true }).click()
   await expect(dialog).toBeHidden()
+  await expect(section.getByRole('listitem')).toHaveText(['计划组工作手册'])
+
+  await page.getByRole('button', { name: '添加成员', exact: true }).first().click()
+  const members = page.getByRole('dialog', { name: '添加成员' })
+  await members.getByRole('region', { name: '同事', exact: true }).getByText('赵宁', { exact: true }).click()
+  await expect(members.getByTestId('knowledge-pause-notice')).toHaveText('「计划组工作手册」因部分成员无权访问，加入后将暂停检索')
+  await expect(members.getByRole('button', { name: '添加 1 位' })).toBeEnabled()
+  await members.getByRole('button', { name: '取消' }).click()
+
+  await section.getByRole('listitem').hover()
+  await section.getByRole('button', { name: '移除 计划组工作手册' }).click()
+  await page.getByRole('dialog', { name: '移除“计划组工作手册”？' }).getByRole('button', { name: '移除' }).click()
+  await expect(section.getByRole('listitem')).toHaveCount(0)
 })
 
 test('MODE-E2E-14: the new-group picker selects AI colleagues and colleagues together', async ({ page }) => {

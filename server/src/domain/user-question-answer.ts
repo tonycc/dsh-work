@@ -43,7 +43,7 @@ export function composeQuestionAnswer(questions: AgentUserQuestionItem[], respon
 }
 
 /** 断开文字里的网址（`https: //…`）：照样看得懂，但不再是一个网址。只插入空格，不会拼出新的网址。 */
-function withoutLinks(text: string): string {
+export function withoutLinks(text: string): string {
   return text.replaceAll('://', ': //')
 }
 

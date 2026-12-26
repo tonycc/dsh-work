@@ -152,6 +152,8 @@ export interface RuntimeManifest {
   knowledge_skipped_reason?: 'agent_not_permitted'
   /** 所选但因更换连接地址标为“原连接已更换”而跳过的知识库名称（功能规则第 11 节）；只用于回答页脚，不进入提示词。 */
   knowledge_moved_bases?: string[]
+  /** 群聊（GC-S4）：群里有知识库因部分成员无权访问而没有检索，写入“本轮上下文”；不带名称，回复全群可见。 */
+  knowledge_group_paused?: true
   /** PF-05 reviewed, ACL-filtered memory versions fixed for this Attempt. */
   memory_context?: RuntimeControlledMemory[]
   /**

@@ -2,7 +2,7 @@ import { tenantId } from '../../../domain/tenant.ts'
 import type { DatabaseClient } from '../../../infrastructure/postgres/database.ts'
 import { requestInvalid } from '../../../domain/authorization-errors.ts'
 import { decodeTargetCursor, encodeTargetCursor, previewText } from './conversation-targets.ts'
-import type { GroupQuestionView } from '../../../domain/types.ts'
+import type { GroupQuestionView, GroupRecommendationView } from '../../../domain/types.ts'
 import type { PostgresWorkspaceService } from './postgres-workspace-service.ts'
 import { activitySubjectNameSql } from './workspace-activity-subject.ts'
 
@@ -19,13 +19,19 @@ export interface TimelineQuestionReader {
   loadForGroup(runIds: string[]): Promise<Array<{ view: GroupQuestionView; replyMessageId: string | null; agentMemberId: string | null }>>
 }
 
+/** 时间线里的推荐（GC-S4），由推荐服务按查看者提供。 */
+export interface TimelineRecommendationReader {
+  loadForGroup(runIds: string[], viewerUserId: string): Promise<Array<{ runId: string; replyMessageId: string | null; recommendations: GroupRecommendationView[] }>>
+}
+
 /**
  * 群聊时间线（员工端双模式 S5d，项目空间方案 12.6，D26～D28）：一个群组（项目空间）的讨论话题
  * 消息、执行记录、任务卡片与系统记录按时间合并。只读，读取轨（归档空间现任成员可读）。
  *
  * - 讨论：不属于任何任务的团队会话（任务对话不进群聊，D27）；只取 user / assistant 消息。
  * - 执行记录：讨论中 @Agent 触发的 Run，以及提问卡片上的回答发起的 Run。
- * - 提问卡片（GC-S3）：挂在那次执行最后一条回复上，没有回复时挂在执行记录上。卡片上的回答不单独显示。
+ * - 提问卡片（GC-S3）与推荐按钮（GC-S4）：挂在那次执行最后一条回复上，没有回复时挂在执行记录上。卡片上的回答与
+ *   “交给它”的问题不单独显示。
  * - 任务卡片：任务创建、Agent 任务每次执行结束（定时执行“无变化”标为 quiet）、任务标记完成，
  *   以及经 Agent 的编辑 / 改派 / 状态推进（S6）。卡片取自 project_tasks / runs /
  *   project_task_events，不写入消息表，不进 Agent 对话历史。
@@ -59,6 +65,8 @@ export type WorkspaceTimelineItem =
       mentionedUserIds: string[]
       /** GC-S3：这次执行向原提问者提出的问题，挂在最后一条回复上。 */
       userQuestion?: GroupQuestionView
+      /** GC-S4：这次执行推荐的 AI 同事，挂在最后一条回复上。 */
+      recommendations?: GroupRecommendationView[]
     }
   | {
       kind: 'run'
@@ -76,6 +84,7 @@ export type WorkspaceTimelineItem =
       /** GC-S3：提问后没有写回复的执行带提问卡片；`agentMemberId` 用来判断本人能不能回答。 */
       userQuestion?: GroupQuestionView
       agentMemberId?: string | null
+      recommendations?: GroupRecommendationView[]
     }
   | {
       kind: 'task'
@@ -144,11 +153,18 @@ export class PostgresWorkspaceTimelineService {
   private readonly database: DatabaseClient
   private readonly workspaces: PostgresWorkspaceService
   private readonly questions?: TimelineQuestionReader
+  private readonly recommendations?: TimelineRecommendationReader
 
-  constructor(database: DatabaseClient, workspaces: PostgresWorkspaceService, questions?: TimelineQuestionReader) {
+  constructor(
+    database: DatabaseClient,
+    workspaces: PostgresWorkspaceService,
+    questions?: TimelineQuestionReader,
+    recommendations?: TimelineRecommendationReader,
+  ) {
     this.database = database
     this.workspaces = workspaces
     this.questions = questions
+    this.recommendations = recommendations
   }
 
   async getTimeline(input: { workspaceId: string; actorUserId: string; before?: string; limit?: number }): Promise<WorkspaceTimelinePage> {
@@ -390,21 +406,33 @@ export class PostgresWorkspaceTimelineService {
     const last = page.at(-1)
     return {
       workspaceId,
-      items: await this.withQuestions(page.map(toItem)),
+      items: await this.withRunCards(page.map(toItem), input.actorUserId),
       nextCursor: rows.length > limit && last ? encodeTargetCursor(last.cursorTimestamp, last.kind, last.id) : null,
     }
   }
 
-  private async withQuestions(items: WorkspaceTimelineItem[]): Promise<WorkspaceTimelineItem[]> {
+  /** 提问卡片与推荐按钮：挂在那次执行最后一条回复上，没有回复时挂在执行记录上。 */
+  private async withRunCards(items: WorkspaceTimelineItem[], viewerUserId: string): Promise<WorkspaceTimelineItem[]> {
     const runIds = [...new Set(items.flatMap(item => (item.kind === 'message' || item.kind === 'run') && item.runId ? [item.runId] : []))]
-    const questions = new Map((await this.questions?.loadForGroup(runIds) ?? []).map(question => [question.view.runId, question]))
-    if (!questions.size) return items
+    const [questions, recommendations] = await Promise.all([
+      this.questions?.loadForGroup(runIds) ?? [],
+      this.recommendations?.loadForGroup(runIds, viewerUserId) ?? [],
+    ])
+    if (!questions.length && !recommendations.length) return items
+    const questionOf = new Map(questions.map(question => [question.view.runId, question]))
+    const recommendationsOf = new Map(recommendations.map(item => [item.runId, item]))
     return items.map((item) => {
-      if (item.kind !== 'message' && item.kind !== 'run') return item
-      const question = item.runId ? questions.get(item.runId) : undefined
-      if (!question) return item
-      if (item.kind === 'message') return item.id === `m:${question.replyMessageId}` ? { ...item, userQuestion: question.view } : item
-      return question.replyMessageId ? item : { ...item, userQuestion: question.view, agentMemberId: question.agentMemberId }
+      if ((item.kind !== 'message' && item.kind !== 'run') || !item.runId) return item
+      const question = questionOf.get(item.runId)
+      const recommended = recommendationsOf.get(item.runId)
+      const attached = (replyMessageId: string | null) => item.kind === 'message' ? item.id === `m:${replyMessageId}` : !replyMessageId
+      return {
+        ...item,
+        ...(question && attached(question.replyMessageId) ? {
+          userQuestion: question.view, ...(item.kind === 'run' ? { agentMemberId: question.agentMemberId } : {}),
+        } : {}),
+        ...(recommended && attached(recommended.replyMessageId) ? { recommendations: recommended.recommendations } : {}),
+      }
     })
   }
 }

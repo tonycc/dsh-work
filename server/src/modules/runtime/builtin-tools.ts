@@ -168,11 +168,20 @@ export function projectTaskMarkDoneToolNames(input: {
   return input.mode === 'read-write' && input.thread?.manual && input.thread.status !== 'done' ? ['project_task_mark_done'] : []
 }
 
-/** 推荐工具（功能规则 2.4）：Agent 版本开启且是个人对话中员工发起的交互运行时装配。 */
+/** 内置群助手 ID（迁移 0172 预置时叫规划助手，0194 改名）：不进入 AI 同事目录，只作为项目空间的 Agent 成员。 */
+export const GROUP_ASSISTANT_AGENT_ID = 'agent-project-planner'
+
+/**
+ * 推荐工具（功能规则 2.4）：Agent 版本开启，且是员工在个人对话中发起的交互运行时装配；群聊中只给群助手装配
+ * （GC-S4），任务对话不装配。
+ */
 export const agentRecommendationToolNamesList = ['list_colleague_agents', 'recommend_agents'] as const
 
-export function agentRecommendationToolNames(input: { enabled: boolean; personalConversation: boolean }): string[] {
-  return input.enabled && input.personalConversation ? [...agentRecommendationToolNamesList] : []
+export function agentRecommendationToolNames(input: {
+  enabled: boolean; personalConversation: boolean; groupDiscussion: boolean; agentId?: string
+}): string[] {
+  const allowed = input.personalConversation || (input.groupDiscussion && input.agentId === GROUP_ASSISTANT_AGENT_ID)
+  return input.enabled && allowed ? [...agentRecommendationToolNamesList] : []
 }
 
 /** 计划工具（功能规则 2.6）：Agent 版本开启且是个人对话中员工发起的交互运行时装配。 */
@@ -216,13 +225,13 @@ export function appShortcutToolNames(input: { agentId?: string; personalConversa
 }
 
 /**
- * 知识检索工具（功能规则第 11 节，KO9）：个人对话中、执行前检索结果为 ok（会话添加了可见知识库，
+ * 知识检索工具（功能规则第 11 节，KO9）：个人对话或群聊中、执行前检索结果为 ok（添加了可检索的知识库，
  * 员工与 Agent 都具备查看级别，连接可用）时装配。不需要 Agent 版本开关（KS2）。
  */
 export const knowledgeSearchToolName = 'knowledge_search'
 
-export function knowledgeSearchToolNames(input: { personalConversation: boolean; knowledgeStatus: string | undefined }): string[] {
-  return input.personalConversation && input.knowledgeStatus === 'ok' ? [knowledgeSearchToolName] : []
+export function knowledgeSearchToolNames(input: { personalConversation: boolean; groupDiscussion: boolean; knowledgeStatus: string | undefined }): string[] {
+  return (input.personalConversation || input.groupDiscussion) && input.knowledgeStatus === 'ok' ? [knowledgeSearchToolName] : []
 }
 
 /**

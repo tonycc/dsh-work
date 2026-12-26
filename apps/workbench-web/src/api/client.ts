@@ -24,6 +24,7 @@ import type {
   ConversationLocation,
   ConversationTarget,
   GroupQuestion,
+  GroupRecommendation,
   MentionSummary,
   UserNotification,
   WorkspaceTimelineItem,
@@ -69,6 +70,8 @@ import type {
   KnowledgeDocumentPage,
   KnowledgeStatus,
   SessionKnowledgeBase,
+  WorkspaceKnowledgeBases,
+  WorkspaceKnowledgeCandidate,
 } from '../types/knowledge'
 import { SESSION_UPLOAD_CONCURRENCY } from '../utils/attachment-upload'
 
@@ -150,6 +153,12 @@ export const workbenchApi = {
     request<{ accepted: boolean; question: GroupQuestion }>(
       `/workspaces/${encodeURIComponent(workspaceId)}/agent-questions/${encodeURIComponent(questionId)}/answer`,
       { method: 'POST', body: JSON.stringify({ responses, ...(mentionedUserIds.length ? { mentionedUserIds } : {}) }) },
+    ),
+  /** GC-S4：把原问题交给群里被推荐的 Agent；先前已经交出时 `accepted` 为 false，`recommendations` 里是现在的样子。 */
+  handOffRecommendation: (workspaceId: string, recommendationId: string) =>
+    request<{ accepted: boolean; recommendations: GroupRecommendation[] }>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/agent-recommendations/${encodeURIComponent(recommendationId)}/handoff`,
+      { method: 'POST' },
     ),
   /** S5e：本人在对话对象上的已读位置前进到 upTo（缺省为当前时间），只进不退。 */
   markConversationTargetRead: (type: 'agent' | 'group', id: string, upTo?: string) =>
@@ -675,6 +684,26 @@ export const workbenchApi = {
       method: 'PUT',
       body: JSON.stringify({ knowledgeBaseIds }),
     }),
+
+  // 群知识库（GC-S4）：任一成员可读写；看不到的只有数量，没有名称。
+  getWorkspaceKnowledgeBases: (workspaceId: string) =>
+    request<WorkspaceKnowledgeBases>(`/workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases`),
+  listWorkspaceKnowledgeCandidates: (workspaceId: string) =>
+    request<WorkspaceKnowledgeCandidate[]>(`/workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/candidates`),
+  addWorkspaceKnowledgeBase: (workspaceId: string, knowledgeBaseId: string) =>
+    request<WorkspaceKnowledgeBases>(`/workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases`, {
+      method: 'POST',
+      body: JSON.stringify({ knowledgeBaseId }),
+    }),
+  removeWorkspaceKnowledgeBase: (workspaceId: string, knowledgeBaseId: string) =>
+    request<WorkspaceKnowledgeBases>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/${encodeURIComponent(knowledgeBaseId)}`, { method: 'DELETE' },
+    ),
+  /** 这些员工加入后会暂停检索的知识库名称。 */
+  previewKnowledgePause: (workspaceId: string, userIds: string[]) =>
+    request<{ names: string[] }>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/knowledge-bases/pause-preview?${userIds.map(id => `userId=${encodeURIComponent(id)}`).join('&')}`,
+    ),
 
   // 个人应用目录（功能规则 5.7）：仅本人可见的 Ferry 应用快捷书签。
   listAppShortcuts: () => request<{ items: AppShortcutItem[] }>('/app-shortcuts'),

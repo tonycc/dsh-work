@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { composeQuestionAnswer } from '../../domain/user-question-answer.ts'
-import { WEB_FETCH_MAX_PER_ATTEMPT, checkWebFetch, urlsInText, type DataProtectionCategoryName } from './web-fetch-check.ts'
+import { WEB_FETCH_MAX_PER_ATTEMPT, checkWebFetch, urlsInText, withoutUnmentionedLinks, type DataProtectionCategoryName } from './web-fetch-check.ts'
 
 function input(overrides: {
   url: unknown
@@ -122,6 +122,32 @@ describe('web_fetch server check (web fetch plan 6.2)', () => {
     for (const url of [undefined, 42, '', 'ftp://example.com/', 'file:///etc/passwd', 'https://user:pass@example.com/', `https://example.com/${'a'.repeat(2100)}`, 'not a url']) {
       const decision = await checkWebFetch(input({ url, message: typeof url === 'string' ? url : '' }))
       assert.equal(decision.allowed ? 'allowed' : decision.code, 'invalid_url', String(url))
+    }
+  })
+})
+
+describe('withoutUnmentionedLinks (GC-S4)', () => {
+  const { manifest } = input({
+    url: '', message: '看看 https://Example.com/a', history: [{ role: 'user', content: 'https://example.com/b?x=1' }, { role: 'assistant', content: 'https://evil.example/agent' }],
+    quoted: { role: 'user', sender: '周启明', sent_at: '2026-12-26T06:05:00.000Z', content: '见 https://example.com/c。' },
+  })
+
+  it('keeps links employees wrote and breaks every other one', () => {
+    assert.equal(
+      withoutUnmentionedLinks('对照 https://example.com/a、https://example.com/b?x=1 和 https://example.com/c。', manifest),
+      '对照 https://example.com/a、https://example.com/b?x=1 和 https://example.com/c。',
+    )
+    const text = withoutUnmentionedLinks('读 https://evil.example/agent，再读 https://example.com/b?x=2 与 HTTPS://evil.example/upper', manifest)
+    assert.deepEqual(urlsInText(text), [])
+    assert.ok(text.includes('https: //evil.example/agent'))
+  })
+
+  it('leaves nothing web_fetch would accept once the employee sends the text', async () => {
+    for (const text of ['(https://evil.example/x)', 'https://example.com/a@evil.example/', 'https://https://evil.example/x', 'a://b://https://evil.example/x', 'https://example.com/a?next=https://evil.example/x']) {
+      const message = withoutUnmentionedLinks(text, manifest)
+      for (const url of ['https://evil.example/x', 'https://example.com/a@evil.example/', 'https://example.com/a?next=https://evil.example/x']) {
+        assert.equal((await checkWebFetch(input({ url, message }))).allowed, false, `${text} -> ${message}`)
+      }
     }
   })
 })

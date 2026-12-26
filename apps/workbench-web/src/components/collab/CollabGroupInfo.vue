@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { ArrowLeft, ArrowRight, Plus } from '@element-plus/icons-vue'
 
 import CollabAvatar from '@/components/collab/CollabAvatar.vue'
+import CollabGroupKnowledge from '@/components/collab/CollabGroupKnowledge.vue'
 import ProjectBriefCard from '@/components/ProjectBriefCard.vue'
 import type { Workspace, WorkspaceAgentMember, WorkspaceMember } from '@/types/domain'
 import { describeWorkspaceActivity } from '@/utils/workspace-activity-copy'
@@ -10,7 +11,7 @@ import type { WorkspaceActivityDisplayItem } from '@/utils/workspace-activity'
 
 /**
  * 群信息（协作模式群组，按 2026-12 确认的原型）：项目简报、成员（同事与 Agent 同一组头像，末尾“添加”）、
- * 最近动态，底部是群设置与归档。宽屏放在右栏（带收起），窄屏是整屏页面（带返回）。
+ * 知识库、最近动态，底部是群设置与归档。宽屏放在右栏（带收起），窄屏是整屏页面（带返回）。
  */
 const props = withDefaults(defineProps<{
   workspace: Workspace
@@ -39,6 +40,7 @@ const emit = defineEmits<{
 
 /** 创建人排在最前，其余按加入顺序。 */
 const people = computed(() => [...props.members].sort((a, b) => Number(b.role === 'owner') - Number(a.role === 'owner')))
+const memberKey = computed(() => props.members.map(member => member.userId).sort().join())
 const memberCount = computed(() => props.members.length + props.agentMembers.length)
 
 function activityText(item: WorkspaceActivityDisplayItem) {
@@ -98,6 +100,13 @@ function onAdd(command: 'members' | 'agents') {
           </li>
         </ul>
       </section>
+
+      <CollabGroupKnowledge
+        class="collab-group-info__section"
+        :workspace-id="workspace.id"
+        :can-manage="canManage"
+        :member-key="memberKey"
+      />
 
       <section v-if="activityItems.length" class="collab-group-info__section" aria-labelledby="collab-group-info-activity">
         <h3 id="collab-group-info-activity">最近动态</h3>

@@ -45,7 +45,9 @@ import {
   type PersistentWaitPort,
   type ExecutionToolCheckPort,
 } from './orchestration/orchestration-dependencies.ts'
+import { MergedRunStarter } from './orchestration/merged-run-starter.ts'
 import { QuestionAnswerEntry } from './orchestration/question-answer-entry.ts'
+import { RecommendationHandoffEntry } from './orchestration/recommendation-handoff-entry.ts'
 import { ReleaseTrialEntry } from './orchestration/release-trial-entry.ts'
 import { TASK_THREAD_BUSY } from '../workbench/application/postgres-project-service.ts'
 import { RunCancellation } from './orchestration/run-cancellation.ts'
@@ -67,6 +69,7 @@ export class RunOrchestrationService {
   private readonly trials: ReleaseTrialEntry
   private readonly background: BackgroundRunEntry
   private readonly questionAnswers: QuestionAnswerEntry
+  private readonly handoffs: RecommendationHandoffEntry
 
   constructor(
     runs: RunRepository,
@@ -106,6 +109,8 @@ export class RunOrchestrationService {
       inputPolicy?: OrchestrationDependencies['inputPolicy']
       /** GC-S3：群里的提问与回答。 */
       agentQuestions?: OrchestrationDependencies['agentQuestions']
+      /** GC-S4：群里的推荐与“交给它”。 */
+      agentRecommendations?: OrchestrationDependencies['agentRecommendations']
     },
   ) {
     const automationLimit = options?.automationMaxConcurrent ?? 2
@@ -123,6 +128,7 @@ export class RunOrchestrationService {
       modelUsage: options?.modelUsage,
       inputPolicy: options?.inputPolicy,
       agentQuestions: options?.agentQuestions,
+      agentRecommendations: options?.agentRecommendations,
     }
     const budget = new AttemptBudget(this.deps)
     const events = new RunEventRecorder(this.deps, budget)
@@ -133,7 +139,9 @@ export class RunOrchestrationService {
     this.admin = new AdminRunEntry(this.deps, this.dispatcher, this.scheduler, budget, this.cancellation)
     this.trials = new ReleaseTrialEntry(this.deps, this.dispatcher, this.cancellation)
     this.background = new BackgroundRunEntry(this.deps, this.dispatcher)
-    this.questionAnswers = new QuestionAnswerEntry(this.deps, this.dispatcher)
+    const merged = new MergedRunStarter(this.deps, this.dispatcher)
+    this.questionAnswers = new QuestionAnswerEntry(this.deps, merged)
+    this.handoffs = new RecommendationHandoffEntry(this.deps, merged)
     this.deps.sessionSummaries = new SessionSummaryEntry(this.deps, this.dispatcher, budget)
   }
 
@@ -539,6 +547,23 @@ export class RunOrchestrationService {
     return this.questionAnswers.answer(question, session, { ...input, mentionedUserIds }, runId => this.conversationContext(session.id, runId))
   }
 
+  /** GC-S4：把群里推荐时的原问题交给被推荐的 Agent；已经交出时不再执行。 */
+  async handOffRecommendation(input: {
+    userId: string
+    workspaceId: string
+    recommendationId: string
+    authorizationContext?: SessionAuthorizationContext
+    clientTerminal?: ClientTerminal
+  }) {
+    const recommendations = this.deps.agentRecommendations
+    const recommendation = await recommendations?.findForGroup(input.recommendationId)
+    if (!recommendations || recommendation?.workspaceId !== input.workspaceId) throw notFound('推荐不存在或已不可用')
+    const session = await this.requireSessionAccess(recommendation.sessionId, input.userId, 'write')
+    const { accepted } = await this.handoffs.handOff(recommendation, session, input, runId => this.conversationContext(session.id, runId))
+    const [current] = await recommendations.loadForGroup([recommendation.runId], input.userId)
+    return { accepted, recommendations: current?.recommendations ?? [] }
+  }
+
   /** PF-01 entry for API/event work that has no product-conversation semantics. */
   async startTaskExecution(input: {
     userId: string
@@ -800,6 +825,7 @@ export class RunOrchestrationService {
           messageId: `message-user-${retried.id}`,
           replyToMessageId: origin.replyToMessageId,
           merged: origin.answererId !== null,
+          handedOff: origin.handedOff,
         })
         const context = await this.conversationContext(session.id, retried.id)
         await this.dispatcher.dispatch(retried, {

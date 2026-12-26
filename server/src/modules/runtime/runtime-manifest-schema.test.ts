@@ -637,6 +637,15 @@ describe('Runtime Manifest Schema / compiler boundary', () => {
     assert.throws(() => compileRuntimeManifest(personal as RuntimeManifest), /unavailable_files requires group_context/)
   })
 
+  it('GC-S4 knowledge_group_paused 只接受 true，只随群组出现', () => {
+    const group = { name: '华东到货跟踪', asker: '林岚', members: ['林岚'], agents: ['群助手'], self: '群助手' }
+    const paused = (value: unknown) => ({ ...baseManifest(), group_context: group, knowledge_group_paused: value }) as unknown as RuntimeManifest
+    assertBothAccept(paused(true), 'some group knowledge bases are paused')
+    assertBothReject(paused(false), /knowledge_group_paused/, 'only true')
+    const { group_context: _group, ...personal } = paused(true)
+    assert.throws(() => compileRuntimeManifest(personal as RuntimeManifest), /knowledge_group_paused/)
+  })
+
   it('project_task_thread 只接受 true', () => {
     assertBothAccept({ ...baseManifest(), project_task_thread: true }, 'project task thread')
     assertBothReject({ ...baseManifest(), project_task_thread: false } as unknown as RuntimeManifest, /project_task_thread/, 'false marker')

@@ -8,6 +8,7 @@ import type {
   KnowledgeGrantView,
   SessionKnowledgeBaseView,
 } from '../../modules/knowledge/knowledge-base-service.ts'
+import type { WorkspaceKnowledgeBases, WorkspaceKnowledgeService } from '../../modules/knowledge/postgres-workspace-knowledge-service.ts'
 import { mockTasks } from './data.ts'
 
 interface MemoryBase {
@@ -43,6 +44,7 @@ export class MemoryKnowledgeBaseStore implements KnowledgeBaseService {
   maintainer = true
   private readonly bases: MemoryBase[]
   private readonly sessions = new Map<string, string[]>()
+  private readonly workspaceSelections = new Map<string, string[]>()
   private sequence = 1
 
   constructor() {
@@ -212,6 +214,55 @@ export class MemoryKnowledgeBaseStore implements KnowledgeBaseService {
     if (ids.some(id => !current.includes(id) && !this.active().some(base => base.id === id))) throw notFound('知识库不存在或你没有查看权限')
     this.sessions.set(sessionId, ids)
     return this.selected(sessionId)
+  }
+
+  /**
+   * 群知识库（GC-S4）：冒烟群里已有的成员都在计划组。归属其他部门、没有授给全公司的知识库按“有成员看不到”处理；
+   * 新加入的同事不在计划组，加入后只有授给全公司的还能检索。
+   */
+  readonly workspaces: WorkspaceKnowledgeService = {
+    list: async (_userId, workspaceId) => this.workspaceBases(workspaceId),
+    candidates: async (_userId, workspaceId) => {
+      this.requireLevel('view')
+      const added = this.workspaceIds(workspaceId)
+      return this.active().filter(base => !added.includes(base.id))
+        .map(base => ({ id: base.id, name: base.name, available: this.visibleToMembers(base) }))
+        .sort((a, b) => Number(b.available) - Number(a.available))
+    },
+    add: async (_userId, workspaceId, knowledgeBaseId) => {
+      this.requireLevel('view')
+      const base = this.find(knowledgeBaseId)
+      if (!this.visibleToMembers(base)) throw stateConflict('部分成员无权访问这个知识库，不能添加到群里')
+      this.workspaceSelections.set(workspaceId, [...new Set([...this.workspaceIds(workspaceId), base.id])])
+      return this.workspaceBases(workspaceId)
+    },
+    remove: async (_userId, workspaceId, knowledgeBaseId) => {
+      const ids = this.workspaceIds(workspaceId)
+      if (!ids.includes(knowledgeBaseId)) throw notFound('知识库不存在或你没有查看权限')
+      this.workspaceSelections.set(workspaceId, ids.filter(id => id !== knowledgeBaseId))
+      return this.workspaceBases(workspaceId)
+    },
+    pausedByJoining: async (workspaceId, userIds) => userIds.length
+      ? this.workspaceBases(workspaceId).items.filter(item => !item.paused && !this.grantedToAll(this.find(item.id))).map(item => item.name)
+      : [],
+  }
+
+  private workspaceIds(workspaceId: string) {
+    return this.workspaceSelections.get(workspaceId) ?? []
+  }
+
+  private workspaceBases(workspaceId: string): WorkspaceKnowledgeBases {
+    const items = this.active().filter(base => this.workspaceIds(workspaceId).includes(base.id))
+      .map(base => ({ id: base.id, name: base.name, paused: !this.visibleToMembers(base) }))
+    return { items, hiddenCount: 0 }
+  }
+
+  private grantedToAll(base: MemoryBase) {
+    return base.grants.some(grant => grant.departmentId === 'dept-root')
+  }
+
+  private visibleToMembers(base: MemoryBase) {
+    return this.grantedToAll(base) || base.ownerDepartmentId === departments.plan.id
   }
 
   private selected(sessionId: string): SessionKnowledgeBaseView[] {

@@ -13,7 +13,7 @@ import { workspaceStateConflict } from './workspace-state-conflict-error.ts'
 import { insertNewSpaceEmployeeMembers, insertTeamWorkspaceRows } from './team-workspace-rows.ts'
 import { assertAddableEmployees } from './postgres-workspace-member-service.ts'
 import { PostgresWorkspaceGrantSourceService } from '../../authorization/postgres-workspace-grant-source-service.ts'
-import { PROJECT_PLANNER_AGENT_ID } from '../../agent/agent-workbench-directory.ts'
+import { GROUP_ASSISTANT_AGENT_ID } from '../../agent/agent-workbench-directory.ts'
 import {
   currentTeamAuthRevision,
   recordWorkspaceActivity,
@@ -315,9 +315,9 @@ export class PostgresWorkspaceAgentMemberService {
   }
 
   /**
-   * 新建项目空间（群组）并在同一事务中加入 Agent 成员（功能规则 3.3、方案 12.8：新建的空间至少
-   * 有一个 Agent 成员）。所有 Agent 先按添加人当前角色校验版本、依赖闭包与可见范围；任一不能加入
-   * 则整个创建失败，不留下没有 Agent 的空间。创建人成为空间创建人（`owner`）。返回新空间 ID。
+   * 新建项目空间（群组）并在同一事务中加入 Agent 成员（功能规则 3.3；GC-S4 起可以一个都不选）。所有 Agent
+   * 先按添加人当前角色校验版本、依赖闭包与可见范围；任一不能加入则整个创建失败。创建人成为空间创建人（`owner`）。
+   * 返回新空间 ID。
    */
   async createTeamWorkspace(
     input: { name: string; description: string },
@@ -327,7 +327,6 @@ export class PostgresWorkspaceAgentMemberService {
     memberUserIds: string[] = [],
   ): Promise<string> {
     const unique = normalizeIds(agentIds)
-    if (!unique.length) throw invalidRequest('新建项目空间至少需要选择一个 AI 同事')
     if (unique.length > 10) throw invalidRequest('新建项目空间时最多选择 10 个 AI 同事')
     const members = normalizeNewSpaceMembers(memberUserIds, actorUserId)
     if (members.length < normalizeIds(memberUserIds).length) throw invalidRequest('创建人会自动加入空间，无需选择自己')
@@ -335,11 +334,10 @@ export class PostgresWorkspaceAgentMemberService {
     const prepared: Array<Awaited<ReturnType<PostgresWorkspaceAgentMemberService['prepareAgentJoin']>>> = []
     void actorRoleIds
     for (const agentId of unique) prepared.push(await this.prepareAgentJoin(agentId, actorUserId))
-    // 2026-12 改进第 4 步：内置规划助手随新空间加入（拆解项目固定由它执行）。规划助手不可用
-    // （停用、收窄了可见范围）时照常建空间，不因它失败。
-    if (!unique.includes(PROJECT_PLANNER_AGENT_ID)) {
-      const planner = await this.prepareAgentJoin(PROJECT_PLANNER_AGENT_ID, actorUserId).catch(() => null)
-      if (planner) prepared.push(planner)
+    // 内置群助手随新空间加入（拆解项目、解答问题、推荐 AI 同事）。群助手不可用（停用、收窄了可见范围）时照常建空间。
+    if (!unique.includes(GROUP_ASSISTANT_AGENT_ID)) {
+      const groupAssistant = await this.prepareAgentJoin(GROUP_ASSISTANT_AGENT_ID, actorUserId).catch(() => null)
+      if (groupAssistant) prepared.push(groupAssistant)
     }
     const workspaceId = `ws-${randomUUID()}`
     await this.database.begin(async transaction => {
@@ -464,12 +462,6 @@ export class PostgresWorkspaceAgentMemberService {
       `
       if (!locked) throw agentMemberNotFound('Agent 成员不存在')
       if (locked.status === 'removed') throw workspaceStateConflict('Agent 成员已移出，不能重复移除')
-      // 方案 12.8 / 功能规则 3.3：项目空间至少保留一个 Agent 成员（停用的也算），不能移出最后一个。
-      const [others] = await transaction<{ total: number }[]>`
-        select count(*)::int as total from workspace_agent_members
-         where tenant_id = ${tenantId} and workspace_id = ${workspaceId} and id <> ${memberId} and status <> 'removed'
-      `
-      if (!others?.total) throw workspaceStateConflict('项目空间至少需要保留一个 Agent 成员；请先添加其他 Agent 再移出')
       await transaction`
         update workspace_agent_members
            set status = 'removed', updated_at = now()

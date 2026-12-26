@@ -5,7 +5,7 @@ import type { AuditTrail } from '../../domain/audit-trail.ts'
 import type { DatabaseClient } from '../../infrastructure/postgres/database.ts'
 import { toolPreconditionFailed, toolUnavailable } from '../runtime/platform-tool-contract.ts'
 import type { RuntimeKnowledgeDocument } from '../runtime/runtime-types.ts'
-import { employeeCanRetrieveSql, visibleBaseIdsSql } from './knowledge-access.ts'
+import { employeeCanRetrieveSql, visibleBaseIdsSql, visibleToAllMembersSql } from './knowledge-access.ts'
 import { knowledgeApprovedSql } from '../authorization/agent-capability-approvals.ts'
 import type { KnowledgeCitation, KnowledgeProvider, KnowledgeResolution, KnowledgeToolResult } from './knowledge-provider.ts'
 import type { PostgresKnowledgeConnection } from './knowledge-connection.ts'
@@ -61,9 +61,10 @@ export class WeKnoraKnowledgeProvider implements KnowledgeProvider {
 
   /**
    * 执行前检索与知识检索工具共用的复核（5.1、5.3、5.7，WK14）：连接、员工与 Agent 的查看级别，
-   * 以及会话所选知识库当前是否可见。每次调用都实时读取，不使用 Manifest 中冻结的结果。
+   * 以及会话所选知识库当前是否可见；群聊看群里添加的知识库，在职成员都能看才算可见（GC-S4）。
+   * 每次调用都实时读取，不使用 Manifest 中冻结的结果。
    */
-  private async evaluate(input: { sessionId: string; userId: string; agentVersionId: string }) {
+  private async evaluate(input: { sessionId: string; workspaceId?: string; userId: string; agentVersionId: string }) {
     const [levels] = await this.database<{ connection: boolean; employee: boolean; agent: boolean }[]>`
       select
         exists (
@@ -79,7 +80,16 @@ export class WeKnoraKnowledgeProvider implements KnowledgeProvider {
            where av.tenant_id = ${tenantId} and av.id = ${input.agentVersionId}
         )) as agent
     `
-    const selected: SelectedBaseRow[] = await this.database<SelectedBaseRow[]>`
+    const selected: SelectedBaseRow[] = input.workspaceId ? await this.database<SelectedBaseRow[]>`
+      select kb.id, kb.external_id as "externalId", kb.name, false as moved,
+             ${visibleToAllMembersSql(this.database, input.workspaceId)} as visible
+        from workspace_knowledge_bases wkb
+        join external_knowledge_bases kb on kb.tenant_id = wkb.tenant_id and kb.id = wkb.knowledge_base_id
+       where wkb.tenant_id = ${tenantId} and wkb.workspace_id = ${input.workspaceId}
+         -- 已删除或换过连接的库谁都检索不到，不算“因成员无权访问而暂停”。
+         and kb.connection_id = ${this.connectionId} and kb.status = 'active'
+       order by wkb.added_at, kb.id
+    ` : await this.database<SelectedBaseRow[]>`
       select kb.id, kb.external_id as "externalId", kb.name,
              (kb.status = 'active' and kb.id in (${visibleBaseIdsSql(this.database, input.userId)})) as visible,
              kb.status = 'unavailable' as moved
@@ -97,6 +107,7 @@ export class WeKnoraKnowledgeProvider implements KnowledgeProvider {
 
   async resolveContext(input: {
     sessionId: string
+    workspaceId?: string
     userId: string
     agentVersionId: string
     query: string
@@ -104,6 +115,17 @@ export class WeKnoraKnowledgeProvider implements KnowledgeProvider {
   }): Promise<KnowledgeResolution> {
     const empty = { documents: [], citations: [], skippedBases: [] }
     const { levels, selected } = await this.evaluate(input)
+    if (input.workspaceId) {
+      // 群里的知识库对每次 @Agent 都生效，不是为这一问添加的：没有添加，或发起人、这个 Agent 不能检索时，按没有知识库
+      // 执行，不逐条提示。暂停的库不带名称，回复全群可见，看不到它的人也不该知道叫什么。
+      if (!selected.length || !levels.employee || !levels.agent) return { status: 'not_applicable', ...empty }
+      const client = levels.connection ? await this.connection.client() : null
+      if (!client) return { status: 'unavailable', ...empty, failureReason: 'not_configured' }
+      const scope = selected.filter(base => base.visible)
+      const paused = scope.length < selected.length ? { groupPaused: true as const } : {}
+      if (!scope.length) return { status: 'skipped', ...empty, ...paused }
+      return this.retrieveContext(client, input, scope, { skippedBases: [], ...paused })
+    }
 
     // Manifest 最多记 20 个名称；会话所选知识库没有数量上限，超出的不再逐一提示。
     const names = (bases: SelectedBaseRow[]) => bases.map(base => base.name.trim()).filter(Boolean).slice(0, maxSkippedBases)
@@ -128,7 +150,16 @@ export class WeKnoraKnowledgeProvider implements KnowledgeProvider {
     const movedBases = names(selected.filter(base => !base.visible && base.moved))
     const skips = { skippedBases, ...(movedBases.length ? { movedBases } : {}) }
     if (!scope.length) return { status: 'skipped', documents: [], citations: [], ...skips }
+    return this.retrieveContext(client, input, scope, skips)
+  }
 
+  /** 执行前检索：先用本次提问，没有结果时补充检索一次；连不上时按不可用返回。 */
+  private async retrieveContext(
+    client: WeKnoraClient,
+    input: { query: string; fallbackQuery?: string },
+    scope: SelectedBaseRow[],
+    skips: Pick<KnowledgeResolution, 'skippedBases' | 'movedBases' | 'groupPaused'>,
+  ): Promise<KnowledgeResolution> {
     // 补充检索（带上一条提问）共用一次检索超时的整体时限：首次检索照旧，补充检索只用剩余时间，
     // 发消息前最坏的同步等待不再叠加成两轮完整超时。
     const fallbackDeadline = Date.now() + client.searchTimeoutMs
@@ -167,6 +198,7 @@ export class WeKnoraKnowledgeProvider implements KnowledgeProvider {
     runId: string
     attemptId: string
     sessionId: string
+    workspaceId?: string
     userId: string
     agentVersionId: string
     traceId: string
@@ -180,20 +212,24 @@ export class WeKnoraKnowledgeProvider implements KnowledgeProvider {
     }
     const query = input.query.trim()
     if (!query) throw toolPreconditionFailed('检索词不能为空')
-    const { levels, selected } = await this.evaluate(input)
+    const { levels, selected: added } = await this.evaluate(input)
+    // 群聊只认在职成员都能看的，暂停的库连名称都不返回给 Agent。
+    const selected = input.workspaceId ? added.filter(base => base.visible) : added
     if (!levels.employee || !levels.agent) {
       throw toolPreconditionFailed('当前不能检索企业知识库：员工或 AI 同事已没有知识库查看权限')
     }
     const client = levels.connection ? await this.connection.client() : null
     if (!client) throw toolUnavailable('企业知识库尚未配置或已停用，本次检索未执行')
-    if (!selected.length) throw toolPreconditionFailed('这次对话没有添加知识库')
+    if (!selected.length) {
+      throw toolPreconditionFailed(input.workspaceId ? '群里现在没有可以检索的知识库' : '这次对话没有添加知识库')
+    }
     let candidates = selected
     if (input.knowledgeBaseNames?.length) {
       const wanted = new Set(input.knowledgeBaseNames.map(name => name.trim()))
       const known = new Set(selected.map(base => base.name.trim()))
       const unknown = [...wanted].filter(name => !known.has(name))
       if (unknown.length) {
-        throw toolPreconditionFailed(`这些知识库不在本次对话添加的范围内：${unknown.join('、')}。可用的知识库：${[...known].join('、')}`)
+        throw toolPreconditionFailed(`这些知识库不在${input.workspaceId ? '群里' : '本次对话'}添加的范围内：${unknown.join('、')}。可用的知识库：${[...known].join('、')}`)
       }
       candidates = selected.filter(base => wanted.has(base.name.trim()))
     }
@@ -280,8 +316,8 @@ export class WeKnoraKnowledgeProvider implements KnowledgeProvider {
   }
 
   async addCitationFooter(attemptId: string, answer: string): Promise<string> {
-    const [attempt] = await this.database<{ status: string | null; skipped: string[] | null; moved: string[] | null; reason: string | null }[]>`
-      select manifest->>'knowledge_status' as status, manifest->'knowledge_skipped_bases' as skipped,
+    const [attempt] = await this.database<{ status: string | null; skipped: string[] | null; moved: string[] | null; reason: string | null; inGroup: boolean }[]>`
+      select manifest->>'knowledge_status' as status, manifest ? 'group_context' as "inGroup", manifest->'knowledge_skipped_bases' as skipped,
              manifest->'knowledge_moved_bases' as moved,
              manifest->>'knowledge_skipped_reason' as reason
         from run_attempts where tenant_id = ${tenantId} and id = ${attemptId}
@@ -304,7 +340,8 @@ export class WeKnoraKnowledgeProvider implements KnowledgeProvider {
       }
       sections.push([knowledgeFooterHeading, ...[...documents.values()].map(document =>
         `- ${document.ordinals.map(ordinal => `【${ordinal}】`).join('')}${document.title}（更新于 ${formatDate(document.updatedAt)}）`)].join('\n'))
-    } else if (attempt?.status === 'ok') {
+    } else if (attempt?.status === 'ok' && !attempt.inGroup) {
+      // 群里的知识库对每次 @Agent 都生效，多数问题与它无关，不逐条写“没有找到”。
       sections.push(knowledgeFooterNotes.noMatch)
     }
     if (attempt?.reason === 'agent_not_permitted') {

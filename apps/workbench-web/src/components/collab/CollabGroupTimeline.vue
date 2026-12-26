@@ -11,15 +11,17 @@ import ConversationMessageItem from '@/components/conversation/ConversationMessa
 import MessageQuote from '@/components/conversation/MessageQuote.vue'
 import CollabGroupRunEntry from './CollabGroupRunEntry.vue'
 import GroupQuestionCard from './GroupQuestionCard.vue'
+import GroupRecommendations from './GroupRecommendations.vue'
 import { workbenchApi } from '@/api/client'
 import { spaceRoutes } from '@/composables/space-routes'
 import { useAuthStore } from '@/stores/auth'
 import { useCollabConversationStore } from '@/stores/collab-conversations'
 import { useTaskStore } from '@/stores/tasks'
-import type { QuestionResponse, TimelineMessageQuote, WorkspaceFile, WorkspaceTimelineItem } from '@/types/domain'
+import type { GroupRecommendation, QuestionResponse, TimelineMessageQuote, WorkspaceFile, WorkspaceTimelineItem } from '@/types/domain'
 import { leavesEmptySession } from '@/utils/attachment-upload'
 import { notifyActionFailure } from '@/utils/feedback'
 import { useLongPress } from '@/composables/useLongPress'
+import { useOpenAgentChat } from '@/composables/useOpenRecommendedAgent'
 import { useSendLock } from '@/composables/useSendLock'
 import { colleagueMentionId, mentionsUser, readMentions, splitMentions, type MentionOption } from '@/utils/mentions'
 import { scheduleLabel } from '@/utils/project-task-schedule'
@@ -40,25 +42,22 @@ const props = defineProps<{
   workspaceId: string
   canWrite: boolean
   archived: boolean
-  /** 服务端角色已确定（名册加载完成）；之前不提示“没有 Agent”。 */
-  roleKnown: boolean
   mentionOptions: Array<{ id: string; name: string }>
   /** D38：可 @ 的群内同事（不含本人），@ 只提醒。 */
   colleagueOptions?: MentionOption[]
-  hasAgentMembers: boolean
   focusSessionId?: string
   /** 通知带来的执行：定位到它的回复或执行条目并高亮（GC-S2）。 */
   focusRunId?: string
   /** 文件页签“引用到对话”带来的空间文件。 */
   pendingFile: WorkspaceFile | null
-  /** 内置规划助手成员：不算工作 Agent，不预选（3.4）。 */
+  /** 群助手成员：不算工作 Agent，不预选（3.4）。 */
   plannerMemberId?: string | null
   /** 头部“拆解项目”：每次 seq 递增时把 text 填进输入框，由人发送。 */
   draftRequest?: { seq: number; text: string } | null
   /** 宿主每次加一时重取最新一页：成员与群组状态变动的系统消息不经会话活动流推送。 */
   refreshRequest?: number
 }>()
-const emit = defineEmits<{ 'clear-file': []; 'open-info': []; 'draft-applied': []; 'run-focused': [] }>()
+const emit = defineEmits<{ 'clear-file': []; 'draft-applied': []; 'run-focused': [] }>()
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -110,7 +109,6 @@ const replyFiles = computed(() =>
   composer.value?.mentionedAgentId || (preselect.value && presetAgent.value) ? reply.value?.files ?? [] : [])
 const replyNotice = computed(() => reply.value?.unavailableAgent && !composer.value?.mentionedAgentId && !composer.value?.tooManyAgents
   ? `${reply.value.unavailableAgent}不可用，这条只作为讨论发送` : '')
-const canReply = computed(() => props.canWrite && props.hasAgentMembers)
 
 /** 发送途中不能换引用、取消引用或增减附件：已提交的内容不会跟着变。 */
 function startReply(item: MessageItem) {
@@ -161,7 +159,7 @@ const pressMenuStyle = computed(() => pressMenu.value && {
 type MessageItem = Extract<WorkspaceTimelineItem, { kind: 'message' }>
 /** 显示条目：消息带格式化好的时间，可直接作为消息组件的 props。 */
 type TaskItem = Extract<WorkspaceTimelineItem, { kind: 'task' }>
-/** 同一次 Agent 执行新建的多个任务（规划助手拆解项目）合为一张汇总卡片（方案 14.4）。 */
+/** 同一次 Agent 执行新建的多个任务（群助手拆解项目）合为一张汇总卡片（方案 14.4）。 */
 interface TaskBatchItem { kind: 'task-batch'; id: string; at: string; actorName: string | null; viaAgentName: string | null; tasks: TaskItem[] }
 /** 系统消息：一条或按 SM8 合并的连续几条（SM1）。 */
 interface SystemGroupItem { kind: 'system-group'; id: string; at: string; entries: SystemTimelineItem[] }
@@ -472,6 +470,38 @@ async function answerQuestion(questionId: string, responses: QuestionResponse[])
   }
 }
 
+const handingOffRunIds = ref(new Set<string>())
+
+/** 把推荐时的原问题交给群里的 Agent（GC-S4）。与作答一样先用返回的结果替换本地的，按钮可能在已展开的更早内容里。 */
+async function handOff(runId: string, recommendation: GroupRecommendation) {
+  if (handingOffRunIds.value.has(runId)) return
+  const current = generation
+  handingOffRunIds.value = new Set(handingOffRunIds.value).add(runId)
+  try {
+    const { accepted, recommendations } = await workbenchApi.handOffRecommendation(props.workspaceId, recommendation.id)
+    if (current !== generation) return
+    items.value = items.value.map(item =>
+      (item.kind === 'message' || item.kind === 'run') && item.runId === runId && item.recommendations ? { ...item, recommendations } : item)
+    if (!accepted) {
+      const handed = recommendations.find(item => item.handedOffBy)
+      ElMessage.info(handed ? `${handed.handedOffBy!.userName}已经交给${handed.name}了` : '没能交出，请重试')
+      return
+    }
+    await reloadNewest().catch(() => undefined)
+    if (current === generation) await scrollToBottom()
+    void conversations.refresh()
+  } catch (cause) {
+    notifyActionFailure(`交给${recommendation.name}`, '群聊', cause, '稍后重试。')
+    if (current === generation) void reloadNewest().catch(() => undefined)
+  } finally {
+    const next = new Set(handingOffRunIds.value)
+    next.delete(runId)
+    handingOffRunIds.value = next
+  }
+}
+
+const openAgentChat = useOpenAgentChat()
+
 function openTask(item: Extract<WorkspaceTimelineItem, { kind: 'task' }>) {
   if (item.task.removed) {
     ElMessage.info('该任务已删除')
@@ -617,7 +647,7 @@ function isNearBottom() {
 }
 
 async function submit(payload: { prompt: string; files: File[]; workspaceId: string; mentions: string[]; confirm: () => void }) {
-  if (!props.canWrite || !props.hasAgentMembers) return
+  if (!props.canWrite) return
   const replying = reply.value
   const allowed = new Set(props.mentionOptions.map(option => option.id))
   const { agentMemberIds, userIds } = splitMentions(payload.mentions)
@@ -688,12 +718,11 @@ watch(() => props.refreshRequest, async () => {
   if (stick) await scrollToBottom()
 })
 
-// 输入区在滚动区之外：恢复群组、加入第一个 Agent 等让它在提示与输入框之间切换，高度随之改变。
+// 输入区在滚动区之外：归档与恢复、出现预选的 Agent 会改变它的高度。
 // 原本停在底部的在更新后再贴底，刚出现的系统消息不被挤到可见区下方（与上面的重取谁先完成都一样）。
 const dockLayout = computed(() => {
-  if (props.canWrite && props.hasAgentMembers) return singleAgent.value ? 'composer-preset' : 'composer'
-  if (props.archived) return 'archived'
-  return props.roleKnown && !props.hasAgentMembers ? 'no-agent' : 'none'
+  if (props.canWrite) return singleAgent.value ? 'composer-preset' : 'composer'
+  return props.archived ? 'archived' : 'none'
 })
 // 回调在更新 DOM 之前执行：按切换前的输入区判断是否停在底部。输入框里出现引用与附件时同样会变高。
 watch([dockLayout, reply, () => replyFiles.value.length], () => {
@@ -752,10 +781,10 @@ onBeforeUnmount(() => {
             <div
               v-if="item.kind === 'message'"
               class="collab-group-timeline__message"
-              :class="{ 'is-highlighted': highlightedId === item.id, 'is-pressable': canReply && item.role === 'user' }"
+              :class="{ 'is-highlighted': highlightedId === item.id, 'is-pressable': canWrite && item.role === 'user' }"
               :data-entry-id="item.id"
               :data-session-id="item.segmentStart && !item.divider ? item.sessionId : undefined"
-              @pointerdown="canReply && item.role === 'user' && onPointerDown($event, item)"
+              @pointerdown="canWrite && item.role === 'user' && onPointerDown($event, item)"
               @pointermove="onPointerMove"
               @pointerup="cancelPress"
               @pointercancel="cancelPress"
@@ -764,7 +793,7 @@ onBeforeUnmount(() => {
               <ConversationMessageItem :message="item" :own="isOwnMessage(item)" :tag="messageTag(item)" :show-requester="false">
                 <template #identity-actions>
                   <button
-                    v-if="canReply && item.role === 'user'"
+                    v-if="canWrite && item.role === 'user'"
                     type="button"
                     class="collab-group-timeline__reply"
                     :aria-label="`回复 ${item.senderName ?? '成员'}`"
@@ -788,8 +817,16 @@ onBeforeUnmount(() => {
                   :sending="answeringQuestionIds.has(item.userQuestion.id)"
                   @answer="responses => answerQuestion(item.userQuestion!.id, responses)"
                 />
-                <div v-if="canReply || item.runId" class="collab-group-timeline__links">
-                  <button v-if="canReply" type="button" class="collab-group-timeline__run-link" :disabled="sending" @click="startReply(item)">回复</button>
+                <GroupRecommendations
+                  v-if="item.runId && item.recommendations?.length"
+                  :recommendations="item.recommendations"
+                  :can-hand-off="canWrite"
+                  :sending="handingOffRunIds.has(item.runId)"
+                  @handoff="recommendation => handOff(item.runId!, recommendation)"
+                  @chat="recommendation => openAgentChat(recommendation.agentId, recommendation.suggestedPrompt)"
+                />
+                <div v-if="canWrite || item.runId" class="collab-group-timeline__links">
+                  <button v-if="canWrite" type="button" class="collab-group-timeline__run-link" :disabled="sending" @click="startReply(item)">回复</button>
                   <button v-if="item.runId" type="button" class="collab-group-timeline__run-link" @click="openRun(item.runId)">查看执行详情</button>
                 </div>
               </ConversationMessageItem>
@@ -812,14 +849,23 @@ onBeforeUnmount(() => {
               <template v-if="item.showQuestion" #quote>
                 <MessageQuote :quote="questionQuote(item)" @jump="jumpToMessage(item.question!.messageId)" />
               </template>
-              <template v-if="item.userQuestion" #default>
+              <template v-if="item.userQuestion || item.recommendations?.length" #default>
                 <GroupQuestionCard
+                  v-if="item.userQuestion"
                   :question="item.userQuestion"
                   :viewer-id="authStore.user.id"
                   :agent-name="item.agentName"
                   :can-answer="canAnswer(item)"
                   :sending="answeringQuestionIds.has(item.userQuestion.id)"
                   @answer="responses => answerQuestion(item.userQuestion!.id, responses)"
+                />
+                <GroupRecommendations
+                  v-if="item.recommendations?.length"
+                  :recommendations="item.recommendations"
+                  :can-hand-off="canWrite"
+                  :sending="handingOffRunIds.has(item.runId)"
+                  @handoff="recommendation => handOff(item.runId, recommendation)"
+                  @chat="recommendation => openAgentChat(recommendation.agentId, recommendation.suggestedPrompt)"
                 />
               </template>
             </CollabGroupRunEntry>
@@ -910,7 +956,7 @@ onBeforeUnmount(() => {
 
     <div class="collab-group-timeline__dock">
       <div class="collab-group-timeline__dock-inner">
-        <template v-if="canWrite && hasAgentMembers">
+        <template v-if="canWrite">
           <div v-if="pendingFile" class="referenced-artifacts" data-testid="group-referenced-file">
             <span>引用文件</span>
             <el-tag closable effect="plain" @close="emit('clear-file')">{{ pendingFile.name }}</el-tag>
@@ -948,7 +994,7 @@ onBeforeUnmount(() => {
             :files-require-mention="!(preselect && presetAgent)"
             :pin-expanded="Boolean(reply)"
             :reserved-file-count="replyFiles.length + (pendingFile ? 1 : 0)"
-            placeholder="发消息，@ Agent 让它执行，@ 同事提醒对方"
+            :placeholder="mentionOptions.length ? '发消息，@ Agent 让它执行，@ 同事提醒对方' : '发消息，@ 同事提醒对方'"
             :submitting="sending"
             @submit="payload => sendOnce(() => submit(payload))"
           >
@@ -971,10 +1017,6 @@ onBeforeUnmount(() => {
         </template>
         <p v-else-if="archived" class="collab-group-timeline__notice" data-testid="group-archived-notice">
           该群组已归档，仅保留有权限的只读查看与下载；无法发言或发起执行。
-        </p>
-        <p v-else-if="roleKnown && !hasAgentMembers" class="collab-group-timeline__notice" data-testid="group-no-agent-notice">
-          该群组还没有 Agent 成员，请先添加 Agent 再发消息。
-          <el-button link type="primary" @click="emit('open-info')">打开群信息</el-button>
         </p>
         <p class="collab-group-timeline__disclaimer"><span class="collab-group-timeline__disclaimer-full">AI 生成内容可能存在误差，重要业务结论请结合来源与企业制度确认。</span><span class="collab-group-timeline__disclaimer-short">AI 内容可能有误，重要结论请核实来源与制度。</span></p>
       </div>

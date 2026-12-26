@@ -17,6 +17,7 @@ import type { PostgresPersistentWaitService } from '../postgres-persistent-wait-
 import type { ProjectTaskThreadPort } from '../../workbench/application/postgres-project-service.ts'
 import type { BuiltinSkillCatalog } from '../../skill/builtin-skills.ts'
 import type { AgentUserQuestionService } from '../../agent/agent-user-question-service.ts'
+import type { AgentRecommendationService } from '../../agent/agent-recommendation-service.ts'
 
 export { tenantId } from '../../../domain/tenant.ts'
 export const runtimeId = 'runtime-local-01'
@@ -25,6 +26,8 @@ export type PersistentWaitPort = Pick<PostgresPersistentWaitService, 'cancelRun'
 export type { ExecutionToolCheckPort }
 /** GC-S3：群里的提问与受理的回答。 */
 export type AgentQuestionPort = Pick<AgentUserQuestionService, 'findForGroup' | 'findOpenByReply' | 'accept'>
+/** GC-S4：群里的推荐与“交给它”。 */
+export type AgentRecommendationPort = Pick<AgentRecommendationService, 'findForGroup' | 'acceptHandoff' | 'loadForGroup'>
 
 /**
  * Collaborators shared by the orchestration components. Optional members are absent in
@@ -60,6 +63,7 @@ export interface OrchestrationDependencies {
   readonly toolChecks?: ExecutionToolCheckPort
   /** 未接线（测试替身等）时群里的提问不能回答，原提问者的“回复”按普通消息处理。 */
   readonly agentQuestions?: AgentQuestionPort
+  readonly agentRecommendations?: AgentRecommendationPort
   /** 平台内置 Skill：员工侧 Agent 运行按覆盖与紧急停用装配（功能规则 5.5）。 */
   readonly builtinSkills?: BuiltinSkillCatalog
   readonly tasks?: TaskRepository

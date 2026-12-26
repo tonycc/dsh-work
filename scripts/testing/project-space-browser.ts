@@ -1,5 +1,5 @@
 /**
- * P1 项目空间浏览器夹具（PS-E2E-00/03/04/07/08、TW-E2E-10/11、MODE-E2E-09/10/13/16/17/22/23）。
+ * P1 项目空间浏览器夹具（PS-E2E-00/03/04/07/08、TW-E2E-10/11、MODE-E2E-09/10/13/16/17/22/23/24）。
  *
  * 专用可丢弃 PostgreSQL + 真实 HTTP API；Runtime 是确定性合成实现，
  * 不连接模型、MCP 或真实 DSH，不证明真实模型质量。
@@ -54,6 +54,19 @@ runtime.hooks.askUser = async manifest => {
     questions: [
       { id: 'period', question: '要统计哪个时间范围？', options: [{ label: '本月（推荐）' }, { label: '本季度', description: '按自然季度' }] },
       { id: 'regions', question: '包括哪些区域？', options: [{ label: '华东' }, { label: '华南' }, { label: '华北' }], multiSelect: true },
+    ],
+  })
+}
+
+// GC-S4：带 `P1-推荐同事` 的执行经推荐服务登记两位同事（合成 Runtime，非真实 DSH）：一位在群里可“交给它”，一位只能由提问者单聊。
+// 交出后原问题由群里的 Agent 回答，问题里仍带着标记：只有群助手的执行才推荐。
+runtime.hooks.recommendAgents = async manifest => {
+  if (manifest.group_context?.self !== '群助手') return
+  if (!manifest.tools.some(tool => tool.id === 'recommend_agents')) throw new Error('本次执行没有装配 recommend_agents')
+  await fixture.recommendations.recommend(manifest, {
+    recommendations: [
+      { agentId: 'agent-ps-p1', reason: '负责整理这个项目的进展。', suggestedPrompt: '整理华东到货延误的原因' },
+      { agentId: 'agent-ps-p1-scoped', reason: '能按区域查询数据。', suggestedPrompt: '华东区 12 月有哪些订单延误？' },
     ],
   })
 }
@@ -130,7 +143,7 @@ await publishDraftWithSealedTrial(database, agents, created.agent.id, 'U00008')
 const agentMember = await workspaceAgentMembers.addAgentMember(
   workspace.id, created.agent.id, 'U00001', ['role-employee'],
 )
-// 方案 14.4：内置规划助手（迁移 0172 预置）随空间加入，群组标题行出现“拆解项目”。
+// 方案 14.4：内置群助手（迁移 0172 预置、0194 改名）随空间加入，群组标题行出现“拆解项目”。
 await workspaceAgentMembers.addAgentMember(workspace.id, 'agent-project-planner', 'U00001', ['role-employee'])
 
 // 已归档空间：含一条员工任务，用于只读写入口验收。

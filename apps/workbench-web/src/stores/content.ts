@@ -78,7 +78,7 @@ export const useContentStore = defineStore('workbench-content', () => {
     return current === generation ? loaded : []
   }
 
-  /** 新建项目空间（群组）：必须带至少一个 Agent 成员，创建与 Agent 加入在服务端同一事务中完成。 */
+  /** 新建项目空间（群组）：可以不选 Agent；所选 Agent 与创建在服务端同一事务中加入。 */
   async function createTeamWorkspace(input: {
     name: string
     description: string

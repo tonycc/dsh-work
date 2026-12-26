@@ -297,6 +297,18 @@ export function registerConversationRoutes(
     }), 'postgres')
   })
 
+  // GC-S4：把推荐时的原问题交给被推荐的 Agent；已经交出时 accepted 为 false；一并返回这次推荐现在的样子。
+  router.post(`${basePath}/workspaces/:workspaceId/agent-recommendations/:recommendationId/handoff`, async (request, context) => {
+    const identity = requireRequestIdentity(context, 'workbench')
+    return envelope('workbench', await orchestration.handOffRecommendation({
+      userId: identity.userId,
+      workspaceId: context.params['workspaceId'] ?? '',
+      recommendationId: context.params['recommendationId'] ?? '',
+      authorizationContext: sessionAuthorizationContext(identity),
+      clientTerminal: requestTerminal(request, identity),
+    }), 'postgres')
+  })
+
   router.post(`${basePath}/sessions/:sessionId/runs`, async (request, context) => {
     const identity = requireRequestIdentity(context, 'workbench')
     const userId = identity.userId

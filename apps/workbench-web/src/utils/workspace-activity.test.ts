@@ -111,8 +111,8 @@ describe('团队动态文案（design §2.9 / TW-08）', () => {
       .toBe('林岚 加入了空间')
     expect(describeWorkspaceActivity({ kind: 'member_removed', actorDisplayName: '林岚', subjectDisplayName: '周航' })).toBe('林岚 移除了 周航')
     expect(describeWorkspaceActivity({ kind: 'owner_transferred', actorDisplayName: '林岚', subjectDisplayName: '周航' })).toBe('林岚 将创建人转交给 周航')
-    expect(describeWorkspaceActivity({ kind: 'agent_member_added', actorDisplayName: '林岚', subjectDisplayName: '规划助手' })).toBe('林岚 添加了 Agent 规划助手')
-    expect(describeWorkspaceActivity({ kind: 'agent_member_removed', actorDisplayName: '林岚', subjectDisplayName: '规划助手' })).toBe('林岚 移除了 Agent 规划助手')
+    expect(describeWorkspaceActivity({ kind: 'agent_member_added', actorDisplayName: '林岚', subjectDisplayName: '群助手' })).toBe('林岚 添加了 Agent 群助手')
+    expect(describeWorkspaceActivity({ kind: 'agent_member_removed', actorDisplayName: '林岚', subjectDisplayName: '群助手' })).toBe('林岚 移除了 Agent 群助手')
     expect(describeWorkspaceActivity({ kind: 'agent_member_added', actorDisplayName: '林岚', subjectDisplayName: '  ' })).toBe('林岚 添加了 Agent 成员')
     expect(describeWorkspaceActivity({ kind: 'member_removed', actorDisplayName: '林岚', subjectDisplayName: '名'.repeat(50) })).toBe(`林岚 移除了 ${'名'.repeat(40)}…`)
   })
@@ -257,10 +257,10 @@ describe('团队动态展示项装配', () => {
     expect(buildActivityDisplayItems('nope' as unknown as never[], files)).toEqual([])
   })
 
-  it('同一次 Agent 执行连续新建的任务合为一条“经 规划助手 新建了 N 个任务”', () => {
+  it('同一次 Agent 执行连续新建的任务合为一条“经 群助手 新建了 N 个任务”', () => {
     const created = (id: string, runId: string | undefined) => item({
       id, kind: 'project_task_created', objectType: 'project_task', objectId: id, taskTitle: `任务${id}`,
-      safeMetadata: { assigneeType: 'employee', ...(runId ? { viaRunId: runId, viaAgentName: '规划助手' } : {}) },
+      safeMetadata: { assigneeType: 'employee', ...(runId ? { viaRunId: runId, viaAgentName: '群助手' } : {}) },
     })
     const rows = buildActivityDisplayItems([
       created('t3', 'run-1'), created('t2', 'run-1'), created('t1', 'run-1'), created('t0', undefined),
@@ -268,7 +268,7 @@ describe('团队动态展示项装配', () => {
     expect(rows).toHaveLength(2)
     expect(rows[0]!.safeMetadata['batchCount']).toBe(3)
     expect(rows[0]!.taskTitle).toBeUndefined()
-    expect(describeWorkspaceActivity({ ...rows[0]!, actorDisplayName: '周衡' })).toBe('周衡 经 规划助手 新建了 3 个任务')
+    expect(describeWorkspaceActivity({ ...rows[0]!, actorDisplayName: '周衡' })).toBe('周衡 经 群助手 新建了 3 个任务')
     expect(describeWorkspaceActivity(rows[1]!)).toContain('任务t0')
   })
 

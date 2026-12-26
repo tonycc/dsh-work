@@ -528,6 +528,31 @@ describe('Runtime Manifest compiler', () => {
     assert.match(renderSystemPrompt(answered()), /写有代答人时，当前消息是代答人替发问人回答你之前的提问/)
   })
 
+  it('GC-S4 群聊的推荐与知识库说明另写，个人对话不变；有暂停的知识库时在本轮上下文说明', () => {
+    const tools = ['list_colleague_agents', 'recommend_agents', 'knowledge_search'].map(id => ({ id, version: '1.0.0' }))
+    const render = (inGroup: boolean, paused = false) => {
+      const input = { ...manifest('run-recommend', 'attempt-1', '这批为什么晚了'), tools }
+      input.knowledge_status = 'ok'
+      if (inGroup) input.group_context = { name: '华东到货跟踪', asker: '林岚', members: ['林岚'], agents: ['群助手'], self: '群助手' }
+      if (paused) input.knowledge_group_paused = true
+      const compiled = compileRuntimeManifest(input).manifest
+      return { system: renderSystemPrompt(compiled), user: renderUserPrompt(compiled) }
+    }
+    const group = render(true)
+    assert.match(group.system, /# 推荐 AI 同事\n[\s\S]*inGroup 为 true[\s\S]*privateOnly 设为 true[\s\S]*suggestedPrompt 必填/)
+    assert.doesNotMatch(group.system, /先于其他处理/)
+    assert.match(group.system, /在群里添加的知识库中检索/)
+    const personal = render(false)
+    assert.match(personal.system, /# 推荐 AI 同事（先于其他处理）/)
+    assert.doesNotMatch(personal.system, /privateOnly|inGroup/)
+    assert.match(personal.system, /在员工为这次对话添加的知识库中检索/)
+
+    const paused = render(true, true)
+    assert.match(paused.user, /# 暂停检索的知识库\n群里有知识库因部分成员无权访问，本次没有检索/)
+    assert.doesNotMatch(group.user, /暂停检索/)
+    assert.equal(paused.system, group.system, '系统提示不随是否暂停变化')
+  })
+
   it('renders the current time in the Manifest timezone, so "today" is the local day', () => {
     const input = { ...manifest('run-time', 'attempt-1'), created_at: '2026-10-16T23:32:00.000Z', timezone: 'Asia/Taipei' }
     const compiled = compileRuntimeManifest(input).manifest

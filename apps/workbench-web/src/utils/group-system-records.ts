@@ -6,7 +6,7 @@ import { nameValue } from './workspace-activity-copy'
  *
  * 建群、添加成员、添加 Agent 这三种系统消息，在中间没有其他条目、操作人相同、
  * 且与该组第一条相隔不超过 5 分钟时合为一行，如
- * “林岚 创建了群组，添加了 周航、林夕 和 规划助手 等 3 个 Agent”。其他种类各占一行。
+ * “林岚 创建了群组，添加了 周航、林夕 和 群助手 等 3 个 Agent”。其他种类各占一行。
  */
 export type SystemTimelineItem = Extract<WorkspaceTimelineItem, { kind: 'system' }>
 
