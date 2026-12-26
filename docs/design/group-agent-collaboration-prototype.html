@@ -371,10 +371,10 @@ const id = () => `i${++seq}`
 function boot() {
   epoch++
   seq = 0
-  S = { viewer: 'lin', device: S?.device ?? 'd', chat: 'supply', view: 'chat', panel: false, notes: [], seen: {}, drafts: {}, toast: '', info: false, wait: {}, finding: {}, hint: {}, helper: {}, kb: { it: [{ name: 'IT 服务手册' }, { name: '行政办公指南' }] }, auto: { supply: 'off', it: 'now', price: 'off', review: 'off' }, items: {
+  S = { viewer: 'lin', device: S?.device ?? 'd', chat: 'supply', view: 'chat', panel: false, notes: [], seen: {}, drafts: {}, toast: '', info: false, wait: {}, finding: {}, hint: {}, helper: {}, kb: { it: [{ name: 'IT 服务手册' }, { name: '行政办公指南' }] }, auto: { supply: 'idle', it: 'now', price: 'idle', review: 'idle' }, items: {
     supply: [
       { id: 's1', sys: '林岚 创建了群组，并添加了 5 位成员', at: ago(64) },
-      { id: 's2', sys: '群助手 加入了群组', at: ago(64) },
+      { id: 's2', sys: '群助手 加入了群组，没人回应的提问由它回复', at: ago(64) },
       { id: 'a1', from: 'zhou', text: '客户又在催 SO-0821 了。0818 和它用的是同一家供应商的电机。', at: ago(42) },
       { id: 'a2', from: 'zhao', text: '@供应链分析助手 看下 SO-0821 会不会延期', files: [planFile], at: ago(40), to: 'supply' },
       { id: 'a3', from: 'wang', text: '我马上有会，结论直接发群里就行', at: ago(39) },
@@ -458,7 +458,7 @@ function renderInfo(shown) {
     <section><h3>项目简报</h3><p>${c.brief}</p></section>
     <section><h3>成员 <span>${c.people.length + c.bots.length}</span></h3><ul class="faces">${[c.owner, ...c.people.filter(who => who !== c.owner), ...c.bots].map(who => `<li>${ava(who)}<span title="${people[who].name}">${people[who].name}</span>${who === c.owner ? '<span class="own-tag">创建人</span>' : ''}</li>`).join('')}${c.people.includes('chen') ? '' : `<li><button type="button" data-add aria-label="添加成员">${svg(I.plus, 16)}</button><span>添加</span></li>`}</ul></section>
     <section><div class="pair"><h3>知识库</h3><button type="button" class="link" data-na>添加</button></div>${S.kb[S.chat] ? `<ul class="kb">${S.kb[S.chat].map(kb => `<li>${kb.name}${kb.paused ? '<small>因部分成员无权访问，已暂停检索</small>' : ''}</li>`).join('')}</ul>` : ''}</section>
-    <section><div class="pair"><h3 id="auto-title">自动答疑与推荐 AI 同事</h3>${mine ? `<button type="button" class="switch" role="switch" aria-checked="${auto !== 'off'}" aria-labelledby="auto-title" data-auto="${auto === 'off' ? 'idle' : 'off'}" data-switch></button>` : `<span>${autoLabels[auto]}</span>`}</div>
+    <section><div class="pair"><h3 id="auto-title">群助手自动回复</h3>${mine ? `<button type="button" class="switch" role="switch" aria-checked="${auto !== 'off'}" aria-labelledby="auto-title" data-auto="${auto === 'off' ? 'idle' : 'off'}" data-switch></button>` : `<span>${autoLabels[auto]}</span>`}</div>
       ${mine && auto !== 'off' ? `<div class="choice" role="radiogroup" aria-labelledby="auto-title">${['idle', 'now'].map(key => `<button type="button" role="radio" aria-checked="${auto === key}" data-auto="${key}">${autoLabels[key]}</button>`).join('')}</div>` : ''}
       ${auto === 'now' ? (mine ? `<label class="pair">答不上时可请<select data-helper>${c.people.map(who => `<option value="${who}"${helperOf(S.chat) === who ? ' selected' : ''}>${people[who].name}</option>`).join('')}</select></label>` : `<div class="pair"><span>答不上时可请</span><span>${people[helperOf(S.chat)].name}</span></div>`) : ''}</section>
     <footer><button type="button" data-na>群设置</button>${mine ? '<button type="button" class="danger" data-na>归档群组</button>' : ''}</footer></div>`
@@ -592,8 +592,8 @@ function add(chatId, item) {
   return added
 }
 
-/* ---------- 群助手自动答疑 ----------
-   默认关闭，由创建人打开。只做两件事：按知识库或项目简报回答；推荐合适的 Agent。
+/* ---------- 群助手自动回复 ----------
+   新群默认开启，创建人随时可关。只做两件事：按知识库或项目简报回答；推荐合适的 Agent。
    没人回应时：提问没 @ 任何人，一段时间内没有同事说话才回，答不上不出声。等待时间在管理端“平台配置”中设置，默认 5 分钟，原型缩短为 5 秒。
    群助手刚回复过，原提问者紧接着追问时不再等这么久（停顿 5 秒，原型 2 秒）。
    立即：提问者停顿 5 秒后，把连着发的几条合成一个问题，只对提问者显示“正在查找解答”；答不上时给提问者一个“请同事协助”的按钮。 */
@@ -668,7 +668,7 @@ function complete(text, burst = []) {
   const told = burst.map(item => item.text.replace(/[。，,.]$/, '')).filter(line => line !== text && line.length > 5)
   return told.length ? `${told.join('，')}。${text.replace(/^那/, '')}` : text
 }
-/* 自动答疑：只用知识库和项目简报，查不到就推荐 Agent */
+/* 自动回复：只用知识库和项目简报，查不到就推荐 Agent */
 function lookup(chatId, text, burst) {
   if (/年假|工资|社保|考勤|报销/.test(text)) return { text: '这个要查你的个人信息，不适合在群里回答，可以问人事助手。', meet: 'hr', prompt: complete(text, burst) }
   if (chatId === 'it') {
@@ -712,7 +712,7 @@ function setAuto(value, chatId = S.chat, who = S.viewer) {
   S.auto[chatId] = value
   S.finding[chatId] = null
   if (value === 'off') S.items[chatId] = S.items[chatId].filter(item => !(item.auto && item.run === 'on') || (item.run = 'stop', false))
-  add(chatId, { sys: `${people[who].name} ${value === 'off' ? '关闭了自动答疑' : before === 'off' ? '开启了自动答疑' : `把自动答疑改为“${autoLabels[value]}”`}` })
+  add(chatId, { sys: `${people[who].name} ${value === 'off' ? '关闭了群助手自动回复' : before === 'off' ? '开启了群助手自动回复' : `把群助手自动回复改为“${autoLabels[value]}”`}` })
 }
 function say(chatId, from, text, extra = {}) {
   const message = add(chatId, { from, text, ...extra })
