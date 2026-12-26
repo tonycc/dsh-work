@@ -826,6 +826,77 @@ test.describe('MODE-E2E-24 群助手推荐与“交给它”（GC-S4）', () => 
   })
 })
 
+test.describe('MODE-E2E-26 群助手自动回复（GC-S5）', () => {
+  // 创建人林岚（U00001）；提问者顾远（U00004，业务员工，建群时能选）。提问后停顿 5 秒才处理，等的是页面状态。
+  test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00004' } })
+
+  test('新群默认开启，创建人改为“立即”；答不上时提问者请同事协助，对方从通知跳到原问题；闲聊收起、失败换成提示、回答带来源', async ({ page, browser, baseURL }) => {
+    test.setTimeout(90_000)
+    const owner = await openAs(browser, baseURL, 'U00001')
+    try {
+      const created = await owner.page.request.post('/api/workbench/v1/workspaces', { data: { name: uniqueTitle('P1 答疑群'), agentIds: [], memberUserIds: ['U00004'] } })
+      expect(created.status()).toBe(201)
+      const groupId = (await created.json()).data.id as string
+      expect((await owner.page.request.put(`/api/workbench/v1/workspaces/${groupId}/brief`, { data: { content: '周五前完成复盘。', dueDate: null } })).ok()).toBeTruthy()
+
+      await owner.page.goto(`/c/chats/group/${groupId}?info=1`)
+      const records = owner.page.getByTestId('group-system-record')
+      await expect(records.filter({ hasText: '群助手 加入了群组，没人回应的提问由它回复' })).toHaveCount(1)
+      const setting = owner.page.getByTestId('group-auto-reply')
+      await expect(setting.getByRole('switch')).toBeChecked()
+      await setting.getByText('立即', { exact: true }).click()
+      await expect(setting).toContainText('答不上时可请')
+      await expect(records.filter({ hasText: '林岚 把群助手自动回复改为“立即”' })).toHaveCount(1)
+
+      await page.goto(`/c/chats/group/${groupId}?info=1`)
+      await expect(page.getByTestId('group-auto-reply')).toHaveText('群助手自动回复立即答不上时可请林岚')
+      const prompt = page.getByTestId('group-auto-reply-prompt')
+      const send = async (text: string) => {
+        await composerInput(page).fill(text)
+        await page.getByRole('button', { name: '发送消息', exact: true }).click()
+        await expect(page.locator('.user-message', { hasText: text })).toBeVisible()
+      }
+
+      // 答不上：提示行只有提问者看得到；回复引用原问题，只有提问者能请同事。
+      const question = uniqueTitle('P1-没查到 差旅超标找谁批？')
+      await send(question)
+      await expect(prompt).toHaveText('群助手正在查找解答…', { timeout: 15_000 })
+      await expect(owner.page.locator('.user-message', { hasText: question })).toBeVisible()
+      await expect(owner.page.getByTestId('group-auto-reply-prompt')).toHaveCount(0)
+      const replyOn = (target: Page) => target.locator('[data-entry-id]', { hasText: '这个问题我答不上。' })
+      await expect(replyOn(page)).toBeVisible({ timeout: 15_000 })
+      await expect(prompt).toHaveCount(0)
+      await expect(replyOn(page).getByRole('button', { name: '查看执行详情' })).toHaveCount(0)
+      await expect(replyOn(owner.page)).toBeVisible()
+      await expect(replyOn(owner.page)).not.toContainText('协助')
+      await replyOn(page).getByRole('button', { name: '请 林岚 协助' }).click()
+      for (const target of [page, owner.page]) await expect(replyOn(target)).toContainText('顾远 已请 林岚 协助')
+
+      // 对方从通知跳到原问题。
+      await owner.page.goto('/c/notifications')
+      await owner.page.getByTestId('notification-page-item').filter({ hasText: '顾远' }).first().click()
+      await expect(owner.page.locator('[data-entry-id].is-highlighted', { hasText: question })).toBeVisible()
+
+      // 闲聊：提示出现后收起，不留回复。
+      await send(uniqueTitle('好的收到'))
+      await expect(prompt).toHaveText('群助手正在查找解答…', { timeout: 15_000 })
+      await expect(prompt).toHaveCount(0, { timeout: 15_000 })
+
+      // 失败：只告诉提问者，下次发言时消失。
+      await send(uniqueTitle('P1-自动回复失败 打印机怎么连？'))
+      await expect(prompt).toHaveText('暂时没有结果，可以稍后再问或 @ 同事', { timeout: 20_000 })
+      await send(uniqueTitle('P1-简报里有 复盘什么时候交？'))
+      await expect(prompt.filter({ hasText: '暂时没有结果' })).toHaveCount(0)
+      const answer = page.locator('[data-entry-id].collab-group-timeline__message', { hasText: '周五前完成复盘。' })
+      await expect(answer).toBeVisible({ timeout: 20_000 })
+      await expect(answer.getByRole('list', { name: '来源' }).getByRole('button')).toHaveText(['项目简报'])
+      await expect(page.locator('.conversation-message--assistant')).toHaveCount(2)
+    } finally {
+      await owner.context.close()
+    }
+  })
+})
+
 test.describe('MODE-E2E-17 @ 同事站内提醒（P1）', () => {
   // 发言人周衡（U00002）；接收人陈默（U00005）由创建人临时加入“P1 项目空间”，用例结束时移除。
   test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00002' } })
