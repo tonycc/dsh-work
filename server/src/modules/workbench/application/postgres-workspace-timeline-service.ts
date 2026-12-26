@@ -267,7 +267,10 @@ export class PostgresWorkspaceTimelineService {
            and (e.kind = 'completed'
              or (e.kind in ('edited', 'reassigned', 'status_changed') and e.metadata ? 'via'))
         union all
-        select 'system', 'a', 'a:' || ae.id, ae.occurred_at, ae.id, null
+        -- 写明自动回复的“群助手 加入了群组”单独一行（GC11），排在同一批加入的成员之后，不把它们拆成两段。
+        select 'system', 'a', 'a:' || ae.id,
+               ae.occurred_at + case when ae.safe_metadata ? 'autoReplyMode' then interval '1 microsecond' else interval '0' end,
+               ae.id, null
           from workspace_activity_events ae
          where ae.tenant_id = ${tenantId} and ae.workspace_id = ${workspaceId}
            and ae.kind in ${sql([...timelineSystemKinds])}

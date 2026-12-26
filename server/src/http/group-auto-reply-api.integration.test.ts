@@ -225,6 +225,11 @@ test('新群默认开启，建群时可以关掉，已有的群保持关闭；�
   assert.deepEqual(await settings(group), { mode: 'idle', helper: { userId: group.owner, name: 'default-owner' } })
   const joined = (await timeline(group, group.member)).items.filter(item => item.kind === 'system' && item.activityKind === 'agent_member_added')
   assert.deepEqual(joined.map(item => item.kind === 'system' && [item.subjectName, item.safeMetadata['autoReplyMode']]), [['群助手', 'idle']])
+  // 同一批加入的时间相同：不论 ID 大小，这一条都排在最后，“创建了群组，添加了某某”才能合并成一行。
+  await database`update workspace_activity_events set id = 'wact-0-' || id where workspace_id = ${group.id} and safe_metadata ? 'autoReplyMode'`
+  const batch = (await timeline(group, group.member)).items.flatMap(item => item.kind === 'system' ? [item.activityKind] : [])
+  assert.deepEqual([batch[0], batch.at(-1)], ['agent_member_added', 'workspace_created'])
+  assert.ok(batch.includes('member_added'))
 
   const closed = await createGroup('closed', { autoReply: false })
   assert.equal((await settings(closed)).mode, 'off')

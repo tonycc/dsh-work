@@ -812,15 +812,6 @@ export class PostgresWorkspaceAgentMemberService {
   }
 }
 
-/**
- * Locks the workspace row so all agent member mutations serialize per
- * workspace; grant source add/revoke sweeps rely on the same lock, so
- * concurrent joins, disables and removes cannot interleave into a grant
- * with zero active sources.
- *
- * 锁内必须复核空间仍活跃（评审 M1）：前置的 assertTeamWorkspace 在拿锁之前，
- * 归档若在等待锁期间提交，旧快照会让成员变更写进已归档空间。
- */
 /** 群助手加入时开着自动回复的，记下档位：系统记录据此写明它会回复（GC11）。 */
 async function autoReplyOnJoin(transaction: DatabaseTransaction, workspaceId: string, agentId: string): Promise<{ autoReplyMode?: string }> {
   if (agentId !== GROUP_ASSISTANT_AGENT_ID) return {}
@@ -830,6 +821,15 @@ async function autoReplyOnJoin(transaction: DatabaseTransaction, workspaceId: st
   return row && row.mode !== 'off' ? { autoReplyMode: row.mode } : {}
 }
 
+/**
+ * Locks the workspace row so all agent member mutations serialize per
+ * workspace; grant source add/revoke sweeps rely on the same lock, so
+ * concurrent joins, disables and removes cannot interleave into a grant
+ * with zero active sources.
+ *
+ * 锁内必须复核空间仍活跃（评审 M1）：前置的 assertTeamWorkspace 在拿锁之前，
+ * 归档若在等待锁期间提交，旧快照会让成员变更写进已归档空间。
+ */
 async function lockWorkspaceRow(transaction: DatabaseTransaction, workspaceId: string) {
   const [workspace] = await transaction<{ status: string }[]>`
     select status from workspaces
