@@ -74,7 +74,7 @@ function firstLineSays(content: string | undefined, mark: string) {
 
 /** 回答由员工直接阅读的运行：员工对话、定时任务与发布试运行；不含管理运行与会话摘要。 */
 function answersEmployee(purpose: RuntimeManifest['purpose']) {
-  if (purpose === 'session-summary') return false
+  if (purpose === 'session-summary' || purpose === 'group-auto-reply') return false
   return !isAdminRunPurpose(purpose) || purpose === 'agent-release-trial'
 }
 

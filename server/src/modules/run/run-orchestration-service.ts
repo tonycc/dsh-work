@@ -36,11 +36,13 @@ import { buildConversationContext, headOf } from '../../domain/conversation-cont
 import { answerNoteMaxChars } from '../../domain/user-question-answer.ts'
 import type { ClientTerminal } from '../../domain/usage-analytics.ts'
 import { SessionSummaryEntry } from './orchestration/session-summary-entry.ts'
+import { GroupAutoReplyEntry } from './orchestration/group-auto-reply-entry.ts'
 import { ExecutionAuthorizationGate } from './orchestration/execution-authorization-gate.ts'
 import { assertPrompt, attemptLimitsForBudget, manifestLimitsForRetry } from './orchestration/manifest-helpers.ts'
 import {
   runtimeId,
   tenantId,
+  type AutoReplyRecordPort,
   type OrchestrationDependencies,
   type PersistentWaitPort,
   type ExecutionToolCheckPort,
@@ -70,6 +72,8 @@ export class RunOrchestrationService {
   private readonly background: BackgroundRunEntry
   private readonly questionAnswers: QuestionAnswerEntry
   private readonly handoffs: RecommendationHandoffEntry
+  private readonly autoReplyRecords?: AutoReplyRecordPort
+  private readonly autoReplies?: GroupAutoReplyEntry
 
   constructor(
     runs: RunRepository,
@@ -111,6 +115,8 @@ export class RunOrchestrationService {
       agentQuestions?: OrchestrationDependencies['agentQuestions']
       /** GC-S4：群里的推荐与“交给它”。 */
       agentRecommendations?: OrchestrationDependencies['agentRecommendations']
+      /** GC-S5：群助手自动回复；未接线时不登记也不执行。 */
+      autoReplies?: AutoReplyRecordPort
     },
   ) {
     const automationLimit = options?.automationMaxConcurrent ?? 2
@@ -143,6 +149,9 @@ export class RunOrchestrationService {
     this.questionAnswers = new QuestionAnswerEntry(this.deps, merged)
     this.handoffs = new RecommendationHandoffEntry(this.deps, merged)
     this.deps.sessionSummaries = new SessionSummaryEntry(this.deps, this.dispatcher, budget)
+    this.autoReplyRecords = options?.autoReplies
+    this.autoReplies = this.autoReplyRecords && new GroupAutoReplyEntry(this.deps, this.autoReplyRecords, this.dispatcher, budget, this.cancellation)
+    this.deps.autoReplies = this.autoReplies
   }
 
   /** EX-02: first message, summary and recent messages carried by a workbench turn. */
@@ -192,8 +201,13 @@ export class RunOrchestrationService {
    * 之后才派发完的任务留在队列，下次启动接着执行。
    */
   async close() {
-    await Promise.all([this.scheduler.close(), this.dispatcher.settleBackgroundDispatches()])
+    await Promise.all([this.scheduler.close(), this.dispatcher.settleBackgroundDispatches(), this.autoReplies?.close()])
   }
+
+  // 群助手自动回复（GC-S5）。
+  startAutoReplies() { this.autoReplies?.start() }
+  /** 设置改动、归档或群助手离开后，立即停止不再需要的自动回复。 */
+  wakeAutoReplies() { this.autoReplies?.wake() }
 
   /** Waits until Runs accepted so far have their first Attempt (or have failed); used by tests. */
   settleBackgroundDispatches() { return this.dispatcher.settleBackgroundDispatches() }
@@ -318,6 +332,7 @@ export class RunOrchestrationService {
       .digest('hex').slice(0, 32)
     const messageId = `message-discussion-${session.id}-${keyHash}`
     const projectTasks = this.deps.projectTasks
+    let autoReplyWake: { wakeInMs: number } | null = null
     const committed = await this.deps.conversations.appendDiscussionMessage({
       sessionId: session.id,
       userId: input.userId,
@@ -325,11 +340,16 @@ export class RunOrchestrationService {
       messageId,
       mentionedUserIds,
       replyToMessageId,
-      // 项目空间 S3 / TK-S1：任务对话中承接人的发言推进员工任务状态并写为当前进展，与发言同一事务。
-      afterInsert: projectTasks && !input.skipProjectTaskSync
-        ? (transaction) => projectTasks.noteTaskConversationMessage(transaction, session.id, input.userId, content)
-        : undefined,
+      // 与发言同一事务：任务对话中承接人的发言推进员工任务状态并写为当前进展（项目空间 S3 / TK-S1）；群聊讨论里
+      // 没人 @ 的发言登记自动回复（GC-S5）。
+      afterInsert: input.skipProjectTaskSync ? undefined : async transaction => {
+        await projectTasks?.noteTaskConversationMessage(transaction, session.id, input.userId, content)
+        autoReplyWake = await this.autoReplyRecords?.noteDiscussionMessage(transaction, {
+          id: messageId, sessionId: session.id, userId: input.userId, mentionedUserIds, replyToMessageId,
+        }) ?? null
+      },
     })
+    if (autoReplyWake) this.autoReplies?.wake((autoReplyWake as { wakeInMs: number }).wakeInMs)
     return { messageId: committed.messageId, sessionId: session.id, created: committed.created }
   }
 
@@ -500,6 +520,7 @@ export class RunOrchestrationService {
         replyToMessageId,
         ...(session.workspaceType === 'team' ? { mentionedUserIds } : {}),
       })
+      if (session.workspaceType === 'team' && !taskThread) await this.noteAgentMention(session.workspaceId, input.userId)
       const context = await this.conversationContext(session.id, run.id)
       await this.dispatcher.dispatch(run, {
         prompt,
@@ -525,6 +546,15 @@ export class RunOrchestrationService {
     const accepted = await this.deps.runs.getRun(tenantId, run.id)
     // 本次请求新受理的 Run（不是幂等重放）：调用方据此知道它还没有任何结果证据。
     return accepted ? { ...accepted, justAccepted: true as const } : accepted
+  }
+
+  /** 有人 @ 了 Agent，取消等待中的自动回复（GC-S5）。只是提前取消：没取消成时，领取与写入前的复核仍会从这条消息认出来。 */
+  private async noteAgentMention(workspaceId: string, userId: string) {
+    try {
+      if (await this.autoReplyRecords?.noteAgentMention(workspaceId, userId)) this.autoReplies?.wake()
+    } catch (error) {
+      console.warn('group auto reply was not cancelled', workspaceId, error instanceof Error ? error.message : error)
+    }
   }
 
   /**
@@ -708,6 +738,9 @@ export class RunOrchestrationService {
     }
     if ((lastAttempt?.manifest as RuntimeManifest | undefined)?.purpose === 'automation') {
       throw invalidRequest('自动任务运行不支持在此重试；请在自动任务详情页使用「再次运行」')
+    }
+    if ((lastAttempt?.manifest as RuntimeManifest | undefined)?.purpose === 'group-auto-reply') {
+      throw invalidRequest('自动回复不支持重试')
     }
     if (run.sessionId === null) {
       const manifest = lastAttempt?.manifest as RuntimeManifest | undefined

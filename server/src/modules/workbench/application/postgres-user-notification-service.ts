@@ -93,7 +93,8 @@ export class PostgresUserNotificationService {
       select n.id, n.kind, n.created_at::text as "createdAtToken", n.created_at as "createdAt", n.read_at as "readAt",
              v.visible, n.actor_user_id as "actorUserId", actor.display_name as "actorName",
              n.workspace_id as "workspaceId", w.name as "workspaceName",
-             n.object_type as "objectType", n.object_id as "objectId",
+             -- 并入的消息（请协助、代答、交出）不单独显示：指向它所回应的那条（GC-S5）。
+             n.object_type as "objectType", coalesce(case when m.merged then m.reply_to_message_id end, n.object_id) as "objectId",
              coalesce(pt.title, au.name, ss.name, eb.external_display_name, nra.name) as "objectName",
              coalesce(n.safe_metadata ->> 'sessionId', ss.session_id) as "sessionId",
              n.safe_metadata as metadata
@@ -231,7 +232,8 @@ function visibilityJoins(sql: DatabaseClient, userId: string) {
       and eb.tenant_id = n.tenant_id and eb.id = n.object_id
     left join runs nr on n.object_type = 'run' and nr.tenant_id = n.tenant_id and nr.id = n.object_id
       and nr.removed_at is null
-    left join sessions nrs on nrs.tenant_id = nr.tenant_id and nrs.id = nr.session_id
+    -- 群助手自动回复的执行没有会话，按回复所在的那段讨论判断（GC-S5）。
+    left join sessions nrs on nrs.tenant_id = nr.tenant_id and nrs.id = coalesce(nr.session_id, n.safe_metadata ->> 'sessionId')
       and nrs.workspace_id = n.workspace_id and nrs.status = 'active'
     left join run_attempts nrt on nrt.tenant_id = nr.tenant_id and nrt.id = nr.current_attempt_id
     left join agent_versions nrv on nrv.tenant_id = nr.tenant_id and nrv.id = nrt.manifest_agent_version_id

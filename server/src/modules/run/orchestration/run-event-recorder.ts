@@ -236,7 +236,7 @@ export class RunEventRecorder {
         void this.deps.projectTasks?.noteTaskRunTerminal?.(run.sessionId, 'succeeded', {
           id: run.id, requestedBy: run.requestedBy, output: this.modelOutputs.get(event.attempt_id) ?? assistantOutput,
         })
-      } else await this.onSystemRunTerminal(run, 'succeeded', assistantOutput)
+      } else await this.onSystemRunTerminal(run, 'succeeded', assistantOutput, this.modelOutputs.get(event.attempt_id))
       this.assistantOutputs.delete(event.attempt_id)
       this.modelOutputs.delete(event.attempt_id)
     } else if (event.event_type === 'approval.resolved') {
@@ -263,9 +263,10 @@ export class RunEventRecorder {
     }
   }
 
-  /** 无 Session 的系统运行（会话摘要）结束时，交给对应入口保存结果。 */
-  private async onSystemRunTerminal(run: RunRecord, status: 'succeeded' | 'failed' | 'cancelled', output: string) {
+  /** 无 Session 的系统运行（会话摘要、群助手自动回复）结束时，交给对应入口保存结果。 */
+  private async onSystemRunTerminal(run: RunRecord, status: 'succeeded' | 'failed' | 'cancelled', output: string, rawOutput = '') {
     await this.deps.sessionSummaries?.onRunTerminal(run, status, output)
+    await this.deps.autoReplies?.onRunTerminal(run, status, rawOutput)
   }
 
   /**

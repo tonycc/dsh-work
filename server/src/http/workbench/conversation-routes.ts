@@ -41,6 +41,7 @@ export function registerConversationRoutes(
   operations?: PostgresOperationsService,
   skills?: PostgresSkillService,
   agentMembers?: PostgresWorkspaceAgentMemberService,
+  autoReplies?: AutoReplyPromptSource,
 ) {
   router.get(`${basePath}/tasks`, async (_request, context) => {
     const identity = requireRequestIdentity(context, 'workbench')
@@ -475,7 +476,7 @@ export function registerConversationRoutes(
     const sinceParsed = sinceRaw ? Date.parse(sinceRaw) : Number.NaN
     const clientSince = Number.isNaN(sinceParsed) || sinceParsed > Date.now() ? null : new Date(sinceParsed)
     await streamWorkspaceSessionEvents(response, workspaceId, sharedSessionActivitySource(conversations), WORKSPACE_SESSION_POLL_INTERVAL_MS, 15_000,
-      { workspaceId, userId, authorization }, clientSince)
+      { workspaceId, userId, authorization }, clientSince, autoReplies && (() => autoReplies.promptFor(workspaceId, userId)))
   })
 }
 
@@ -871,6 +872,8 @@ export async function streamWorkspaceSessionEvents(
    * 不带水位线时无从得知。带水位线时归档增量从该时刻起算，基线轮即可补推。
    */
   clientSince?: Date | null,
+  /** GC-S5：本人的自动回复提示；连接后推一次，之后变化时再推，只有提问者自己收到。 */
+  readAutoReplyPrompt?: () => Promise<string | null>,
 ) {
   response.writeHead(200, {
     'Cache-Control': 'no-cache, no-transform',
@@ -889,6 +892,7 @@ export async function streamWorkspaceSessionEvents(
   let lastResyncSignature: string | null = null
   let lastArchiveScanAt = 0
   let wokenBySignal = true
+  let autoReplyPrompt: string | null | undefined
   /**
    * 归档跟踪（评审中4 + M-R4），三路互补、各有上界：
    * 1. everSeenActive：本流曾观测为活跃的会话（上限 TRACKED_CAP，超出
@@ -1015,6 +1019,15 @@ export async function streamWorkspaceSessionEvents(
         }
       }
       snapshot = current
+      if (readAutoReplyPrompt) {
+        const prompt = await readAutoReplyPrompt()
+        if (prompt !== autoReplyPrompt) {
+          if (!(await canDeliver())) break
+          response.write('event: auto_reply.prompt\n')
+          response.write(`data: ${JSON.stringify({ prompt })}\n\n`)
+          autoReplyPrompt = prompt
+        }
+      }
       if (Date.now() - heartbeatAt >= heartbeatIntervalMs) {
         // Same contract as streamRunEvents: the heartbeat authorization probe is
         // the only extra query, so check the interval before paying for it.
@@ -1028,6 +1041,11 @@ export async function streamWorkspaceSessionEvents(
     waiter.dispose()
   }
   if (!closed) response.end()
+}
+
+/** GC-S5：提问者自己的自动回复提示。 */
+interface AutoReplyPromptSource {
+  promptFor(workspaceId: string, userId: string): Promise<string | null>
 }
 
 interface RunEventStreamResponse {

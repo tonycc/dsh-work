@@ -2,6 +2,8 @@ import { tenantId } from '../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
 import type { AgentRecommendationView, GroupRecommendationView } from '../../domain/types.ts'
+import { headOf } from '../../domain/conversation-context.ts'
+import { recommendationReasonMaxChars, suggestedPromptMaxChars, type AutoReplyColleague, type AutoReplyRecommendation } from '../../domain/group-auto-reply.ts'
 import type { RuntimeManifest } from '../runtime/runtime-types.ts'
 import { PlatformToolError, toolPreconditionFailed } from '../runtime/platform-tool-contract.ts'
 import { withoutUnmentionedLinks } from '../runtime/web-fetch-check.ts'
@@ -11,20 +13,13 @@ import { runAcceptedSql } from './accepted-run.ts'
 import type { PostgresAgentService } from './postgres-agent-service.ts'
 
 const MAX_COLLEAGUES = 50
-const MAX_REASON_LENGTH = 120
-const MAX_SUGGESTED_PROMPT_LENGTH = 500
+const MAX_REASON_LENGTH = recommendationReasonMaxChars
+const MAX_SUGGESTED_PROMPT_LENGTH = suggestedPromptMaxChars
 
 export type { AgentRecommendationView }
 
 /** 可以推荐的一位 AI 同事。群聊中 `inGroup` 为在群里且可用，`canChatPrivately` 为提问者自己能用。 */
-interface Colleague {
-  id: string
-  name: string
-  description: string
-  examplePrompts: string[]
-  inGroup: boolean
-  canChatPrivately: boolean
-}
+type Colleague = AutoReplyColleague
 
 /** 群里的一次推荐里的一位，供“交给它”使用。 */
 export interface GroupRecommendation {
@@ -143,6 +138,25 @@ export class AgentRecommendationService {
       note: manifest.group_context
         ? '推荐已作为按钮显示在你的回复下方。现在结束本轮，不要替同事作答；回复只用一两句话说明为什么交给它，推荐的同事不在群里时写出它的名字。'
         : '推荐已作为卡片显示在你的回复下方；员工点击后会与该同事开始新对话，对话不会转交。',
+    }
+  }
+
+  /** 群助手自动回复里的推荐（GC-S5）：与回复同一事务写入，之后与 `recommend_agents` 记录的一样显示和受理。 */
+  async recordForAutoReply(transaction: DatabaseTransaction, input: {
+    runId: string; sessionId: string; reason: string; agents: readonly AutoReplyRecommendation[]
+  }): Promise<void> {
+    for (const [index, agent] of input.agents.entries()) {
+      await transaction`
+        insert into agent_recommendations (
+          id, tenant_id, run_id, attempt_id, session_id, recommended_for_user_id,
+          source_agent_version_id, agent_id, reason, suggested_prompt, position, private_only
+        )
+        select ${`agent-recommendation-${randomUUID()}`}, r.tenant_id, r.id, a.id, ${input.sessionId}, r.requested_by,
+               a.manifest_agent_version_id, ${agent.agentId}, ${headOf(input.reason, MAX_REASON_LENGTH)}, ${agent.suggestedPrompt},
+               ${index + 1}, ${agent.privateOnly}
+          from runs r join run_attempts a on a.tenant_id = r.tenant_id and a.id = r.current_attempt_id
+         where r.tenant_id = ${tenantId} and r.id = ${input.runId}
+      `
     }
   }
 
@@ -272,7 +286,8 @@ export class AgentRecommendationService {
         from agent_recommendations rec
         join runs r on r.tenant_id = rec.tenant_id and r.id = rec.run_id and r.current_attempt_id = rec.attempt_id
           and r.status = 'succeeded' and r.removed_at is null
-        join sessions s on s.tenant_id = r.tenant_id and s.id = r.session_id
+        -- 自动回复的执行不绑定会话，推荐记着它写入的那段讨论（GC-S5）。
+        join sessions s on s.tenant_id = r.tenant_id and s.id = coalesce(r.session_id, rec.session_id)
         join workspaces w on w.tenant_id = s.tenant_id and w.id = s.workspace_id and w.workspace_type = 'team'
         join agents a on a.tenant_id = rec.tenant_id and a.id = rec.agent_id
         left join users handler on handler.tenant_id = rec.tenant_id and handler.id = rec.handed_off_by_user_id
@@ -296,7 +311,6 @@ export class AgentRecommendationService {
     return agents.filter(agent => agent.id !== current?.agentId).map(agent => ({ ...agent, inGroup: false, canChatPrivately: true }))
   }
 
-  /** 群聊：群里可用的 Agent 在前，之后是只有原提问者能用的；都不含本 Agent。 */
   private async groupColleaguesFor(manifest: RuntimeManifest): Promise<Colleague[]> {
     const [run] = await this.database<{ workspaceId: string; askerUserId: string; agentId: string | null }[]>`
       select s.workspace_id as "workspaceId", coalesce(r.original_asker_id, r.requested_by) as "askerUserId",
@@ -306,6 +320,11 @@ export class AgentRecommendationService {
        where r.tenant_id = ${tenantId} and r.id = ${manifest.run_id}
     `
     if (!run) throw toolPreconditionFailed('本次执行不在群聊中')
+    return this.colleaguesInGroup(run)
+  }
+
+  /** 群聊：群里可用的 Agent 在前，之后是只有原提问者能用的；都不含本 Agent。 */
+  async colleaguesInGroup(run: { workspaceId: string; askerUserId: string; agentId: string | null }): Promise<Colleague[]> {
     const usable = await this.usableAgents(run.askerUserId)
     const usableIds = new Set(usable.map(agent => agent.id))
     const members = await this.database<Array<Pick<Colleague, 'id' | 'name' | 'description' | 'examplePrompts'>>>`

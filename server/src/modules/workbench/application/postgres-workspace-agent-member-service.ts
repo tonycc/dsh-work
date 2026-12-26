@@ -325,6 +325,7 @@ export class PostgresWorkspaceAgentMemberService {
     actorUserId: string,
     actorRoleIds: string[] = [],
     memberUserIds: string[] = [],
+    options: { autoReply?: boolean } = {},
   ): Promise<string> {
     const unique = normalizeIds(agentIds)
     if (unique.length > 10) throw invalidRequest('新建项目空间时最多选择 10 个 AI 同事')
@@ -340,8 +341,10 @@ export class PostgresWorkspaceAgentMemberService {
       if (groupAssistant) prepared.push(groupAssistant)
     }
     const workspaceId = `ws-${randomUUID()}`
+    // 群助手自动回复默认开启（GC2）；群助手没能加入时不开。
+    const autoReplyMode = options.autoReply !== false && prepared.some(agent => agent.agentId === GROUP_ASSISTANT_AGENT_ID) ? 'idle' : 'off'
     await this.database.begin(async transaction => {
-      await insertTeamWorkspaceRows(transaction, workspaceId, input, actorUserId)
+      await insertTeamWorkspaceRows(transaction, workspaceId, { ...input, autoReplyMode }, actorUserId)
       await lockWorkspaceRow(transaction, workspaceId)
       for (const agent of prepared) await this.joinPreparedAgent(transaction, workspaceId, agent, actorUserId)
       // 同事与 Agent 同一事务（功能规则 3.3）：任一同事不可加入则整个创建回滚。
@@ -414,7 +417,7 @@ export class PostgresWorkspaceAgentMemberService {
       objectType: 'agent_member',
       objectId: memberId,
       dedupeKey: `agent_member_added:${memberId}:${revision}`,
-      metadata: { agentMemberId: memberId, agentId },
+      metadata: { agentMemberId: memberId, agentId, ...(await autoReplyOnJoin(transaction, workspaceId, agentId)) },
     })
     return memberId
   }
@@ -818,6 +821,15 @@ export class PostgresWorkspaceAgentMemberService {
  * 锁内必须复核空间仍活跃（评审 M1）：前置的 assertTeamWorkspace 在拿锁之前，
  * 归档若在等待锁期间提交，旧快照会让成员变更写进已归档空间。
  */
+/** 群助手加入时开着自动回复的，记下档位：系统记录据此写明它会回复（GC11）。 */
+async function autoReplyOnJoin(transaction: DatabaseTransaction, workspaceId: string, agentId: string): Promise<{ autoReplyMode?: string }> {
+  if (agentId !== GROUP_ASSISTANT_AGENT_ID) return {}
+  const [row] = await transaction<{ mode: string }[]>`
+    select auto_reply_mode as mode from workspaces where tenant_id = ${tenantId} and id = ${workspaceId}
+  `
+  return row && row.mode !== 'off' ? { autoReplyMode: row.mode } : {}
+}
+
 async function lockWorkspaceRow(transaction: DatabaseTransaction, workspaceId: string) {
   const [workspace] = await transaction<{ status: string }[]>`
     select status from workspaces

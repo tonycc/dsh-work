@@ -250,6 +250,11 @@ export function compileRuntimeManifest(input: RuntimeManifest): CompiledRuntimeM
       throw new TypeError('session-summary runs carry no Agent, Workspace, Session, tools, files or history')
     }
   }
+  if (input.purpose === 'group-auto-reply'
+    && (!input.agent_version_id || !input.workspace_id || input.session_id !== null
+      || input.tools.length || input.skills.length || input.mcp_connections?.length || input.input.file_mounts.length || history.length)) {
+    throw new TypeError('group-auto-reply runs need an Agent and Workspace and carry no Session, tools, Skills, files or history')
+  }
   if (input.input.message.trim().length === 0) throw new TypeError('input.message must not be blank')
   if (input.resume !== undefined) {
     for (const key of Object.keys(input.resume)) if (!RESUME_FIELDS.has(key)) throw new TypeError(`resume contains unsupported field: ${key}`)

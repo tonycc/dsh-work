@@ -81,7 +81,8 @@ export function registerContentRoutes(
     const identity = requireRequestIdentity(context, 'workbench')
     const userId = identity.userId
     const access = await authorization.authorizeWorkbench({ userId, ...sessionAuthorizationContext(identity) })
-    const body = await readJsonBody<{ name: string; description?: string; agentIds?: unknown; memberUserIds?: unknown }>(request)
+    const body = await readJsonBody<{ name: string; description?: string; agentIds?: unknown; memberUserIds?: unknown; autoReply?: unknown }>(request)
+    if (body.autoReply !== undefined && typeof body.autoReply !== 'boolean') throw routeValidationFailed('autoReply 必须是布尔值')
     if (typeof body.name !== 'string' || body.name.trim().length < 2) throw invalidRequest('工作空间名称至少需要 2 个字符')
     const bodyAgentIds = optionalStringArray(body.agentIds, 'agentIds 必须是 Agent 标识数组')
     const memberUserIds = optionalStringArray(body.memberUserIds, 'memberUserIds 必须是员工标识数组') ?? []
@@ -93,7 +94,7 @@ export function registerContentRoutes(
     if (agentMembers) {
       const agentIds = bodyAgentIds ?? [DEFAULT_WORKBENCH_AGENT_ID]
       const workspaceId = await agentMembers.createTeamWorkspace(
-        input, agentIds, userId, access?.roleIds ?? identity.roleIds, memberUserIds)
+        input, agentIds, userId, access?.roleIds ?? identity.roleIds, memberUserIds, { autoReply: body.autoReply })
       workspace = (await content.listWorkspaces(userId, { status: 'active' })).find(item => item.id === workspaceId)
     } else {
       workspace = await content.createWorkspace(input, userId)
