@@ -232,7 +232,7 @@
 | --- | --- |
 | GC-S2 | `messages.reply_to_message_id`；`runs` 增加原提问者（空表示就是发起人）；通知类型 `agent_replied`、`agent_waiting`、`agent_run_failed` |
 | GC-S3 | `agent_user_questions` 增加回答内容、回答人、回答时间和对应的执行；`messages` 增加“并入”标记 |
-| GC-S4 | `agent_recommendations` 增加“只能单聊”、受理的执行与受理人；群助手新版本；表 `workspace_knowledge_bases` |
+| GC-S4 | `agent_recommendations` 增加“只能单聊”、受理的执行与受理人；`messages` 增加“交给它”转出的标记；群助手新版本；表 `workspace_knowledge_bases` |
 | GC-S5 | `workspaces.auto_reply_mode`（`off`、`idle`、`now`；列默认 `off`，老群不变，建群时写入 `idle`）、`auto_reply_helper_user_id`（空表示创建人，成员离开时清空）；表 `group_auto_replies`；动态类型 `auto_reply_changed`；建群时群助手加入的动态在 metadata 中记下当时的档位。等待时间存现有的 `platform_settings`，键 `auto_reply.idle_wait_minutes`，不需要迁移 |
 
 `group_auto_replies` 保存群、会话、提问者、触发消息、档位、到点、过期与截止时间、状态、结果、来源、执行、回复消息和“请协助”的消息，不保存正文。同一群最多一条执行中的记录，由唯一索引保证。

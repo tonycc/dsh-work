@@ -262,7 +262,7 @@ Run 和 Attempt 的普通状态转换不能从终态回退。只有失败或取�
 - [定时任务自动暂停](../../server/migrations/0191_automation_auto_pause.sql)：连续被拒次数与自动暂停原因。
 - [群聊回复与执行通知](../../server/migrations/0192_group_reply_notifications.sql)：消息引用、原提问者、三类群聊执行通知。
 - [群里提问与代答](../../server/migrations/0193_group_agent_questions.sql)：提问受理的回答、回答人与对应执行，并入卡片的消息标记。
-- [群助手](../../server/migrations/0194_group_assistant.sql)：推荐的“只能单聊”与“交给它”受理记录、群知识库，内置规划助手改为群助手并更新各空间的成员版本。
+- [群助手](../../server/migrations/0194_group_assistant.sql)：推荐的“只能单聊”与“交给它”受理记录、转出问题的标记、群知识库，内置规划助手改为群助手并更新各空间的成员版本。
 - [删除 AI Hub 登录](../../server/migrations/0129_remove_ai_hub_login.sql)：删除 0014～0020、0042 建立的 OIDC 事务、初始管理员认领与目录同步表及会话令牌列。
 - [Agent 发布治理](../../server/migrations/0039_agent_release_governance.sql)、[自动任务](../../server/migrations/0040_agent_automations.sql)、[工具绑定修订](../../server/migrations/0047_tool_binding_revisions.sql)、[MCP 治理](../../server/migrations/0053_mcp_connector_governance.sql)。
 - [PF-01 Task 与外部操作基础](../../server/migrations/0050_task_operation_foundation.sql)、[无 Session 执行与 Task Artifact](../../server/migrations/0051_session_neutral_task_execution.sql)、[累计预算](../../server/migrations/0052_task_cumulative_budgets.sql)。

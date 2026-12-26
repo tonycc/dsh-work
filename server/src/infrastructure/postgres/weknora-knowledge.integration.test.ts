@@ -681,6 +681,9 @@ test('群聊 @Agent 检索群里的知识库：检索词不带 @，不沿用别�
   assert.ok(found.manifest.tools.some(tool => tool.id === 'knowledge_search'))
   assert.equal((searches()[0]!.body as { query: string }).query, '安全库存怎么算？')
   assert.deepEqual(searchedBases(), [['kb-ext-supply']])
+  double.reset()
+  await askInGroup(ws, '@群助手 安全库存怎么算？')
+  assert.equal((searches()[0]!.body as { query: string }).query, '安全库存怎么算？', '群里其他 Agent 的 @ 也去掉')
 
   double.reset()
   double.chunks = []
