@@ -24,7 +24,7 @@ const SKILL_FIELDS = new Set(['id', 'name', 'description', 'version', 'instructi
 const SKILL_FILE_FIELDS = new Set(['path', 'content', 'sha256', 'size'])
 const HISTORY_FIELDS = new Set(['role', 'sender', 'sent_at', 'content'])
 const QUOTED_MESSAGE_FIELDS = new Set(['role', 'sender', 'sent_at', 'content', 'truncated'])
-const GROUP_CONTEXT_FIELDS = new Set(['name', 'asker', 'members', 'agents', 'self'])
+const GROUP_CONTEXT_FIELDS = new Set(['name', 'asker', 'members', 'agents', 'self', 'answered_by'])
 const PROJECT_BRIEF_FIELDS = new Set(['version_id', 'version_no', 'content', 'content_sha256', 'due_date'])
 
 function isUtcTimestamp(value: unknown): boolean {
@@ -221,6 +221,11 @@ export function compileRuntimeManifest(input: RuntimeManifest): CompiledRuntimeM
         || !isName(quoted.content) || quoted.content.length > quotedMessageMaxChars
         || (quoted.truncated !== undefined && quoted.truncated !== true))) throw new TypeError('quoted_message is invalid')
   }
+  const unavailableFiles = input.input.unavailable_files
+  if (unavailableFiles !== undefined) {
+    if (!input.group_context) throw new TypeError('unavailable_files requires group_context')
+    if (!Array.isArray(unavailableFiles) || !unavailableFiles.length || !unavailableFiles.every(isName)) throw new TypeError('unavailable_files is invalid')
+  }
   const summary = input.input.conversation_summary
   if (summary !== undefined) {
     if (typeof summary.content !== 'string' || !summary.content.trim() || summary.content.length > 8_000
@@ -360,6 +365,7 @@ export function compileRuntimeManifest(input: RuntimeManifest): CompiledRuntimeM
     const group = input.group_context
     if (!group || typeof group !== 'object' || Object.keys(group).some(key => !GROUP_CONTEXT_FIELDS.has(key))
       || !isName(group.name) || !isName(group.asker) || !isName(group.self)
+      || (group.answered_by !== undefined && !isName(group.answered_by))
       || !Array.isArray(group.members) || !group.members.every(isName)
       || !Array.isArray(group.agents) || !group.agents.every(isName)) throw new TypeError('group_context is invalid')
   }

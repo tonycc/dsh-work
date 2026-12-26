@@ -730,7 +730,8 @@ async function start() {
   const projects = new PostgresProjectService(database, workspaceAgentMembers)
   runtimePorts.provide('projectTaskTools', new ProjectTaskTools(projects, database))
   conversations.setRecommendationReader(runtimePorts.provide('agentRecommendations', new AgentRecommendationService(database, agents, authorization)))
-  conversations.setUserQuestionReader(runtimePorts.provide('userQuestions', new AgentUserQuestionService(database)))
+  const agentQuestions = runtimePorts.provide('userQuestions', new AgentUserQuestionService(database))
+  conversations.setUserQuestionReader(agentQuestions)
   conversations.setPlanReader(runtimePorts.provide('plans', new AgentPlanService(database)))
   // MCP 员工个人授权：用户中心“已连接的应用”与回答下方的跳过列表。
   const mcpUserConnections = new PostgresMcpUserConnectionService(database, userId => listAgentMcpUsage(database, userId), credentialSecrets, operations, {}, mcpOAuth)
@@ -754,6 +755,7 @@ async function start() {
     // TW-10：团队会话 @Agent 触发经成员关联解析固定版本。
     {
       agentMembers: workspaceAgentMembers,
+      agentQuestions,
       automationMaxConcurrent: () => platformSettings.get('automation.max_concurrent'),
       automationStatusLookup: runId => automationRepository.automationStatusForRun(runId),
       // 领取后、恢复前与每次工具调用时复核 MCP 连接仍有效。
@@ -919,7 +921,7 @@ async function start() {
   purgeNotifications()
   notificationRetentionSweep = setInterval(purgeNotifications, 24 * 60 * 60 * 1000)
   notificationRetentionSweep.unref()
-  registerWorkspaceTimelineRoutes(router, new PostgresWorkspaceTimelineService(database, new PostgresWorkspaceService(database)), authorization)
+  registerWorkspaceTimelineRoutes(router, new PostgresWorkspaceTimelineService(database, new PostgresWorkspaceService(database), agentQuestions), authorization)
   registerWorkspaceUsageRoutes(router, workspaceUsage, authorization)
   registerWorkspaceAgentMemberRoutes(router, workspaceAgentMembers, authorization)
   registerProjectRoutes(router, projects, authorization)

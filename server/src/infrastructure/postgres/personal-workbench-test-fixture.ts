@@ -27,6 +27,7 @@ import { PostgresWorkspaceTimelineService } from '../../modules/workbench/applic
 import { PostgresConversationTargetService } from '../../modules/workbench/application/postgres-conversation-target-service.ts'
 import { Router, envelope, requireRequestIdentity } from '../../http/router.ts'
 import { AgentRecommendationService } from '../../modules/agent/agent-recommendation-service.ts'
+import { AgentUserQuestionService } from '../../modules/agent/agent-user-question-service.ts'
 import { registerConversationRoutes } from '../../http/workbench/conversation-routes.ts'
 import { registerConversationDeletionRoutes } from '../../http/workbench/conversation-deletion-routes.ts'
 import { PostgresConversationDeletionService } from '../../modules/workbench/application/postgres-conversation-deletion-service.ts'
@@ -83,6 +84,8 @@ export async function personalWorkbenchFixture(prefix: string, options: {
   const agents = new PostgresAgentService(db.client)
   const recommendations = new AgentRecommendationService(db.client, agents, auth)
   conversations.setRecommendationReader(recommendations)
+  const agentQuestions = new AgentUserQuestionService(db.client)
+  conversations.setUserQuestionReader(agentQuestions)
   // SKC-01：Skill 草稿按真实包规则保存在本次夹具的临时目录中；合成运行经服务登记草稿。
   const skillSubmissions = new SkillSubmissionService({
     database: db.client, skills: new PostgresSkillService(db.client), authorization: auth,
@@ -109,6 +112,7 @@ export async function personalWorkbenchFixture(prefix: string, options: {
       automationMaxConcurrent: options.automationMaxConcurrent,
       automationStatusLookup: runId => automationRepository.automationStatusForRun(runId),
       agentMembers: workspaceAgentMembers,
+      agentQuestions,
       tasks: new PostgresTaskRepository(db.client),
       projectTasks: projects,
       inputPolicy,
@@ -129,8 +133,13 @@ export async function personalWorkbenchFixture(prefix: string, options: {
   )
   const router = new Router({ authenticateApi: async (request, audience) => {
     const identity = await testApiAuthenticator(request, audience)
-    const user = request.headers['x-test-user-id']
-    return user ? { ...identity, userId: String(user) } : identity
+    const header = request.headers['x-test-user-id']
+    if (!header) return identity
+    // 页面里的登录人与接口身份一致：群聊按登录人区分本人与他人。
+    const userId = String(header)
+    const [user] = await db.client<{ name: string }[]>`select display_name as name from users where tenant_id = ${testTenant} and id = ${userId}`
+    const name = user?.name ?? identity.profile.name
+    return { ...identity, userId, profile: { ...identity.profile, id: userId, name, avatarText: name.slice(0, 1) } }
   } })
   registerConversationRoutes(router, conversations, orchestration, runs, agents, auth)
   // 对话删除（CD-S1）：按轮删除、删除 AI 同事全部对话、群组从本人列表移除。
@@ -160,7 +169,7 @@ export async function personalWorkbenchFixture(prefix: string, options: {
     registerWorkspaceLifecycleRoutes(router, lifecycle, auth)
     registerWorkspaceActivityRoutes(router, activity, auth)
     registerWorkspaceUsageRoutes(router, usage, auth)
-    registerWorkspaceTimelineRoutes(router, new PostgresWorkspaceTimelineService(db.client, workspaceService), auth)
+    registerWorkspaceTimelineRoutes(router, new PostgresWorkspaceTimelineService(db.client, workspaceService, agentQuestions), auth)
     projectResources = { workspaceAgentMembers, projects, workspaceMembers, lifecycle, activity, usage }
   }
   if (options.browser) {

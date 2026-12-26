@@ -107,7 +107,7 @@ flowchart LR
 
 | 表 | 作用 | 关键不变量 |
 | --- | --- | --- |
-| `sessions`、`messages` | 产品会话与消息 | 必须归属空间；个人会话锁定 Agent Version，团队会话按消息绑定 Agent 成员；产品 Session 不等于 DSH Session；`messages.reply_to_message_id`（迁移 0192）只存被回复消息的 ID，原文在显示与派发时读取 |
+| `sessions`、`messages` | 产品会话与消息 | 必须归属空间；个人会话锁定 Agent Version，团队会话按消息绑定 Agent 成员；产品 Session 不等于 DSH Session；`messages.merged`（迁移 0193）标记在提问卡片上作答的内容，时间线不单独显示；`messages.reply_to_message_id`（迁移 0192）只存被回复消息的 ID，原文在显示与派发时读取 |
 | `session_summaries` | 长对话中段的摘要（EX-02） | 覆盖首条消息之后、到 `covered_through` 为止的消息；每个会话最多一条 pending；由无 Session 的 `session-summary` 运行生成，成功后不可修改，较新的摘要取代旧的 |
 | `tasks` | 一次业务请求 | 按来源类型和关联键幂等受理；API/event 请求摘要不可漂移；可选关联 Session |
 | `task_operations` | Task 的外部动作与回执 | 按 Task + 操作键唯一，参数摘要不可漂移；效果未知必须查询后收敛 |
@@ -141,7 +141,7 @@ flowchart LR
 | `skill_submissions`、`skill_submission_versions` | 员工 Skill 提交与其不可变版本（功能规则 5.6，迁移 `0108`） | 提交归属提交员工，来源字段第一期只有“对话创建”（`conversation`，须带会话）；同一会话同名草稿归为一个提交（部分唯一索引）。状态 draft / pending / approved / rejected；`skill_id` 指向审核试运行时存下的 Skill（通过前不进入 Skill 列表、`installation_key` 为空，通过时写入），`reviewed_version_id` 为审核结论针对的版本（迁移 `0109`）。版本的 `skill_version_id` 为管理员开始试运行时存下的 Skill 待发布版本（一对一；`skill_installations.channel` 新增 `submission`）。版本只保存 Skill 文件夹引用与文件索引（`artifact`）、包摘要、兼容性与脚本数，并记录保存它的 Run 与 Attempt，会话详情据此挂草稿卡片。`agent_spec.capabilities.skillCreation` 为“可创建 Skill”开关 |
 | `agent_recommendations` | Attempt 内推荐的 AI 同事（功能规则 2.4） | 关联 Run、Attempt、发起员工与被推荐的 Agent；只保存位置、限长的推荐理由与可选的“发给该同事的问题”（`suggested_prompt`，用于预填），名称与说明读取时取当前启用版本；会话详情只显示各 Run 当前 Attempt 的记录，同一 Attempt 再次推荐整组替换 |
 | `agent_plans` | Attempt 内向员工提出的执行计划（功能规则 2.6） | 关联 Run、Attempt、员工与 Agent 版本；`summary` 为一句概述，`steps` 为 2～10 个步骤（标题与可选说明）；只给员工本人看，会话详情只显示各 Run 当前 Attempt 的记录，同一 Attempt 再次提出整份替换；确认或修改意见作为下一条消息发出，不在此表保存 |
-| `agent_user_questions` | Attempt 内向员工提出的问题（功能规则 2.5） | 关联 Run、Attempt、被提问的员工与 Agent 版本；`questions` 为 1～3 个问题（问题、可选标题、选项与是否多选）；只给被提问的员工看，会话详情只显示各 Run 当前 Attempt 的记录，同一 Attempt 再次提问整组替换；回答作为下一条消息发出，不在此表保存 |
+| `agent_user_questions` | Attempt 内向员工提出的问题（功能规则 2.5） | 关联 Run、Attempt、被提问的员工与 Agent 版本；`questions` 为 1～3 个问题（问题、可选标题、选项与是否多选）；只显示各 Run 当前 Attempt 的记录，同一 Attempt 再次提问整组替换。个人对话只给被提问的员工看，回答作为下一条消息发出，不在此表保存；群聊全体成员可见，受理的回答记在 `answer`、`answered_by_user_id`、`answered_at`、`answer_run_id`（迁移 0193，四列同时有值或同时为空），所指执行没有 Attempt 就已失败或取消时按未受理处理 |
 | `skill_release_records` | 发布、启用、停用、回滚记录 | 只追加 |
 | `skill_test_runs` | 早期的测试记录 | 只保留历史 |
 
@@ -260,6 +260,7 @@ Run 和 Attempt 的普通状态转换不能从终态回退。只有失败或取�
 - [对话删除](../../server/migrations/0190_chat_delete.sql)：消息与 Run 的逻辑删除标记、会话历史修订号（摘要按它失效）、群组从本人对话列表移除；0189 留给全局规则方案。
 - [定时任务自动暂停](../../server/migrations/0191_automation_auto_pause.sql)：连续被拒次数与自动暂停原因。
 - [群聊回复与执行通知](../../server/migrations/0192_group_reply_notifications.sql)：消息引用、原提问者、三类群聊执行通知。
+- [群里提问与代答](../../server/migrations/0193_group_agent_questions.sql)：提问受理的回答、回答人与对应执行，并入卡片的消息标记。
 - [删除 AI Hub 登录](../../server/migrations/0129_remove_ai_hub_login.sql)：删除 0014～0020、0042 建立的 OIDC 事务、初始管理员认领与目录同步表及会话令牌列。
 - [Agent 发布治理](../../server/migrations/0039_agent_release_governance.sql)、[自动任务](../../server/migrations/0040_agent_automations.sql)、[工具绑定修订](../../server/migrations/0047_tool_binding_revisions.sql)、[MCP 治理](../../server/migrations/0053_mcp_connector_governance.sql)。
 - [PF-01 Task 与外部操作基础](../../server/migrations/0050_task_operation_foundation.sql)、[无 Session 执行与 Task Artifact](../../server/migrations/0051_session_neutral_task_execution.sql)、[累计预算](../../server/migrations/0052_task_cumulative_budgets.sql)。

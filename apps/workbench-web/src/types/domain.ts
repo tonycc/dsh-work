@@ -200,6 +200,22 @@ export interface AgentUserQuestion {
   questions: AgentUserQuestionItem[]
 }
 
+/** 群聊提问卡片上对一个问题的作答（GC-S3）；没有补充说明时 `note` 为空字符串。 */
+export interface QuestionResponse {
+  id: string
+  selected: string[]
+  note: string
+}
+
+/** 群聊里的提问卡片（GC-S3）：全体成员可见，只受理第一份回答。 */
+export interface GroupQuestion extends AgentUserQuestion {
+  /** 原提问者，不一定是那次执行的发起人。 */
+  askedUserId: string
+  askedUserName: string
+  /** `text`：原提问者直接回复这条提问时的正文开头；在卡片上作答时为 null。 */
+  answer: { userId: string; userName: string; responses: QuestionResponse[]; text: string | null } | null
+}
+
 /** 计划卡片（功能规则 2.6）：挂在该 Run 最后一条回复下，员工确认或提出修改意见后作为下一条消息发出。 */
 export interface AgentPlan {
   id: string
@@ -961,12 +977,17 @@ export type WorkspaceTimelineItem =
       agentMemberId?: string | null
       /** GC-S2：Agent 回复那次执行用的附件；回复它时带上。 */
       files?: Array<{ id: string; name: string }> | null
+      /** GC-S3：这次执行向原提问者提出的问题，挂在最后一条回复上。 */
+      userQuestion?: GroupQuestion
     }
   | {
       kind: 'run'; id: string; at: string; sessionId: string; sessionTitle: string; runId: string
       status: string; requesterName: string; agentName: string | null; stoppedByName: string | null
       /** GC-S2：这次执行所答的问题。 */
       question?: TimelineMessageQuote | null
+      /** GC-S3：提问后没有写回复的执行带提问卡片与对应的 Agent 成员。 */
+      userQuestion?: GroupQuestion
+      agentMemberId?: string | null
     }
   | {
       kind: 'task'; id: string; at: string

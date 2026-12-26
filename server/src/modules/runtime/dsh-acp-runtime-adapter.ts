@@ -259,7 +259,7 @@ export interface DshAcpRuntimeAdapterConfiguration {
     manifest: RuntimeManifest,
     signal: AbortSignal,
   ) => Promise<unknown>
-  /** 功能规则 2.5：Agent 向员工提问，只在员工个人对话中装配；只登记问题，回答作为下一条消息。 */
+  /** 功能规则 2.5：Agent 向员工提问，只在个人对话与群聊讨论中由员工发起的运行装配；只登记问题，回答由新的运行接着处理。 */
   askUserTool?: (
     input: Record<string, unknown>,
     manifest: RuntimeManifest,

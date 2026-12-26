@@ -19,19 +19,21 @@ import type {
 } from '../authorization/postgres-authorization-service.ts'
 import { authorizationDenied, requestInvalid } from '../../domain/authorization-errors.ts'
 import type { PostgresWorkspaceAgentMemberService } from '../workbench/application/postgres-workspace-agent-member-service.ts'
+import { notifyRunEvent } from './run-event-notifier.ts'
 import type { RunRepository } from './run-repository.ts'
 import type { JsonObject, RunRecord } from './run-types.ts'
 import type { TaskRepository } from '../task/task-repository.ts'
 import type { TaskSourceType } from '../task/task-types.ts'
 import { normalizeTaskBudget, type TaskBudgetInput } from '../task/task-budget-types.ts'
-import { accessDenied, invalidRequest, stateConflict } from '../../domain/request-errors.ts'
+import { accessDenied, invalidRequest, notFound, stateConflict } from '../../domain/request-errors.ts'
 import { AdminRunEntry } from './orchestration/admin-run-entry.ts'
 import { AttemptBudget } from './orchestration/attempt-budget.ts'
 import { AttemptDispatcher } from './orchestration/attempt-dispatcher.ts'
 import { AttemptScheduler } from './orchestration/attempt-scheduler.ts'
 import { BackgroundRunEntry } from './orchestration/background-run-entry.ts'
 import { withContinuationOutputs } from './orchestration/continuation.ts'
-import { buildConversationContext } from '../../domain/conversation-context.ts'
+import { buildConversationContext, headOf } from '../../domain/conversation-context.ts'
+import { answerNoteMaxChars } from '../../domain/user-question-answer.ts'
 import type { ClientTerminal } from '../../domain/usage-analytics.ts'
 import { SessionSummaryEntry } from './orchestration/session-summary-entry.ts'
 import { ExecutionAuthorizationGate } from './orchestration/execution-authorization-gate.ts'
@@ -43,6 +45,7 @@ import {
   type PersistentWaitPort,
   type ExecutionToolCheckPort,
 } from './orchestration/orchestration-dependencies.ts'
+import { QuestionAnswerEntry } from './orchestration/question-answer-entry.ts'
 import { ReleaseTrialEntry } from './orchestration/release-trial-entry.ts'
 import { TASK_THREAD_BUSY } from '../workbench/application/postgres-project-service.ts'
 import { RunCancellation } from './orchestration/run-cancellation.ts'
@@ -63,6 +66,7 @@ export class RunOrchestrationService {
   private readonly admin: AdminRunEntry
   private readonly trials: ReleaseTrialEntry
   private readonly background: BackgroundRunEntry
+  private readonly questionAnswers: QuestionAnswerEntry
 
   constructor(
     runs: RunRepository,
@@ -100,6 +104,8 @@ export class RunOrchestrationService {
       /** 模型网关计量（MR-S3）；未接线时用量沿用会话日志或估算。 */
       modelUsage?: OrchestrationDependencies['modelUsage']
       inputPolicy?: OrchestrationDependencies['inputPolicy']
+      /** GC-S3：群里的提问与回答。 */
+      agentQuestions?: OrchestrationDependencies['agentQuestions']
     },
   ) {
     const automationLimit = options?.automationMaxConcurrent ?? 2
@@ -116,6 +122,7 @@ export class RunOrchestrationService {
       builtinSkills: options?.builtinSkills,
       modelUsage: options?.modelUsage,
       inputPolicy: options?.inputPolicy,
+      agentQuestions: options?.agentQuestions,
     }
     const budget = new AttemptBudget(this.deps)
     const events = new RunEventRecorder(this.deps, budget)
@@ -126,6 +133,7 @@ export class RunOrchestrationService {
     this.admin = new AdminRunEntry(this.deps, this.dispatcher, this.scheduler, budget, this.cancellation)
     this.trials = new ReleaseTrialEntry(this.deps, this.dispatcher, this.cancellation)
     this.background = new BackgroundRunEntry(this.deps, this.dispatcher)
+    this.questionAnswers = new QuestionAnswerEntry(this.deps, this.dispatcher)
     this.deps.sessionSummaries = new SessionSummaryEntry(this.deps, this.dispatcher, budget)
   }
 
@@ -366,6 +374,7 @@ export class RunOrchestrationService {
     const session = await this.requireSessionAccess(input.sessionId, input.userId, 'write')
     if (replyToMessageId) await this.requireQuotable(session, replyToMessageId)
     let agentVersionId = session.agentVersionId
+    let answeredQuestionId: string | null = null
     let taskThread = false
     if (session.workspaceType === 'team') {
       // 项目空间 S1：任务线程固定承接 Agent，回复无需 @；同一时间只允许一个执行。
@@ -389,9 +398,14 @@ export class RunOrchestrationService {
       if (!workspaceAgentMemberId || !this.deps.agentMembers) {
         throw requestInvalid('团队空间对话必须通过 @Agent 成员发起执行')
       }
-      agentVersionId = (
-        await this.deps.agentMembers.requireAvailableAgentMemberVersion(session.workspaceId, workspaceAgentMemberId)
-      ).agentVersionId
+      const member = await this.deps.agentMembers.requireAvailableAgentMemberVersion(session.workspaceId, workspaceAgentMemberId)
+      agentVersionId = member.agentVersionId
+      // 原提问者直接“回复”还没有回答的提问，也算回答（GC-S3）；其他人的回复是普通消息，卡片仍等原提问者。
+      if (replyToMessageId) {
+        answeredQuestionId = await this.deps.agentQuestions?.findOpenByReply({
+          messageId: replyToMessageId, userId: input.userId, agentId: member.agentId,
+        }) ?? null
+      }
     }
     if (!agentVersionId) throw requestInvalid('Session 未绑定 Agent，无法发起执行')
     // 已受理的请求重放时交给 createRun 返回原 Run：原文当时已通过预检，词表或路由后来变了也不改判。
@@ -446,7 +460,7 @@ export class RunOrchestrationService {
           carriedFileIds,
         })
       : []
-    const run = await this.deps.runs.createRun({
+    const newRun = {
       tenantId,
       sessionId: session.id,
       requestedBy: input.userId,
@@ -454,22 +468,30 @@ export class RunOrchestrationService {
       taskBudget: input.cumulativeBudget,
       ...(taskThread ? { requireIdleSession: { conflictMessage: TASK_THREAD_BUSY } } : {}),
       ...(input.clientTerminal && !input.scheduled ? { clientTerminal: input.clientTerminal } : {}),
-    })
+    }
+    const answering = answeredQuestionId && await this.deps.agentQuestions!.accept(
+      { questionId: answeredQuestionId, userId: input.userId, answer: { text: headOf(prompt, answerNoteMaxChars) } },
+      transaction => this.deps.runs.createRun(newRun, transaction),
+    )
+    if (answering) notifyRunEvent(answering.id)
+    // 检查期间已被别人回答：照常作为普通回复执行。
+    const run = answering || await this.deps.runs.createRun(newRun)
     // 重放同一请求时，原请求可能仍在后台检索知识、尚未创建 Attempt（审核报告 2.4.4）：直接返回，不再派发第二次。
     if (run.currentAttemptId || run.status !== 'queued' || this.dispatcher.isDispatchingInBackground(run.id)) return run
-    // 项目空间 S4：任务对话的第一次执行让待办的 Agent 任务进入进行中。
-    if (taskThread) await this.deps.projectTasks?.noteTaskRunStarted?.(session.id)
-    await this.deps.conversations.appendMessage({
-      sessionId: session.id,
-      runId: run.id,
-      role: 'user',
-      content: prompt,
-      senderUserId: input.userId,
-      messageId: `message-user-${run.id}`,
-      replyToMessageId,
-      ...(session.workspaceType === 'team' ? { mentionedUserIds } : {}),
-    })
+    // 写消息也算在内：失败时执行记为失败，不留在排队；这份回复受理了提问的，卡片随之恢复可答（GC-S3）。
     await this.dispatcher.failUndispatchedRun(run, async () => {
+      // 项目空间 S4：任务对话的第一次执行让待办的 Agent 任务进入进行中。
+      if (taskThread) await this.deps.projectTasks?.noteTaskRunStarted?.(session.id)
+      await this.deps.conversations.appendMessage({
+        sessionId: session.id,
+        runId: run.id,
+        role: 'user',
+        content: prompt,
+        senderUserId: input.userId,
+        messageId: `message-user-${run.id}`,
+        replyToMessageId,
+        ...(session.workspaceType === 'team' ? { mentionedUserIds } : {}),
+      })
       const context = await this.conversationContext(session.id, run.id)
       await this.dispatcher.dispatch(run, {
         prompt,
@@ -495,6 +517,26 @@ export class RunOrchestrationService {
     const accepted = await this.deps.runs.getRun(tenantId, run.id)
     // 本次请求新受理的 Run（不是幂等重放）：调用方据此知道它还没有任何结果证据。
     return accepted ? { ...accepted, justAccepted: true as const } : accepted
+  }
+
+  /**
+   * GC-S3：在群里的提问卡片上作答，原提问者或代答的成员都走这里。已有回答时返回那份回答，不再执行；
+   * 使用权限、数据防护和 Runtime 都通过后才受理。
+   */
+  async answerAgentQuestion(input: {
+    userId: string
+    workspaceId: string
+    questionId: string
+    responses: unknown
+    mentionedUserIds?: unknown
+    authorizationContext?: SessionAuthorizationContext
+    clientTerminal?: ClientTerminal
+  }) {
+    const mentionedUserIds = assertMentionedUserIds(input.mentionedUserIds)
+    const question = await this.deps.agentQuestions?.findForGroup(input.questionId)
+    if (!question || question.workspaceId !== input.workspaceId) throw notFound('提问不存在或已不可用')
+    const session = await this.requireSessionAccess(question.sessionId, input.userId, 'write')
+    return this.questionAnswers.answer(question, session, { ...input, mentionedUserIds }, runId => this.conversationContext(session.id, runId))
   }
 
   /** PF-01 entry for API/event work that has no product-conversation semantics. */
@@ -717,9 +759,13 @@ export class RunOrchestrationService {
     const prompt = question.content
     // 原提问者与引用从来源带过来：别人多次重试后，“我”仍指最初提问的人，通知也仍发给对方（GC-S2）。
     const origin = await this.deps.conversations.getRunOrigin(run.id)
-    // “我”仍指原来提问的人，不是点重试的人；多次重试沿用上次执行固定的发问人（GC-S1）。
+    // “我”仍指原来提问的人，不是点重试的人；多次重试沿用上次执行固定的发问人（GC-S1），缺少的附件同样带过去（GC-S3）。
+    const lastManifest = lastAttempt?.manifest as RuntimeManifest | undefined
     const groupConversation = workspaceType === 'team'
-      ? { groupConversation: { askerUserId: origin.askerId, asker: (lastAttempt?.manifest as RuntimeManifest | undefined)?.group_context?.asker } }
+      ? {
+          groupConversation: { askerUserId: origin.askerId, asker: lastManifest?.group_context?.asker },
+          unavailableFiles: lastManifest?.input.unavailable_files,
+        }
       : {}
     // 输入文件固定到已校验的来源 Attempt，而不是可变 current 指针（评审中2）。
     const fileIds = this.deps.content ? await this.deps.content.getRunInputFileIds(run.id, run.currentAttemptId) : []
@@ -744,15 +790,16 @@ export class RunOrchestrationService {
       if (retried.currentAttemptId || retried.status !== 'queued') return retried
       await this.dispatcher.failUndispatchedRun(retried, async () => {
         // 新 Run 的用户消息：成果归因、getRunQuestion 与共享线程展示都依赖它；
-        // 发送者是本次操作者，不是原 Run 发起人。
+        // 发送者是本次操作者，不是原 Run 发起人。提问卡片上的回答仍并入卡片、仍是原来作答的人说的（GC-S3）。
         await this.deps.conversations.appendMessage({
           sessionId: session.id,
           runId: retried.id,
           role: 'user',
           content: prompt,
-          senderUserId: userId,
+          senderUserId: origin.answererId ?? userId,
           messageId: `message-user-${retried.id}`,
           replyToMessageId: origin.replyToMessageId,
+          merged: origin.answererId !== null,
         })
         const context = await this.conversationContext(session.id, retried.id)
         await this.dispatcher.dispatch(retried, {

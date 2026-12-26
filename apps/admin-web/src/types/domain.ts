@@ -325,7 +325,7 @@ export interface BuiltinTool {
   source: 'dsh' | 'platform'
   effect: 'read' | 'write'
   risk: 'low' | 'medium'
-  assembly: 'always' | 'agent-opt-in' | 'runtime' | 'purpose' | 'workspace' | 'execution-container' | 'personal-conversation'
+  assembly: 'always' | 'agent-opt-in' | 'runtime' | 'purpose' | 'workspace' | 'execution-container' | 'personal-conversation' | 'employee-conversation'
   constraints: string[]
 }
 

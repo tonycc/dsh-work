@@ -569,6 +569,27 @@ export interface AgentUserQuestionView {
   questions: AgentUserQuestionItem[]
 }
 
+/** 对一个问题的作答（GC-S3）：选中的选项与补充说明，没有补充说明时 `note` 为空字符串。 */
+export interface UserQuestionResponse {
+  id: string
+  selected: string[]
+  note: string
+}
+
+/** 群聊中的提问卡片（GC-S3）：全体成员可见；`answer` 是已受理的那一份回答。 */
+export interface GroupQuestionView extends AgentUserQuestionView {
+  /** 原提问者：最初问这件事的人，不一定是那次执行的发起人。 */
+  askedUserId: string
+  askedUserName: string
+  answer: {
+    userId: string
+    userName: string
+    responses: UserQuestionResponse[]
+    /** 原提问者直接“回复”这条提问时的正文开头；在卡片上作答时为 null。 */
+    text: string | null
+  } | null
+}
+
 /** 执行计划中的一步（功能规则 2.6）。 */
 export interface AgentPlanStep {
   title: string

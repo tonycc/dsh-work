@@ -1,5 +1,5 @@
 /**
- * P1 项目空间浏览器夹具（PS-E2E-00/03/04/07/08、TW-E2E-10/11、MODE-E2E-09/10/13/16/17）。
+ * P1 项目空间浏览器夹具（PS-E2E-00/03/04/07/08、TW-E2E-10/11、MODE-E2E-09/10/13/16/17/22/23）。
  *
  * 专用可丢弃 PostgreSQL + 真实 HTTP API；Runtime 是确定性合成实现，
  * 不连接模型、MCP 或真实 DSH，不证明真实模型质量。
@@ -10,6 +10,8 @@ import { envelope } from '../../server/src/http/router.ts'
 import { personalWorkbenchFixture, testTenant } from '../../server/src/infrastructure/postgres/personal-workbench-test-fixture.ts'
 import { PersonalBrowserRuntime } from '../../server/src/infrastructure/postgres/personal-browser-runtime.ts'
 import { publishDraftWithSealedTrial } from '../../server/src/infrastructure/postgres/test-release-fixture.ts'
+import { AgentUserQuestionService } from '../../server/src/modules/agent/agent-user-question-service.ts'
+import { approveAgentCapabilities } from '../../server/src/testing/capability-fixture.ts'
 import { ProjectTaskTools } from '../../server/src/modules/workbench/application/project-task-tools.ts'
 
 const port = Number(process.env.DSH_WORK_SERVER_PORT ?? 4394)
@@ -43,6 +45,17 @@ runtime.hooks.markTaskDone = async manifest => {
   if (!manifest.tools.some(tool => tool.id === 'project_task_mark_done')) throw new Error('本次执行没有装配 project_task_mark_done')
   await new ProjectTaskTools(fixture.projects!, fixture.db.client)
     .markDone({ completionNote: 'P1 合成：任务要求的内容已全部交付' }, manifest, new AbortController().signal)
+}
+
+// GC-S3：带 `P1-提问` 的执行经提问服务登记两个问题（合成 Runtime，非真实 DSH）；没有装配 ask_user 时抛错，执行按失败收尾。
+runtime.hooks.askUser = async manifest => {
+  if (!manifest.tools.some(tool => tool.id === 'ask_user')) throw new Error('本次执行没有装配 ask_user')
+  await new AgentUserQuestionService(fixture.db.client).ask(manifest, {
+    questions: [
+      { id: 'period', question: '要统计哪个时间范围？', options: [{ label: '本月（推荐）' }, { label: '本季度', description: '按自然季度' }] },
+      { id: 'regions', question: '包括哪些区域？', options: [{ label: '华东' }, { label: '华南' }, { label: '华北' }], multiSelect: true },
+    ],
+  })
 }
 
 const { db, content, agents } = fixture
@@ -98,6 +111,7 @@ const created = await agents.createAgent({  id: 'agent-ps-p1',
   department: 'platform',
   welcomeMessage: '我可以整理任务进展。',
   examplePrompts: ['总结当前任务进展'],
+  askUserEnabled: true,
   systemPrompt: '你是项目空间助手，只依据任务线程内容作答。',
   workInstructions: '',
   maxOutputBytes: 65536,
@@ -111,6 +125,7 @@ const created = await agents.createAgent({  id: 'agent-ps-p1',
   executionRoleIds: [],
   executionDataScopes: [],
 })
+await approveAgentCapabilities(database, created.agent.id)
 await publishDraftWithSealedTrial(database, agents, created.agent.id, 'U00008')
 const agentMember = await workspaceAgentMembers.addAgentMember(
   workspace.id, created.agent.id, 'U00001', ['role-employee'],

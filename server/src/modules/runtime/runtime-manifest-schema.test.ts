@@ -617,6 +617,26 @@ describe('Runtime Manifest Schema / compiler boundary', () => {
     assert.throws(() => compileRuntimeManifest(personal as RuntimeManifest), /quoted_message requires group_context/)
   })
 
+  it('GC-S3 answered_by 是一个名称；unavailable_files 是非空的文件名列表，只随群组出现', () => {
+    const group = { name: '华东到货跟踪', asker: '林岚', members: ['林岚', '周启明'], agents: ['采购助手'], self: '采购助手' }
+    const withAnswer = (answeredBy: unknown, files?: unknown) => {
+      const manifest = baseManifest()
+      return {
+        ...manifest, group_context: { ...group, answered_by: answeredBy },
+        input: { ...manifest.input, ...(files === undefined ? {} : { unavailable_files: files }) },
+      } as unknown as RuntimeManifest
+    }
+    assertBothAccept(withAnswer('周启明'), 'answered by a colleague')
+    assertBothAccept(withAnswer('周启明', ['报价.pdf']), 'unavailable files')
+    assertBothReject(withAnswer(' '), /group_context/, 'blank answerer')
+    assertBothReject(withAnswer(1), /group_context/, 'answerer is not a name')
+    assertBothReject(withAnswer('周启明', []), /unavailable_files/, 'empty list')
+    assertBothReject(withAnswer('周启明', ['报价.pdf', ' ']), /unavailable_files/, 'blank file name')
+    assertBothReject(withAnswer('周启明', '报价.pdf'), /unavailable_files/, 'not a list')
+    const { group_context: _group, ...personal } = withAnswer('周启明', ['报价.pdf'])
+    assert.throws(() => compileRuntimeManifest(personal as RuntimeManifest), /unavailable_files requires group_context/)
+  })
+
   it('project_task_thread 只接受 true', () => {
     assertBothAccept({ ...baseManifest(), project_task_thread: true }, 'project task thread')
     assertBothReject({ ...baseManifest(), project_task_thread: false } as unknown as RuntimeManifest, /project_task_thread/, 'false marker')

@@ -2,7 +2,7 @@ import { tenantId } from '../../../domain/tenant.ts'
 import { extname } from 'node:path'
 
 import type { DatabaseClient } from '../../../infrastructure/postgres/database.ts'
-import type { ObjectStorage } from '../../../domain/object-storage.ts'
+import { ObjectNotFoundError, type ObjectStorage } from '../../../domain/object-storage.ts'
 import type { PostgresAuthorizationService } from '../../authorization/postgres-authorization-service.ts'
 import { authorizationDenied, isAuthorizationDenial, requestInvalid } from '../../../domain/authorization-errors.ts'
 import { invalidRequest } from '../../../domain/request-errors.ts'
@@ -191,6 +191,11 @@ export class RuntimeInputFiles {
      * 失败即拒绝。
      */
     carriedFileIds?: string[]
+    /**
+     * GC-S3：`fileIds` 取自提问那次执行，回答的人不能换掉附件；已移除、不再可用或存储里已没有解析文本的跳过，
+     * 由调用方告诉 Agent 缺了哪份。其他读取错误照常抛出。
+     */
+    skipUnavailable?: boolean
   }): Promise<PreparedRuntimeFile[]> {
     const fileIds = [...new Set(input.fileIds.map(id => id.trim()).filter(Boolean))]
     if (fileIds.length > maxRuntimeFiles) throw invalidRequest('每次 Run 最多分析 5 个文件')
@@ -198,7 +203,16 @@ export class RuntimeInputFiles {
     let totalBytes = 0
     for (const [index, fileId] of fileIds.entries()) {
       const row = await this.resolveRuntimeFile({ sessionId: input.sessionId, fileId, userId: input.userId })
-      const file = await this.toPreparedRuntimeFile(row, index)
+        .catch((error: unknown) => {
+          if (input.skipUnavailable && isAuthorizationDenial(error)) return null
+          throw error
+        })
+      if (!row) continue
+      const file = await this.toPreparedRuntimeFile(row, index).catch((error: unknown) => {
+        if (input.skipUnavailable && error instanceof ObjectNotFoundError) return null
+        throw error
+      })
+      if (!file) continue
       totalBytes += file.textBytes
       if (totalBytes > maxRuntimeTextBytes) throw invalidRequest('本次 Run 的文件解析文本合计超过 1 MB，请减少或拆分文件')
       prepared.push(file.prepared)
@@ -311,6 +325,20 @@ export class RuntimeInputFiles {
        order by min(rif.created_at), rif.file_id
     `
     return rows.map(row => row.fileId)
+  }
+
+  /**
+   * 一次执行用过的输入文件（含已移除的）：取它所有 Attempt 的并集，审批恢复的 Attempt 不重新登记输入文件。
+   */
+  async listRunInputFiles(runId: string): Promise<Array<{ id: string; name: string }>> {
+    return this.database<Array<{ id: string; name: string }>>`
+      select f.id, f.original_name as name
+        from run_input_files rif
+        join file_objects f on f.tenant_id = rif.tenant_id and f.id = rif.file_id
+       where rif.tenant_id = ${tenantId} and rif.run_id = ${runId}
+       group by f.id, f.original_name
+       order by min(rif.created_at), f.id
+    `
   }
 
   /**

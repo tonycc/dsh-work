@@ -23,6 +23,7 @@ import type {
   AgentConversation,
   ConversationLocation,
   ConversationTarget,
+  GroupQuestion,
   MentionSummary,
   UserNotification,
   WorkspaceTimelineItem,
@@ -39,6 +40,7 @@ import type {
   ProjectTaskEvent,
   ProjectTaskInput,
   ProjectTaskPage,
+  QuestionResponse,
   WorkspaceFile,
   WorkspaceFileVersionPage,
   WorkspaceLifecycleResult,
@@ -142,6 +144,12 @@ export const workbenchApi = {
   getWorkspaceTimeline: (workspaceId: string, before?: string) =>
     request<{ workspaceId: string; items: WorkspaceTimelineItem[]; nextCursor: string | null }>(
       `/workspaces/${encodeURIComponent(workspaceId)}/timeline${before ? `?before=${encodeURIComponent(before)}` : ''}`,
+    ),
+  /** GC-S3：回答群里 Agent 的提问；已被别人回答时 `accepted` 为 false，`question` 里是那份回答。 */
+  answerAgentQuestion: (workspaceId: string, questionId: string, responses: QuestionResponse[], mentionedUserIds: string[] = []) =>
+    request<{ accepted: boolean; question: GroupQuestion }>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/agent-questions/${encodeURIComponent(questionId)}/answer`,
+      { method: 'POST', body: JSON.stringify({ responses, ...(mentionedUserIds.length ? { mentionedUserIds } : {}) }) },
     ),
   /** S5e：本人在对话对象上的已读位置前进到 upTo（缺省为当前时间），只进不退。 */
   markConversationTargetRead: (type: 'agent' | 'group', id: string, upTo?: string) =>

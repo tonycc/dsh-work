@@ -85,6 +85,8 @@ export class AttemptDispatcher {
      * 发问人不一定是本次操作者：重试沿用原来的发问人，`asker` 是上次执行固定的名称，优先于 `askerUserId`。
      */
     groupConversation?: { askerUserId: string; asker?: string }
+    /** GC-S3：回答 Agent 的提问时，提问那次执行用过、现在已不可用的附件名称。 */
+    unavailableFiles?: string[]
     /**
      * 审核报告 2.4.4：员工发消息（POST /runs）时为 true，知识检索与 Attempt 创建在返回 202 之后进行。
      * 不需要知识检索的运行不受影响，仍同步创建 Attempt。
@@ -169,13 +171,18 @@ export class AttemptDispatcher {
       : null
     // 群聊没有任务线程：简报另取，不能借用 thread，否则会按任务对话装配“标记完成”等。
     const group = run.sessionId && !input.purpose ? input.groupConversation : undefined
+    const origin = group ? await this.deps.conversations.getRunOrigin(run.id) : null
     const groupContext = group ? await this.deps.projectTasks?.resolveGroupContext({
       workspaceId: input.workspaceId, askerUserId: group.askerUserId, agentVersionId: input.agentVersionId,
+      // 别人在提问卡片上代答时写明代答人；原提问者自己作答不写（GC-S3）。
+      answererUserId: origin && origin.answererId !== origin.askerId ? origin.answererId : null,
     }) : null
     // 引用从本次执行的提问读取原文（GC-S2）：首次执行、本人重试与他人重试同一来源。
     const quoted = group ? await this.deps.conversations.getRunQuotedMessage(run.id) : null
     const projectContext = thread ? thread.projectContext
       : group ? await this.deps.projectTasks?.resolveProjectContext(input.workspaceId) : null
+    // 群聊中也可以提问，任务对话不行（功能规则 2.5）；两者都带群组上下文，按会话区分。
+    const groupDiscussion = Boolean(group) && agent.askUserEnabled && await this.deps.conversations.isGroupDiscussion(run.sessionId!)
     const attemptId = input.attemptId ?? `attempt-${randomUUID()}`
     const limits = {
       timeout_seconds: Math.min(agent.timeoutSeconds, runtimePolicy?.timeoutSeconds ?? agent.timeoutSeconds, input.limits?.timeoutSeconds ?? Number.POSITIVE_INFINITY),
@@ -224,6 +231,7 @@ export class AttemptDispatcher {
         ? askUserToolNames({
             enabled: agent.askUserEnabled,
             personalConversation: input.personalConversation === true,
+            groupDiscussion,
           })
         : []),
       ...(!input.purpose
@@ -340,6 +348,7 @@ export class AttemptDispatcher {
         ...(input.history?.length ? { conversation_history: input.history } : {}),
         ...(input.history?.length && input.conversationSummary ? { conversation_summary: input.conversationSummary } : {}),
         ...(quoted ? { quoted_message: quoted } : {}),
+        ...(groupContext && input.unavailableFiles?.length ? { unavailable_files: input.unavailableFiles } : {}),
       },
       budget,
       limits,

@@ -167,6 +167,8 @@ export interface RuntimeManifest {
     agents: string[]
     /** 本次执行的 Agent 的名称：历史里其他 Agent 的回复也是 assistant，靠它分辨哪些是自己说的。 */
     self: string
+    /** GC-S3：当前消息是对 Agent 提问的回答，且由这位成员替发问人作答时的名称。 */
+    answered_by?: string
   }
   /**
    * 项目空间的群聊与任务对话固定当时的项目简报版本。参考资料，不是操作授权。
@@ -198,6 +200,8 @@ export interface RuntimeManifest {
     conversation_summary?: { content: string; covered_message_count: number; sha256: string }
     /** GC-S2：群聊中当前消息回复的原消息，执行时读取；原文已删除或未发送给模型时只标明不可用。 */
     quoted_message?: QuotedMessage
+    /** GC-S3：回答 Agent 的提问时，提问那次执行用过、现在已不可用的附件名称。 */
+    unavailable_files?: string[]
     file_mounts: FileMount[]
     /**
      * 执行隔离 2b-4：装配 bash 时，输入文件的原始字节另挂在 input/original/。Manifest 只带引用与摘要，

@@ -1460,6 +1460,10 @@ export class PostgresContentService {
     return this.runtimeInputs.listCarriedSessionFileIds(input)
   }
 
+  listRunInputFiles(runId: string): Promise<Array<{ id: string; name: string }>> {
+    return this.runtimeInputs.listRunInputFiles(runId)
+  }
+
   readRuntimeOriginal(manifest: RuntimeManifest, fileId: string): Promise<Buffer> {
     return this.runtimeInputs.readRuntimeOriginal(manifest, fileId)
   }

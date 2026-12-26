@@ -91,6 +91,7 @@ function assemblyLabel(tool: BuiltinTool) {
     workspace: '项目空间运行装配',
     'execution-container': '执行容器可用时装配',
     'personal-conversation': '个人对话装配（Agent 开启后）',
+    'employee-conversation': '个人对话与群聊装配（Agent 开启后）',
   }[tool.assembly]
 }
 

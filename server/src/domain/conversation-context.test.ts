@@ -203,6 +203,22 @@ test('GC-S2 引用的原文：去掉资料页脚，超过 4000 字只留开头�
   assert.deepEqual(quotedMessage({ ...base, content: ' \n' }), { unavailable: true })
 })
 
+test('GC-S3 引用 Agent 的提问：正文之后附问题与选项，正文超长时也保留，总长不超过 4000 字', () => {
+  const base = { role: 'assistant' as const, sender: '采购助手', sent_at: '2026-12-26T06:05:00.000Z' }
+  const appendix = '向发问人提出的问题：\n1. 要统计哪个时间范围？'
+  assert.deepEqual(quotedMessage({ ...base, content: '先确认范围。' }, appendix), { ...base, content: `先确认范围。\n\n${appendix}` })
+  const long = quotedMessage({ ...base, content: '长'.repeat(quotedMessageMaxChars) }, appendix)
+  assert.ok(!('unavailable' in long))
+  assert.equal(long.content.length, quotedMessageMaxChars)
+  assert.ok(long.content.endsWith(`长\n\n${appendix}`))
+  assert.equal(long.truncated, true)
+  const both = quotedMessage({ ...base, content: '长'.repeat(quotedMessageMaxChars) }, '问'.repeat(quotedMessageMaxChars))
+  assert.ok(!('unavailable' in both))
+  assert.equal(both.content.length, quotedMessageMaxChars)
+  assert.ok(both.content.startsWith('长') && both.content.endsWith('问'))
+  assert.deepEqual(quotedMessage({ ...base, content: '先确认范围。' }, null), { ...base, content: '先确认范围。' })
+})
+
 test('截断不切开表情：引用、首条消息、最近一条、摘要与摘要输入都不留下半个字', () => {
   const whole = (text: string) => assert.doesNotThrow(() => encodeURIComponent(text), `留下了半个字：${JSON.stringify(text.slice(0, 3))}…${JSON.stringify(text.slice(-3))}`)
   const quoted = quotedMessage({ role: 'user', sender: '林岚', sent_at: '2026-12-26T06:05:00.000Z', content: `${'长'.repeat(quotedMessageMaxChars - 1)}😀后面` })

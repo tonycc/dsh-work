@@ -59,7 +59,7 @@ export type QuotedMessage =
   | { unavailable: true }
 
 /** 开头或结尾最多 `max` 个 UTF-16 单元，不切开表情等由两个单元组成的字：剩下半个时 PostgreSQL 拒收 Manifest，执行无法开始。 */
-function headOf(text: string, max: number): string {
+export function headOf(text: string, max: number): string {
   return text.slice(0, max).replace(/[\uD800-\uDBFF]$/, '')
 }
 
@@ -67,17 +67,22 @@ function tailOf(text: string, max: number): string {
   return text.slice(-max).replace(/^[\uDC00-\uDFFF]/, '')
 }
 
-/** 从原消息生成引用：去掉平台追加的资料页脚，超长时只留开头。取不到发送者、时间或正文时按不可用处理。 */
-export function quotedMessage(message: HistoryMessage): QuotedMessage {
+/**
+ * 从原消息生成引用：去掉平台追加的资料页脚，超长时只留开头。取不到发送者、时间或正文时按不可用处理。
+ * `appendix` 是正文之外、随它一起显示的内容（Agent 的提问卡片，GC-S3），正文超长时也保留。
+ */
+export function quotedMessage(message: HistoryMessage, appendix?: string | null): QuotedMessage {
   const stripped = message.role === 'assistant' ? stripCitationFooters(message.content) : message.content
   const content = (stripped.trim() ? stripped : message.content).trim()
   if (!content || !message.sender || !message.sent_at) return { unavailable: true }
+  const tail = appendix ? `\n\n${headOf(appendix, quotedMessageMaxChars / 2)}` : ''
+  const room = quotedMessageMaxChars - tail.length
   return {
     role: message.role,
     sender: message.sender,
     sent_at: message.sent_at,
-    content: headOf(content, quotedMessageMaxChars),
-    ...(content.length > quotedMessageMaxChars ? { truncated: true as const } : {}),
+    content: headOf(content, room) + tail,
+    ...(content.length > room ? { truncated: true as const } : {}),
   }
 }
 

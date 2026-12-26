@@ -1,11 +1,12 @@
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessage } from 'element-plus'
 import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useAuthStore } from '@/stores/auth'
 import { useTaskStore } from '@/stores/tasks'
-import type { TaskRun, WorkspaceFile, WorkspaceTimelineItem } from '@/types/domain'
+import { notifyActionFailure } from '@/utils/feedback'
+import type { GroupQuestion, TaskRun, WorkspaceFile, WorkspaceTimelineItem } from '@/types/domain'
 import TaskComposer from '@/components/TaskComposer.vue'
 import CollabGroupTimeline from './CollabGroupTimeline.vue'
 import ConversationMessageItem from '@/components/conversation/ConversationMessageItem.vue'
@@ -17,6 +18,7 @@ const api = vi.hoisted(() => ({
   getRun: vi.fn(),
   cancelRun: vi.fn(),
   runEventsUrl: vi.fn((id: string) => `/runs/${id}/events`),
+  answerAgentQuestion: vi.fn(),
   listConversationTargets: vi.fn(),
   workspaceSessionEventsUrl: vi.fn((id: string) => `/events/${id}`),
 }))
@@ -857,6 +859,163 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
       expect(menu()).toBeNull()
       expect(input(wrapper)).toBe('@周航 ')
       expect(context(wrapper).text()).toContain('周航：周五能到货吗？')
+    })
+  })
+
+  describe('Agent 的提问（GC-S3）', () => {
+    const questions = [
+      { id: 'supplier', question: '按哪家供应商下单？', options: [{ label: '华东精工' }, { label: '恒达' }] },
+      { id: 'scope', question: '包括哪些物料？', options: [{ label: '轴承' }, { label: '电机' }, { label: '外壳' }], multiSelect: true },
+    ]
+    const card = (overrides: Partial<GroupQuestion> = {}): GroupQuestion =>
+      ({ id: 'q-1', runId: 'run-q', questions, askedUserId: 'U2', askedUserName: '周航', answer: null, ...overrides })
+    const answered = (overrides: Partial<NonNullable<GroupQuestion['answer']>> = {}): GroupQuestion['answer'] =>
+      ({ userId: 'U3', userName: '赵敏', responses: [], text: null, ...overrides })
+    const reply = (userQuestion: GroupQuestion): WorkspaceTimelineItem => ({
+      kind: 'message', id: 'm:q', at: '2026-12-26T02:00:00Z', sessionId: 's1', sessionTitle: '备料', role: 'assistant', content: '下单前要确认两件事。',
+      senderId: null, senderName: null, agentName: '库存助手', agentMemberId: 'wam-1', runId: 'run-q', runRequesterName: '周航', userQuestion,
+    })
+    const show = (...items: WorkspaceTimelineItem[]) => api.getWorkspaceTimeline.mockResolvedValue({ workspaceId: 'ws-1', items, nextCursor: null })
+    const button = (wrapper: Awaited<ReturnType<typeof mountTimeline>>, text: string) =>
+      wrapper.get('[data-testid="group-question"]').findAll('button').find(item => item.text().startsWith(text))
+
+    it('lets the original asker answer directly, then shows the answer returned by the server', async () => {
+      show(reply(card({ askedUserId: 'U1', askedUserName: '林岚' })))
+      const wrapper = await mountTimeline()
+      const section = wrapper.get('[data-testid="group-question"]')
+      expect(section.get('h3').text()).toBe('需要你确认')
+      expect(button(wrapper, '我来回答')).toBeUndefined()
+      expect(button(wrapper, '发送回答')!.attributes('disabled')).toBeDefined()
+
+      await button(wrapper, '恒达')!.trigger('click')
+      await button(wrapper, '外壳')!.trigger('click')
+      await button(wrapper, '轴承')!.trigger('click')
+      await section.findAll('input')[0]!.setValue('  月底前到货 ')
+      const responses = [{ id: 'supplier', selected: ['恒达'], note: '月底前到货' }, { id: 'scope', selected: ['外壳', '轴承'], note: '' }]
+      const result = card({ askedUserId: 'U1', askedUserName: '林岚', answer: answered({ userId: 'U1', userName: '林岚', responses }) })
+      api.answerAgentQuestion.mockResolvedValue({ accepted: true, question: result })
+      show(reply(result))
+      await button(wrapper, '发送回答')!.trigger('click')
+      await flushPromises()
+
+      expect(api.answerAgentQuestion).toHaveBeenCalledExactlyOnceWith('ws-1', 'q-1', responses, [])
+      const done = wrapper.get('[data-testid="group-question"]')
+      expect(done.find('h3').exists()).toBe(false)
+      expect(done.findAll('.user-question__option').every(option => option.attributes('disabled') !== undefined)).toBe(true)
+      // 作答的人写在选中的选项上，多选只写在第一个上。
+      expect(done.findAll('.has-answerer').map(option => option.text())).toEqual(['恒达林林岚', '轴承林林岚'])
+      expect(done.findAll('.user-question__note').map(note => note.text())).toEqual(['月底前到货'])
+      expect(done.findAll('input')).toHaveLength(0)
+    })
+
+    it('asks others to choose “我来回答” first, keeps the draft across refreshes and says who answered first', async () => {
+      show(reply(card()))
+      const wrapper = await mountTimeline()
+      expect(wrapper.get('[data-testid="group-question"] h3').text()).toBe('等周航确认')
+      expect(wrapper.findAll('.user-question__option')).toHaveLength(0)
+      expect(wrapper.get('[data-testid="group-question"]').text()).toContain('按哪家供应商下单？')
+      await button(wrapper, '我来回答')!.trigger('click')
+      await flushPromises()
+      expect(document.activeElement?.textContent).toContain('华东精工')
+
+      await button(wrapper, '恒达')!.trigger('click')
+      show({ ...reply(card()), content: '下单前要确认两件事，请选择。' } as WorkspaceTimelineItem)
+      await wrapper.setProps({ refreshRequest: 1 } as never)
+      await flushPromises()
+      expect(button(wrapper, '恒达')!.attributes('aria-checked')).toBe('true')
+
+      const info = vi.spyOn(ElMessage, 'info')
+      api.answerAgentQuestion.mockResolvedValue({
+        accepted: false, question: card({ answer: answered({ responses: [{ id: 'supplier', selected: ['华东精工'], note: '' }] }) }),
+      })
+      await button(wrapper, '替周航确认')!.trigger('click')
+      await flushPromises()
+      expect(info).toHaveBeenCalledWith('赵敏已经回答了')
+      expect(wrapper.findAll('.has-answerer').map(option => option.text())).toEqual(['华东精工赵赵敏'])
+      info.mockRestore()
+    })
+
+    it('keeps the selection when the answer could not be sent', async () => {
+      show(reply(card({ askedUserId: 'U1' })))
+      const wrapper = await mountTimeline()
+      await button(wrapper, '恒达')!.trigger('click')
+      api.answerAgentQuestion.mockRejectedValue(new Error('执行服务不可用'))
+      await button(wrapper, '发送回答')!.trigger('click')
+      await flushPromises()
+      expect(notifyActionFailure).toHaveBeenCalled()
+      expect(button(wrapper, '恒达')!.attributes('aria-checked')).toBe('true')
+      expect(button(wrapper, '发送回答')!.attributes('disabled')).toBeUndefined()
+    })
+
+    it('does not send while an input method is composing, and sends on a plain Enter', async () => {
+      show(reply(card({ askedUserId: 'U1' })))
+      const wrapper = await mountTimeline()
+      await button(wrapper, '恒达')!.trigger('click')
+      api.answerAgentQuestion.mockResolvedValue({ accepted: true, question: card({ askedUserId: 'U1' }) })
+      const input = wrapper.get('[data-testid="group-question"] input')
+      await input.trigger('keydown', { key: 'Enter', isComposing: true })
+      await input.trigger('keydown', { key: 'Enter', keyCode: 229 })
+      expect(api.answerAgentQuestion).not.toHaveBeenCalled()
+      await input.trigger('keydown', { key: 'Enter' })
+      expect(api.answerAgentQuestion).toHaveBeenCalledTimes(1)
+      await flushPromises()
+    })
+
+    it('reminds colleagues mentioned in a note, and asks for the missing space first', async () => {
+      show(reply(card({ askedUserId: 'U1' })))
+      const wrapper = await mountTimeline({ colleagueOptions: [{ id: 'user:U2', name: '周航', kind: 'member' }] })
+      const input = wrapper.get('[data-testid="group-question"] input')
+      const warning = vi.spyOn(ElMessage, 'warning')
+      api.answerAgentQuestion.mockResolvedValue({ accepted: true, question: card({ askedUserId: 'U1' }) })
+      await input.setValue('@周航帮忙核对')
+      await button(wrapper, '发送回答')!.trigger('click')
+      expect(warning).toHaveBeenCalledWith('在“@周航”后加一个空格')
+      expect(api.answerAgentQuestion).not.toHaveBeenCalled()
+      await input.setValue('@周航 帮忙核对')
+      await button(wrapper, '发送回答')!.trigger('click')
+      await flushPromises()
+      expect(api.answerAgentQuestion).toHaveBeenCalledExactlyOnceWith('ws-1', 'q-1', [{ id: 'supplier', selected: [], note: '@周航 帮忙核对' }], ['U2'])
+      warning.mockRestore()
+    })
+
+    it('sends another card while one is still being sent', async () => {
+      const second = { ...reply(card({ id: 'q-2', runId: 'run-q2', askedUserId: 'U1' })), id: 'm:q2', runId: 'run-q2' } as WorkspaceTimelineItem
+      show(second, reply(card({ askedUserId: 'U1' })))
+      const wrapper = await mountTimeline()
+      api.answerAgentQuestion.mockReturnValue(new Promise(() => undefined))
+      for (const section of wrapper.findAll('[data-testid="group-question"]')) {
+        await section.findAll('button').find(item => item.text().startsWith('恒达'))!.trigger('click')
+        const send = section.findAll('button').find(item => item.text() === '发送回答')!
+        await send.trigger('click')
+        await send.trigger('click')
+      }
+      expect(api.answerAgentQuestion.mock.calls.map(call => call[1])).toEqual(['q-1', 'q-2'])
+    })
+
+    it('only shows the question when the viewer cannot use the Agent or cannot write', async () => {
+      show(reply(card()))
+      for (const overrides of [{ mentionOptions: [] }, { canWrite: false }]) {
+        const section = (await mountTimeline(overrides)).get('[data-testid="group-question"]')
+        expect(section.text()).toBe('等周航确认按哪家供应商下单？包括哪些物料？')
+        expect(section.findAll('button')).toHaveLength(0)
+      }
+    })
+
+    it('shows a direct reply without the @, and a note without options after the name', async () => {
+      show(reply(card({ answer: answered({ userId: 'U2', userName: '周航', text: '@库存助手 恒达，只要轴承' }) })))
+      expect((await mountTimeline()).get('.group-question__text').text()).toBe('周航：恒达，只要轴承')
+      show(reply(card({ answer: answered({ responses: [{ id: 'supplier', selected: [], note: '都不合适' }] }) })))
+      expect((await mountTimeline()).findAll('.user-question__note').map(note => note.text())).toEqual(['赵敏：都不合适'])
+    })
+
+    it('puts the card in the run entry when the Agent asked without writing a reply', async () => {
+      show({
+        kind: 'run', id: 'r:run-q', at: '2026-12-26T02:00:00Z', sessionId: 's1', sessionTitle: '备料', runId: 'run-q', status: 'succeeded',
+        requesterName: '周航', agentName: '库存助手', stoppedByName: null, userQuestion: card(), agentMemberId: 'wam-1',
+      })
+      const entry = (await mountTimeline()).get('[data-testid="group-run-entry"]')
+      expect(entry.text()).not.toContain('没有生成回复')
+      expect(entry.get('[data-testid="group-question"]').text()).toContain('我来回答')
     })
   })
 
