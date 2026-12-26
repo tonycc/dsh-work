@@ -88,7 +88,7 @@ Task 创建时由触发器写入发起 Principal：员工请求为本人，系�
 | `workspace_notification_states` | 每位成员的已读位置与静音 | 已读时间只前进不回拨 |
 | `conversation_read_states` | 协作模式对话列表按对话对象（单聊的 AI 同事 / 群组）的已读位置（迁移 0096） | 按账号 + 对话对象唯一；已读时间只前进不回拨；与 `workspace_notification_states` 分开保存；迁移时已有对话对象记为已读 |
 | `message_mentions` | 群聊与共享讨论中 @ 同事的站内提醒（项目空间方案 D38，迁移 0103） | 按消息 + 接收人唯一，与消息同一事务写入；只登记发送时的现任成员且不含发送者；读取时重查成员身份；`read_at` 为本人已读时间，与对话对象已读位置和按空间静音分开 |
-| `user_notifications` | 员工端站内通知：与本人相关的事件（@ 我、任务指派、我创建的任务完成、被加入项目，迁移 0110；定时执行暂停或停止、定时任务没成功、Skill 审核结论，迁移 0111） | 按接收人 + 业务发生唯一，与业务变更同一事务写入，触发人本人不登记；只存对象 ID 与代码值，名称与可见性在读取时按接收人当前权限解析；打开群组标记 @ 提醒已读时同步 `mention` 通知；钉钉等推送渠道以本表为来源；每天清扫删除 90 天前的记录（迁移 0112 按时间建索引） |
+| `user_notifications` | 员工端站内通知：与本人相关的事件（@ 我、任务指派、我创建的任务完成、被加入项目，迁移 0110；定时执行暂停或停止、定时任务没成功、Skill 审核结论，迁移 0111；钉钉绑定变更；群聊中 Agent 已回复、等待确认、执行失败，迁移 0192） | 按接收人 + 业务发生唯一，与业务变更同一事务写入，触发人本人不登记；只存对象 ID 与代码值，名称与可见性在读取时按接收人当前权限解析；打开群组标记 @ 提醒已读时同步 `mention` 通知，并把该群的 Agent 执行通知标为已读；钉钉等推送渠道以本表为来源；每天清扫删除 90 天前的记录（迁移 0112 按时间建索引） |
 | `user_app_shortcuts` | 员工个人应用目录：经应用开发专家发布的小应用快捷入口（迁移 0181） | 按 `(tenant_id, owner_user_id, app_key)` 唯一，仅发起员工本人可见可删，是平台自有书签不代表 Ferry 线上状态；删除用户级联删除；删除来源会话或 Run 时使用列级 `ON DELETE SET NULL (source_session_id)` / `(source_run_id)` 保留目录记录；数据库层校验字段长度，应用层经 `new URL()` 规范化并默认允许合法 `http:` / `https:` 地址，严格拒绝危险协议、userinfo（含空 `@`）、空主机名、空白/控制字符、超长地址与超长片段，服务端零 SSRF |
 | `speech_settings` | 员工端语音输入的识别连接（迁移 0182，[语音输入方案](voice-input-plan.md) 4.2） | 每个租户一行：总开关（默认开启）、服务商（只有 `dashscope`）、识别模型（应用层按固定列表校验）、上游地址（只接受 `wss://`、主机为 `dashscope.aliyuncs.com` 或 `*.aliyuncs.com`、路径为 `/api-ws/v1/inference`；不符合的已保存地址按不可用处理）、API Key 的凭据引用与末四位；`credential_ref_id` 为空表示使用部署配置 `DSH_WORK_SPEECH_*` 的 Key，此时地址跟随部署配置（开关与模型以管理端为准），部署配置的 Key 不入库；更换地址须同时填写 Key |
 | `speech_sessions` | 语音用量（迁移 0182） | 每次语音会话一行，只记服务商、模型、音频秒数与结束原因（完成、取消、出错），不存音频或识别文字；删除用户级联删除；按平台配置 `speech_sessions.retention_days`（默认 180 天）每天清理 |
@@ -107,11 +107,11 @@ flowchart LR
 
 | 表 | 作用 | 关键不变量 |
 | --- | --- | --- |
-| `sessions`、`messages` | 产品会话与消息 | 必须归属空间；个人会话锁定 Agent Version，团队会话按消息绑定 Agent 成员；产品 Session 不等于 DSH Session |
+| `sessions`、`messages` | 产品会话与消息 | 必须归属空间；个人会话锁定 Agent Version，团队会话按消息绑定 Agent 成员；产品 Session 不等于 DSH Session；`messages.reply_to_message_id`（迁移 0192）只存被回复消息的 ID，原文在显示与派发时读取 |
 | `session_summaries` | 长对话中段的摘要（EX-02） | 覆盖首条消息之后、到 `covered_through` 为止的消息；每个会话最多一条 pending；由无 Session 的 `session-summary` 运行生成，成功后不可修改，较新的摘要取代旧的 |
 | `tasks` | 一次业务请求 | 按来源类型和关联键幂等受理；API/event 请求摘要不可漂移；可选关联 Session |
 | `task_operations` | Task 的外部动作与回执 | 按 Task + 操作键唯一，参数摘要不可漂移；效果未知必须查询后收敛 |
-| `runs` | Task 下的执行 | 每个 Run 必须归属 Task：会话 Run 未带 Task 时触发器自动创建，无会话 Run 必须显式提供；Run 状态变化由触发器同步到 Task；`client_terminal`（迁移 0149，UO-S1）记发起终端类别，不来自终端的运行为 `none`，空值只出现在迁移前的旧行 |
+| `runs` | Task 下的执行 | 每个 Run 必须归属 Task：会话 Run 未带 Task 时触发器自动创建，无会话 Run 必须显式提供；Run 状态变化由触发器同步到 Task；`client_terminal`（迁移 0149，UO-S1）记发起终端类别，不来自终端的运行为 `none`，空值只出现在迁移前的旧行；`original_asker_id`（迁移 0192）为原提问者，空表示就是发起人，不参与授权 |
 | `run_attempts` | 一次实际执行 | 按序创建，Manifest 编译后以 SHA-256 锁定且不可变；重试新建 Attempt，不覆盖历史 |
 | `run_events` | 运行事件 | 先落库再推送；按整个 Run 的持久化顺序续传 |
 | `task_budget_accounts`、`attempt_budget_usage` | 累计预算与每个 Attempt 的预留/结算 | 预算范围默认是 Task 自身；Attempt 先预留后结算；Attempt 进入等待或终态而应用未结算时，触发器按时间戳兜底结算或释放 |
@@ -259,6 +259,7 @@ Run 和 Attempt 的普通状态转换不能从终态回退。只有失败或取�
 - [多入口 OIDC 事务](../../server/migrations/0020_multi_origin_oidc.sql)、[团队共享文件逻辑移除](../../server/migrations/0024_workspace_file_removal.sql)、[逻辑文件与版本](../../server/migrations/0025_workspace_file_versions.sql)。
 - [对话删除](../../server/migrations/0190_chat_delete.sql)：消息与 Run 的逻辑删除标记、会话历史修订号（摘要按它失效）、群组从本人对话列表移除；0189 留给全局规则方案。
 - [定时任务自动暂停](../../server/migrations/0191_automation_auto_pause.sql)：连续被拒次数与自动暂停原因。
+- [群聊回复与执行通知](../../server/migrations/0192_group_reply_notifications.sql)：消息引用、原提问者、三类群聊执行通知。
 - [删除 AI Hub 登录](../../server/migrations/0129_remove_ai_hub_login.sql)：删除 0014～0020、0042 建立的 OIDC 事务、初始管理员认领与目录同步表及会话令牌列。
 - [Agent 发布治理](../../server/migrations/0039_agent_release_governance.sql)、[自动任务](../../server/migrations/0040_agent_automations.sql)、[工具绑定修订](../../server/migrations/0047_tool_binding_revisions.sql)、[MCP 治理](../../server/migrations/0053_mcp_connector_governance.sql)。
 - [PF-01 Task 与外部操作基础](../../server/migrations/0050_task_operation_foundation.sql)、[无 Session 执行与 Task Artifact](../../server/migrations/0051_session_neutral_task_execution.sql)、[累计预算](../../server/migrations/0052_task_cumulative_budgets.sql)。

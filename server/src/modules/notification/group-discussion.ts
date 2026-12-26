@@ -1,4 +1,4 @@
-import type { DatabaseClient, DatabaseTransaction } from '../../../infrastructure/postgres/database.ts'
+import type { DatabaseClient, DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
 
 /**
  * 会话是群聊里的讨论：团队空间的员工会话，且不是任何项目任务（含改派前）的任务对话。与群聊时间线

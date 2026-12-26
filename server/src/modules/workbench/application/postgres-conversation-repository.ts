@@ -19,7 +19,7 @@ import {
 } from './artifact-text-preview.ts'
 import { notFound, stateConflict } from '../../../domain/request-errors.ts'
 import { quotedMessage, type ContextMessage, type HistoryMessage, type MessagePosition, type QuotedMessage, type StoredConversationSummary } from '../../../domain/conversation-context.ts'
-import { groupDiscussionPredicate } from './group-discussion.ts'
+import { groupDiscussionPredicate } from '../../notification/group-discussion.ts'
 import { RECONCILED_RECEIPT_KEY } from '../../task/task-types.ts'
 import { recordMentionNotifications } from '../../notification/user-notification-writer.ts'
 import { stripCitationFooters } from '../../../domain/citation-footer.ts'

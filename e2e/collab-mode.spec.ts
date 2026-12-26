@@ -103,6 +103,12 @@ test('NC-03: the rail bell above the avatar opens notifications and a mention op
   await page.getByRole('button', { name: '通知', exact: true }).click()
   await panel.getByRole('button', { name: /指派给你/ }).click()
   await expect(page).toHaveURL(/\/c\/chats\/group\/ws-supply\/tasks\/ptask-smoke-notification$/)
+
+  // GC-S2：Agent 的回复通知打开群聊，定位到那次执行并高亮，之后地址里不再带执行参数。
+  await page.getByRole('button', { name: '通知', exact: true }).click()
+  await panel.getByRole('button', { name: /中回复了你/ }).click()
+  await expect(page.locator('.is-highlighted')).toBeInViewport()
+  await expect(page).toHaveURL(/\/c\/chats\/group\/ws-supply$/)
 })
 
 test('NC-03: on narrow screens unread notifications show on "me" and open as a full page', async ({ page }) => {
@@ -345,13 +351,13 @@ test('MODE-E2E-09/10: a group shows its chat timeline, the shared tabs and the g
 
   // D36：执行记录并入 Agent 回复——有回复的执行不再单独占一行；执行中的执行以 Agent 条目显示进度。
   const answered = chat.locator('.conversation-message--assistant', { hasText: '本月华东区共有 126 张在制订单' })
-  await expect(answered).toContainText('由 林岚 发起')
+  await expect(answered).not.toContainText('发起')
   await expect(answered.getByRole('button', { name: '查看执行详情' })).toBeVisible()
   // EX-STYLE-01：群聊是多人对话，每条消息都显示发送人，不使用一对一对话中只留气泡的样式。
   await expect(chat.getByRole('article', { name: /^我的消息，/ })).toHaveCount(0)
   const running = chat.getByTestId('group-run-entry')
   await expect(running).toHaveCount(1)
-  await expect(running).toContainText('由 林岚 发起')
+  await expect(running).not.toContainText('发起')
   await expect(running).not.toContainText(/执行中 · 已用/)
   await expect(running.getByRole('list', { name: '执行步骤' })).toBeVisible()
   await expect(running.getByTestId('run-progress-step')).toHaveCount(1)

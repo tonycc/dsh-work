@@ -15,7 +15,6 @@ import '@/styles/conversation-thread.css'
 const props = defineProps<{
   status: string
   agentName: string | null
-  requesterName: string
   stoppedByName: string | null
   time: string
   task?: TaskRun
@@ -89,11 +88,12 @@ const liveAnnouncement = computed(() => showSteps.value
         <span class="assistant-avatar">{{ name.slice(0, 1) }}</span>
         <div>
           <strong>{{ name }}</strong>
-          <span>{{ time }} · 由 {{ requesterName }} 发起</span>
+          <span>{{ time }}</span>
         </div>
       </div>
       <StatusTag v-if="!showSteps" :status="tagStatus" :label="chipLabel" dot />
     </div>
+    <div v-if="$slots.quote" class="collab-run-entry__quote"><slot name="quote" /></div>
     <!-- 执行中只留步骤与操作一行，不再套卡片；等待、失败、停止等需要说明原因时仍用卡片。 -->
     <div class="collab-run-entry__body" :class="showSteps ? 'collab-run-entry__body--live' : 'assistant-answer'">
       <RunProgressSteps
@@ -148,6 +148,8 @@ const liveAnnouncement = computed(() => showSteps.value
   margin-top: 0;
   padding-bottom: 4px;
 }
+
+.collab-run-entry__quote { margin: 6px 0 0 42px; }
 
 .collab-run-entry__notice {
   margin: 0;

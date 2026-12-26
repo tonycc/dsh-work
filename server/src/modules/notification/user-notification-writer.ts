@@ -2,7 +2,7 @@ import { tenantId } from '../../domain/tenant.ts'
 import { randomUUID } from 'node:crypto'
 
 import type { DatabaseTransaction } from '../../infrastructure/postgres/database.ts'
-import { groupDiscussionPredicate } from '../workbench/application/group-discussion.ts'
+import { groupDiscussionPredicate } from './group-discussion.ts'
 
 /** 站内通知的类型；与迁移 0110、0111、0118、0192 的 CHECK 约束一一对应。 */
 export type UserNotificationKind =

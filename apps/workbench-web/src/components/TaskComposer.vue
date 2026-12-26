@@ -232,8 +232,9 @@ function isBlockedMention(option: { id: string; kind?: 'agent' | 'member' }) {
 const filteredMentions = computed(() => matchedMentions.value.filter(option => !isBlockedMention(option)).slice(0, 8))
 const blockedMentions = computed(() => matchedMentions.value.filter(isBlockedMention).slice(0, 8))
 const mentionOpen = computed(() => mentionQuery.value !== null && matchedMentions.value.length > 0)
-/** 浮层面板本身只要有 `@` 片段就打开（含空态提示）；键盘导航仍按 mentionOpen 收敛。 */
-const mentionPanelOpen = computed(() => mentionQuery.value !== null && props.mentionOptions.length > 0)
+/** 浮层面板本身只要有 `@` 片段就打开（含空态提示）；键盘导航仍按 mentionOpen 收敛。已提示漏空格时不再显示空态。 */
+const mentionPanelOpen = computed(() => mentionQuery.value !== null && props.mentionOptions.length > 0
+  && (mentionOpen.value || !unspacedMention.value))
 
 watch(filteredMentions, () => { mentionIndex.value = 0 })
 const hasMemberMentions = computed(() => props.mentionOptions.some(option => option.kind === 'member'))
@@ -370,6 +371,19 @@ const agentMentions = computed(() => {
 })
 const tooManyAgents = computed(() => new Set(agentMentions.value.values()).size > 1)
 
+/**
+ * 认得出名称、提交时却不算提及的 `@名称`（后面漏了空格，如 `@林岚看下`）：照样发出去对方收不到，拦下并提示。
+ * `@` 菜单还有候选时先让人选，不提示。
+ */
+const unspacedMention = computed(() => {
+  const text = prompt.value
+  if (!text.includes('@') || !props.mentionOptions.length) return undefined
+  const resolved = new Set(locateMentions(text).resolved.map(item => item.pos))
+  return [...mentionStarts(text)].find(([pos, option]) => option && !resolved.has(pos))?.[1]?.name
+})
+const mentionHint = computed(() => tooManyAgents.value ? ONE_AGENT_HINT
+  : unspacedMention.value && !mentionOpen.value ? `在“@${unspacedMention.value}”后加一个空格` : '')
+
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
@@ -380,6 +394,7 @@ const canSubmit = computed(() => (
   && !props.running
   && !props.blockedReason
   && !tooManyAgents.value
+  && !unspacedMention.value
 ))
 const workspaceLabel = computed(() => {
   const selected = props.workspaces.find(workspace => workspace.id === workspaceId.value)
@@ -482,6 +497,7 @@ function clearComposer() {
   files.value = []
   mentionQuery.value = null
   appliedMentions.value = []
+  autoMention.value = undefined
 }
 
 /**
@@ -662,6 +678,7 @@ function performPrimaryAction() {
 function setDraft(text: string) {
   prompt.value = text
   appliedMentions.value = []
+  autoMention.value = undefined
   expandComposer()
   void nextTick(() => {
     const input = inputRef.value
@@ -669,7 +686,37 @@ function setDraft(text: string) {
   })
 }
 
-defineExpose({ setDraft, tooManyAgents })
+/** 回复时自动写在开头的 `@名称 `；员工改动过就不再认作自动内容。 */
+const autoMention = ref<string>()
+/**
+ * 群聊“回复”（GC-S2）：在开头写上被回复的人或 Agent，换一条回复或取消引用时换掉或去掉，员工写的内容保留。
+ * 内容里已经 @ 了同一个对象时不再重复写。
+ */
+function setAutoMention(option: { id: string; name: string } | undefined) {
+  const removed = autoMention.value && prompt.value.startsWith(autoMention.value) ? autoMention.value.length : 0
+  const body = prompt.value.slice(removed)
+  const kept = appliedMentions.value.flatMap(item => item.start < removed ? [] : [{ ...item, start: item.start - removed }])
+  appliedMentions.value = kept
+  const present = option && locateMentions(body).resolved.some(item => item.id === option.id)
+  const prefix = option && !present ? `@${option.name} ` : ''
+  prompt.value = prefix + body
+  appliedMentions.value = [
+    ...(option && prefix ? [{ id: option.id, name: option.name, start: 0 }] : []),
+    ...kept.map(item => ({ ...item, start: item.start + prefix.length })),
+  ]
+  autoMention.value = prefix || undefined
+  mentionQuery.value = null
+  expandComposer()
+  void nextTick(() => {
+    const end = prompt.value.length
+    inputRef.value?.setSelectionRange(end, end)
+  })
+}
+
+/** 当前内容 @ 到的 Agent 成员；@ 了两个时已禁止发送。 */
+const mentionedAgentId = computed<string | undefined>(() => agentMentions.value.values().next().value)
+
+defineExpose({ setDraft, setAutoMention, tooManyAgents, mentionedAgentId })
 </script>
 
 <template>
@@ -686,7 +733,7 @@ defineExpose({ setDraft, tooManyAgents })
       松开即可添加文件
     </div>
 
-    <p v-if="tooManyAgents" class="composer__one-agent" role="alert" data-testid="composer-one-agent">{{ ONE_AGENT_HINT }}</p>
+    <p v-if="mentionHint" class="composer__mention-hint" role="alert" data-testid="composer-mention-hint">{{ mentionHint }}</p>
 
     <!-- 录音浮层：只有声波、时长和实时文字。 -->
     <div v-if="voiceActive" class="composer__voice-overlay" :class="{ 'composer__voice-overlay--canceling': holdCanceling }" data-testid="voice-overlay">
@@ -966,7 +1013,7 @@ defineExpose({ setDraft, tooManyAgents })
   transition: box-shadow 160ms ease;
 }
 
-.composer__one-agent {
+.composer__mention-hint {
   margin: 0 0 8px;
   color: var(--dsh-color-warning, #b54708);
   font-size: var(--dsh-font-size-caption);
