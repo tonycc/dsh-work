@@ -104,7 +104,7 @@ const systemPrompt = [
   '',
   '# 写法',
   '- answer 的 text 只写依据里有的内容，直接给结论，用两三句话说清楚；不补充、不推测，不写“根据知识库”一类的话，也不写 K1、B 这样的编号。sources 列出实际用到的依据 id，至少一个。依据只能部分回答时用 unanswered。',
-  '- recommend 的 text 用一两句话说明为什么交给它。推荐的同事不在群里时在 text 中写出它的名字；不要提到没有推荐的同事。一般只推荐一位，最多三位。',
+  '- recommend 的 text 用一两句话说明为什么交给它，写出它的名字，不写 A1 这样的编号，也不说它在不在群里；不要提到没有推荐的同事。一般只推荐一位，最多三位。',
   '- suggested_prompt 是提问者发给这位同事的完整问题，不看群聊也能看懂：用提问者的口吻，把前文说过的时间、对象、数字写进去；只写群里说过的，不补充、不猜。',
   '',
   '# 输出',
@@ -218,7 +218,7 @@ export function decideAutoReply(raw: string, inputs: AutoReplyInputs, question: 
 }
 
 function recommendation(value: unknown, text: string, inputs: AutoReplyInputs, question: string): AutoReplyDecision | null {
-  const chosen = new Map<string, AutoReplyRecommendation & { name: string; inGroup: boolean }>()
+  const chosen = new Map<string, AutoReplyRecommendation & { ref: string; name: string; inGroup: boolean }>()
   for (const item of Array.isArray(value) ? value as unknown[] : []) {
     if (!item || typeof item !== 'object') continue
     const entry = item as Record<string, unknown>
@@ -230,6 +230,7 @@ function recommendation(value: unknown, text: string, inputs: AutoReplyInputs, q
     const written = typeof entry['suggested_prompt'] === 'string' ? entry['suggested_prompt'].trim() : ''
     chosen.set(agent.agentId, {
       agentId: agent.agentId,
+      ref: agent.ref,
       name: agent.name,
       inGroup: agent.inGroup,
       suggestedPrompt: headOf(written || question.trim(), suggestedPromptMaxChars),
@@ -242,7 +243,9 @@ function recommendation(value: unknown, text: string, inputs: AutoReplyInputs, q
   // 群外同事的名字全群可见（GC16）：只写这次推荐的；模型写了别的或漏写时，改用平台的说法。
   const outside = agents.filter(agent => !agent.inGroup)
   const leaked = inputs.agents.some(agent => !agent.inGroup && !chosen.has(agent.agentId) && mentions(text, agent.name, agents))
-  const reply = !text || leaked || outside.some(agent => !text.includes(agent.name))
+  // 把同事写成编号（“让 A5 来看”）的，员工看不懂，同样改用平台的说法。
+  const numbered = agents.some(agent => new RegExp(`(?<![A-Za-z0-9])${agent.ref}(?![A-Za-z0-9])`).test(text))
+  const reply = !text || leaked || numbered || outside.some(agent => !text.includes(agent.name))
     ? `这个问题可以交给${agents.map(agent => agent.name).join('、')}。`
     : text
   return {

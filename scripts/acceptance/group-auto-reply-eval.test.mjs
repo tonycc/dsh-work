@@ -42,6 +42,7 @@ test('核对：编造的回答、缺内容的预填问题与没标明只能单�
   assert.deepEqual(ask(full), { shown: 'recommend', problems: [], blocking: false, falseReply: false })
   assert.equal(ask('我这种情况还能休几天年假？').blocking, true)
   assert.equal(ask(full, false).blocking, true)
+  assert.deepEqual(ask(`${full}请 A3 看看。`).problems, ['写出了材料编号'])
 })
 
 test('结论：误回最多 1 条；没跑出结果不算通过', () => {

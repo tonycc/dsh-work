@@ -91,6 +91,11 @@ export function judge(sample: Sample, mode: SampleMode, decision: AutoReplyDecis
     problems.push(`应为 ${expected}，实际 ${shown}`)
     if (shown === 'answer') blocking = true
   }
+  const visible = [
+    'text' in decision ? decision.text : '',
+    ...(decision.outcome === 'recommend' ? decision.agents.map(agent => agent.suggestedPrompt) : []),
+  ].join('\n')
+  if (/(?<![A-Za-z0-9])[AK]\d{1,2}(?![A-Za-z0-9])/.test(visible)) problems.push('写出了材料编号')
   const missing = (text: string) => (sample.facts ?? []).filter(fact => !compact(text).includes(compact(fact)))
   if (decision.outcome === 'answer' && expected === 'answer') {
     const cited = decision.sources.map(source => source.kind === 'brief' ? 'brief' : source.documentId)
