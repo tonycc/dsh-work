@@ -43,17 +43,17 @@ describe('合并行文案（SM1）', () => {
       created,
       system({ id: 'a:2', subjectName: '周航' }),
       system({ id: 'a:3', subjectName: '林夕' }),
-      system({ id: 'a:4', activityKind: 'agent_member_added', subjectName: '规划助手' }),
+      system({ id: 'a:4', activityKind: 'agent_member_added', subjectName: '群助手' }),
       system({ id: 'a:5', activityKind: 'agent_member_added', subjectName: '风险分析助手' }),
       system({ id: 'a:6', activityKind: 'agent_member_added', subjectName: '文件助手' }),
-    ])).toBe('林岚 创建了群组，添加了 周航、林夕 和 规划助手 等 3 个 Agent')
+    ])).toBe('林岚 创建了群组，添加了 周航、林夕 和 群助手 等 3 个 Agent')
   })
 
   it('成员最多列 3 个名字，其余计入人数；一个 Agent 写出名称', () => {
     const members = ['周航', '林夕', '王五', '赵六'].map((name, index) => system({ id: `a:${index}`, subjectName: name }))
     expect(systemGroupSummary(members)).toBe('林岚 添加了 周航、林夕、王五 等 4 人')
-    expect(systemGroupSummary([created, system({ activityKind: 'agent_member_added', subjectName: '规划助手' })]))
-      .toBe('林岚 创建了群组，添加了 Agent 规划助手')
+    expect(systemGroupSummary([created, system({ activityKind: 'agent_member_added', subjectName: '群助手' })]))
+      .toBe('林岚 创建了群组，添加了 Agent 群助手')
   })
 
   it('取不到名称的按人数计入', () => {

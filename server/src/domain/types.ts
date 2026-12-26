@@ -553,6 +553,20 @@ export interface AgentRecommendationView {
   available: boolean
 }
 
+/**
+ * 群里的一条推荐（GC-S4）：同一条推荐，不同的人看到不同的按钮；没有按钮、也没有交出去的不返回。
+ * `handoff` 交给群里的这个 Agent，`chat` 由提问者去单聊，预填内容只给提问者。
+ */
+export interface GroupRecommendationView {
+  id: string
+  agentId: string
+  name: string
+  action: 'handoff' | 'chat' | null
+  suggestedPrompt?: string
+  /** 已经由谁交给它。 */
+  handedOffBy: { userId: string; userName: string } | null
+}
+
 /** Agent 向员工提出的一个问题（功能规则 2.5）：给出选项时员工可点选，也可另外补充说明。 */
 export interface AgentUserQuestionItem {
   id: string

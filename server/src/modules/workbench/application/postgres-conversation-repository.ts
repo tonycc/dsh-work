@@ -20,6 +20,7 @@ import {
 import { notFound, stateConflict } from '../../../domain/request-errors.ts'
 import { quotedMessage, type ContextMessage, type HistoryMessage, type MessagePosition, type QuotedMessage, type StoredConversationSummary } from '../../../domain/conversation-context.ts'
 import { groupDiscussionPredicate } from '../../notification/group-discussion.ts'
+import { visibleBaseIdsSql } from '../../knowledge/knowledge-access.ts'
 import { RECONCILED_RECEIPT_KEY } from '../../task/task-types.ts'
 import { recordMentionNotifications } from '../../notification/user-notification-writer.ts'
 import { stripCitationFooters } from '../../../domain/citation-footer.ts'
@@ -244,6 +245,14 @@ export interface AgentPlanReader {
 
 export interface McpSkipReader {
   loadForRuns(runIds: string[], viewerUserId: string): Promise<McpSkipView[]>
+}
+
+/** 见 `getRunOrigin`。 */
+export interface RunOrigin {
+  askerId: string
+  questionMessageId: string | null
+  replyToMessageId: string | null
+  answererId: string | null
 }
 
 export class PostgresConversationRepository {
@@ -846,16 +855,17 @@ export class PostgresConversationRepository {
   }
 
   /**
-   * GC-S2：这次执行最初由谁提问、提问时回复了哪条消息；他人重试时带到新的执行。`answererId`（GC-S3）：由提问
-   * 卡片上的回答发起时是作答的人，重试后仍是这个人，不变成重试的人的发言；其他执行为 null。
+   * GC-S2：这次执行最初由谁提问、提问时回复了哪条消息；他人重试时带到新的执行。`answererId`：由提问卡片上的回答
+   * （GC-S3）或“交给它”（GC-S4）发起时是并入的消息算谁说的，重试后仍是这个人，不变成重试的人的发言；其他执行为 null。
    */
-  async getRunOrigin(runId: string): Promise<{ askerId: string; replyToMessageId: string | null; answererId: string | null }> {
-    const [row] = await this.database<{ askerId: string; replyToMessageId: string | null; answererId: string | null }[]>`
-      select coalesce(r.original_asker_id, r.requested_by) as "askerId", question.reply_to_message_id as "replyToMessageId",
+  async getRunOrigin(runId: string): Promise<RunOrigin> {
+    const [row] = await this.database<RunOrigin[]>`
+      select coalesce(r.original_asker_id, r.requested_by) as "askerId", question.id as "questionMessageId",
+             question.reply_to_message_id as "replyToMessageId",
              case when question.merged then question.sender_user_id end as "answererId"
         from runs r
         left join lateral (
-          select m.reply_to_message_id, m.merged, m.sender_user_id from messages m
+          select m.id, m.reply_to_message_id, m.merged, m.sender_user_id from messages m
            where m.tenant_id = r.tenant_id and m.run_id = r.id and m.role = 'user'
            order by m.created_at, m.id limit 1
         ) question on true
@@ -868,13 +878,17 @@ export class PostgresConversationRepository {
   /**
    * GC-S2：这次提问引用的原文，执行时读取。没有引用时为 null；原消息已删除、所在讨论已删除或未发送给
    * 模型时只说明不可用。Agent 回复去掉平台追加的资料页脚，与历史消息一致。
+   *
+   * “交给它”（GC-S4）并入的消息指向原问题，内容也是原问题：改取原问题自己引用的那条。
    */
   async getRunQuotedMessage(runId: string): Promise<QuotedMessage | null> {
     const [row] = await this.database<Array<AttributedMessageRow & { available: boolean; runId: string | null }>>`
       select m.role, m.content, m.run_id as "runId", ${this.attributionColumns()},
              m.removed_at is null and not m.not_sent_to_model and s.status = 'active' as available
         from messages question
-        join messages m on m.tenant_id = question.tenant_id and m.id = question.reply_to_message_id
+        join messages replied on replied.tenant_id = question.tenant_id and replied.id = question.reply_to_message_id
+        join messages m on m.tenant_id = question.tenant_id
+          and m.id = case when question.merged and replied.role = 'user' then replied.reply_to_message_id else replied.id end
         ${this.attributionJoins()}
        where question.tenant_id = ${tenantId} and question.run_id = ${runId} and question.role = 'user'
        order by question.created_at, question.id
@@ -1955,6 +1969,7 @@ export class PostgresConversationRepository {
     threadArtifactRunIds: string[]
     attachmentRunIds: string[]
     multiTurnSessionIds: string[]
+    viewerUserId?: string
   }): Promise<LoadedTaskBundles> {
     const {
       evidenceRunIds,
@@ -2039,6 +2054,9 @@ export class PostgresConversationRepository {
              where ${evidenceRunIds.length > 0 && evidenceAttemptIds.length > 0}
                and tenant_id = ${tenantId} and run_id = any(${evidenceRunIds}::text[])
                and attempt_id = any(${evidenceAttemptIds}::text[])
+               -- 群里的执行全体成员都能看，摘录只给现在仍能看那个知识库的人（GC-S4）；个人对话是本人的执行，照旧。
+               and (run_id <> all(${input.rows.filter(row => row.workspaceType === 'team').map(row => row.id)}::text[])
+                 or knowledge_base_id in (${visibleBaseIdsSql(this.database, input.viewerUserId ?? '')}))
              order by ordinal
           ) src
         ), '[]'::jsonb) as sources,
@@ -2306,6 +2324,7 @@ export class PostgresConversationRepository {
       multiTurnSessionIds: [...new Set(
         contexts.filter(context => context.multiTurnPersonal).map(context => context.row.sessionId),
       )],
+      viewerUserId,
     })
     return Promise.all(contexts.map((context) => {
       const committed = new Set(

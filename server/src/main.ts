@@ -44,6 +44,7 @@ import { registerUserNotificationRoutes } from './http/workbench/user-notificati
 import { registerAppShortcutRoutes } from './http/workbench/app-shortcut-routes.ts'
 import { PostgresAppShortcutService } from './modules/workbench/application/postgres-app-shortcut-service.ts'
 import { registerKnowledgeRoutes } from './http/workbench/knowledge-routes.ts'
+import { registerWorkspaceKnowledgeRoutes } from './http/workbench/workspace-knowledge-routes.ts'
 import { registerKnowledgeAdminRoutes } from './http/admin/knowledge-admin-routes.ts'
 import { registerSpeechAdminRoutes } from './http/admin/speech-admin-routes.ts'
 import { PostgresSpeechSettings } from './modules/speech/speech-settings.ts'
@@ -143,6 +144,7 @@ import { PostgresModelGatewayRequestLog } from './modules/model-gateway/model-ga
 import { WeKnoraKnowledgeProvider } from './modules/knowledge/weknora-knowledge-provider.ts'
 import { PostgresKnowledgeBaseService } from './modules/knowledge/postgres-knowledge-base-service.ts'
 import { PostgresKnowledgeConnection } from './modules/knowledge/knowledge-connection.ts'
+import { PostgresWorkspaceKnowledgeService } from './modules/knowledge/postgres-workspace-knowledge-service.ts'
 import { PostgresKnowledgeAdminService } from './modules/knowledge/postgres-knowledge-admin-service.ts'
 import { PostgresAuthorizationService } from './modules/authorization/postgres-authorization-service.ts'
 import { PostgresAutomationRepository } from './modules/automation/postgres-automation-repository.ts'
@@ -565,9 +567,11 @@ async function start() {
     knowledgeSearchTool: async (input, manifest, callNumber, signal) => {
       const provider = runtimePorts.require('knowledge')
       if (!provider.searchForTool) throw new Error('企业知识检索服务尚未就绪')
-      if (!manifest.session_id || !manifest.agent_version_id) throw new Error('知识检索工具只用于员工个人对话')
+      if (!manifest.session_id || !manifest.agent_version_id) throw new Error('知识检索工具只用于员工发起的对话')
       return provider.searchForTool({
         runId: manifest.run_id, attemptId: manifest.attempt_id, sessionId: manifest.session_id,
+        // 群聊的范围是群里添加的知识库，每次重新核对在职成员是否都能看（GC-S4）。
+        ...(manifest.group_context && manifest.workspace_id ? { workspaceId: manifest.workspace_id } : {}),
         userId: manifest.user_context.user_id, agentVersionId: manifest.agent_version_id, traceId: manifest.trace_id ?? `trace-${manifest.run_id}`,
         query: String(input['query'] ?? ''),
         ...(Array.isArray(input['knowledgeBaseNames']) ? { knowledgeBaseNames: input['knowledgeBaseNames'] as string[] } : {}),
@@ -729,7 +733,8 @@ async function start() {
   // 项目空间 S1：任务线程端口供编排使用，编排构造后再接回启动执行能力。
   const projects = new PostgresProjectService(database, workspaceAgentMembers)
   runtimePorts.provide('projectTaskTools', new ProjectTaskTools(projects, database))
-  conversations.setRecommendationReader(runtimePorts.provide('agentRecommendations', new AgentRecommendationService(database, agents, authorization)))
+  const agentRecommendations = runtimePorts.provide('agentRecommendations', new AgentRecommendationService(database, agents, authorization))
+  conversations.setRecommendationReader(agentRecommendations)
   const agentQuestions = runtimePorts.provide('userQuestions', new AgentUserQuestionService(database))
   conversations.setUserQuestionReader(agentQuestions)
   conversations.setPlanReader(runtimePorts.provide('plans', new AgentPlanService(database)))
@@ -756,6 +761,7 @@ async function start() {
     {
       agentMembers: workspaceAgentMembers,
       agentQuestions,
+      agentRecommendations,
       automationMaxConcurrent: () => platformSettings.get('automation.max_concurrent'),
       automationStatusLookup: runId => automationRepository.automationStatusForRun(runId),
       // 领取后、恢复前与每次工具调用时复核 MCP 连接仍有效。
@@ -882,6 +888,7 @@ async function start() {
   const appShortcuts = runtimePorts.provide('appShortcuts', new PostgresAppShortcutService(database))
   registerAppShortcutRoutes(router, appShortcuts, authorization)
   registerKnowledgeRoutes(router, knowledgeBases, authorization)
+  registerWorkspaceKnowledgeRoutes(router, new PostgresWorkspaceKnowledgeService(database, operations, knowledgeConnection), authorization)
   registerKnowledgeAdminRoutes(router, knowledgeAdmin)
   // 员工端语音输入（语音输入方案 4.2）：连接设置在「模型治理 → 语音识别」，API Key 以 DSH_CREDENTIAL_MASTER_KEY 加密入库；
   // DSH_WORK_SPEECH_* 只在管理员保存 API Key 之前提供初始连接（总开关默认开启，填了 Key 即生效）。
@@ -921,7 +928,7 @@ async function start() {
   purgeNotifications()
   notificationRetentionSweep = setInterval(purgeNotifications, 24 * 60 * 60 * 1000)
   notificationRetentionSweep.unref()
-  registerWorkspaceTimelineRoutes(router, new PostgresWorkspaceTimelineService(database, new PostgresWorkspaceService(database), agentQuestions), authorization)
+  registerWorkspaceTimelineRoutes(router, new PostgresWorkspaceTimelineService(database, new PostgresWorkspaceService(database), agentQuestions, agentRecommendations), authorization)
   registerWorkspaceUsageRoutes(router, workspaceUsage, authorization)
   registerWorkspaceAgentMemberRoutes(router, workspaceAgentMembers, authorization)
   registerProjectRoutes(router, projects, authorization)

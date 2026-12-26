@@ -134,19 +134,6 @@ export class AttemptDispatcher {
           additionalSkillReferences: input.additionalSkillReferences,
         }))
     const effectiveDataScopes = authorization?.dataScopes ?? (trial ? [] : ['enterprise:authorized'])
-    // 企业知识（功能规则第 11 节）：一期只在个人空间的员工对话中检索，且只检索会话所选、
-    // 员工当前可见的知识库。团队空间、定时任务、主动任务、验证运行与系统运行都不调用（2.1）。
-    const knowledgeProvider = this.deps.knowledge
-    const knowledgeRequest = knowledgeProvider && !input.purpose && input.personalConversation === true && run.sessionId
-      ? {
-          sessionId: run.sessionId,
-          userId: input.userId,
-          agentVersionId: input.agentVersionId,
-          // 功能规则第 11 节：先只用本次提问检索，没有结果时再带上一条提问。
-          query: input.prompt.trim(),
-          fallbackQuery: knowledgeQuery(input.prompt, input.history),
-        }
-      : null
     // Experience is retrieved per person, workspace or organization. Runs without a
     // workspace (release trials) get none by design: validation checks SOUL.md, skills,
     // tools and access, not experience that differs per employee.
@@ -181,8 +168,23 @@ export class AttemptDispatcher {
     const quoted = group ? await this.deps.conversations.getRunQuotedMessage(run.id) : null
     const projectContext = thread ? thread.projectContext
       : group ? await this.deps.projectTasks?.resolveProjectContext(input.workspaceId) : null
-    // 群聊中也可以提问，任务对话不行（功能规则 2.5）；两者都带群组上下文，按会话区分。
-    const groupDiscussion = Boolean(group) && agent.askUserEnabled && await this.deps.conversations.isGroupDiscussion(run.sessionId!)
+    // 群聊中可以提问、推荐和检索知识，任务对话不行（功能规则 2.4、2.5、第 11 节）；两者都带群组上下文，按会话区分。
+    const groupDiscussion = Boolean(group) && await this.deps.conversations.isGroupDiscussion(run.sessionId!)
+    // 企业知识（功能规则第 11 节）：个人对话检索会话所选、员工当前可见的知识库；群聊检索群里添加、在职成员都能看的
+    // （GC-S4）。任务对话、定时任务、主动任务、验证运行与系统运行都不调用。
+    const knowledgeProvider = this.deps.knowledge
+    const asked = groupContext ? withoutMention(input.prompt, groupContext.self) : input.prompt
+    const knowledgeRequest = knowledgeProvider && !input.purpose && (input.personalConversation === true || groupDiscussion) && run.sessionId
+      ? {
+          sessionId: run.sessionId,
+          ...(groupDiscussion ? { workspaceId: input.workspaceId } : {}),
+          userId: input.userId,
+          agentVersionId: input.agentVersionId,
+          // 功能规则第 11 节：先只用本次提问检索，没有结果时再带上一条提问；群聊里只取发问人自己的上一条。
+          query: asked.trim(),
+          fallbackQuery: knowledgeQuery(asked, input.history, groupContext ? group?.asker ?? groupContext.asker : undefined),
+        }
+      : null
     const attemptId = input.attemptId ?? `attempt-${randomUUID()}`
     const limits = {
       timeout_seconds: Math.min(agent.timeoutSeconds, runtimePolicy?.timeoutSeconds ?? agent.timeoutSeconds, input.limits?.timeoutSeconds ?? Number.POSITIVE_INFINITY),
@@ -219,6 +221,8 @@ export class AttemptDispatcher {
         ? agentRecommendationToolNames({
             enabled: agent.agentRecommendationEnabled,
             personalConversation: input.personalConversation === true,
+            groupDiscussion,
+            agentId: agent.agentId,
           })
         : []),
       ...(!input.purpose
@@ -313,10 +317,11 @@ export class AttemptDispatcher {
       } : {}),
       tools: [
         ...toolNames,
-        // 功能规则第 11 节（KO9）：个人对话中执行前检索为 ok 时装配，范围与执行前检索相同。
+        // 功能规则第 11 节（KO9）：执行前检索为 ok 时装配，范围与执行前检索相同。
         ...(!input.purpose
           ? knowledgeSearchToolNames({
               personalConversation: input.personalConversation === true,
+              groupDiscussion,
               knowledgeStatus: knowledge?.status,
             }).filter(name => !disabledTools.has(name))
           : []),
@@ -329,6 +334,7 @@ export class AttemptDispatcher {
       ...(knowledge?.skippedBases.length ? { knowledge_skipped_bases: knowledge.skippedBases } : {}),
       ...(knowledge?.movedBases?.length ? { knowledge_moved_bases: knowledge.movedBases } : {}),
       ...(knowledge?.skippedReason ? { knowledge_skipped_reason: knowledge.skippedReason } : {}),
+      ...(knowledge?.groupPaused && groupContext ? { knowledge_group_paused: true as const } : {}),
       ...(memoryContext.length ? { memory_context: memoryContext.map(memory => ({
         memoryVersionId: memory.memoryVersionId,
         title: memory.title,
@@ -488,20 +494,27 @@ export class AttemptDispatcher {
   }
 }
 
+/** 群聊提问里的“@某 Agent”不是问题的一部分，检索时去掉。 */
+function withoutMention(prompt: string, agentName: string): string {
+  return prompt.replaceAll(`@${agentName}`, ' ').trim() || prompt
+}
+
 /** 上一条员工提问的末尾最多 500 字（4.3）。 */
 const previousQuestionChars = 500
 
 /**
  * 补充检索的查询词（功能规则第 11 节）：同一会话中员工的上一条提问加本次提问，让“那第二条呢”这类追问
- * 也能检索到。只在本次提问没有结果时使用；由平台拼接，不调用模型改写。
+ * 也能检索到。只在本次提问没有结果时使用；由平台拼接，不调用模型改写。群聊传入 `sender`，只取这个人的上一条。
  */
 export function knowledgeQuery(
   prompt: string,
   history: RuntimeManifest['input']['conversation_history'] | undefined,
+  sender?: string,
 ): string {
   const current = prompt.trim()
   const previous = [...(history ?? [])].reverse()
-    .find(message => message.role === 'user' && message.content.trim() && message.content.trim() !== current)
+    .find(message => message.role === 'user' && (sender === undefined || message.sender === sender)
+      && message.content.trim() && message.content.trim() !== current)
     ?.content.trim()
   if (!previous) return current
   return `${previous.length > previousQuestionChars ? previous.slice(-previousQuestionChars) : previous}\n${current}`

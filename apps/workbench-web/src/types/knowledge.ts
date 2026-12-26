@@ -59,3 +59,23 @@ export interface SessionKnowledgeBase {
   name: string
   available: boolean
 }
+
+/** 群里的知识库（GC-S4）。`paused`：有成员看不到，暂停检索。 */
+export interface WorkspaceKnowledgeBase {
+  id: string
+  name: string
+  paused: boolean
+}
+
+export interface WorkspaceKnowledgeBases {
+  items: WorkspaceKnowledgeBase[]
+  /** 本人看不到的个数：必然处于暂停，不给名称。 */
+  hiddenCount: number
+}
+
+/** 可以添加到群里的知识库；`available` 为 false 时有成员看不到。 */
+export interface WorkspaceKnowledgeCandidate {
+  id: string
+  name: string
+  available: boolean
+}

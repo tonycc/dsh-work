@@ -5,6 +5,7 @@ import type { AgentUserQuestionItem, AgentUserQuestionView, GroupQuestionView, U
 import { describeQuestions } from '../../domain/user-question-answer.ts'
 import type { RuntimeManifest } from '../runtime/runtime-types.ts'
 import { PlatformToolError, toolPreconditionFailed } from '../runtime/platform-tool-contract.ts'
+import { runAcceptedSql } from './accepted-run.ts'
 
 const MAX_QUESTIONS = 3
 const MAX_ID_LENGTH = 40
@@ -205,13 +206,9 @@ export class AgentUserQuestionService {
   }
 }
 
-/** 提问 `q` 已受理回答，且那次执行没有在建立 Attempt 之前就失败或取消。 */
+/** 提问 `q` 已受理回答。 */
 function answered(sql: DatabaseClient | DatabaseTransaction) {
-  return sql`(q.answer_run_id is not null and not exists (
-    select 1 from runs ar
-     where ar.tenant_id = q.tenant_id and ar.id = q.answer_run_id
-       and ar.current_attempt_id is null and ar.status in ('failed', 'cancelled')
-  ))`
+  return runAcceptedSql(sql, 'q', 'answer_run_id')
 }
 
 function toGroupQuestion(row: GroupQuestionRow): GroupQuestion {

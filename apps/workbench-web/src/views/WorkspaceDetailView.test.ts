@@ -200,6 +200,8 @@ describe('WorkspaceDetailView 团队分支与个人空间红线', () => {
     vi.spyOn(workbenchApi, 'getWorkspaceNotifications').mockResolvedValue(notificationView())
     vi.spyOn(workbenchApi, 'listWorkspaceUsage').mockResolvedValue(usageFixture())
     vi.spyOn(workbenchApi, 'getProjectBrief').mockResolvedValue(null)
+    vi.spyOn(workbenchApi, 'getKnowledgeStatus').mockResolvedValue({ enabled: false, level: 'none' })
+    vi.spyOn(workbenchApi, 'getWorkspaceKnowledgeBases').mockResolvedValue({ items: [], hiddenCount: 0 })
     vi.spyOn(workbenchApi, 'listProjectTasks').mockResolvedValue(page([]))
   })
 

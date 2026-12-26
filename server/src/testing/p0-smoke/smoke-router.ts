@@ -15,6 +15,7 @@ import { registerConversationTargetRoutes } from '../../http/workbench/conversat
 import { registerUserNotificationRoutes } from '../../http/workbench/user-notification-routes.ts'
 import { registerAppShortcutRoutes } from '../../http/workbench/app-shortcut-routes.ts'
 import { registerKnowledgeRoutes } from '../../http/workbench/knowledge-routes.ts'
+import { registerWorkspaceKnowledgeRoutes } from '../../http/workbench/workspace-knowledge-routes.ts'
 import { registerWorkspaceTimelineRoutes } from '../../http/workbench/workspace-timeline-routes.ts'
 import { Router, envelope, readJsonBody } from '../../http/router.ts'
 import { MemoryModelGovernanceRepository } from '../../modules/model/memory-model-governance-repository.ts'
@@ -84,6 +85,7 @@ export function createSmokeRouter() {
   registerAppShortcutRoutes(router, new MemoryAppShortcutStore(), undefined, 'prototype-memory')
   const knowledge = new MemoryKnowledgeBaseStore()
   registerKnowledgeRoutes(router, knowledge, undefined, 'prototype-memory')
+  registerWorkspaceKnowledgeRoutes(router, knowledge.workspaces, undefined, 'prototype-memory')
   // 测试专用：切换测试身份的知识库权限级别（KB-P0-01 在三种权限下运行）。
   router.post('/api/testing/p0/knowledge-level', async request => {
     const body = await readJsonBody<{ level?: string }>(request)

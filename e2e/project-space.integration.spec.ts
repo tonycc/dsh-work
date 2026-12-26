@@ -509,16 +509,16 @@ test.describe('MODE-E2E-16 群组任务详情（D37）', () => {
   })
 })
 
-test.describe('PS-E2E-11 规划助手拆解项目（2026-12 第 4 步）', () => {
+test.describe('PS-E2E-11 群助手拆解项目（2026-12 第 4 步）', () => {
   test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00002' } })
 
-  test('标题行“拆解项目”切到对话页签，在群聊输入框填好 @规划助手 的请求，由人发送', async ({ page }) => {
+  test('标题行“拆解项目”切到对话页签，在群聊输入框填好 @群助手 的请求，由人发送', async ({ page }) => {
     const seed = await loadSeed(page)
     await page.goto(`/c/chats/group/${seed.workspaceId}?tab=tasks`)
     await page.getByRole('button', { name: '拆解项目', exact: true }).click()
     await expect(page).toHaveURL(new RegExp(`/c/chats/group/${seed.workspaceId}$`))
     const chat = page.getByRole('region', { name: '群聊' })
-    await expect(composerInput(chat)).toHaveValue('@规划助手 按项目目标拆解任务，直接加到任务列表')
+    await expect(composerInput(chat)).toHaveValue('@群助手 按项目目标拆解任务，直接加到任务列表')
     await expect(composerInput(chat)).toBeFocused()
   })
 })
@@ -771,6 +771,55 @@ test.describe('MODE-E2E-23 群里提问与代答（GC-S3）', () => {
       await own.getByRole('button', { name: '发送回答' }).click()
       await expect(own.getByRole('radio', { name: /^本月（推荐）.*林岚$/ })).toBeDisabled()
       await answeredRun(second.messageId)
+    } finally {
+      await colleague.context.close()
+    }
+  })
+})
+
+test.describe('MODE-E2E-24 群助手推荐与“交给它”（GC-S4）', () => {
+  test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00001' } })
+
+  test('任一成员把问题交给群里的同事，按钮原处变成谁交给了谁，两人都收到回复通知；只有提问者能去单聊，问题已填好', async ({ page, browser, baseURL }) => {
+    const seed = await loadSeed(page)
+    const colleague = await openAs(browser, baseURL, 'U00002')
+    try {
+      await page.goto(`/c/chats/group/${seed.workspaceId}`)
+      await colleague.page.goto(`/c/chats/group/${seed.workspaceId}`)
+      type Entry = { id: string; kind: string; role?: string; content?: string; runId?: string | null; question?: { messageId: string } | null }
+      const timeline = async () => (await (await page.request.get(`/api/workbench/v1/workspaces/${seed.workspaceId}/timeline`)).json()).data.items as Entry[]
+      const question = uniqueTitle('MODE-24 这批为什么晚了')
+      await page.getByLabel('对话输入').fill(`@群助手 P1-推荐同事 ${question}`)
+      await page.getByRole('button', { name: '发送消息', exact: true }).click()
+      let asked: Entry | undefined
+      let reply: Entry | undefined
+      await expect.poll(async () => {
+        const items = await timeline()
+        asked = items.find(item => item.role === 'user' && item.content?.includes(question))
+        return Boolean(reply = items.find(item => item.role === 'assistant' && asked?.runId && item.runId === asked.runId))
+      }, { timeout: 20_000 }).toBe(true)
+
+      const cardOn = (target: Page) => target.locator(`[data-entry-id="${reply!.id}"]`).getByTestId('group-recommendations')
+      await expect(cardOn(page).getByRole('button')).toHaveText(['交给项目空间助手', '和区域数据助手单聊'])
+      await expect(cardOn(colleague.page).getByRole('button')).toHaveText(['交给项目空间助手'])
+      await cardOn(colleague.page).getByRole('button', { name: '交给项目空间助手' }).click()
+      for (const target of [page, colleague.page]) await expect(cardOn(target)).toContainText('周衡 已交给 项目空间助手')
+      await expect(cardOn(page).getByRole('button')).toHaveText(['和区域数据助手单聊'])
+      await expect(cardOn(colleague.page).getByRole('button')).toHaveCount(0)
+
+      // 原问题由项目空间助手回答：引用原消息，群里不多出一条问题。
+      let handled: Entry | undefined
+      await expect.poll(async () => Boolean(handled = (await timeline()).find(item => item.role === 'assistant' && item.runId !== asked!.runId
+        && item.question?.messageId === asked!.id.slice(2))), { timeout: 20_000 }).toBe(true)
+      expect((await timeline()).filter(item => item.role === 'user' && item.content?.includes(question))).toHaveLength(1)
+      for (const target of [page, colleague.page]) {
+        await expect.poll(async () => ((await (await target.request.get('/api/workbench/v1/me/notifications')).json()).data.items as Array<{ kind: string; target: { id: string } | null }>)
+          .filter(item => item.target?.id === handled!.runId).map(item => item.kind)).toEqual(['agent_replied'])
+      }
+
+      await cardOn(page).getByRole('button', { name: '和区域数据助手单聊' }).click()
+      await expect(page).toHaveURL(/\/c\/chats\/agent\/agent-ps-p1-scoped/)
+      await expect(composerInput(page)).toHaveValue('华东区 12 月有哪些订单延误？')
     } finally {
       await colleague.context.close()
     }

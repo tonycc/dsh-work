@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '@/stores/auth'
 import { useTaskStore } from '@/stores/tasks'
 import { notifyActionFailure } from '@/utils/feedback'
-import type { GroupQuestion, TaskRun, WorkspaceFile, WorkspaceTimelineItem } from '@/types/domain'
+import type { GroupQuestion, GroupRecommendation, TaskRun, WorkspaceFile, WorkspaceTimelineItem } from '@/types/domain'
 import TaskComposer from '@/components/TaskComposer.vue'
 import CollabGroupTimeline from './CollabGroupTimeline.vue'
 import ConversationMessageItem from '@/components/conversation/ConversationMessageItem.vue'
@@ -19,6 +19,7 @@ const api = vi.hoisted(() => ({
   cancelRun: vi.fn(),
   runEventsUrl: vi.fn((id: string) => `/runs/${id}/events`),
   answerAgentQuestion: vi.fn(),
+  handOffRecommendation: vi.fn(),
   listConversationTargets: vi.fn(),
   workspaceSessionEventsUrl: vi.fn((id: string) => `/events/${id}`),
 }))
@@ -47,10 +48,8 @@ const props = {
   workspaceId: 'ws-1',
   canWrite: true,
   archived: false,
-  roleKnown: true,
   mentionOptions: [{ id: 'wam-1', name: '库存助手' }],
   colleagueOptions: [] as Array<{ id: string; name: string; kind: 'member' }>,
-  hasAgentMembers: true,
   pendingFile: null as WorkspaceFile | null,
 }
 
@@ -122,7 +121,7 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     api.getWorkspaceTimeline.mockResolvedValue({ workspaceId: 'ws-1', nextCursor: null, items: [
       system('a:removed', 'member_removed', '林夕', 20),
       system('a:agent-2', 'agent_member_added', '风险分析助手', 1),
-      system('a:agent-1', 'agent_member_added', '规划助手', 1),
+      system('a:agent-1', 'agent_member_added', '群助手', 1),
       system('a:member-2', 'member_added', '林夕', 0),
       system('a:member-1', 'member_added', '周航', 0),
       system('w:ws', 'workspace_created', null, 0),
@@ -132,7 +131,7 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     const records = wrapper.findAll('[data-testid="group-system-record"]')
     expect(records).toHaveLength(2)
     const toggle = records[0]!.get('button')
-    expect(toggle.text()).toContain('林岚 创建了群组，添加了 周航、林夕 和 规划助手 等 2 个 Agent ·')
+    expect(toggle.text()).toContain('林岚 创建了群组，添加了 周航、林夕 和 群助手 等 2 个 Agent ·')
     expect(toggle.attributes('aria-expanded')).toBe('false')
     expect(records[0]!.find('li').exists()).toBe(false)
 
@@ -142,7 +141,7 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     expect(entries).toHaveLength(5)
     expect(entries[0]).toContain('林岚 创建了群组')
     expect(entries[1]).toContain('林岚 添加了 周航')
-    expect(entries[3]).toContain('林岚 添加了 Agent 规划助手')
+    expect(entries[3]).toContain('林岚 添加了 Agent 群助手')
     expect(records[0]!.get('ul').attributes('id')).toBe(toggle.attributes('aria-controls'))
 
     await toggle.trigger('click')
@@ -195,7 +194,7 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
   it('SM1：先收拢同一执行新建的任务，原本只隔着任务卡片的系统消息随之合并', async () => {
     const at = (minute: number) => new Date(Date.UTC(2026, 11, 10, 8, minute)).toISOString()
     const created = (id: string, minute: number): WorkspaceTimelineItem => ({
-      kind: 'task', id: `tc:${id}`, at: at(minute), event: 'created', actorName: '林岚', viaAgentName: '规划助手', viaRunId: 'run-plan',
+      kind: 'task', id: `tc:${id}`, at: at(minute), event: 'created', actorName: '林岚', viaAgentName: '群助手', viaRunId: 'run-plan',
       task: { id, title: `任务 ${id}`, status: 'todo', assigneeType: 'employee', assigneeName: '周航', schedule: null, removed: false }, run: null, note: null,
     } as WorkspaceTimelineItem)
     api.getWorkspaceTimeline.mockResolvedValue({ workspaceId: 'ws-1', nextCursor: null, items: [
@@ -218,7 +217,7 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     const at = (minute: number) => new Date(Date.UTC(2026, 11, 10, 8, minute)).toISOString()
     api.getWorkspaceTimeline
       .mockResolvedValueOnce({ workspaceId: 'ws-1', nextCursor: 'older', items: [
-        systemRecord('a:agent', 'agent_member_added', '规划助手', at(8)),
+        systemRecord('a:agent', 'agent_member_added', '群助手', at(8)),
         systemRecord('a:m2', 'member_added', '林夕', at(6)),
         systemRecord('a:m1', 'member_added', '周航', at(3)),
       ] })
@@ -333,15 +332,15 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     expect(wrapper.find('.thread-earlier').exists()).toBe(false)
   })
 
-  it('输入区在提示与输入框之间切换时，停在底部的再贴底，上翻阅读时不动', async () => {
-    const wrapper = await mountTimeline({ hasAgentMembers: false, mentionOptions: [] })
-    expect(wrapper.find('[data-testid="group-no-agent-notice"]').exists()).toBe(true)
+  it('输入区高度变化时，停在底部的再贴底，上翻阅读时不动', async () => {
+    const wrapper = await mountTimeline({ mentionOptions: [] })
+    expect(wrapper.find('[data-testid="group-preset"]').exists()).toBe(false)
     const scroller = wrapper.get('.collab-group-timeline__scroll').element
     const scrollTo = vi.mocked(Element.prototype.scrollTo)
 
-    // 加入第一个 Agent：提示换成输入框与预选行。
+    // 加入第一个 Agent：多出预选行。
     scrollTo.mockClear()
-    await wrapper.setProps({ hasAgentMembers: true, mentionOptions: [{ id: 'wam-1', name: '库存助手' }] })
+    await wrapper.setProps({ mentionOptions: [{ id: 'wam-1', name: '库存助手' }] })
     await flushPromises()
     expect(wrapper.find('[data-testid="group-preset"]').exists()).toBe(true)
     expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'auto' }))
@@ -390,13 +389,13 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
   it('同一次执行新建的多个任务合为一张汇总卡片，点任务进入任务详情（方案 14.4）', async () => {
     const task = (id: string, title: string) => ({ id, title, status: 'todo' as const, assigneeType: 'employee' as const, assigneeName: '周衡', schedule: null, removed: false })
     const created = (id: string, title: string, at: string) => ({
-      kind: 'task' as const, id: `tc:${id}`, at, event: 'created' as const, actorName: '周衡', viaAgentName: '规划助手', viaRunId: 'run-plan',
+      kind: 'task' as const, id: `tc:${id}`, at, event: 'created' as const, actorName: '周衡', viaAgentName: '群助手', viaRunId: 'run-plan',
       task: task(id, title), run: null, note: null,
     })
     api.getWorkspaceTimeline.mockResolvedValue({
       workspaceId: 'ws-1',
       items: [
-        { kind: 'message', id: 'm:r', at: '2026-10-09T00:02:00Z', sessionId: 's1', sessionTitle: '拆解', role: 'assistant', content: '已新建 2 个任务', senderId: null, senderName: null, agentName: '规划助手', runId: 'run-plan', runRequesterName: '周衡' },
+        { kind: 'message', id: 'm:r', at: '2026-10-09T00:02:00Z', sessionId: 's1', sessionTitle: '拆解', role: 'assistant', content: '已新建 2 个任务', senderId: null, senderName: null, agentName: '群助手', runId: 'run-plan', runRequesterName: '周衡' },
         created('p2', '整理渠道数据', '2026-10-09T00:01:00Z'),
         created('p1', '访谈三家经销商', '2026-10-09T00:00:00Z'),
       ],
@@ -406,16 +405,16 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     expect(wrapper.findAll('[data-testid="group-task-card"]')).toHaveLength(0)
     const card = wrapper.get('[data-testid="group-task-batch-card"]')
     expect(card.text()).toContain('周衡 新建了 2 个任务')
-    expect(card.get('.collab-task-card__via').text()).toBe('经 规划助手')
+    expect(card.get('.collab-task-card__via').text()).toBe('经 群助手')
     const rows = card.findAll('.collab-task-card__batch-row')
     expect(rows.map(row => row.text())).toEqual([expect.stringContaining('访谈三家经销商'), expect.stringContaining('整理渠道数据')])
     await rows[1]!.trigger('click')
     expect(router.push).toHaveBeenCalledWith(expect.stringContaining('/tasks/p2'))
   })
 
-  it('规划助手不算作“只有一个 Agent 时预选”的对象：仍预选唯一的工作 Agent', async () => {
+  it('群助手不算作“只有一个 Agent 时预选”的对象：仍预选唯一的工作 Agent', async () => {
     const wrapper = await mountTimeline({
-      mentionOptions: [{ id: 'wam-1', name: '库存助手' }, { id: 'wam-plan', name: '规划助手' }],
+      mentionOptions: [{ id: 'wam-1', name: '库存助手' }, { id: 'wam-plan', name: '群助手' }],
       plannerMemberId: 'wam-plan',
     } as never)
     expect(wrapper.get('[data-testid="group-preset"]').text()).toBe('@库存助手')
@@ -424,9 +423,9 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
 
   it('“拆解项目”的草稿填进输入框，并通知宿主已填入', async () => {
     const wrapper = await mountTimeline()
-    await wrapper.setProps({ draftRequest: { seq: 1, text: '@规划助手 按项目目标拆解任务，直接加到任务列表' } })
+    await wrapper.setProps({ draftRequest: { seq: 1, text: '@群助手 按项目目标拆解任务，直接加到任务列表' } })
     await flushPromises()
-    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('@规划助手 按项目目标拆解任务，直接加到任务列表')
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('@群助手 按项目目标拆解任务，直接加到任务列表')
     expect(wrapper.emitted('draft-applied')).toHaveLength(1)
   })
 
@@ -537,14 +536,14 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
 
   it('输入框里 @ 了两个 Agent 时，提示代替预选标签并禁止发送（GC-S1）', async () => {
     const wrapper = await mountTimeline({
-      mentionOptions: [{ id: 'wam-1', name: '库存助手' }, { id: 'wam-plan', name: '规划助手' }], plannerMemberId: 'wam-plan',
+      mentionOptions: [{ id: 'wam-1', name: '库存助手' }, { id: 'wam-plan', name: '群助手' }], plannerMemberId: 'wam-plan',
     } as never)
     const input = wrapper.get<HTMLTextAreaElement>('[aria-label="对话输入"]')
-    await input.setValue('@库存助手 @规划助手 一起看看')
+    await input.setValue('@库存助手 @群助手 一起看看')
     expect(wrapper.get('[role="alert"]').text()).toBe('单条消息只能交给一位 AI 同事')
     expect(wrapper.find('[data-testid="group-preset"]').exists()).toBe(false)
     expect(wrapper.get('[aria-label="发送消息"]').attributes('disabled')).toBeDefined()
-    await input.setValue('@规划助手 一起看看')
+    await input.setValue('@群助手 一起看看')
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="group-preset"]').exists()).toBe(true)
   })
@@ -589,15 +588,15 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     expect(wrapper.emitted('clear-file')).toHaveLength(1)
   })
 
-  it('shows no input for unknown identities, archived groups and groups without agents', async () => {
-    const unknown = await mountTimeline({ canWrite: false, roleKnown: false })
+  it('shows no input for unknown identities and archived groups; groups without agents can still talk (GC-S4)', async () => {
+    const unknown = await mountTimeline({ canWrite: false })
     expect(unknown.findComponent(TaskComposer).exists()).toBe(false)
     const archived = await mountTimeline({ canWrite: false, archived: true })
     expect(archived.get('[data-testid="group-archived-notice"]').text()).toContain('已归档')
-    const noAgent = await mountTimeline({ hasAgentMembers: false, mentionOptions: [] })
-    expect(noAgent.findComponent(TaskComposer).exists()).toBe(false)
-    await noAgent.get('[data-testid="group-no-agent-notice"] .el-button').trigger('click')
-    expect(noAgent.emitted('open-info')).toHaveLength(1)
+    const noAgent = await mountTimeline({ mentionOptions: [] })
+    const post = vi.spyOn(useTaskStore(), 'postSessionMessage').mockResolvedValue(undefined as never)
+    await submit(noAgent, '大家下午对一下')
+    expect(post).toHaveBeenCalledWith('s-new', '大家下午对一下', [], undefined)
   })
   describe('回复、引用与跳转（GC-S2）', () => {
     const at = (minutes: number) => new Date(Date.UTC(2026, 9, 28, 12, minutes)).toISOString()
@@ -859,6 +858,69 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
       expect(menu()).toBeNull()
       expect(input(wrapper)).toBe('@周航 ')
       expect(context(wrapper).text()).toContain('周航：周五能到货吗？')
+    })
+  })
+
+  describe('推荐与“交给它”（GC-S4）', () => {
+    const inGroup: GroupRecommendation = { id: 'rec-1', agentId: 'agent-supply', name: '供应链分析助手', action: 'handoff', handedOffBy: null }
+    const alternative: GroupRecommendation = { id: 'rec-2', agentId: 'agent-price', name: '定价助手', action: 'handoff', handedOffBy: null }
+    const outside: GroupRecommendation = { id: 'rec-3', agentId: 'agent-hr', name: '人事助手', action: 'chat', suggestedPrompt: '我去年 3 月入职，还能休几天年假？', handedOffBy: null }
+    const handed: GroupRecommendation = { ...inGroup, action: null, handedOffBy: { userId: 'U3', userName: '赵敏' } }
+    const base = { sessionId: 's1', sessionTitle: '到货', agentName: '群助手', agentMemberId: 'wam-g', runId: 'run-r' }
+    const reply = (recommendations: GroupRecommendation[]): WorkspaceTimelineItem => ({
+      ...base, kind: 'message', id: 'm:r', at: '2026-12-26T02:00:00Z', role: 'assistant', content: '供应链分析助手能查这个。',
+      senderId: null, senderName: null, runRequesterName: '周航', recommendations,
+    })
+    const show = (...items: WorkspaceTimelineItem[]) => api.getWorkspaceTimeline.mockResolvedValue({ workspaceId: 'ws-1', items, nextCursor: null })
+    const section = (wrapper: Awaited<ReturnType<typeof mountTimeline>>) => wrapper.get('[data-testid="group-recommendations"]')
+    const buttons = (wrapper: Awaited<ReturnType<typeof mountTimeline>>) => section(wrapper).findAll('button').map(button => button.text())
+
+    it('交给它：同一次推荐只提交一次，原处变成谁交给了谁，单聊按钮不受影响', async () => {
+      show(reply([inGroup, alternative, outside]))
+      const wrapper = await mountTimeline()
+      expect(buttons(wrapper)).toEqual(['交给供应链分析助手', '交给定价助手', '和人事助手单聊'])
+      let finish: (value: unknown) => void = () => {}
+      api.handOffRecommendation.mockReturnValue(new Promise(resolve => { finish = resolve }))
+      const [first, second] = section(wrapper).findAll('button')
+      await first!.trigger('click')
+      await second!.trigger('click')
+      expect(api.handOffRecommendation).toHaveBeenCalledExactlyOnceWith('ws-1', 'rec-1')
+      expect(section(wrapper).findAll('button').map(button => button.attributes('disabled') !== undefined)).toEqual([true, true, false])
+
+      const result = [{ ...handed, handedOffBy: { userId: 'U1', userName: '林岚' } }, outside]
+      show(reply(result))
+      finish({ accepted: true, recommendations: result })
+      await flushPromises()
+      expect(section(wrapper).get('p').text()).toBe('林岚 已交给 供应链分析助手')
+      expect(buttons(wrapper)).toEqual(['和人事助手单聊'])
+    })
+
+    it('已被别人交出时说明是谁交给了谁；失败时按钮保留', async () => {
+      const info = vi.spyOn(ElMessage, 'info').mockReturnValue(undefined as never)
+      show(reply([inGroup]))
+      const wrapper = await mountTimeline()
+      api.handOffRecommendation.mockRejectedValueOnce(new Error('供应链分析助手已不在群里或已停用'))
+      await section(wrapper).get('button').trigger('click')
+      await flushPromises()
+      expect(notifyActionFailure).toHaveBeenCalledWith('交给供应链分析助手', '群聊', expect.any(Error), expect.any(String))
+      expect(buttons(wrapper)).toEqual(['交给供应链分析助手'])
+
+      api.handOffRecommendation.mockResolvedValueOnce({ accepted: false, recommendations: [handed] })
+      await section(wrapper).get('button').trigger('click')
+      await flushPromises()
+      expect(info).toHaveBeenCalledWith('赵敏已经交给供应链分析助手了')
+      expect(section(wrapper).get('p').text()).toBe('赵敏 已交给 供应链分析助手')
+    })
+
+    it('去单聊带上完整问题；归档后只剩单聊；没有回复的执行也显示推荐', async () => {
+      show({ ...base, kind: 'run', id: 'r:r', at: '2026-12-26T02:00:00Z', status: 'succeeded', requesterName: '周航', stoppedByName: null, recommendations: [inGroup, outside] })
+      const wrapper = await mountTimeline({ canWrite: false, archived: true })
+      expect(wrapper.get('[data-testid="group-run-entry"]').text()).not.toContain('没有生成回复')
+      expect(buttons(wrapper)).toEqual(['和人事助手单聊'])
+      await section(wrapper).get('button').trigger('click')
+      expect(router.push).toHaveBeenCalledWith({
+        name: 'collab-agent-chat', params: { agentId: 'agent-hr' }, state: { agentRecommendationPrefill: '我去年 3 月入职，还能休几天年假？' },
+      })
     })
   })
 

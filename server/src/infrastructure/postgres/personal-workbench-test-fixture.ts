@@ -22,7 +22,11 @@ import { testApiAuthenticator } from '../../testing/test-identity.ts'
 import type { AgentRuntimePort } from '../../modules/runtime/runtime-types.ts'
 import { registerWorkbenchAgentRoutes } from '../../http/workbench/agent-routes.ts'
 import { registerConversationTargetRoutes } from '../../http/workbench/conversation-target-routes.ts'
+import { registerWorkspaceKnowledgeRoutes } from '../../http/workbench/workspace-knowledge-routes.ts'
 import { registerWorkspaceTimelineRoutes } from '../../http/workbench/workspace-timeline-routes.ts'
+import { PostgresOperationsService } from '../../modules/admin/application/postgres-operations-service.ts'
+import { PostgresKnowledgeConnection } from '../../modules/knowledge/knowledge-connection.ts'
+import { PostgresWorkspaceKnowledgeService } from '../../modules/knowledge/postgres-workspace-knowledge-service.ts'
 import { PostgresWorkspaceTimelineService } from '../../modules/workbench/application/postgres-workspace-timeline-service.ts'
 import { PostgresConversationTargetService } from '../../modules/workbench/application/postgres-conversation-target-service.ts'
 import { Router, envelope, requireRequestIdentity } from '../../http/router.ts'
@@ -113,6 +117,7 @@ export async function personalWorkbenchFixture(prefix: string, options: {
       automationStatusLookup: runId => automationRepository.automationStatusForRun(runId),
       agentMembers: workspaceAgentMembers,
       agentQuestions,
+      agentRecommendations: recommendations,
       tasks: new PostgresTaskRepository(db.client),
       projectTasks: projects,
       inputPolicy,
@@ -169,7 +174,9 @@ export async function personalWorkbenchFixture(prefix: string, options: {
     registerWorkspaceLifecycleRoutes(router, lifecycle, auth)
     registerWorkspaceActivityRoutes(router, activity, auth)
     registerWorkspaceUsageRoutes(router, usage, auth)
-    registerWorkspaceTimelineRoutes(router, new PostgresWorkspaceTimelineService(db.client, workspaceService, agentQuestions), auth)
+    registerWorkspaceTimelineRoutes(router, new PostgresWorkspaceTimelineService(db.client, workspaceService, agentQuestions, recommendations), auth)
+    // 夹具没有配置知识库连接：群知识库为空，添加成员前的预检照常可用（GC-S4）。
+    registerWorkspaceKnowledgeRoutes(router, new PostgresWorkspaceKnowledgeService(db.client, new PostgresOperationsService(db.client), new PostgresKnowledgeConnection(db.client)), auth)
     projectResources = { workspaceAgentMembers, projects, workspaceMembers, lifecycle, activity, usage }
   }
   if (options.browser) {

@@ -27,7 +27,7 @@ import { notifyActionFailure } from '@/utils/feedback'
 import { useProjectSpace } from '@/composables/useProjectSpace'
 import { useWorkspaceActivity } from '@/composables/useWorkspaceActivity'
 import { spaceRoutes, spaceView } from '@/composables/space-routes'
-import { PROJECT_PLANNER_AGENT_ID } from '@/utils/project-planner'
+import { GROUP_ASSISTANT_AGENT_ID } from '@/utils/group-assistant'
 
 type WorkspaceTab = 'tasks' | 'conversation' | 'files'
 const WORKSPACE_TABS: WorkspaceTab[] = ['tasks', 'conversation', 'files']
@@ -370,9 +370,9 @@ watch(() => props.addMembersRequest, (request, previous) => {
   if (request > (previous ?? 0)) addMembersDialogOpen.value = true
 })
 /** 头部插槽：成员、页签与计数来自本组件同一份状态。 */
-/** 内置规划助手成员（方案 14.4）：可发起执行时头部显示“拆解项目”。 */
+/** 群助手成员（方案 14.4）：可发起执行时头部显示“拆解项目”。 */
 const plannerMember = computed(() => agentMembers.value.find(member =>
-  member.agentId === PROJECT_PLANNER_AGENT_ID && member.status === 'available'
+  member.agentId === GROUP_ASSISTANT_AGENT_ID && member.status === 'available'
   && member.allowedActions.includes('start_conversation')))
 const headerScope = computed(() => ({
   workspace: workspace.value,
@@ -390,10 +390,8 @@ const chatScope = computed(() => ({
   workspace: workspace.value,
   canWrite: canWriteTeamContent.value,
   archived: isArchived.value,
-  roleKnown: currentUserRole.value !== null,
   mentionOptions: startableMentionOptions.value,
   colleagueOptions: canWriteTeamContent.value ? colleagueOptions.value : [],
-  hasAgentMembers: agentMembers.value.length > 0,
   plannerMemberId: plannerMember.value?.id ?? null,
   refreshRequest: chatRefreshRequest.value,
 }))

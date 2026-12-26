@@ -20,7 +20,7 @@ const router = useRouter()
 const infoOpen = computed(() => route.query.info === '1')
 const addMembersRequest = ref(0)
 const createTaskRequest = ref(0)
-/** “拆解项目”：切到对话页签，在群聊输入框填好 @规划助手 的请求，由人发送（方案 14.4）。 */
+/** “拆解项目”：切到对话页签，在群聊输入框填好 @群助手 的请求，由人发送（方案 14.4）。 */
 const draftRequest = ref<{ seq: number; text: string } | null>(null)
 let draftSeq = 0
 const pendingFile = ref<WorkspaceFile | null>(null)
@@ -92,11 +92,9 @@ function useFile(file: WorkspaceFile) {
           :workspace-id="workspaceId"
           :can-write="scope.canWrite"
           :archived="scope.archived"
-          :role-known="scope.roleKnown"
           :mention-options="scope.mentionOptions"
           :planner-member-id="scope.plannerMemberId"
           :colleague-options="scope.colleagueOptions"
-          :has-agent-members="scope.hasAgentMembers"
           :focus-session-id="focusSessionId"
           :focus-run-id="focusRunId"
           :pending-file="pendingFile"
@@ -104,7 +102,6 @@ function useFile(file: WorkspaceFile) {
           :refresh-request="scope.refreshRequest"
           @clear-file="pendingFile = null"
           @draft-applied="draftRequest = null"
-          @open-info="setInfoOpen(true)"
           @run-focused="router.replace({ query: withQuery({ run: undefined }) })"
         />
       </template>

@@ -64,16 +64,17 @@ beforeEach(() => {
 afterEach(() => vi.clearAllMocks())
 
 describe('CreateProjectSpaceDialog', () => {
-  it('没有选择 AI 同事时不能提交并提示', async () => {
+  it('可以不选 AI 同事：传空的 agentIds，而不是省略（GC-S4）', async () => {
+    vi.mocked(workbenchApi.createWorkspace).mockResolvedValue({ id: 'w9', name: '采购协同' } as never)
     const wrapper = mountDialog()
     await flushPromises()
-    await wrapper.get('input[aria-label="群组名称"]').setValue('采购协同')
-    expect(submitButton(wrapper).attributes('disabled')).toBeDefined()
-    expect(wrapper.text()).toContain('至少选择一位 AI 同事')
     expect(wrapper.text()).toContain('新建群组')
-    // 只选同事仍不能提交。
-    await checkbox(wrapper, '周衡').setValue(true)
     expect(submitButton(wrapper).attributes('disabled')).toBeDefined()
+    await wrapper.get('input[aria-label="群组名称"]').setValue('采购协同')
+    await checkbox(wrapper, '周衡').setValue(true)
+    await submitButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(workbenchApi.createWorkspace).toHaveBeenCalledWith(expect.objectContaining({ agentIds: [], memberUserIds: ['u2'] }))
   })
 
   it('只有一位 AI 同事时默认选中', async () => {

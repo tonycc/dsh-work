@@ -953,6 +953,18 @@ export interface AgentConversation {
   continueSessionId: string | null
 }
 
+/** 群里推荐的一位 AI 同事（GC-S4）：只含本人能点的，以及已经交出的那一位。 */
+export interface GroupRecommendation {
+  id: string
+  agentId: string
+  name: string
+  /** `handoff` 交给它；`chat` 去单聊，只给提问者；已交出时为 null。 */
+  action: 'handoff' | 'chat' | null
+  /** 去单聊时预填的完整问题。 */
+  suggestedPrompt?: string
+  handedOffBy: { userId: string; userName: string } | null
+}
+
 /** 群聊里的引用（GC-S2）：回复的消息，或 Agent 所答的问题。原消息不可用时 text 为 null。 */
 export interface TimelineMessageQuote {
   messageId: string
@@ -979,14 +991,17 @@ export type WorkspaceTimelineItem =
       files?: Array<{ id: string; name: string }> | null
       /** GC-S3：这次执行向原提问者提出的问题，挂在最后一条回复上。 */
       userQuestion?: GroupQuestion
+      /** GC-S4：这次执行推荐的 AI 同事，挂在最后一条回复上。 */
+      recommendations?: GroupRecommendation[]
     }
   | {
       kind: 'run'; id: string; at: string; sessionId: string; sessionTitle: string; runId: string
       status: string; requesterName: string; agentName: string | null; stoppedByName: string | null
       /** GC-S2：这次执行所答的问题。 */
       question?: TimelineMessageQuote | null
-      /** GC-S3：提问后没有写回复的执行带提问卡片与对应的 Agent 成员。 */
+      /** GC-S3、GC-S4：没有写回复的执行带提问卡片、推荐与对应的 Agent 成员。 */
       userQuestion?: GroupQuestion
+      recommendations?: GroupRecommendation[]
       agentMemberId?: string | null
     }
   | {
