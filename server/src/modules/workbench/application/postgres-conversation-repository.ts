@@ -253,6 +253,8 @@ export interface RunOrigin {
   questionMessageId: string | null
   replyToMessageId: string | null
   answererId: string | null
+  /** 由“交给它”（GC-S4）发起：并入的消息就是原问题。 */
+  handedOff: boolean
 }
 
 export class PostgresConversationRepository {
@@ -694,13 +696,15 @@ export class PostgresConversationRepository {
     replyToMessageId?: string | null
     /** GC-S3：并入提问卡片的回答；群聊里不单独显示，不计未读、不进预览。 */
     merged?: boolean
+    /** GC-S4：“交给它”转出的原问题，与原消息重复，不进后续历史。 */
+    handedOff?: boolean
   }) {
     const id = input.messageId ?? `message-${randomUUID()}`
     const workspaceId = await this.database.begin(async (transaction) => {
       await transaction`
-        insert into messages (id, tenant_id, session_id, run_id, role, content, sender_user_id, not_sent_to_model, reply_to_message_id, merged)
+        insert into messages (id, tenant_id, session_id, run_id, role, content, sender_user_id, not_sent_to_model, reply_to_message_id, merged, handed_off)
         values (${id}, ${tenantId}, ${input.sessionId}, ${input.runId ?? null}, ${input.role}, ${input.content},
-                ${input.senderUserId ?? null}, ${input.notSentToModel ?? false}, ${input.replyToMessageId ?? null}, ${input.merged ?? false})
+                ${input.senderUserId ?? null}, ${input.notSentToModel ?? false}, ${input.replyToMessageId ?? null}, ${input.merged ?? false}, ${input.handedOff ?? false})
         on conflict (id) do nothing
       `
       const [sessionRow] = await transaction<{ workspaceId: string | null }[]>`
@@ -862,10 +866,11 @@ export class PostgresConversationRepository {
     const [row] = await this.database<RunOrigin[]>`
       select coalesce(r.original_asker_id, r.requested_by) as "askerId", question.id as "questionMessageId",
              question.reply_to_message_id as "replyToMessageId",
-             case when question.merged then question.sender_user_id end as "answererId"
+             case when question.merged then question.sender_user_id end as "answererId",
+             coalesce(question.handed_off, false) as "handedOff"
         from runs r
         left join lateral (
-          select m.id, m.reply_to_message_id, m.merged, m.sender_user_id from messages m
+          select m.id, m.reply_to_message_id, m.merged, m.sender_user_id, m.handed_off from messages m
            where m.tenant_id = r.tenant_id and m.run_id = r.id and m.role = 'user'
            order by m.created_at, m.id limit 1
         ) question on true
@@ -1036,6 +1041,8 @@ export class PostgresConversationRepository {
            and m.role in ('user', 'assistant')
            and not m.not_sent_to_model
            and m.removed_at is null
+           -- “交给它”转出的问题在原处已有一条（GC-S4）。
+           and not m.handed_off
            -- 没有开始执行的回答不算数：提问恢复可答，会有另一份回答（GC-S3）。
            and not (m.merged and mr.current_attempt_id is null and mr.status in ('failed', 'cancelled'))
            and (${beforeRunId}::text is null or (

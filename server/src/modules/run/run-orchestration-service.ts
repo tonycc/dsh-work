@@ -825,6 +825,7 @@ export class RunOrchestrationService {
           messageId: `message-user-${retried.id}`,
           replyToMessageId: origin.replyToMessageId,
           merged: origin.answererId !== null,
+          handedOff: origin.handedOff,
         })
         const context = await this.conversationContext(session.id, retried.id)
         await this.dispatcher.dispatch(retried, {

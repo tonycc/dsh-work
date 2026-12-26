@@ -107,7 +107,7 @@ flowchart LR
 
 | 表 | 作用 | 关键不变量 |
 | --- | --- | --- |
-| `sessions`、`messages` | 产品会话与消息 | 必须归属空间；个人会话锁定 Agent Version，团队会话按消息绑定 Agent 成员；产品 Session 不等于 DSH Session；`messages.merged`（迁移 0193）标记在提问卡片上作答、或点“交给它”转出的原问题，时间线不单独显示；`messages.reply_to_message_id`（迁移 0192）只存被回复消息的 ID，原文在显示与派发时读取 |
+| `sessions`、`messages` | 产品会话与消息 | 必须归属空间；个人会话锁定 Agent Version，团队会话按消息绑定 Agent 成员；产品 Session 不等于 DSH Session；`messages.merged`（迁移 0193）标记在提问卡片上作答、或点“交给它”转出的原问题，时间线不单独显示；`messages.handed_off`（迁移 0194）标记其中转出的原问题，不进后续对话历史与摘要；`messages.reply_to_message_id`（迁移 0192）只存被回复消息的 ID，原文在显示与派发时读取 |
 | `session_summaries` | 长对话中段的摘要（EX-02） | 覆盖首条消息之后、到 `covered_through` 为止的消息；每个会话最多一条 pending；由无 Session 的 `session-summary` 运行生成，成功后不可修改，较新的摘要取代旧的 |
 | `tasks` | 一次业务请求 | 按来源类型和关联键幂等受理；API/event 请求摘要不可漂移；可选关联 Session |
 | `task_operations` | Task 的外部动作与回执 | 按 Task + 操作键唯一，参数摘要不可漂移；效果未知必须查询后收敛 |

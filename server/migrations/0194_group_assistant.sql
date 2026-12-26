@@ -6,6 +6,7 @@
 --                           未受理处理，再次受理时三列一起换新
 --   handed_off_by_user_id   点的人，handed_off_at 是时间
 --   recommended_for_user_id 起改为写原提问者（以前写发起人；个人对话中两者相同）
+-- messages.handed_off：“交给它”转出的原问题（同时是 merged）。与原消息重复，不进后续的对话历史与摘要；他人重试时一并带上。
 -- workspace_knowledge_bases：群聊检索的知识库。只存选了哪些；是否因成员无权访问而暂停，读取时按在职成员计算。
 --
 -- 内置“规划助手”改为“群助手”（Agent ID 不变）：复制当前启用版本为新的补丁版本并启用，开启推荐其他 AI 同事、批准
@@ -26,6 +27,9 @@ alter table agent_recommendations
     check (num_nonnulls(handoff_run_id, handed_off_by_user_id, handed_off_at) in (0, 3)),
   add constraint agent_recommendations_private_not_handed
     check (not private_only or handoff_run_id is null);
+
+alter table messages
+  add column handed_off boolean not null default false;
 
 create table workspace_knowledge_bases (
   tenant_id text not null references tenants(id),

@@ -33,6 +33,8 @@ export interface MergedRunRequest {
   /** 并入的消息算谁说的。 */
   senderUserId: string
   replyToMessageId: string | null
+  /** 内容就是原问题（“交给它”）：不再进后续历史。 */
+  handedOff?: boolean
   mentionedUserIds?: string[]
   audit: string
   /** 在建立执行的同一事务里记下受理；已被别人受理时返回 null，不执行。 */
@@ -109,6 +111,7 @@ export class MergedRunStarter {
         replyToMessageId: request.replyToMessageId,
         ...(request.mentionedUserIds ? { mentionedUserIds: request.mentionedUserIds } : {}),
         merged: true,
+        handedOff: request.handedOff,
       })
       const context = await loadContext(run.id)
       await this.dispatcher.dispatch(run, {

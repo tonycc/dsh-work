@@ -88,8 +88,11 @@ export class PostgresWorkspaceKnowledgeService implements WorkspaceKnowledgeServ
     await this.requireViewer(userId)
     const [base] = await this.database<{ available: boolean; added: number }[]>`
       select ${visibleToAllMembersSql(this.database, workspaceId)} as available,
+             -- 已删除或换过连接的不列出，也不占名额。
              (select count(*)::integer from workspace_knowledge_bases wkb
-               where wkb.tenant_id = ${tenantId} and wkb.workspace_id = ${workspaceId}) as added
+                join external_knowledge_bases other on other.tenant_id = wkb.tenant_id and other.id = wkb.knowledge_base_id
+               where wkb.tenant_id = ${tenantId} and wkb.workspace_id = ${workspaceId}
+                 and other.status = 'active' and other.connection_id = ${this.connection.connectionId}) as added
         from external_knowledge_bases kb
        where kb.tenant_id = ${tenantId} and kb.id = ${knowledgeBaseId} and ${this.searchable()}
          and kb.id in (${visibleBaseIdsSql(this.database, userId)})

@@ -41,6 +41,7 @@ export class RecommendationHandoffEntry {
       senderUserId: origin.answererId ?? origin.askerId,
       // 回复上方引用原问题；来源本身是并入的消息（回答）时，引用它所回答的那条提问。
       replyToMessageId: origin.answererId === null ? origin.questionMessageId : origin.replyToMessageId,
+      handedOff: true,
       audit: `员工把问题交给 ${agentName}`,
       accept: createRun => this.deps.agentRecommendations!.acceptHandoff({ recommendationId: recommendation.id, userId: actor.userId }, createRun),
     }, loadContext)

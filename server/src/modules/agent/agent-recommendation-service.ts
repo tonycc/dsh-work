@@ -103,7 +103,9 @@ export class AgentRecommendationService {
     const recommendations = items.map(item => {
       const agentId = typeof item['agentId'] === 'string' ? item['agentId'].trim() : ''
       const reason = typeof item['reason'] === 'string' ? item['reason'].trim() : ''
-      const suggestedPrompt = typeof item['suggestedPrompt'] === 'string' ? item['suggestedPrompt'].trim() : ''
+      const written = typeof item['suggestedPrompt'] === 'string' ? item['suggestedPrompt'].trim() : ''
+      // 断开网址会加字，先处理再检查长度。
+      const suggestedPrompt = manifest.group_context ? withoutUnmentionedLinks(written, manifest) : written
       const agent = colleagues.get(agentId)
       if (!agent) throw toolPreconditionFailed(`不能推荐这位 AI 同事：${agentId || '未提供'}。只能推荐 list_colleague_agents 返回的同事`)
       if (seen.has(agentId)) throw toolPreconditionFailed(`同一次推荐中重复出现：${agent.name}`)
@@ -115,10 +117,7 @@ export class AgentRecommendationService {
         if (privateOnly && !agent.canChatPrivately) throw toolPreconditionFailed(`发问人不能使用 ${agent.name}，涉及个人信息的问题不能推荐它；改为推荐 canChatPrivately 为 true 的同事，没有就如实说明`)
       }
       seen.add(agentId)
-      return {
-        agent, reason, privateOnly,
-        suggestedPrompt: (manifest.group_context ? withoutUnmentionedLinks(suggestedPrompt, manifest) : suggestedPrompt) || null,
-      }
+      return { agent, reason, privateOnly, suggestedPrompt: suggestedPrompt || null }
     })
     assertAlive(signal)
     await this.database.begin(async transaction => {

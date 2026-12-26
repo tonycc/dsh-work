@@ -173,7 +173,7 @@ export class AttemptDispatcher {
     // 企业知识（功能规则第 11 节）：个人对话检索会话所选、员工当前可见的知识库；群聊检索群里添加、在职成员都能看的
     // （GC-S4）。任务对话、定时任务、主动任务、验证运行与系统运行都不调用。
     const knowledgeProvider = this.deps.knowledge
-    const asked = groupContext ? withoutMention(input.prompt, groupContext.self) : input.prompt
+    const agentNames = groupContext ? [groupContext.self, ...groupContext.agents] : []
     const knowledgeRequest = knowledgeProvider && !input.purpose && (input.personalConversation === true || groupDiscussion) && run.sessionId
       ? {
           sessionId: run.sessionId,
@@ -181,8 +181,9 @@ export class AttemptDispatcher {
           userId: input.userId,
           agentVersionId: input.agentVersionId,
           // 功能规则第 11 节：先只用本次提问检索，没有结果时再带上一条提问；群聊里只取发问人自己的上一条。
-          query: asked.trim(),
-          fallbackQuery: knowledgeQuery(asked, input.history, groupContext ? group?.asker ?? groupContext.asker : undefined),
+          query: withoutMentions(input.prompt, agentNames) || input.prompt.trim(),
+          fallbackQuery: knowledgeQuery(input.prompt, input.history,
+            groupContext ? { sender: group?.asker ?? groupContext.asker, agentNames } : undefined),
         }
       : null
     const attemptId = input.attemptId ?? `attempt-${randomUUID()}`
@@ -494,9 +495,10 @@ export class AttemptDispatcher {
   }
 }
 
-/** 群聊提问里的“@某 Agent”不是问题的一部分，检索时去掉。 */
-function withoutMention(prompt: string, agentName: string): string {
-  return prompt.replaceAll(`@${agentName}`, ' ').trim() || prompt
+/** 群聊提问里的“@某 Agent”不是问题的一部分，检索时去掉；“交给它”的原问题 @ 的是另一个 Agent。先去长的名称。 */
+function withoutMentions(text: string, agentNames: string[]): string {
+  return [...agentNames].sort((a, b) => b.length - a.length)
+    .reduce((rest, name) => rest.replaceAll(`@${name}`, ' '), text).trim()
 }
 
 /** 上一条员工提问的末尾最多 500 字（4.3）。 */
@@ -504,18 +506,20 @@ const previousQuestionChars = 500
 
 /**
  * 补充检索的查询词（功能规则第 11 节）：同一会话中员工的上一条提问加本次提问，让“那第二条呢”这类追问
- * 也能检索到。只在本次提问没有结果时使用；由平台拼接，不调用模型改写。群聊传入 `sender`，只取这个人的上一条。
+ * 也能检索到。只在本次提问没有结果时使用；由平台拼接，不调用模型改写。群聊传入 `group`，只取这个人的上一条，
+ * 并去掉 @ 的 Agent：重试或“交给它”时，历史里的原问题不算上一条。
  */
 export function knowledgeQuery(
   prompt: string,
   history: RuntimeManifest['input']['conversation_history'] | undefined,
-  sender?: string,
+  group?: { sender: string; agentNames: string[] },
 ): string {
-  const current = prompt.trim()
+  const agentNames = group?.agentNames ?? []
+  const current = withoutMentions(prompt, agentNames) || prompt.trim()
   const previous = [...(history ?? [])].reverse()
-    .find(message => message.role === 'user' && (sender === undefined || message.sender === sender)
-      && message.content.trim() && message.content.trim() !== current)
-    ?.content.trim()
+    .filter(message => message.role === 'user' && (!group || message.sender === group.sender))
+    .map(message => withoutMentions(message.content, agentNames))
+    .find(content => content && content !== current)
   if (!previous) return current
   return `${previous.length > previousQuestionChars ? previous.slice(-previousQuestionChars) : previous}\n${current}`
 }

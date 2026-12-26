@@ -943,7 +943,8 @@ test('GC-S4 交给它：按原问题执行，原提问者不变，两人都收�
   assert.deepEqual(await runNotifications(ws.admin, retried), ['agent_replied'])
 
   const later = await waitForManifest(await askGroupAssistant(ws, session, '总结一下'))
-  assert.deepEqual(new Set(later.input.conversation_history?.filter(message => message.content.includes('这批为什么晚了')).map(message => message.sender)), new Set(['handoff-member']))
+  // 交出与重试都不在历史里重复原问题。
+  assert.deepEqual(later.input.conversation_history?.filter(message => message.content.includes('这批为什么晚了')).map(message => message.sender), ['handoff-member'])
   await drainRuntime()
 })
 
@@ -1004,6 +1005,10 @@ test('GC-S4 只能单聊与已停用：只有提问者能去单聊，接口拒�
   // 群里没人说过的网址断开，说过的保留。
   assert.deepEqual([own?.action, own?.suggestedPrompt], ['chat', '按 https://hr.example.com/leave 我还有几天年假？另见 https: //evil.example.com/x'])
   assert.deepEqual(await recommendationsOf(ws.id, ws.other, asked), [])
+  // 断开网址会加字：按加字后的长度检查，超长的说明原因，不是写入时报错。
+  const manifest = await waitForManifest(asked)
+  const long = (length: number) => 'https://evil.example.com/x'.padEnd(length, '长')
+  await assert.rejects(agentRecommendations.recommend(manifest, { recommendations: [suggestion(inside, { suggestedPrompt: long(500) })] }), /不超过 500 个字/)
   for (const as of [ws.member, ws.other]) assert.equal((await handOff(ws.id, as, own!.id)).status, 409)
 
   const again = await askGroupAssistant(ws, session, '考勤制度在哪')
@@ -1039,6 +1044,10 @@ test('GC-S4 代答之后再推荐：推荐给原提问者，交出的仍是代�
   assert.deepEqual(pick(manifest.group_context, ['asker', 'answered_by']), { asker: 'chain-member', answered_by: 'chain-owner' })
   const quoted = manifest.input.quoted_message
   assert.ok(quoted && !('unavailable' in quoted) && quoted.content.includes('要统计哪个时间范围？（选项'))
+  // 代答留在历史里，交出的那份不重复。
+  await drainRuntime()
+  const later = await waitForManifest(await askGroupAssistant(ws, session, '总结一下'))
+  assert.deepEqual(later.input.conversation_history?.filter(message => message.role === 'user' && message.content.endsWith('：本月')).map(message => message.sender), ['chain-owner（替 chain-member 回答）'])
   await drainRuntime()
 })
 

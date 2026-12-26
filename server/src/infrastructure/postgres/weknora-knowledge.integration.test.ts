@@ -11,6 +11,7 @@ import { PostgresWorkspaceKnowledgeService } from '../../modules/knowledge/postg
 import { minimumRelevanceScore, WeKnoraKnowledgeProvider } from '../../modules/knowledge/weknora-knowledge-provider.ts'
 import { ModelGovernanceService } from '../../modules/model/model-governance-service.ts'
 import { PostgresModelGovernanceRepository } from '../../modules/model/postgres-model-governance-repository.ts'
+import { knowledgeQuery } from '../../modules/run/orchestration/attempt-dispatcher.ts'
 import { PostgresRunRepository } from '../../modules/run/postgres-run-repository.ts'
 import { RunOrchestrationService } from '../../modules/run/run-orchestration-service.ts'
 import type {
@@ -646,6 +647,28 @@ test('群知识库：只能添加全体成员都能看的，看不到的按不�
   assert.equal((await workspaceKnowledge.candidates(EMPLOYEE, ws.id)).length, 0)
 })
 
+test('群知识库最多 20 个，已删除的不列出也不占名额（GC-S4）', async () => {
+  const ws = await group('cap')
+  const ids = Array.from({ length: 21 }, (_, index) => `kb-${ws.id}-${index}`)
+  const seed = async (id: string, status: string) => {
+    await database`
+      insert into external_knowledge_bases (id, tenant_id, connection_id, external_id, name, owner_department_id, embedding_model_id, created_by, status)
+      values (${id}, ${tenantId}, ${provider.connectionId}, ${id}, ${id}, 'dept-finance', 'embed-1', ${ADMIN}, ${status})`
+    await database`insert into workspace_knowledge_bases (tenant_id, workspace_id, knowledge_base_id, added_by) values (${tenantId}, ${ws.id}, ${id}, ${EMPLOYEE})`
+  }
+  try {
+    for (const [index, id] of ids.slice(0, 20).entries()) await seed(id, index < 19 ? 'active' : 'deleted')
+    const added = await workspaceKnowledge.add(EMPLOYEE, ws.id, 'kb-supply')
+    assert.deepEqual([added.items.map(base => base.id), added.hiddenCount], [['kb-supply'], 19])
+    await workspaceKnowledge.remove(EMPLOYEE, ws.id, 'kb-supply')
+    await seed(ids[20]!, 'active')
+    await assert.rejects(workspaceKnowledge.add(EMPLOYEE, ws.id, 'kb-supply'), /最多添加 20 个/)
+  } finally {
+    await database`delete from workspace_knowledge_bases where tenant_id = ${tenantId} and knowledge_base_id = any(${ids})`
+    await database`delete from external_knowledge_bases where tenant_id = ${tenantId} and id = any(${ids})`
+  }
+})
+
 test('群聊 @Agent 检索群里的知识库：检索词不带 @，不沿用别人的提问，不逐条提示没有找到（GC-S4）', async () => {
   const ws = await group('search')
   const before = await askInGroup(ws, '安全库存怎么算？')
@@ -663,6 +686,9 @@ test('群聊 @Agent 检索群里的知识库：检索词不带 @，不沿用别�
   double.chunks = []
   const missed = await askInGroup(ws, '那调拨呢？', ws.colleague)
   assert.deepEqual(searches().map(request => (request.body as { query: string }).query), ['那调拨呢？'], '同事没有上一条提问，不拿别人的补充')
+  // 去掉 @ 的 Agent（交出的问题 @ 的是群助手）；历史里的同一个问题不算上一条。
+  const history = [{ role: 'user' as const, sender: '林岚', content: '@采购助手 调拨流程是什么？' }, { role: 'user' as const, sender: '林岚', content: '@群助手 那跨仓呢？' }]
+  assert.equal(knowledgeQuery('@群助手 那跨仓呢？', history, { sender: '林岚', agentNames: ['采购助手', '群助手'] }), '调拨流程是什么？\n那跨仓呢？')
   assert.equal(await provider.addCitationFooter(missed.attemptId, '回答'), '回答')
   const personal = await ask(await session(['kb-supply']), '那调拨呢？')
   assert.match(await provider.addCitationFooter(personal.attemptId, '回答'), /没有找到/)
