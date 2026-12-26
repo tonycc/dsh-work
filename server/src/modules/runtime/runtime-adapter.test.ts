@@ -508,6 +508,26 @@ describe('Runtime Manifest compiler', () => {
     assert.equal(renderSystemPrompt(withQuote(quoted)), renderSystemPrompt(withQuote(undefined)), '系统提示不随引用变化')
   })
 
+  it('GC-S3 代答人与缺少的附件写在本轮上下文，系统提示不随它们变化', () => {
+    const answered = (answeredBy?: string, unavailable?: string[]) => {
+      const input = manifest('run-answer', 'attempt-1', '要统计哪个时间范围？：本季度')
+      input.group_context = {
+        name: '华东到货跟踪', asker: '林岚', members: ['周启明', '林岚'], agents: ['采购助手'], self: '采购助手',
+        ...(answeredBy ? { answered_by: answeredBy } : {}),
+      }
+      if (unavailable) input.input.unavailable_files = unavailable
+      return compileRuntimeManifest(input).manifest
+    }
+    const user = renderUserPrompt(answered('周启明', ['到货\n明细.xlsx', '报价.pdf']))
+    assert.ok(user.includes('发问人：林岚\n代答人：周启明\n员工成员：'), user)
+    // 文件名里的换行不会在提示词里另起一段。
+    assert.match(user, /# 缺少的附件\n[^\n]*本次没有提供：到货 明细\.xlsx、报价\.pdf。不要猜测其内容/)
+    const plain = renderUserPrompt(answered())
+    assert.doesNotMatch(plain, /代答人|缺少的附件/)
+    assert.equal(renderSystemPrompt(answered('周启明', ['报价.pdf'])), renderSystemPrompt(answered()))
+    assert.match(renderSystemPrompt(answered()), /写有代答人时，当前消息是代答人替发问人回答你之前的提问/)
+  })
+
   it('renders the current time in the Manifest timezone, so "today" is the local day', () => {
     const input = { ...manifest('run-time', 'attempt-1'), created_at: '2026-10-16T23:32:00.000Z', timezone: 'Asia/Taipei' }
     const compiled = compileRuntimeManifest(input).manifest

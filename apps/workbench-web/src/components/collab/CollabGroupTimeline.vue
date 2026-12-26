@@ -10,12 +10,13 @@ import { joinsSystemGroup, systemGroupSummary, type SystemTimelineItem } from '@
 import ConversationMessageItem from '@/components/conversation/ConversationMessageItem.vue'
 import MessageQuote from '@/components/conversation/MessageQuote.vue'
 import CollabGroupRunEntry from './CollabGroupRunEntry.vue'
+import GroupQuestionCard from './GroupQuestionCard.vue'
 import { workbenchApi } from '@/api/client'
 import { spaceRoutes } from '@/composables/space-routes'
 import { useAuthStore } from '@/stores/auth'
 import { useCollabConversationStore } from '@/stores/collab-conversations'
 import { useTaskStore } from '@/stores/tasks'
-import type { TimelineMessageQuote, WorkspaceFile, WorkspaceTimelineItem } from '@/types/domain'
+import type { QuestionResponse, TimelineMessageQuote, WorkspaceFile, WorkspaceTimelineItem } from '@/types/domain'
 import { leavesEmptySession } from '@/utils/attachment-upload'
 import { notifyActionFailure } from '@/utils/feedback'
 import { useLongPress } from '@/composables/useLongPress'
@@ -431,6 +432,37 @@ async function stopRun(item: RunItem) {
   }
 }
 
+/** 能回答提问：在群里能发言，且能使用提问的 Agent（回答会交给它继续执行）。 */
+function canAnswer(item: MessageItem | RunItem) {
+  return props.canWrite && props.mentionOptions.some(option => option.id === item.agentMemberId)
+}
+
+const answeringQuestionId = ref<string>()
+
+/** 在提问卡片上作答（GC-S3）：先用返回的卡片替换本地的那张——它可能在已展开的更早内容里，重取最新一页取不到。 */
+async function answerQuestion(questionId: string, responses: QuestionResponse[]) {
+  if (answeringQuestionId.value) return
+  const current = generation
+  answeringQuestionId.value = questionId
+  try {
+    const { accepted, question } = await workbenchApi.answerAgentQuestion(props.workspaceId, questionId, responses)
+    if (current !== generation) return
+    items.value = items.value.map(item =>
+      (item.kind === 'message' || item.kind === 'run') && item.userQuestion?.id === questionId ? { ...item, userQuestion: question } : item)
+    if (!accepted) {
+      ElMessage.info(question.answer ? `${question.answer.userName}已经回答了` : '没能发送回答，请重试')
+      return
+    }
+    await reloadNewest().catch(() => undefined)
+    if (current === generation) await scrollToBottom()
+    void conversations.refresh()
+  } catch (cause) {
+    notifyActionFailure('发送回答', '群聊', cause, '稍后重试，已选和已填的内容仍在卡片上。')
+  } finally {
+    answeringQuestionId.value = undefined
+  }
+}
+
 function openTask(item: Extract<WorkspaceTimelineItem, { kind: 'task' }>) {
   if (item.task.removed) {
     ElMessage.info('该任务已删除')
@@ -738,6 +770,15 @@ onBeforeUnmount(() => {
                   <MessageQuote v-if="item.replyTo" :quote="item.replyTo" @jump="jumpToMessage(item.replyTo.messageId)" />
                   <MessageQuote v-else-if="item.showQuestion" :quote="questionQuote(item)" @jump="jumpToMessage(item.question!.messageId)" />
                 </template>
+                <GroupQuestionCard
+                  v-if="item.userQuestion"
+                  :question="item.userQuestion"
+                  :viewer-id="authStore.user.id"
+                  :agent-name="item.agentName"
+                  :can-answer="canAnswer(item)"
+                  :sending="answeringQuestionId === item.userQuestion.id"
+                  @answer="responses => answerQuestion(item.userQuestion!.id, responses)"
+                />
                 <div v-if="canReply || item.runId" class="collab-group-timeline__links">
                   <button v-if="canReply" type="button" class="collab-group-timeline__run-link" :disabled="sending" @click="startReply(item)">回复</button>
                   <button v-if="item.runId" type="button" class="collab-group-timeline__run-link" @click="openRun(item.runId)">查看执行详情</button>
@@ -761,6 +802,16 @@ onBeforeUnmount(() => {
             >
               <template v-if="item.showQuestion" #quote>
                 <MessageQuote :quote="questionQuote(item)" @jump="jumpToMessage(item.question!.messageId)" />
+              </template>
+              <template v-if="item.userQuestion" #default>
+                <GroupQuestionCard
+                  :question="item.userQuestion"
+                  :viewer-id="authStore.user.id"
+                  :agent-name="item.agentName"
+                  :can-answer="canAnswer(item)"
+                  :sending="answeringQuestionId === item.userQuestion.id"
+                  @answer="responses => answerQuestion(item.userQuestion!.id, responses)"
+                />
               </template>
             </CollabGroupRunEntry>
 

@@ -157,7 +157,9 @@ export async function lockWorkspaceForRunNotification(transaction: DatabaseTrans
  * 只限员工在群聊讨论里发起的执行：个人对话、任务对话、定时与系统执行都没有动作，调用方不必先判断。
  * 没有生成回复的成功执行不算“已回复”。Agent 不是员工，不记触发人。
  *
- * 去重：已回复、失败同一次执行（Run）每人各最多一条；等待确认按 `waitKey`（审批）各一条，同一次执行
+ * Agent 提问后正常结束的，不发“已回复”，只请原提问者确认（GC-S3），没有写回复也要通知；代为发起的人不通知。
+ *
+ * 去重：已回复、失败同一次执行（Run）每人各最多一条；等待确认按 `waitKey`（审批）或提问各一条，同一次执行
  * 第二次等审批仍会通知。
  */
 export async function recordAgentRunNotification(
@@ -166,9 +168,11 @@ export async function recordAgentRunNotification(
   event: { kind: 'agent_replied' | 'agent_run_failed' } | { kind: 'agent_waiting'; waitKey: string },
 ): Promise<void> {
   const waiting = event.kind === 'agent_waiting'
-  const recipients = await transaction<Array<{ userId: string; workspaceId: string; sessionId: string }>>`
-    select wm.user_id as "userId", s.workspace_id as "workspaceId", s.id as "sessionId"
+  const recipients = await transaction<Array<{ userId: string; workspaceId: string; sessionId: string; questionId: string | null }>>`
+    select wm.user_id as "userId", s.workspace_id as "workspaceId", s.id as "sessionId", q.id as "questionId"
       from runs r
+      left join agent_user_questions q on ${event.kind === 'agent_replied'} and q.tenant_id = r.tenant_id
+        and q.run_id = r.id and q.attempt_id = r.current_attempt_id
       join tasks t on t.tenant_id = r.tenant_id and t.id = r.task_id and t.source_type = 'session'
       join sessions s on s.tenant_id = r.tenant_id and s.id = r.session_id and s.status = 'active'
       join workspace_members wm on wm.tenant_id = s.tenant_id and wm.workspace_id = s.workspace_id
@@ -176,17 +180,19 @@ export async function recordAgentRunNotification(
       join users u on u.tenant_id = wm.tenant_id and u.id = wm.user_id and u.status = 'active'
      where r.tenant_id = ${tenantId} and r.id = ${runId}
        and ${groupDiscussionPredicate(transaction)}
-       and (${event.kind !== 'agent_replied'} or exists (
+       and (q.id is null or wm.user_id = q.asked_user_id)
+       and (${event.kind !== 'agent_replied'} or q.id is not null or exists (
          select 1 from messages m
           where m.tenant_id = r.tenant_id and m.run_id = r.id and m.role = 'assistant'
        ))
      order by wm.user_id
   `
   for (const recipient of recipients) {
+    const kind = recipient.questionId ? 'agent_waiting' : event.kind
     await recordUserNotification(transaction, {
-      recipientUserId: recipient.userId, kind: event.kind, workspaceId: recipient.workspaceId,
+      recipientUserId: recipient.userId, kind, workspaceId: recipient.workspaceId,
       objectType: 'run', objectId: runId, actorUserId: null,
-      dedupeKey: `${event.kind}:${event.kind === 'agent_waiting' ? event.waitKey : runId}`,
+      dedupeKey: `${kind}:${recipient.questionId ?? (event.kind === 'agent_waiting' ? event.waitKey : runId)}`,
       metadata: { sessionId: recipient.sessionId },
     })
   }

@@ -2,6 +2,7 @@ import { tenantId } from '../../../domain/tenant.ts'
 import type { DatabaseClient } from '../../../infrastructure/postgres/database.ts'
 import { requestInvalid } from '../../../domain/authorization-errors.ts'
 import { decodeTargetCursor, encodeTargetCursor, previewText } from './conversation-targets.ts'
+import type { GroupQuestionView } from '../../../domain/types.ts'
 import type { PostgresWorkspaceService } from './postgres-workspace-service.ts'
 import { activitySubjectNameSql } from './workspace-activity-subject.ts'
 
@@ -13,12 +14,18 @@ export interface TimelineMessageQuote {
   text: string | null
 }
 
+/** 时间线里的提问卡片（GC-S3），由提问服务提供。 */
+export interface TimelineQuestionReader {
+  loadForGroup(runIds: string[]): Promise<Array<{ view: GroupQuestionView; replyMessageId: string | null; agentMemberId: string | null }>>
+}
+
 /**
  * 群聊时间线（员工端双模式 S5d，项目空间方案 12.6，D26～D28）：一个群组（项目空间）的讨论话题
  * 消息、执行记录、任务卡片与系统记录按时间合并。只读，读取轨（归档空间现任成员可读）。
  *
  * - 讨论：不属于任何任务的团队会话（任务对话不进群聊，D27）；只取 user / assistant 消息。
- * - 执行记录：讨论中 @Agent 触发的 Run。
+ * - 执行记录：讨论中 @Agent 触发的 Run，以及提问卡片上的回答发起的 Run。
+ * - 提问卡片（GC-S3）：挂在那次执行最后一条回复上，没有回复时挂在执行记录上。卡片上的回答不单独显示。
  * - 任务卡片：任务创建、Agent 任务每次执行结束（定时执行“无变化”标为 quiet）、任务标记完成，
  *   以及经 Agent 的编辑 / 改派 / 状态推进（S6）。卡片取自 project_tasks / runs /
  *   project_task_events，不写入消息表，不进 Agent 对话历史。
@@ -50,6 +57,8 @@ export type WorkspaceTimelineItem =
       files?: Array<{ id: string; name: string }> | null
       /** D38：该发言 @ 并登记了提醒的同事（用户 id）。 */
       mentionedUserIds: string[]
+      /** GC-S3：这次执行向原提问者提出的问题，挂在最后一条回复上。 */
+      userQuestion?: GroupQuestionView
     }
   | {
       kind: 'run'
@@ -64,6 +73,9 @@ export type WorkspaceTimelineItem =
       stoppedByName: string | null
       /** GC-S2：这次执行所答的问题。 */
       question?: TimelineMessageQuote | null
+      /** GC-S3：提问后没有写回复的执行带提问卡片；`agentMemberId` 用来判断本人能不能回答。 */
+      userQuestion?: GroupQuestionView
+      agentMemberId?: string | null
     }
   | {
       kind: 'task'
@@ -131,10 +143,12 @@ interface TimelineRow {
 export class PostgresWorkspaceTimelineService {
   private readonly database: DatabaseClient
   private readonly workspaces: PostgresWorkspaceService
+  private readonly questions?: TimelineQuestionReader
 
-  constructor(database: DatabaseClient, workspaces: PostgresWorkspaceService) {
+  constructor(database: DatabaseClient, workspaces: PostgresWorkspaceService, questions?: TimelineQuestionReader) {
     this.database = database
     this.workspaces = workspaces
+    this.questions = questions
   }
 
   async getTimeline(input: { workspaceId: string; actorUserId: string; before?: string; limit?: number }): Promise<WorkspaceTimelinePage> {
@@ -180,7 +194,7 @@ export class PostgresWorkspaceTimelineService {
                m.id as ref_id, null::text as task_id
           from messages m
           join discussions d on d.id = m.session_id
-         where m.tenant_id = ${tenantId} and m.role in ('user', 'assistant')
+         where m.tenant_id = ${tenantId} and m.role in ('user', 'assistant') and not m.merged
         union all
         -- Run 在触发它的那条发言之前几毫秒创建；执行记录按“不早于触发发言”排序，始终显示在发言之后。
         select 'run', 'r', 'r:' || r.id, greatest(r.created_at, coalesce(trigger_message.created_at, r.created_at)),
@@ -257,7 +271,7 @@ export class PostgresWorkspaceTimelineService {
                      ) input
                  ) end,
                  'replyTo', case when m.role = 'user' then (${messageQuoteSql(sql, sql`q.id = m.reply_to_message_id`)}) end,
-                 'question', case when m.role = 'assistant' then (${messageQuoteSql(sql, sql`q.run_id = r.id and q.role = 'user'`)}) end,
+                 'question', case when m.role = 'assistant' then (${messageQuoteSql(sql, answeredMessageSql(sql))}) end,
                  'agentMemberId', case when m.role = 'assistant' then (
                    select wam.id from workspace_agent_members wam
                     where wam.tenant_id = m.tenant_id and wam.workspace_id = ${workspaceId} and wam.agent_id = mag.id
@@ -289,7 +303,7 @@ export class PostgresWorkspaceTimelineService {
                  'sessionId', d.id, 'sessionTitle', d.title, 'runId', r.id, 'status', r.status,
                  'requesterName', ru.display_name, 'agentName', rag.name,
                  'stoppedByName', case when r.status = 'cancelled' then stopper.display_name end,
-                 'question', (${messageQuoteSql(sql, sql`q.run_id = r.id and q.role = 'user'`)}))
+                 'question', (${messageQuoteSql(sql, answeredMessageSql(sql))}))
           from page p
           join runs r on r.tenant_id = ${tenantId} and r.id = p.ref_id
           join discussions d on d.id = r.session_id
@@ -376,10 +390,34 @@ export class PostgresWorkspaceTimelineService {
     const last = page.at(-1)
     return {
       workspaceId,
-      items: page.map(toItem),
+      items: await this.withQuestions(page.map(toItem)),
       nextCursor: rows.length > limit && last ? encodeTargetCursor(last.cursorTimestamp, last.kind, last.id) : null,
     }
   }
+
+  private async withQuestions(items: WorkspaceTimelineItem[]): Promise<WorkspaceTimelineItem[]> {
+    const runIds = [...new Set(items.flatMap(item => (item.kind === 'message' || item.kind === 'run') && item.runId ? [item.runId] : []))]
+    const questions = new Map((await this.questions?.loadForGroup(runIds) ?? []).map(question => [question.view.runId, question]))
+    if (!questions.size) return items
+    return items.map((item) => {
+      if (item.kind !== 'message' && item.kind !== 'run') return item
+      const question = item.runId ? questions.get(item.runId) : undefined
+      if (!question) return item
+      if (item.kind === 'message') return item.id === `m:${question.replyMessageId}` ? { ...item, userQuestion: question.view } : item
+      return question.replyMessageId ? item : { ...item, userQuestion: question.view, agentMemberId: question.agentMemberId }
+    })
+  }
+}
+
+/**
+ * 执行 `r` 所答的消息 `q`：触发它的发言。提问卡片上的回答不单独显示，改为引用 Agent 的那条提问（GC-S3）。
+ */
+function answeredMessageSql(sql: DatabaseClient): ReturnType<DatabaseClient> {
+  return sql`q.id = (
+    select case when tm.merged then tm.reply_to_message_id else tm.id end from messages tm
+     where tm.tenant_id = r.tenant_id and tm.run_id = r.id and tm.role = 'user'
+     order by tm.created_at, tm.id limit 1
+  )`
 }
 
 /** 引用的原文只取开头一段，足够生成单行预览；`q` 是被引用的消息。 */

@@ -234,6 +234,8 @@ export interface AgentRecommendationReader {
 
 export interface AgentUserQuestionReader {
   loadForRuns(runIds: string[], viewerUserId: string): Promise<AgentUserQuestionView[]>
+  /** 这次执行提出的问题与选项；引用 Agent 的提问时附在原文后面（GC-S3）。 */
+  describeForRun(runId: string): Promise<string | null>
 }
 
 export interface AgentPlanReader {
@@ -681,13 +683,15 @@ export class PostgresConversationRepository {
     notSentToModel?: boolean
     /** GC-S2：回复的消息；调用方已用 assertQuotableMessage 核对，或从原执行的提问带过来。 */
     replyToMessageId?: string | null
+    /** GC-S3：并入提问卡片的回答；群聊里不单独显示，不计未读、不进预览。 */
+    merged?: boolean
   }) {
     const id = input.messageId ?? `message-${randomUUID()}`
     const workspaceId = await this.database.begin(async (transaction) => {
       await transaction`
-        insert into messages (id, tenant_id, session_id, run_id, role, content, sender_user_id, not_sent_to_model, reply_to_message_id)
+        insert into messages (id, tenant_id, session_id, run_id, role, content, sender_user_id, not_sent_to_model, reply_to_message_id, merged)
         values (${id}, ${tenantId}, ${input.sessionId}, ${input.runId ?? null}, ${input.role}, ${input.content},
-                ${input.senderUserId ?? null}, ${input.notSentToModel ?? false}, ${input.replyToMessageId ?? null})
+                ${input.senderUserId ?? null}, ${input.notSentToModel ?? false}, ${input.replyToMessageId ?? null}, ${input.merged ?? false})
         on conflict (id) do nothing
       `
       const [sessionRow] = await transaction<{ workspaceId: string | null }[]>`
@@ -841,15 +845,20 @@ export class PostgresConversationRepository {
     return Boolean(row)
   }
 
-  /** GC-S2：这次执行最初由谁提问、提问时回复了哪条消息；他人重试时带到新的执行。 */
-  async getRunOrigin(runId: string): Promise<{ askerId: string; replyToMessageId: string | null }> {
-    const [row] = await this.database<{ askerId: string; replyToMessageId: string | null }[]>`
-      select coalesce(r.original_asker_id, r.requested_by) as "askerId", (
-               select m.reply_to_message_id from messages m
-                where m.tenant_id = r.tenant_id and m.run_id = r.id and m.role = 'user'
-                order by m.created_at, m.id limit 1
-             ) as "replyToMessageId"
+  /**
+   * GC-S2：这次执行最初由谁提问、提问时回复了哪条消息；他人重试时带到新的执行。`answererId`（GC-S3）：由提问
+   * 卡片上的回答发起时是作答的人，重试后仍是这个人，不变成重试的人的发言；其他执行为 null。
+   */
+  async getRunOrigin(runId: string): Promise<{ askerId: string; replyToMessageId: string | null; answererId: string | null }> {
+    const [row] = await this.database<{ askerId: string; replyToMessageId: string | null; answererId: string | null }[]>`
+      select coalesce(r.original_asker_id, r.requested_by) as "askerId", question.reply_to_message_id as "replyToMessageId",
+             case when question.merged then question.sender_user_id end as "answererId"
         from runs r
+        left join lateral (
+          select m.reply_to_message_id, m.merged, m.sender_user_id from messages m
+           where m.tenant_id = r.tenant_id and m.run_id = r.id and m.role = 'user'
+           order by m.created_at, m.id limit 1
+        ) question on true
        where r.tenant_id = ${tenantId} and r.id = ${runId}
     `
     if (!row) throw notFound(`Run 不存在：${runId}`)
@@ -861,8 +870,8 @@ export class PostgresConversationRepository {
    * 模型时只说明不可用。Agent 回复去掉平台追加的资料页脚，与历史消息一致。
    */
   async getRunQuotedMessage(runId: string): Promise<QuotedMessage | null> {
-    const [row] = await this.database<Array<AttributedMessageRow & { available: boolean }>>`
-      select m.role, m.content, ${this.attributionColumns()},
+    const [row] = await this.database<Array<AttributedMessageRow & { available: boolean; runId: string | null }>>`
+      select m.role, m.content, m.run_id as "runId", ${this.attributionColumns()},
              m.removed_at is null and not m.not_sent_to_model and s.status = 'active' as available
         from messages question
         join messages m on m.tenant_id = question.tenant_id and m.id = question.reply_to_message_id
@@ -872,7 +881,10 @@ export class PostgresConversationRepository {
        limit 1
     `
     if (!row) return null
-    return row.available ? quotedMessage(toHistoryMessage(row)) : { unavailable: true }
+    if (!row.available) return { unavailable: true }
+    // 提问写在卡片里，不在消息正文中：引用 Agent 的提问时附上问题与选项（GC-S3）。
+    const asked = row.role === 'assistant' && row.runId ? await this.userQuestions?.describeForRun(row.runId) : null
+    return quotedMessage(toHistoryMessage(row), asked)
   }
 
   async getRunPrompt(runId: string) {
@@ -910,12 +922,14 @@ export class PostgresConversationRepository {
 
   /**
    * 发言人与时间（{@link AttributedMessageRow}）：Agent 名与群聊时间线同一取法，与 @ 用的名称一致。
-   * 由别人重试的提问仍算原提问者说的（GC-S2）。
+   * 由别人重试的提问仍算原提问者说的（GC-S2）；在提问卡片上代答的写明谁替谁回答（GC-S3）。
    */
   private attributionColumns() {
     return this.database`
       (w.workspace_type = 'team') as team,
-      case when m.role = 'assistant' then ag.name else su.display_name end as "senderName",
+      case when m.role = 'assistant' then ag.name
+           when m.merged and m.sender_user_id <> su.id then answerer.display_name || '（替 ' || su.display_name || ' 回答）'
+           else su.display_name end as "senderName",
       to_char(m.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "createdAt"
     `
   }
@@ -925,7 +939,9 @@ export class PostgresConversationRepository {
       left join sessions s on s.tenant_id = m.tenant_id and s.id = m.session_id
       left join workspaces w on w.tenant_id = s.tenant_id and w.id = s.workspace_id
       left join runs mr on mr.tenant_id = m.tenant_id and mr.id = m.run_id
-      left join users su on su.tenant_id = m.tenant_id and su.id = coalesce(mr.original_asker_id, m.sender_user_id, mr.requested_by, s.created_by)
+      left join users su on su.tenant_id = m.tenant_id
+        and su.id = coalesce(mr.original_asker_id, case when not m.merged then m.sender_user_id end, mr.requested_by, s.created_by)
+      left join users answerer on m.merged and answerer.tenant_id = m.tenant_id and answerer.id = m.sender_user_id
       left join run_attempts ma on ma.tenant_id = mr.tenant_id and ma.id = mr.current_attempt_id
       left join agent_versions mav on mav.tenant_id = mr.tenant_id and mav.id = ma.manifest_agent_version_id
       left join agents ag on ag.tenant_id = mav.tenant_id and ag.id = mav.agent_id
@@ -1006,6 +1022,8 @@ export class PostgresConversationRepository {
            and m.role in ('user', 'assistant')
            and not m.not_sent_to_model
            and m.removed_at is null
+           -- 没有开始执行的回答不算数：提问恢复可答，会有另一份回答（GC-S3）。
+           and not (m.merged and mr.current_attempt_id is null and mr.status in ('failed', 'cancelled'))
            and (${beforeRunId}::text is null or (
              current_run.session_id = ${sessionId}
              and m.run_id is distinct from current_run.id

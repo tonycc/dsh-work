@@ -87,7 +87,7 @@ test.describe('PS-E2E-03 Agent 任务执行、线程续接与成果', () => {
     await mention(page, '项目空间助手')
     await composerInput(page).pressSequentially('继续整理进展')
     await page.getByRole('button', { name: '发送消息', exact: true }).click()
-    await expect(page.getByText('继续整理进展')).toBeVisible()
+    await expect(page.locator('.user-message', { hasText: '继续整理进展' })).toBeVisible()
     await expect.poll(async () => {
       const threadResponse = await page.request.get(`/api/workbench/v1/sessions/${startedTask!.sessionId}`)
       if (!threadResponse.ok()) return 0
@@ -697,6 +697,80 @@ test.describe('MODE-E2E-22 群聊回复、引用与通知（GC-S2）', () => {
       await page.goto(`/c/chats/group/${seed.workspaceId}?run=${runId}`)
       await expect(chat.locator('.is-highlighted')).toContainText('受控测试运行已完成')
       await expect(page).toHaveURL(new RegExp(`/c/chats/group/${seed.workspaceId}$`))
+    } finally {
+      await colleague.context.close()
+    }
+  })
+})
+
+test.describe('MODE-E2E-23 群里提问与代答（GC-S3）', () => {
+  test.use({ extraHTTPHeaders: { 'x-test-user-id': 'U00001' } })
+
+  test('原提问者直接选；其他人先点“我来回答”再替对方确认；回答留在卡片上，继续执行后通知两人', async ({ page, browser, baseURL }) => {
+    const seed = await loadSeed(page)
+    const colleague = await openAs(browser, baseURL, 'U00002')
+    try {
+      await page.goto(`/c/chats/group/${seed.workspaceId}`)
+      await colleague.page.goto(`/c/chats/group/${seed.workspaceId}`)
+      type Entry = { kind: string; id: string; role?: string; content?: string; runId?: string | null; question?: { messageId: string } | null }
+      const timeline = async () => (await (await page.request.get(`/api/workbench/v1/workspaces/${seed.workspaceId}/timeline`)).json()).data.items as Entry[]
+      const kinds = async (from: Page, runId: string) => ((await (await from.request.get('/api/workbench/v1/me/notifications')).json()).data.items as Array<{ kind: string; target: { id: string } | null }>)
+        .filter(item => item.target?.id === runId).map(item => item.kind)
+      /** 林岚提问，返回这次执行与它的提问所在的条目 id。 */
+      const ask = async (question: string) => {
+        const input = page.getByLabel('对话输入')
+        await input.fill(`@项目空间助手 P1-提问 ${question}`)
+        await page.getByRole('button', { name: '发送消息', exact: true }).click()
+        let reply: Entry | undefined
+        await expect.poll(async () => {
+          const items = await timeline()
+          const runId = items.find(item => item.role === 'user' && item.content?.includes(question))?.runId
+          return Boolean(reply = items.find(item => item.role === 'assistant' && runId && item.runId === runId))
+        }, { timeout: 20_000 }).toBe(true)
+        return { runId: reply!.runId!, messageId: reply!.id }
+      }
+      const cardOn = (target: Page, id: string) => target.locator(`[data-entry-id="${id}"]`).getByTestId('group-question')
+      /** 等到回答发起的执行回复：它引用的是 Agent 的那条提问，回答本身不单独出现。 */
+      const answeredRun = async (messageId: string) => {
+        let found: Entry | undefined
+        await expect.poll(async () => Boolean(found = (await timeline()).find(item => item.role === 'assistant' && item.question?.messageId === messageId.slice(2))), { timeout: 20_000 }).toBe(true)
+        expect((await timeline()).filter(item => item.role === 'user' && item.runId === found!.runId)).toHaveLength(0)
+        return found!.runId!
+      }
+
+      // 其他人：先点“我来回答”，选好后替对方确认。
+      const first = await ask(uniqueTitle('MODE-23 代答'))
+      const mine = cardOn(page, first.messageId)
+      await expect(mine.getByRole('heading')).toHaveText('需要你确认')
+      await expect(mine.getByRole('button', { name: '发送回答' })).toBeDisabled()
+      expect(await kinds(page, first.runId)).toEqual(['agent_waiting'])
+      const theirs = cardOn(colleague.page, first.messageId)
+      await expect(theirs.getByRole('heading')).toHaveText('等林岚确认')
+      await expect(theirs.getByRole('radio')).toHaveCount(0)
+      await theirs.getByRole('button', { name: '我来回答' }).click()
+      await expect(theirs.getByRole('radio', { name: '本月（推荐）' })).toBeFocused()
+      await theirs.getByRole('radio', { name: /^本季度/ }).click()
+      await theirs.getByRole('checkbox', { name: '华东' }).click()
+      await theirs.getByRole('checkbox', { name: '华北' }).click()
+      await theirs.getByLabel('包括哪些区域？ 的补充说明').fill('不含退货')
+      await theirs.getByRole('button', { name: '替林岚确认' }).click()
+      for (const card of [theirs, mine]) {
+        await expect(card.getByRole('heading')).toHaveCount(0)
+        await expect(card.getByRole('radio', { name: /^本季度.*周衡$/ })).toBeDisabled()
+        await expect(card.getByText('周衡', { exact: true })).toHaveCount(2)
+        await expect(card).toContainText('不含退货')
+      }
+      const followRunId = await answeredRun(first.messageId)
+      await expect.poll(() => kinds(page, followRunId)).toEqual(['agent_replied'])
+      expect(await kinds(colleague.page, followRunId)).toEqual(['agent_replied'])
+
+      // 原提问者：直接在卡片上选。
+      const second = await ask(uniqueTitle('MODE-23 本人回答'))
+      const own = cardOn(page, second.messageId)
+      await own.getByRole('radio', { name: '本月（推荐）' }).click()
+      await own.getByRole('button', { name: '发送回答' }).click()
+      await expect(own.getByRole('radio', { name: /^本月（推荐）.*林岚$/ })).toBeDisabled()
+      await answeredRun(second.messageId)
     } finally {
       await colleague.context.close()
     }

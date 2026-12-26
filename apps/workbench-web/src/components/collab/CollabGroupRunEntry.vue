@@ -11,6 +11,7 @@ import '@/styles/conversation-thread.css'
  * 群聊中一次还没有回复的执行（MODE-E2E-09）：执行记录不再单独占一行，而是以 Agent 条目出现在
  * 回复的位置——执行中显示步骤与计时，等待确认、失败、停止说明原因；回复写入后由回复取代本条目。
  * 步骤来自 Run 详情的实时事件（`task`），拿不到详情时只显示状态。
+ * 只提问、没有写回复的执行在默认插槽里放提问卡片，代替“没有生成回复”的说明（GC-S3）。
  */
 const props = defineProps<{
   status: string
@@ -94,15 +95,15 @@ const liveAnnouncement = computed(() => showSteps.value
       <StatusTag v-if="!showSteps" :status="tagStatus" :label="chipLabel" dot />
     </div>
     <div v-if="$slots.quote" class="collab-run-entry__quote"><slot name="quote" /></div>
-    <!-- 执行中只留步骤与操作一行，不再套卡片；等待、失败、停止等需要说明原因时仍用卡片。 -->
-    <div class="collab-run-entry__body" :class="showSteps ? 'collab-run-entry__body--live' : 'assistant-answer'">
+    <!-- 执行中只留步骤与操作一行，提问卡片自带边框，都不再套卡片；等待、失败、停止等需要说明原因时仍用卡片。 -->
+    <div class="collab-run-entry__body" :class="showSteps ? 'collab-run-entry__body--live' : ['assistant-answer', { 'assistant-reply': $slots.default }]">
       <RunProgressSteps
         v-if="showSteps"
         :rows="currentRows"
         :now="now"
         :clock-offset-ms="offset"
       />
-      <p v-else class="collab-run-entry__notice">{{ notice }}</p>
+      <slot v-else><p class="collab-run-entry__notice">{{ notice }}</p></slot>
       <p v-if="active" class="run-progress-sr" role="status">{{ liveAnnouncement }}</p>
       <div class="collab-run-entry__actions">
         <span v-if="showSteps && stepSummary" class="collab-run-entry__done">{{ stepSummary }}</span>

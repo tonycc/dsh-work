@@ -185,8 +185,15 @@ export class PostgresConversationTargetService implements ConversationTargetStor
           ) unread_messages
         ) unread on true
        where ${pattern === null ? sql`true` : sql`t.name ilike ${pattern} escape '\\'`}
-         -- 对话删除：本人移除的群组在群里有晚于移除时间的消息之前不出现。
-         and (t.type <> 'group' or rs.hidden_at is null or preview.created_at > rs.hidden_at)
+         -- 对话删除：本人移除的群组在群里有晚于移除时间的消息之前不出现。并入卡片的消息不进预览，其中 @ 本人的
+         -- 同样让群组重新出现（GC-S3）。
+         and (t.type <> 'group' or rs.hidden_at is null or preview.created_at > rs.hidden_at or exists (
+           select 1 from message_mentions hm
+             join messages hmm on hmm.tenant_id = hm.tenant_id and hmm.id = hm.message_id and hmm.merged
+             join sessions hms on hms.tenant_id = hm.tenant_id and hms.id = hm.session_id and hms.status = 'active'
+            where hm.tenant_id = ${tenantId} and hm.mentioned_user_id = ${input.userId}
+              and hm.workspace_id = t.id and hmm.created_at > rs.hidden_at
+         ))
          and ${cursor === null ? sql`true` : sql`(
            t.last_active_at < ${cursor.lastActiveAt}::text::timestamptz
            or (t.last_active_at = ${cursor.lastActiveAt}::text::timestamptz and (t.type, t.id) > (${cursor.type}, ${cursor.id}))
@@ -334,6 +341,7 @@ export class PostgresConversationTargetService implements ConversationTargetStor
     `
     // D38：打开群组即读过其中 @ 本人的消息，提醒随之已读（不晚于已读位置）。已读位置在库内比较：
     // 读回的 Date 只有毫秒精度，会丢掉上面补的微秒，使这一毫秒内最新那条 @ 永远未读。
+    // 并入卡片的消息不在列表预览里，已读位置到不了它们，其中的 @ 打开群即已读（GC-S3）。
     // @ 提醒与 @ 通知在同一事务中已读：分两次提交时后一步失败，下次只取 read_at 为空的提醒，通知会永远未读。
     if (input.type === 'group') await sql.begin(async (transaction) => {
       const read = await transaction<Array<{ messageId: string }>>`
@@ -344,7 +352,7 @@ export class PostgresConversationTargetService implements ConversationTargetStor
            and m.tenant_id = mm.tenant_id and m.id = mm.message_id
            and rs.tenant_id = mm.tenant_id and rs.user_id = mm.mentioned_user_id
            and rs.target_type = 'group' and rs.target_id = mm.workspace_id
-           and m.created_at <= rs.last_read_at
+           and (m.created_at <= rs.last_read_at or m.merged)
         returning mm.message_id as "messageId"
       `
       await markMentionNotificationsRead(transaction, input.userId, read.map(row => row.messageId))
@@ -431,7 +439,7 @@ export class PostgresConversationTargetService implements ConversationTargetStor
 
 /** 一个对话对象的消息范围（与预览、未读同一口径），需要 `t`（对话对象）、`m`、`ms`、`mw` 别名。 */
 function targetMessageScope(sql: DatabaseClient, userId: string) {
-  return sql`m.tenant_id = ${tenantId} and m.role in ('user', 'assistant') and m.removed_at is null
+  return sql`m.tenant_id = ${tenantId} and m.role in ('user', 'assistant') and m.removed_at is null and not m.merged
     and ms.audience = 'workbench' and ms.status = 'active'
     and (
       (t.type = 'agent' and ms.created_by = ${userId}

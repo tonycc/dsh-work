@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 
+import type { GroupQuestionView } from '../domain/types.ts'
+import { AgentUserQuestionService } from '../modules/agent/agent-user-question-service.ts'
 import type { RequestIdentity } from '../modules/identity/types.ts'
 import { PostgresAuthorizationService } from '../modules/authorization/postgres-authorization-service.ts'
 import { PostgresAgentService } from '../modules/agent/postgres-agent-service.ts'
@@ -44,6 +46,7 @@ import { PostgresWorkspaceTimelineService, type WorkspaceTimelineItem } from '..
 import { PostgresConversationTargetService } from '../modules/workbench/application/postgres-conversation-target-service.ts'
 import { PostgresUserNotificationService } from '../modules/workbench/application/postgres-user-notification-service.ts'
 import { fixtureAgentSpec } from '../testing/agent-spec-fixture.ts'
+import { approveAgentCapabilities } from '../testing/capability-fixture.ts'
 import { grantRoleVisibility } from '../testing/visibility-fixture.ts'
 
 const tenantId = 'tenant-dsh-work'
@@ -58,6 +61,9 @@ let runtime: ControlledRuntime
 let content: PostgresContentService
 let orchestration: RunOrchestrationService
 let projects: PostgresProjectService
+let conversations: PostgresConversationRepository
+let runs: PostgresRunRepository
+let agentQuestions: AgentUserQuestionService
 
 interface TaskView {
   id: string
@@ -499,6 +505,307 @@ test('GC-S2 通知：没有未读消息时打开群也清掉；移出项目后�
     items: Array<{ kind: string; visible: boolean; objectName: string | null; target: unknown }>
   }).items.filter(item => item.kind === 'agent_run_failed')
   assert.deepEqual(items.map(item => pick(item, ['visible', 'objectName', 'target'])), [{ visible: false, objectName: null, target: null }])
+  await drainRuntime()
+})
+
+// ---------------------------------------------------------------------------
+// GC-S3 群里提问与代答
+// ---------------------------------------------------------------------------
+
+test('GC-S3 代答：他人在卡片上作答后继续执行，原提问者不变，回答并入卡片', async () => {
+  await drainRuntime()
+  const ws = await seedSpace('answer')
+  const agentMemberId = await joinAgent(ws, 'answer', { askUser: true })
+  const session = await createDiscussion(ws.id, ws.owner, '讨论')
+  const file = await content.storeSessionFile(session, '销售.md', 'text/markdown', Buffer.from('# 销售\n'), ws.member)
+  const asked = await askAgent(session, ws.member, agentMemberId, '@项目助手 统计销售额', { fileIds: [file.id] })
+  await askQuestion(asked)
+
+  // 提问只请原提问者确认，不另发“已回复”；全体成员都能看到卡片。
+  assert.deepEqual(await runNotifications(ws.member, asked), ['agent_waiting'])
+  const card = await questionCard(ws.id, ws.other, asked)
+  assert.deepEqual(pick(card, ['askedUserId', 'askedUserName', 'answer']), { askedUserId: ws.member, askedUserName: 'answer-member', answer: null })
+
+  for (const [responses, reason] of [
+    [undefined, '缺少作答'],
+    [[], '没有作答'],
+    [[{ id: 'period', selected: [], note: '  ' }], '只有空白'],
+    [[{ id: 'period', selected: ['去年'] }], '选项不存在'],
+    [[{ id: 'period', selected: ['本月', '本季度'] }], '单选只能一项'],
+    [[{ id: 'other', selected: ['本月'] }], '问题不存在'],
+    [[{ id: 'period', selected: ['本月'], note: '长'.repeat(501) }], '补充说明过长'],
+  ] as const) assert.equal((await answerCard(ws.id, ws.owner, card.id, responses)).status, 422, reason)
+  assert.equal((await answerCard(ws.id, ws.outsider, card.id, [{ id: 'period', selected: ['本月'] }])).status, 403)
+  const elsewhere = await seedSpace('elsewhere')
+  assert.equal((await answerCard(elsewhere.id, elsewhere.owner, card.id, [{ id: 'period', selected: ['本月'] }])).status, 404)
+  assert.equal((await questionCard(ws.id, ws.member, asked)).answer, null)
+
+  const accepted = await answerCard(ws.id, ws.owner, card.id, [{ id: 'period', selected: ['本月'], note: '只看华东' }])
+  assert.equal(accepted.status, 200, JSON.stringify(accepted.body))
+  const result = accepted.body.data as { accepted: boolean; question: GroupQuestionView }
+  assert.equal(result.accepted, true)
+  assert.deepEqual(result.question.answer, {
+    userId: ws.owner, userName: 'answer-owner', responses: [{ id: 'period', selected: ['本月'], note: '只看华东' }], text: null,
+  })
+  const runId = (await answerRun(card.id))!
+  const manifest = await waitForManifest(runId)
+  assert.equal(manifest.input.message, '要统计哪个时间范围？：本月；只看华东')
+  assert.equal(manifest.user_context.user_id, ws.owner, '按作答的人授权')
+  assert.deepEqual(pick(manifest.group_context, ['asker', 'answered_by']), { asker: 'answer-member', answered_by: 'answer-owner' })
+  const quoted = manifest.input.quoted_message
+  assert.ok(quoted && !('unavailable' in quoted))
+  assert.match(quoted.content, /项目空间测试回答[\s\S]*要统计哪个时间范围？（选项：本月、本季度）/)
+  assert.deepEqual(manifest.input.file_mounts.map(mount => mount.file_id), [file.id])
+  assert.equal(manifest.input.unavailable_files, undefined)
+
+  // 回答不单独显示；执行中与完成后都引用 Agent 的那条提问。
+  const running = await timeline(ws.id, ws.other)
+  assert.equal(running.some(item => item.kind === 'message' && item.role === 'user' && item.runId === runId), false)
+  const askingId = running.find(item => item.kind === 'message' && item.runId === asked && item.role === 'assistant')!.id.slice(2)
+  const entry = running.find(item => item.kind === 'run' && item.runId === runId)
+  assert.equal(entry?.kind === 'run' && entry.question?.messageId, askingId)
+  runtime.releaseAll()
+  await waitForRun(runId)
+  const reply = (await timeline(ws.id, ws.other)).find(item => item.kind === 'message' && item.runId === runId)
+  assert.equal(reply?.kind === 'message' && reply.role === 'assistant' && reply.question?.messageId, askingId)
+  assert.deepEqual(await runNotifications(ws.member, runId), ['agent_replied'])
+  assert.deepEqual(await runNotifications(ws.owner, runId), ['agent_replied'])
+
+  // 已被回答：再答只返回先前那份，不再执行。
+  const late = (await answerCard(ws.id, ws.admin, card.id, [{ id: 'period', selected: ['本季度'] }])).body.data as { accepted: boolean; question: GroupQuestionView }
+  assert.deepEqual([late.accepted, late.question.answer?.userId], [false, ws.owner])
+  assert.equal(await answerRun(card.id), runId)
+
+  const later = await waitForManifest(await askAgent(session, ws.other, agentMemberId, '@项目助手 总结一下'))
+  const history = later.input.conversation_history?.find(message => message.content.includes('只看华东'))
+  assert.equal(history?.sender, 'answer-owner（替 answer-member 回答）')
+  await drainRuntime()
+})
+
+test('GC-S3 并发作答只受理一份，只执行一次', async () => {
+  await drainRuntime()
+  const ws = await seedSpace('race')
+  const agentMemberId = await joinAgent(ws, 'race', { askUser: true })
+  const session = await createDiscussion(ws.id, ws.owner, '讨论')
+  const asked = await askAgent(session, ws.member, agentMemberId, '@项目助手 统计销售额')
+  await askQuestion(asked)
+  const card = await questionCard(ws.id, ws.member, asked)
+  const results = await Promise.all([ws.owner, ws.admin, ws.member, ws.other].map(as =>
+    answerCard(ws.id, as, card.id, [{ id: 'period', selected: ['本月'] }])))
+  assert.deepEqual(results.map(result => result.status), [200, 200, 200, 200])
+  const outcomes = results.map(result => result.body.data as { accepted: boolean; question: GroupQuestionView })
+  assert.equal(outcomes.filter(outcome => outcome.accepted).length, 1)
+  assert.equal(new Set(outcomes.map(outcome => outcome.question.answer?.userId)).size, 1, '都看到同一份回答')
+  const [runs] = await database<{ count: number }[]>`
+    select count(*)::integer as count from runs where tenant_id = ${tenantId} and session_id = ${session}
+  `
+  assert.equal(runs!.count, 2)
+  await drainRuntime()
+})
+
+test('GC-S3 直接回复：原提问者回复同一个 Agent 算回答，他人的回复与交给别的 Agent 都不锁卡片', async () => {
+  await drainRuntime()
+  const ws = await seedSpace('reply')
+  const agentMemberId = await joinAgent(ws, 'reply', { askUser: true })
+  const anotherAgent = await joinAgent(ws, 'reply2')
+  const session = await createDiscussion(ws.id, ws.owner, '讨论')
+  const asked = await askAgent(session, ws.member, agentMemberId, '@项目助手 统计销售额')
+  await askQuestion(asked)
+  const replyToMessageId = (await timeline(ws.id, ws.member)).find(item => item.kind === 'message' && item.runId === asked && item.role === 'assistant')!.id.slice(2)
+
+  await askAgent(session, ws.owner, agentMemberId, '@项目助手 顺便看看库存', { replyToMessageId })
+  await askAgent(session, ws.member, anotherAgent, '@项目助手 你怎么看', { replyToMessageId })
+  assert.equal((await postMessage(session, ws.member, '我想一下', { replyToMessageId })).status, 201)
+  await drainRuntime()
+  assert.equal((await questionCard(ws.id, ws.member, asked)).answer, null)
+
+  const key = randomUUID()
+  const answered = await askAgent(session, ws.member, agentMemberId, '@项目助手 本月，只看华东', { replyToMessageId, idempotencyKey: key })
+  const card = await questionCard(ws.id, ws.owner, asked)
+  assert.deepEqual(card.answer, { userId: ws.member, userName: 'reply-member', responses: [], text: '@项目助手 本月，只看华东' })
+  assert.equal(await answerRun(card.id), answered)
+  const manifest = await waitForManifest(answered)
+  assert.equal(manifest.group_context?.answered_by, undefined)
+  // 直接回复是普通发言，照常显示；同一请求重放仍是原来那次执行。
+  assert.ok((await timeline(ws.id, ws.owner)).some(item => item.kind === 'message' && item.role === 'user' && item.runId === answered))
+  assert.equal(await askAgent(session, ws.member, agentMemberId, '@项目助手 本月，只看华东', { replyToMessageId, idempotencyKey: key }), answered)
+  // 已有回答后再回复：是普通回复，不改动卡片。
+  await askAgent(session, ws.member, agentMemberId, '@项目助手 再看看华南', { replyToMessageId })
+  assert.equal(await answerRun(card.id), answered)
+  await drainRuntime()
+})
+
+test('GC-S3 没能开始执行时卡片恢复可答：检查不通过、派发失败、受理后重启', async () => {
+  await drainRuntime()
+  const ws = await seedSpace('reopen')
+  const agentMemberId = await joinAgent(ws, 'reopen', { askUser: true })
+  const session = await createDiscussion(ws.id, ws.owner, '讨论')
+  const asked = await askAgent(session, ws.member, agentMemberId, '@项目助手 统计销售额')
+  await askQuestion(asked)
+  const card = await questionCard(ws.id, ws.member, asked)
+  const answer = () => answerCard(ws.id, ws.owner, card.id, [{ id: 'period', selected: ['本月'] }])
+
+  runtime.assertAvailable = async () => { throw new Error('Runtime 不可用') }
+  assert.equal((await answer()).status, 500)
+  runtime.assertAvailable = undefined
+  assert.equal(await answerRun(card.id), null, '检查不通过时不受理')
+
+  const append = conversations.appendMessage
+  conversations.appendMessage = async () => { throw new Error('写入失败') }
+  assert.equal((await answer()).status, 500)
+  conversations.appendMessage = append
+  const first = await answerRun(card.id)
+  assert.ok(first)
+  assert.equal((await questionCard(ws.id, ws.member, asked)).answer, null)
+
+  // 受理后、建立 Attempt 前服务中断：重启时执行收敛为失败。
+  const interrupted = await agentQuestions.accept(
+    { questionId: card.id, userId: ws.owner, answer: { responses: [{ id: 'period', selected: ['本月'], note: '' }] } },
+    (transaction, previousRunId) => {
+      assert.equal(previousRunId, first)
+      return runs.createRun({ tenantId, sessionId: session, requestedBy: ws.owner, idempotencyKey: randomUUID() }, transaction)
+    },
+  )
+  assert.equal((await questionCard(ws.id, ws.member, asked)).answer?.userId, ws.owner)
+  await orchestration.recoverAfterServiceRestart()
+  assert.equal((await questionCard(ws.id, ws.member, asked)).answer, null)
+
+  // 同一个人再答：是新的执行，之前没执行的回答不进历史。
+  const again = await answer()
+  assert.equal((again.body.data as { accepted: boolean }).accepted, true, JSON.stringify(again.body))
+  const runId = (await answerRun(card.id))!
+  assert.ok(![first, interrupted!.id].includes(runId))
+  await waitForManifest(runId)
+  runtime.releaseAll()
+  await waitForRun(runId)
+  const later = await waitForManifest(await askAgent(session, ws.member, agentMemberId, '@项目助手 总结一下'))
+  assert.equal(later.input.conversation_history?.filter(message => message.content.includes('要统计哪个时间范围？')).length, 1)
+  await drainRuntime()
+})
+
+test('GC-S3 附件：取自提问那次执行的全部 Attempt；已移除的跳过并告诉 Agent，他人重试照样带上', async () => {
+  await drainRuntime()
+  const ws = await seedSpace('attach')
+  const agentMemberId = await joinAgent(ws, 'attach', { askUser: true })
+  const session = await createDiscussion(ws.id, ws.owner, '讨论')
+  const upload = async (name: string) => (await content.storeSessionFile(session, name, 'text/markdown', Buffer.from(`# ${name}\n`), ws.member)).id
+  const kept = await upload('订单.md')
+  const removed = await upload('库存.md')
+  const asked = await askAgent(session, ws.member, agentMemberId, '@项目助手 统计销售额', { fileIds: [kept, removed] })
+  const firstAttempt = (await waitForManifest(asked)).attempt_id
+  runtime.failAll()
+  await waitForRun(asked)
+  assert.equal((await api('POST', `${base}/runs/${asked}/retry`, { as: ws.member })).status, 202)
+  await waitForCondition(async () => runtime.manifest(asked)!.attempt_id !== firstAttempt)
+  // 审批恢复的 Attempt 不重新登记输入文件，附件只记在之前的 Attempt 上。
+  await database`delete from run_input_files where tenant_id = ${tenantId} and attempt_id = ${runtime.manifest(asked)!.attempt_id}`
+  await askQuestion(asked)
+  await database`update file_objects set removed_at = now() where tenant_id = ${tenantId} and id = ${removed}`
+
+  const card = await questionCard(ws.id, ws.owner, asked)
+  assert.equal((await answerCard(ws.id, ws.owner, card.id, [{ id: 'period', selected: ['本月'] }])).status, 200)
+  const answered = (await answerRun(card.id))!
+  const manifest = await waitForManifest(answered)
+  assert.deepEqual(manifest.input.file_mounts.map(mount => mount.file_id), [kept])
+  assert.deepEqual(manifest.input.unavailable_files, ['库存.md'])
+  runtime.failAll()
+  await waitForRun(answered)
+
+  // 第三人重试：原提问者、作答的人、缺少的附件都不变，回答仍并入卡片。
+  const response = await api('POST', `${base}/runs/${answered}/retry`, { as: ws.admin })
+  assert.equal(response.status, 202, JSON.stringify(response.body))
+  const retried = (response.body.data as { id: string }).id
+  assert.notEqual(retried, answered)
+  const second = await waitForManifest(retried)
+  assert.equal(second.input.message, '要统计哪个时间范围？：本月')
+  assert.deepEqual(pick(second.group_context, ['asker', 'answered_by']), { asker: 'attach-member', answered_by: 'attach-owner' })
+  assert.deepEqual(second.input.unavailable_files, ['库存.md'])
+  runtime.releaseAll()
+  await waitForRun(retried)
+  assert.deepEqual(await runNotifications(ws.member, retried), ['agent_replied'])
+  assert.deepEqual(await runNotifications(ws.admin, retried), ['agent_replied'])
+  assert.equal((await questionCard(ws.id, ws.member, asked)).answer?.userId, ws.owner)
+  assert.equal((await timeline(ws.id, ws.member)).some(item => item.kind === 'message' && item.role === 'user' && item.runId === retried), false)
+  await drainRuntime()
+})
+
+test('GC-S3 只提问没有写回复：卡片挂在执行记录上，照常通知，可以回答；代答的执行再提问仍问原提问者', async () => {
+  await drainRuntime()
+  const ws = await seedSpace('silent')
+  const agentMemberId = await joinAgent(ws, 'silent', { askUser: true })
+  const session = await createDiscussion(ws.id, ws.owner, '讨论')
+  const asked = await askAgent(session, ws.member, agentMemberId, '@项目助手 统计销售额')
+  await askQuestion(asked, { silent: true })
+  assert.deepEqual(await runNotifications(ws.member, asked), ['agent_waiting'])
+  const entry = (await timeline(ws.id, ws.other)).find(item => item.kind === 'run' && item.runId === asked)
+  assert.ok(entry?.kind === 'run' && entry.userQuestion)
+  assert.equal(entry.agentMemberId, agentMemberId)
+
+  assert.equal((await answerCard(ws.id, ws.owner, entry.userQuestion.id, [{ id: 'period', selected: ['本月'] }])).status, 200)
+  const answered = (await answerRun(entry.userQuestion.id))!
+  const manifest = await waitForManifest(answered)
+  assert.equal(manifest.input.quoted_message, undefined)
+  await askQuestion(answered)
+  assert.equal((await questionCard(ws.id, ws.other, answered)).askedUserId, ws.member)
+  assert.deepEqual(await runNotifications(ws.member, answered), ['agent_waiting'])
+  assert.deepEqual(await runNotifications(ws.owner, answered), [], '代答的人不收确认提醒')
+  await drainRuntime()
+})
+
+test('GC-S3 并入卡片的回答不计未读、不进列表预览；其中的 @ 让移除的群重新出现，打开即已读', async () => {
+  await drainRuntime()
+  const ws = await seedSpace('merged')
+  const agentMemberId = await joinAgent(ws, 'merged', { askUser: true })
+  const session = await createDiscussion(ws.id, ws.owner, '讨论')
+  const target = async (as: string) => ((await api('GET', `${base}/me/conversation-targets`, { as })).body.data as {
+    items: Array<{ id: string; unreadCount: number; mentioned: boolean; lastMessage: unknown }>
+  }).items.find(item => item.id === ws.id)
+  const asked = await askAgent(session, ws.member, agentMemberId, '@项目助手 统计销售额')
+  await askQuestion(asked)
+  const before = await target(ws.other)
+  const card = await questionCard(ws.id, ws.owner, asked)
+  assert.equal((await answerCard(ws.id, ws.owner, card.id, [{ id: 'period', selected: ['本月'] }])).status, 200)
+  const runId = (await answerRun(card.id))!
+  await waitForManifest(runId)
+  assert.deepEqual(pick(await target(ws.other), ['unreadCount', 'lastMessage']), pick(before, ['unreadCount', 'lastMessage']))
+
+  const [state] = await database<{ now: Date }[]>`select now() as now`
+  await database`
+    insert into conversation_read_states (tenant_id, user_id, target_type, target_id, last_read_at, hidden_at)
+    values (${tenantId}, ${ws.other}, 'group', ${ws.id}, ${state!.now}, ${state!.now})
+  `
+  await database`update messages set created_at = now() where tenant_id = ${tenantId} and id = ${`message-user-${runId}`}`
+  assert.equal(await target(ws.other), undefined, '没有 @ 时不重新出现')
+  await database`
+    insert into message_mentions (tenant_id, message_id, mentioned_user_id, workspace_id, session_id, sender_user_id)
+    values (${tenantId}, ${`message-user-${runId}`}, ${ws.other}, ${ws.id}, ${session}, ${ws.owner})
+  `
+  assert.deepEqual(pick(await target(ws.other), ['mentioned', 'unreadCount']), { mentioned: true, unreadCount: 0 })
+  assert.equal((await api('POST', `${base}/me/conversation-targets/group/${ws.id}/read`, { as: ws.other, body: { upTo: state!.now.toISOString() } })).status, 200)
+  const [mention] = await database<{ read: boolean }[]>`
+    select read_at is not null as read from message_mentions where tenant_id = ${tenantId} and mentioned_user_id = ${ws.other} and workspace_id = ${ws.id}
+  `
+  assert.equal(mention?.read, true)
+  await drainRuntime()
+})
+
+test('GC-S3 任务对话不装配提问工具，他人重试也不装配', async () => {
+  await drainRuntime()
+  const ws = await seedSpace('taskask')
+  const agentMemberId = await joinAgent(ws, 'taskask', { askUser: true })
+  const task = (await api('POST', `${base}/workspaces/${ws.id}/project-tasks`, {
+    as: ws.member, body: { title: '分析缺货', assignee: { type: 'agent', id: agentMemberId } },
+  })).body.data as TaskView
+  const started = (await api('POST', `${base}/workspaces/${ws.id}/project-tasks/${task.id}/start`, {
+    as: ws.member, body: { idempotencyKey: `start-${task.id}` },
+  })).body.data as TaskView
+  const asksUser = (manifest: RuntimeManifest) => manifest.tools.some(tool => tool.id === 'ask_user')
+  assert.equal(asksUser(await waitForManifest(started.latestRunId!)), false)
+  runtime.failAll()
+  await waitForRun(started.latestRunId!)
+  const response = await api('POST', `${base}/runs/${started.latestRunId}/retry`, { as: ws.owner })
+  assert.equal(response.status, 202, JSON.stringify(response.body))
+  assert.equal(asksUser(await waitForManifest((response.body.data as { id: string }).id)), false)
   await drainRuntime()
 })
 
@@ -1593,7 +1900,35 @@ async function runNotifications(userId: string, runId: string): Promise<string[]
   return rows.map(row => row.kind)
 }
 
-async function joinAgent(ws: { id: string; owner: string }, label: string): Promise<string> {
+/** 让 Agent 在这次执行中提问并正常结束；`silent` 时只提问，不写回复。 */
+async function askQuestion(runId: string, { silent = false } = {}): Promise<void> {
+  const manifest = await waitForManifest(runId)
+  assert.ok(manifest.tools.some(tool => tool.id === 'ask_user'), '群聊装配提问工具')
+  await agentQuestions.ask(manifest, { questions: [{ id: 'period', question: '要统计哪个时间范围？', options: [{ label: '本月' }, { label: '本季度' }] }] })
+  runtime.release(runId, { silent })
+  await waitForRun(runId)
+}
+
+async function questionCard(workspaceId: string, as: string, runId: string): Promise<GroupQuestionView> {
+  const items = await timeline(workspaceId, as)
+  const cards = items.flatMap(item => (item.kind === 'message' || item.kind === 'run') && item.runId === runId && item.userQuestion ? [item.userQuestion] : [])
+  assert.equal(cards.length, 1, '每次执行只显示一张提问卡片')
+  return cards[0]!
+}
+
+function answerCard(workspaceId: string, as: string, questionId: string, responses: unknown) {
+  return api('POST', `${base}/workspaces/${workspaceId}/agent-questions/${questionId}/answer`, { as, body: { responses } })
+}
+
+/** 受理记录指向的执行；没有受理过时为 null。 */
+async function answerRun(questionId: string): Promise<string | null> {
+  const [row] = await database<{ runId: string | null }[]>`
+    select answer_run_id as "runId" from agent_user_questions where tenant_id = ${tenantId} and id = ${questionId}
+  `
+  return row!.runId
+}
+
+async function joinAgent(ws: { id: string; owner: string }, label: string, { askUser = false } = {}): Promise<string> {
   const agentId = `agent-ps-${label}-${randomUUID().slice(0, 8)}`
   const versionId = `${agentId}-v1`
   await database`
@@ -1604,7 +1939,7 @@ async function joinAgent(ws: { id: string; owner: string }, label: string): Prom
     insert into agent_versions (
       id, tenant_id, agent_id, version, status, created_by, change_summary, agent_spec
     ) values (
-      ${versionId}, ${tenantId}, ${agentId}, '1.0.0', 'published', 'U00008', '测试版本', ${database.json(fixtureAgentSpec({ agentId: agentId, version: '1.0.0', name: '项目助手', description: '测试。', welcomeMessage: '', examplePrompts: ['测试'] as string[], systemPrompt: '你是项目空间集成测试 Agent，负责按任务说明给出简洁的分析结论。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [] as string[] }))}
+      ${versionId}, ${tenantId}, ${agentId}, '1.0.0', 'published', 'U00008', '测试版本', ${database.json(fixtureAgentSpec({ agentId: agentId, version: '1.0.0', name: '项目助手', description: '测试。', welcomeMessage: '', examplePrompts: ['测试'] as string[], systemPrompt: '你是项目空间集成测试 Agent，负责按任务说明给出简洁的分析结论。', maxOutputBytes: 65536, maxToolCalls: 20, timeoutSeconds: 300, skills: [] as string[], askUserEnabled: askUser }))}
     )
   `
   await database`
@@ -1612,6 +1947,7 @@ async function joinAgent(ws: { id: string; owner: string }, label: string): Prom
      where tenant_id = ${tenantId} and id = ${agentId}
   `
   await grantRoleVisibility(database, 'agent', agentId, ['role-employee'])
+  if (askUser) await approveAgentCapabilities(database, agentId)
   const joined = await api('POST', `${base}/workspaces/${ws.id}/agent-members`, { as: ws.owner, body: { agentId } })
   assert.equal(joined.status, 201, JSON.stringify(joined.body))
   return (joined.body.data as { id: string }).id
@@ -1771,13 +2107,18 @@ class ControlledRuntime implements AgentRuntimePort {
     manifest: RuntimeManifest
     listeners: Set<(event: RuntimeEvent) => void>
     events: RuntimeEvent[]
-    finish?: () => void
+    finish?: (options?: { silent?: boolean }) => void
     cancel?: () => void
     fail?: (stop?: RuntimeEvent['safe_metadata']) => void
   }>()
 
   manifest(runId: string): RuntimeManifest | undefined {
     return this.executions.get(runId)?.manifest
+  }
+
+  /** 只让这一次执行正常结束；`silent` 时没有回复。 */
+  release(runId: string, options: { silent: boolean }) {
+    this.executions.get(runId)?.finish?.(options)
   }
 
   releaseAll() {
@@ -1791,7 +2132,7 @@ class ControlledRuntime implements AgentRuntimePort {
 
   async execute(manifest: RuntimeManifest): Promise<RuntimeExecutionHandle> {
     const now = new Date().toISOString()
-    const state: { manifest: RuntimeManifest; listeners: Set<(event: RuntimeEvent) => void>; events: RuntimeEvent[]; finish?: () => void; cancel?: () => void; fail?: (stop?: RuntimeEvent['safe_metadata']) => void } = {
+    const state: { manifest: RuntimeManifest; listeners: Set<(event: RuntimeEvent) => void>; events: RuntimeEvent[]; finish?: (options?: { silent?: boolean }) => void; cancel?: () => void; fail?: (stop?: RuntimeEvent['safe_metadata']) => void } = {
       manifest, listeners: new Set(), events: [],
     }
     this.executions.set(manifest.run_id, state)
@@ -1832,11 +2173,11 @@ class ControlledRuntime implements AgentRuntimePort {
           attemptDirectory: '/tmp/test', errorCode: 'RUNTIME_EXECUTION_FAILED', errorMessage: '测试失败',
         })
       }
-      state.finish = () => {
+      state.finish = (options) => {
         state.finish = undefined
         state.cancel = undefined
         state.fail = undefined
-        emit('assistant.completed', '项目空间测试回答')
+        if (!options?.silent) emit('assistant.completed', '项目空间测试回答')
         emit('run.completed', '已完成')
         resolve({
           runId: manifest.run_id, attemptId: manifest.attempt_id, status: 'completed', acceptedAt: now,
@@ -1886,12 +2227,14 @@ before(async () => {
   const agentMembers = new PostgresWorkspaceAgentMemberService(database, authorization, agents)
   projects = new PostgresProjectService(database, agentMembers)
   content = new PostgresContentService(database, new LocalObjectStorage(storageRoot), authorization)
-  const conversations = new PostgresConversationRepository(database)
-  const runs = new PostgresRunRepository(database)
+  conversations = new PostgresConversationRepository(database)
+  runs = new PostgresRunRepository(database)
+  agentQuestions = new AgentUserQuestionService(database)
+  conversations.setUserQuestionReader(agentQuestions)
   runtime = new ControlledRuntime()
   orchestration = new RunOrchestrationService(
     runs, conversations, new ModelGovernanceService(new PostgresModelGovernanceRepository(database)), runtime,
-    content, undefined, agents, undefined, authorization, { agentMembers, projectTasks: projects, tasks: new PostgresTaskRepository(database) },
+    content, undefined, agents, undefined, authorization, { agentMembers, agentQuestions, projectTasks: projects, tasks: new PostgresTaskRepository(database) },
   )
   projects.attachRunStarter(orchestration)
   const router = new Router({ authenticateApi: testApiAuthenticator })
@@ -1899,7 +2242,7 @@ before(async () => {
   registerConversationRoutes(router, conversations, orchestration, runs, agents, authorization, undefined, undefined, agentMembers)
   registerProjectRoutes(router, projects, authorization)
   registerWorkspaceActivityRoutes(router, new PostgresWorkspaceActivityService(database, new PostgresWorkspaceService(database)), authorization)
-  registerWorkspaceTimelineRoutes(router, new PostgresWorkspaceTimelineService(database, new PostgresWorkspaceService(database)), authorization)
+  registerWorkspaceTimelineRoutes(router, new PostgresWorkspaceTimelineService(database, new PostgresWorkspaceService(database), agentQuestions), authorization)
   registerConversationTargetRoutes(router, new PostgresConversationTargetService(database, agents), authorization)
   registerUserNotificationRoutes(router, new PostgresUserNotificationService(database), authorization)
   server = createServer((request, response) => void router.handle(request, response))

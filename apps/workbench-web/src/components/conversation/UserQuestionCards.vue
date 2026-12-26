@@ -2,7 +2,8 @@
 import { computed, reactive } from 'vue'
 import { QuestionFilled } from '@element-plus/icons-vue'
 
-import type { AgentUserQuestion, AgentUserQuestionItem } from '@/types/domain'
+import UserQuestionField from '@/components/conversation/UserQuestionField.vue'
+import type { AgentUserQuestion } from '@/types/domain'
 import { composeUserQuestionAnswer, type UserQuestionResponse } from '@/utils/user-question-answer'
 
 /**
@@ -26,28 +27,6 @@ function keyOf(cardId: string, questionId: string) {
   return `${cardId}:${questionId}`
 }
 
-function response(cardId: string, questionId: string): UserQuestionResponse {
-  const key = keyOf(cardId, questionId)
-  responses[key] ??= { selected: [], custom: '' }
-  return responses[key]
-}
-
-function isSelected(cardId: string, question: AgentUserQuestionItem, label: string) {
-  return responses[keyOf(cardId, question.id)]?.selected.includes(label) ?? false
-}
-
-function toggle(cardId: string, question: AgentUserQuestionItem, label: string) {
-  if (!props.answerable) return
-  const current = response(cardId, question.id)
-  if (question.multiSelect) {
-    current.selected = current.selected.includes(label)
-      ? current.selected.filter(item => item !== label)
-      : [...current.selected, label]
-  } else {
-    current.selected = current.selected[0] === label ? [] : [label]
-  }
-}
-
 const answer = computed(() => props.questions
   .map(card => composeUserQuestionAnswer(card.questions, Object.fromEntries(
     card.questions.map(question => [question.id, responses[keyOf(card.id, question.id)]]),
@@ -66,47 +45,15 @@ function submit() {
     <h3 id="user-questions-title" class="user-questions__title">
       <el-icon aria-hidden="true"><QuestionFilled /></el-icon>需要你确认
     </h3>
-    <fieldset
+    <UserQuestionField
       v-for="{ card, question } in items"
       :key="keyOf(card.id, question.id)"
-      class="user-question"
-      :disabled="!answerable"
-    >
-      <legend class="user-question__text">
-        <span v-if="question.header" class="user-question__header">{{ question.header }}</span>{{ question.question }}
-      </legend>
-      <div
-        v-if="question.options?.length"
-        class="user-question__options"
-        :role="question.multiSelect ? 'group' : 'radiogroup'"
-        :aria-label="question.question"
-      >
-        <button
-          v-for="option in question.options"
-          :key="option.label"
-          type="button"
-          class="user-question__option"
-          :class="{ 'is-selected': isSelected(card.id, question, option.label) }"
-          :role="question.multiSelect ? 'checkbox' : 'radio'"
-          :aria-checked="isSelected(card.id, question, option.label)"
-          :disabled="!answerable"
-          @click="toggle(card.id, question, option.label)"
-        >
-          <span class="user-question__label">{{ option.label }}</span>
-          <small v-if="option.description" class="user-question__description">{{ option.description }}</small>
-          <span class="user-question__mark" :class="{ 'is-multi': question.multiSelect }" aria-hidden="true" />
-        </button>
-      </div>
-      <el-input
-        v-if="answerable"
-        v-model="response(card.id, question.id).custom"
-        class="user-question__custom"
-        :placeholder="question.options?.length ? '补充说明（可选）' : '填写你的回答'"
-        :aria-label="`${question.question} 的${question.options?.length ? '补充说明' : '回答'}`"
-        maxlength="500"
-        @keydown.enter.prevent="submit"
-      />
-    </fieldset>
+      :question="question"
+      :answerable="answerable"
+      :model-value="responses[keyOf(card.id, question.id)] ?? { selected: [], custom: '' }"
+      @update:model-value="value => { responses[keyOf(card.id, question.id)] = value }"
+      @submit="submit"
+    />
     <el-button
       v-if="answerable"
       class="user-questions__submit"
@@ -124,25 +71,6 @@ function submit() {
 .user-questions { display: flex; flex-direction: column; gap: 16px; margin-top: 14px; padding: 16px; border: 1px solid var(--dsh-color-border); border-radius: var(--dsh-radius-md); background: var(--dsh-color-panel); }
 .user-questions__title { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--dsh-color-muted); font-size: var(--dsh-font-size-badge); font-weight: 500; }
 .user-questions__title .el-icon { color: var(--dsh-color-brand); font-size: var(--dsh-font-size-caption); }
-.user-question { display: flex; flex-direction: column; gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .user-question + .user-question { padding-top: 16px; border-top: 1px solid var(--dsh-color-border); }
-.user-question__text { float: left; width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0; color: var(--dsh-color-ink); font-size: var(--dsh-font-size-body); font-weight: 600; line-height: 1.6; overflow-wrap: anywhere; }
-.user-question__header { padding: 0 6px; border-radius: var(--dsh-radius-sm); background: var(--dsh-color-canvas); color: var(--dsh-color-muted); font-size: var(--dsh-font-size-badge); font-weight: 500; line-height: 20px; }
-.user-question__options { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 8px; }
-.user-question__option { position: relative; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; min-width: 0; min-height: 44px; padding: 10px 36px 10px 12px; border: 1px solid var(--dsh-color-border); border-radius: var(--dsh-radius-sm); background: var(--dsh-color-panel); color: var(--dsh-color-ink); font: inherit; text-align: left; cursor: pointer; transition: border-color 0.15s, background-color 0.15s; }
-.user-question__option:hover:not(:disabled, .is-selected) { border-color: var(--dsh-color-brand); background: var(--dsh-color-canvas); }
-.user-question__option:focus-visible { outline: 2px solid var(--dsh-color-brand-dark); outline-offset: 2px; }
-.user-question__option.is-selected { border-color: var(--dsh-color-brand); background: var(--dsh-color-brand-soft); }
-.user-question__option:disabled { cursor: default; }
-.user-question__option:disabled:not(.is-selected) { background: var(--dsh-color-canvas); }
-.user-question__option:disabled:not(.is-selected) .user-question__label { color: var(--dsh-color-text); }
-.user-question__label { font-size: var(--dsh-font-size-caption); font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
-.user-question__option.is-selected .user-question__label { color: var(--dsh-color-brand-dark); }
-.user-question__description { color: var(--dsh-color-muted); font-size: var(--dsh-font-size-badge); line-height: 1.5; overflow-wrap: anywhere; }
-.user-question__mark { position: absolute; top: 50%; right: 12px; width: 16px; height: 16px; margin-top: -8px; border: 1.5px solid var(--dsh-color-border-strong); border-radius: 50%; background: var(--dsh-color-panel); transition: border-color 0.15s, box-shadow 0.15s; }
-.user-question__mark.is-multi { border-radius: 4px; }
-.user-question__option:disabled .user-question__mark { display: none; }
-.user-question__option.is-selected .user-question__mark { border-color: var(--dsh-color-brand); box-shadow: inset 0 0 0 3px var(--dsh-color-panel); background: var(--dsh-color-brand); }
-.user-question__option.is-selected .user-question__mark.is-multi { box-shadow: none; background: var(--dsh-color-brand) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.2 6.8 11 12 5.5' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px no-repeat; }
 .user-questions__submit { align-self: flex-end; min-height: 40px; }
 </style>

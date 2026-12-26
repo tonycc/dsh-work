@@ -107,8 +107,8 @@ export interface ProjectTaskAssigneeInput {
 export const TASK_THREAD_BUSY = 'Agent 正在执行该任务，请等待完成或先停止后再回复'
 
 export interface ProjectTaskThreadPort {
-  /** 群组中由员工发起的执行：群名、发问人、成员与本次执行的 Agent，只有名称。 */
-  resolveGroupContext(input: { workspaceId: string; askerUserId: string; agentVersionId: string }): Promise<NonNullable<RuntimeManifest['group_context']> | null>
+  /** 群组中由员工发起的执行：群名、发问人、成员与本次执行的 Agent，只有名称；由别人代答时另有代答人（GC-S3）。 */
+  resolveGroupContext(input: { workspaceId: string; askerUserId: string; agentVersionId: string; answererUserId?: string | null }): Promise<NonNullable<RuntimeManifest['group_context']> | null>
   /** 当前项目简报；没有简报时为 null。 */
   resolveProjectContext(workspaceId: string): Promise<NonNullable<RuntimeManifest['project_context']> | null>
   resolveTaskThread(sessionId: string): Promise<ProjectTaskThread | null>
@@ -1128,9 +1128,10 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
     } : null
   }
 
-  async resolveGroupContext(input: { workspaceId: string; askerUserId: string; agentVersionId: string }) {
-    const [row] = await this.database<{ name: string; asker: string; members: string[]; agents: string[]; self: string }[]>`
+  async resolveGroupContext(input: { workspaceId: string; askerUserId: string; agentVersionId: string; answererUserId?: string | null }) {
+    const [row] = await this.database<{ name: string; asker: string; answerer: string | null; members: string[]; agents: string[]; self: string }[]>`
       select w.name, asker.display_name as asker, own.name as self,
+             (select u.display_name from users u where u.tenant_id = w.tenant_id and u.id = ${input.answererUserId ?? null}) as answerer,
              array(select u.display_name from workspace_members wm
                      join users u on u.tenant_id = wm.tenant_id and u.id = wm.user_id
                     where wm.tenant_id = w.tenant_id and wm.workspace_id = w.id and u.status = 'active'
@@ -1154,6 +1155,7 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
       members: row.members.map(oneLine),
       agents: row.agents.map(oneLine),
       self: oneLine(row.self),
+      ...(row.answerer ? { answered_by: oneLine(row.answerer) } : {}),
     }
   }
 
