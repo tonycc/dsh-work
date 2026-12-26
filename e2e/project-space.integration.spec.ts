@@ -202,9 +202,12 @@ test.describe('PS-E2E-07 任务对话（项目空间 S3）', () => {
     await page.getByRole('option', { name: assignee }).click()
     await dialog.getByRole('button', { name: '保存', exact: true }).click()
     await expect(dialog).toBeHidden()
+    // 任务对话读完任务信息才能发言，在这之前点发送只会提示稍候。
+    const taskLoaded = page.waitForResponse(response => /\/project-tasks\?.*sessionId=/.test(response.url()))
     await page.getByTestId('project-task-row').filter({ hasText: title }).getByTestId('project-task-open').click()
     await expect(page).toHaveURL(new RegExp(`/c/chats/group/${workspaceId}/tasks/[^/]+/thread/session-`))
     await expect(page.getByTestId('project-task-detail')).toContainText(title)
+    await taskLoaded
   }
 
   async function runCount(page: import('@playwright/test').Page, workspaceId: string, title: string) {
