@@ -107,6 +107,10 @@ export interface ProjectTaskAssigneeInput {
 export const TASK_THREAD_BUSY = 'Agent 正在执行该任务，请等待完成或先停止后再回复'
 
 export interface ProjectTaskThreadPort {
+  /** 群组中由员工发起的执行：群名、发问人、成员与本次执行的 Agent，只有名称。 */
+  resolveGroupContext(input: { workspaceId: string; askerUserId: string; agentVersionId: string }): Promise<NonNullable<RuntimeManifest['group_context']> | null>
+  /** 当前项目简报；没有简报时为 null。 */
+  resolveProjectContext(workspaceId: string): Promise<NonNullable<RuntimeManifest['project_context']> | null>
   resolveTaskThread(sessionId: string): Promise<ProjectTaskThread | null>
   /** S3：员工任务的任务对话只能评论，不能交给 Agent 执行。 */
   assertNotEmployeeTaskThread(sessionId: string): Promise<void>
@@ -1102,21 +1106,54 @@ export class PostgresProjectService implements ProjectTaskThreadPort {
          and assignee_type = 'agent'
     `
     if (!row) return null
-    const brief = await this.latestBrief(this.database, row.workspaceId)
     return {
       taskId: row.taskId,
       agentMemberId: row.agentMemberId,
       status: row.status,
       manual: row.manual,
-      projectContext: brief ? {
-        brief: {
-          version_id: brief.versionId,
-          version_no: brief.versionNo,
-          content: brief.content,
-          content_sha256: sha256(brief.content),
-          due_date: brief.dueDate,
-        },
-      } : null,
+      projectContext: await this.resolveProjectContext(row.workspaceId),
+    }
+  }
+
+  async resolveProjectContext(workspaceId: string) {
+    const brief = await this.latestBrief(this.database, workspaceId)
+    return brief ? {
+      brief: {
+        version_id: brief.versionId,
+        version_no: brief.versionNo,
+        content: brief.content,
+        content_sha256: sha256(brief.content),
+        due_date: brief.dueDate,
+      },
+    } : null
+  }
+
+  async resolveGroupContext(input: { workspaceId: string; askerUserId: string; agentVersionId: string }) {
+    const [row] = await this.database<{ name: string; asker: string; members: string[]; agents: string[]; self: string }[]>`
+      select w.name, asker.display_name as asker, own.name as self,
+             array(select u.display_name from workspace_members wm
+                     join users u on u.tenant_id = wm.tenant_id and u.id = wm.user_id
+                    where wm.tenant_id = w.tenant_id and wm.workspace_id = w.id and u.status = 'active'
+                    order by wm.joined_at, wm.user_id) as members,
+             array(select a.name from workspace_agent_members wam
+                     join agents a on a.tenant_id = wam.tenant_id and a.id = wam.agent_id
+                    where wam.tenant_id = w.tenant_id and wam.workspace_id = w.id and wam.status = 'available'
+                    order by wam.created_at, wam.id) as agents
+        from workspaces w
+        join users asker on asker.tenant_id = w.tenant_id and asker.id = ${input.askerUserId}
+        join agent_versions av on av.tenant_id = w.tenant_id and av.id = ${input.agentVersionId}
+        join agents own on own.tenant_id = av.tenant_id and own.id = av.agent_id
+       where w.tenant_id = ${tenantId} and w.id = ${input.workspaceId} and w.workspace_type = 'team'
+    `
+    if (!row) return null
+    // 名称由员工填写，折成一行：换行会在提示词里另起一段，看起来像平台的说明。
+    const oneLine = (name: string) => name.replace(/\s+/g, ' ').trim() || '未命名'
+    return {
+      name: oneLine(row.name),
+      asker: oneLine(row.asker),
+      members: row.members.map(oneLine),
+      agents: row.agents.map(oneLine),
+      self: oneLine(row.self),
     }
   }
 

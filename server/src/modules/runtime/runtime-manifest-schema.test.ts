@@ -573,6 +573,29 @@ describe('Runtime Manifest Schema / compiler boundary', () => {
     } as unknown as RuntimeManifest, /project_context|brief/, 'unknown brief field')
   })
 
+  it('GC-S1 历史消息可带 sender 与 sent_at，个人对话可以没有', () => {
+    const withHistory = (message: Record<string, unknown>) => ({
+      ...baseManifest(),
+      input: { message: 'summarize inventory', file_mounts: [], conversation_history: [{ role: 'user', content: '供应商说明天发货', ...message }] },
+    }) as unknown as RuntimeManifest
+    assertBothAccept(withHistory({}), 'history without sender')
+    assertBothAccept(withHistory({ sender: '周启明', sent_at: '2026-12-25T16:30:00.000Z' }), 'history with sender and time')
+    assertBothReject(withHistory({ sender: ' ' }), /sender or sent_at/, 'blank sender')
+    assertBothReject(withHistory({ sent_at: '昨天' }), /sender or sent_at/, 'invalid time')
+    assertBothReject(withHistory({ sent_at: '2026-12-26 00:30' }), /sender or sent_at/, 'local time without zone')
+    assertBothReject(withHistory({ department: '采购部' }), /sender or sent_at/, 'unknown history field')
+  })
+
+  it('GC-S1 group_context 只接受群名、发问人、成员与当前 Agent 的名称', () => {
+    const group = { name: '华东到货跟踪', asker: '林岚', members: ['林岚', '周启明'], agents: ['采购助手'], self: '采购助手' }
+    const withGroup = (context: unknown) => ({ ...baseManifest(), group_context: context }) as unknown as RuntimeManifest
+    assertBothAccept(withGroup(group), 'group context')
+    assertBothReject(withGroup({ ...group, asker: '' }), /group_context/, 'blank asker')
+    assertBothReject(withGroup({ ...group, members: ['林岚', ' '] }), /group_context/, 'blank member')
+    assertBothReject(withGroup({ ...group, self: undefined }), /group_context/, 'missing self')
+    assertBothReject(withGroup({ ...group, departments: ['采购部'] }), /group_context/, 'only names are carried')
+  })
+
   it('project_task_thread 只接受 true', () => {
     assertBothAccept({ ...baseManifest(), project_task_thread: true }, 'project task thread')
     assertBothReject({ ...baseManifest(), project_task_thread: false } as unknown as RuntimeManifest, /project_task_thread/, 'false marker')

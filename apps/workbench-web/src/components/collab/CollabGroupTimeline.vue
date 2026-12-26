@@ -27,8 +27,8 @@ import '@/styles/conversation-thread.css'
  * 首条消息时不再重复），任务以卡片出现，夹有系统记录；连续的建群、添加成员与 Agent 合为一行，点开看逐条
  * （docs/development/feature-rules.md 3.7，SM1～SM8）。执行记录并入 Agent 回复：已有回复的执行只由回复（“由某人发起”“查看执行详情”）
  * 表示，还没有回复的执行以 Agent 条目显示进度或结果。发言规则与 A 的共享讨论一致（3.4）：不 @ 是讨论，@ Agent 才执行，
- * 只有一个可发起的 Agent 时预选它且可取消；发送续写最近一段讨论，没有讨论时开启第一段。
- * @ 同事只登记站内提醒、不执行（D38），可与 @Agent 同时出现；只 @ 同事时不交给预选的 Agent；
+ * 群里只有自己和一个工作 Agent 时预选它且可取消，一条消息只交给一个 Agent；发送续写最近一段讨论，没有讨论时开启第一段。
+ * @ 同事只登记站内提醒、不执行（D38），可与 @Agent 同时出现；
  * @ 本人的发言标注“@了你”。
  * 任务卡片进入群组的任务详情，执行记录进入群组内的执行详情（与 A 同一页面）。
  */
@@ -45,7 +45,7 @@ const props = defineProps<{
   focusSessionId?: string
   /** 文件页签“引用到对话”带来的空间文件。 */
   pendingFile: WorkspaceFile | null
-  /** 内置规划助手成员：只在拆解项目时 @，不作为“只有一个 Agent 时预选”的对象。 */
+  /** 内置规划助手成员：不算工作 Agent，不预选（3.4）。 */
   plannerMemberId?: string | null
   /** 头部“拆解项目”：每次 seq 递增时把 text 填进输入框，由人发送。 */
   draftRequest?: { seq: number; text: string } | null
@@ -79,9 +79,9 @@ watch([() => props.draftRequest, composer], ([request, instance]) => {
   emit('draft-applied')
 }, { immediate: true })
 
-/** 只有一个可发起的 Agent 成员时预选它（3.4）；用户可取消改为纯讨论。 */
+/** 群里只有自己和一个工作 Agent 时预选它（3.4）；用户可取消改为纯讨论。 */
 const workAgents = computed(() => props.mentionOptions.filter(option => option.id !== props.plannerMemberId))
-const singleAgent = computed(() => workAgents.value.length === 1 ? workAgents.value[0] : undefined)
+const singleAgent = computed(() => !props.colleagueOptions?.length && workAgents.value.length === 1 ? workAgents.value[0] : undefined)
 const composerOptions = computed<MentionOption[]>(() => [
   ...props.mentionOptions.map(option => ({ ...option, kind: 'agent' as const })),
   ...(props.colleagueOptions ?? []),
@@ -443,8 +443,7 @@ async function submit(payload: { prompt: string; files: File[]; workspaceId: str
   const allowed = new Set(props.mentionOptions.map(option => option.id))
   const { agentMemberIds, userIds } = splitMentions(payload.mentions)
   const mentioned = agentMemberIds.find(id => allowed.has(id))
-  // 只 @ 同事的消息是对同事说的：不交给预选的 Agent，作为讨论发送并提醒同事（D38）。
-  const memberId = mentioned ?? (preselect.value && !userIds.length ? singleAgent.value?.id : undefined)
+  const memberId = mentioned ?? (preselect.value ? singleAgent.value?.id : undefined)
   const references = props.pendingFile ? [props.pendingFile.id] : []
   if (!memberId && (payload.files.length || references.length)) {
     ElMessage.warning('带附件或引用文件的消息需要 @Agent 发起执行；纯讨论消息不支持附件。')
@@ -679,7 +678,7 @@ onBeforeUnmount(() => {
             <span>引用文件</span>
             <el-tag closable effect="plain" @close="emit('clear-file')">{{ pendingFile.name }}</el-tag>
           </div>
-          <p v-if="singleAgent" class="collab-group-timeline__preset">
+          <p v-if="singleAgent && !composer?.tooManyAgents" class="collab-group-timeline__preset">
             <span v-if="preselect" class="collab-group-timeline__preset-chip is-on" data-testid="group-preset">
               @{{ singleAgent.name }}
               <button

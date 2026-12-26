@@ -539,6 +539,155 @@ describe('TaskComposer', () => {
     expect(submitPayload(wrapper).mentions).toEqual([])
   })
 
+  describe('一条消息只交给一个 Agent（GC-S1）', () => {
+    const hint = '单条消息只能交给一位 AI 同事'
+    const mentionOptions = [
+      { id: 'wam-1', name: '采购助手', kind: 'agent' },
+      { id: 'wam-2', name: '采购助手二号', kind: 'agent' },
+      { id: 'wam-3', name: 'Bot', kind: 'agent' },
+      { id: 'user:U2', name: '周航', kind: 'member' },
+      { id: 'user:U3', name: '林岚', kind: 'member' },
+    ]
+    const mountGroup = () => {
+      const wrapper = mountComposer({ mentionOptions })
+      const input = wrapper.get<HTMLTextAreaElement>('[aria-label="对话输入"]')
+      return {
+        wrapper,
+        input,
+        /** 输入后光标在末尾；菜单在下一次更新时重算。 */
+        type: async (text: string) => { await input.setValue(text); await wrapper.vm.$nextTick() },
+        names: (selector: string) => wrapper.findAll(`${selector} .composer__mention-name`).map(item => item.text()),
+        send: () => wrapper.get('[aria-label="发送消息"]'),
+        alert: () => wrapper.find('[data-testid="composer-one-agent"]'),
+      }
+    }
+    const selectable = '.composer__mention-option:not([aria-disabled])'
+    const blocked = '.composer__mention-option[aria-disabled="true"]'
+
+    it('菜单：已有一个 Agent 时同事照常可选，其他 Agent 排在最后并置灰，上方提示一次；删掉已有的 @ 后恢复', async () => {
+      const { wrapper, input, type, names } = mountGroup()
+      await type('@采购助手 @')
+      expect(names(selectable)).toEqual(['采购助手', '周航', '林岚'])
+      expect(names(blocked)).toEqual(['采购助手二号', 'Bot'])
+      const menu = wrapper.get('[data-testid="mention-options"]')
+      expect(menu.text().split(hint)).toHaveLength(2)
+      expect(menu.text().indexOf('林岚')).toBeLessThan(menu.text().indexOf(hint))
+      expect(menu.text().indexOf(hint)).toBeLessThan(menu.text().indexOf('采购助手二号'))
+
+      await wrapper.get(blocked).trigger('mousedown')
+      expect(input.element.value).toBe('@采购助手 @')
+
+      await type('@')
+      expect(wrapper.find(blocked).exists()).toBe(false)
+      expect(menu.text()).not.toContain(hint)
+      // 只 @ 了同事时不限制 Agent。
+      await type('@周航 @')
+      expect(wrapper.find(blocked).exists()).toBe(false)
+    })
+
+    it('菜单：正在补全的那个 @ 不算已有的 Agent，可以换成另一个', async () => {
+      const { wrapper, type, names } = mountGroup()
+      await type('@采购助手')
+      expect(names(selectable)).toEqual(['采购助手', '采购助手二号'])
+      expect(wrapper.find(blocked).exists()).toBe(false)
+    })
+
+    it('用鼠标选中后菜单关闭', async () => {
+      const { wrapper, input, type } = mountGroup()
+      await type('@')
+      await wrapper.get(selectable).trigger('mousedown')
+      expect(input.element.value).toBe('@采购助手 ')
+      expect(wrapper.find('[data-testid="mention-options"]').exists()).toBe(false)
+    })
+
+    it('键盘：方向键只在可选项里循环；只剩置灰项时 Enter、Tab 不选中也不发送', async () => {
+      const { wrapper, input, type } = mountGroup()
+      const active = () => wrapper.get('.composer__mention-option--active').text()
+      await type('@采购助手 @')
+      await input.trigger('keydown', { key: 'ArrowUp' })
+      expect(active()).toContain('林岚')
+      await input.trigger('keydown', { key: 'ArrowDown' })
+      expect(active()).toContain('采购助手')
+
+      await type('@采购助手 @Bo')
+      expect(wrapper.findAll(selectable)).toHaveLength(0)
+      expect(wrapper.findAll(blocked)).toHaveLength(1)
+      expect(wrapper.text()).not.toContain('没有匹配')
+      for (const key of ['ArrowDown', 'ArrowUp', 'Enter', 'Tab']) await input.trigger('keydown', { key })
+      expect(input.element.value).toBe('@采购助手 @Bo')
+      expect(wrapper.emitted('submit')).toBeUndefined()
+
+      // Esc 关掉菜单后不再拦截，松开按键也不会重新打开。
+      await input.trigger('keydown', { key: 'Escape' })
+      await input.trigger('keyup', { key: 'Escape' })
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="mention-options"]').exists()).toBe(false)
+      await input.trigger('keydown', { key: 'Enter' })
+      expect(submitPayload(wrapper).mentions).toEqual(['wam-1'])
+    })
+
+    it.each([
+      ['粘贴两个', '@采购助手 @Bot 看下排期'],
+      ['顿号分隔', '@采购助手、@Bot 看下排期'],
+      ['紧挨着', '@采购助手@Bot 看下排期'],
+      ['英文名后紧挨着', '@Bot@采购助手 看下排期'],
+      ['中间有字', '@采购助手和@Bot看下排期'],
+      ['名称前缀相同', '@采购助手 @采购助手二号 看下排期'],
+      ['夹着同事', '@采购助手 @周航 @Bot 看下排期'],
+      ['大小写与名称不同', '@采购助手 @bot 看下排期'],
+    ])('%s：输入框上方提示并禁止发送，删到只剩一个后恢复', async (_label, text) => {
+      const { wrapper, input, type, send, alert } = mountGroup()
+      await type(text)
+      expect(alert().text()).toBe(hint)
+      expect(alert().attributes('role')).toBe('alert')
+      expect(send().attributes('disabled')).toBeDefined()
+      await input.trigger('keydown', { key: 'Enter' })
+      expect(wrapper.emitted('submit')).toBeUndefined()
+
+      await type('@采购助手 看下排期')
+      expect(alert().exists()).toBe(false)
+      await send().trigger('click')
+      expect(submitPayload(wrapper).mentions).toEqual(['wam-1'])
+    })
+
+    it('手打：第二个名称打完整时出现提示，打到一半不出现', async () => {
+      const { type, alert, send } = mountGroup()
+      await type('@采购助手 @Bo')
+      expect(alert().exists()).toBe(false)
+      await type('@采购助手 @Bot')
+      expect(alert().text()).toBe(hint)
+      expect(send().attributes('disabled')).toBeDefined()
+    })
+
+    it.each([
+      ['同一个 Agent 写两次', '@采购助手 先看库存，@采购助手 再看排期', ['wam-1']],
+      ['较长的名称不算成两个', '@采购助手二号 看下排期', ['wam-2']],
+      ['一个 Agent 加多位同事', '@采购助手 @周航 @林岚 看下排期', ['wam-1', 'user:U2', 'user:U3']],
+      ['Agent 紧挨着同事', '@采购助手@周航 看下排期', ['wam-1', 'user:U2']],
+      ['邮箱里的 @ 不算', '@采购助手 发到 user@Bot 邮箱', ['wam-1']],
+      ['邮箱后紧跟的 @ 不算', '@采购助手 发到 user@Bot@采购助手二号', ['wam-1']],
+      ['以 Agent 名开头的另一个英文词不算', '@采购助手 看下 @Bottle 的口径', ['wam-1']],
+      ['大小写与名称不同', '@bot 看下排期', ['wam-3']],
+      ['英文名紧挨着同事', '@Bot@周航 看下排期', ['wam-3', 'user:U2']],
+    ])('%s可以发送', async (_label, text, mentions) => {
+      const { wrapper, type, alert, send } = mountGroup()
+      await type(text)
+      expect(alert().exists()).toBe(false)
+      await send().trigger('click')
+      expect(submitPayload(wrapper).mentions).toEqual(mentions)
+    })
+
+    it('重名的 Agent：菜单选过一个后又手打同名，按两个处理，不悄悄换成另一个', async () => {
+      const wrapper = mountComposer({ mentionOptions: [{ id: 'wam-1', name: '助手' }, { id: 'wam-2', name: '助手' }] })
+      const input = wrapper.get<HTMLTextAreaElement>('[aria-label="对话输入"]')
+      await input.setValue('@')
+      await wrapper.vm.$nextTick()
+      await wrapper.findAll(selectable)[1]!.trigger('mousedown')
+      await input.setValue('@助手 汇总，@助手 再看')
+      expect(wrapper.find('[data-testid="composer-one-agent"]').exists()).toBe(true)
+    })
+  })
+
   it('defaults to the personal workspace and never offers an unassigned conversation', () => {
     const wrapper = mountComposer({
       initialWorkspaceId: 'ws-personal-U00001',

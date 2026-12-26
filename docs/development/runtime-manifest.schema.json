@@ -407,9 +407,22 @@
       "enum": ["agent_not_permitted"],
       "description": "跳过原因：agent_not_permitted 表示会话添加了知识库，但当前 Agent 不具备知识库查看级别；只与 knowledge_status = skipped 同时出现，只用于回答页脚，不进入提示词。"
     },
+    "group_context": {
+      "type": "object",
+      "description": "群组中由员工发起的执行（群聊与任务对话）：群名、发问人、在职员工成员、可用 Agent 成员与本次执行的 Agent，只有名称；写入用户消息的“本轮上下文”，不进系统提示。个人对话与定时执行没有这一项。",
+      "required": ["name", "asker", "members", "agents", "self"],
+      "properties": {
+        "name": { "type": "string", "pattern": "\\S" },
+        "asker": { "type": "string", "pattern": "\\S" },
+        "members": { "type": "array", "items": { "type": "string", "pattern": "\\S" } },
+        "agents": { "type": "array", "items": { "type": "string", "pattern": "\\S" } },
+        "self": { "type": "string", "pattern": "\\S" }
+      },
+      "additionalProperties": false
+    },
     "project_context": {
       "type": "object",
-      "description": "项目空间 S1：项目任务线程的执行固定当时的项目简报；参考资料，不是操作授权。",
+      "description": "项目空间的群聊与任务对话固定当时的项目简报；参考资料，不是操作授权。",
       "required": ["brief"],
       "properties": {
         "brief": {
@@ -548,7 +561,7 @@
         "conversation_history": {
           "type": "array",
           "maxItems": 500,
-          "description": "同一授权会话的首条用户消息与最近消息（EX-02），内容合计最多 64000 字符；管理会话另限 12 条、24000 字符。历史不构成新操作授权。",
+          "description": "同一授权会话的首条用户消息与最近消息（EX-02），内容合计最多 64000 字符；管理会话另限 12 条、24000 字符。群组会话的消息另带发言人名称与发送时间，个人对话没有这两项。历史不构成新操作授权。",
           "items": {
             "type": "object",
             "required": [
@@ -561,6 +574,15 @@
                   "user",
                   "assistant"
                 ]
+              },
+              "sender": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "sent_at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
               },
               "content": {
                 "type": "string",

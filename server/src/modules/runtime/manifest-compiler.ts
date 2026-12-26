@@ -21,7 +21,17 @@ const RESUME_FIELDS = new Set(['strategy', 'checkpoint_id', 'checkpoint_digest',
 const ARTIFACT_REF_PATTERN = SKILL_ARTIFACT_REF_PATTERN
 const SKILL_FIELDS = new Set(['id', 'name', 'description', 'version', 'instructions', 'artifact_ref', 'instructions_sha256', 'dependencies', 'disable_model_invocation', 'files'])
 const SKILL_FILE_FIELDS = new Set(['path', 'content', 'sha256', 'size'])
+const HISTORY_FIELDS = new Set(['role', 'sender', 'sent_at', 'content'])
+const GROUP_CONTEXT_FIELDS = new Set(['name', 'asker', 'members', 'agents', 'self'])
 const PROJECT_BRIEF_FIELDS = new Set(['version_id', 'version_no', 'content', 'content_sha256', 'due_date'])
+
+function isUtcTimestamp(value: unknown): boolean {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value))
+}
+
+function isName(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0
+}
 
 function assertId(name: string, value: string): void {
   if (typeof value !== 'string' || !ID_PATTERN.test(value)) throw new TypeError(`${name} is invalid`)
@@ -194,6 +204,11 @@ export function compileRuntimeManifest(input: RuntimeManifest): CompiledRuntimeM
   if (history.length > 500 || history.some(message => !['user', 'assistant'].includes(message.role) || typeof message.content !== 'string') || history.reduce((size, message) => size + message.content.length, 0) > 64_000) {
     throw new TypeError('conversation_history exceeds the bounded conversation context')
   }
+  if (history.some(message => Object.keys(message).some(key => !HISTORY_FIELDS.has(key))
+    || (message.sender !== undefined && !isName(message.sender))
+    || (message.sent_at !== undefined && !isUtcTimestamp(message.sent_at)))) {
+    throw new TypeError('conversation_history sender or sent_at is invalid')
+  }
   const summary = input.input.conversation_summary
   if (summary !== undefined) {
     if (typeof summary.content !== 'string' || !summary.content.trim() || summary.content.length > 8_000
@@ -329,6 +344,13 @@ export function compileRuntimeManifest(input: RuntimeManifest): CompiledRuntimeM
   }
 
   if (input.project_task_thread !== undefined && input.project_task_thread !== true) throw new TypeError('project_task_thread is invalid')
+  if (input.group_context !== undefined) {
+    const group = input.group_context
+    if (!group || typeof group !== 'object' || Object.keys(group).some(key => !GROUP_CONTEXT_FIELDS.has(key))
+      || !isName(group.name) || !isName(group.asker) || !isName(group.self)
+      || !Array.isArray(group.members) || !group.members.every(isName)
+      || !Array.isArray(group.agents) || !group.agents.every(isName)) throw new TypeError('group_context is invalid')
+  }
   if (input.project_context !== undefined) {
     const context = input.project_context
     if (!context || typeof context !== 'object' || Object.keys(context).some(key => key !== 'brief')
