@@ -634,6 +634,7 @@ describe('TaskComposer', () => {
       ['中间有字', '@采购助手和@Bot看下排期'],
       ['名称前缀相同', '@采购助手 @采购助手二号 看下排期'],
       ['夹着同事', '@采购助手 @周航 @Bot 看下排期'],
+      ['大小写与名称不同', '@采购助手 @bot 看下排期'],
     ])('%s：输入框上方提示并禁止发送，删到只剩一个后恢复', async (_label, text) => {
       const { wrapper, input, type, send, alert } = mountGroup()
       await type(text)
@@ -664,6 +665,10 @@ describe('TaskComposer', () => {
       ['一个 Agent 加多位同事', '@采购助手 @周航 @林岚 看下排期', ['wam-1', 'user:U2', 'user:U3']],
       ['Agent 紧挨着同事', '@采购助手@周航 看下排期', ['wam-1', 'user:U2']],
       ['邮箱里的 @ 不算', '@采购助手 发到 user@Bot 邮箱', ['wam-1']],
+      ['邮箱后紧跟的 @ 不算', '@采购助手 发到 user@Bot@采购助手二号', ['wam-1']],
+      ['以 Agent 名开头的另一个英文词不算', '@采购助手 看下 @Bottle 的口径', ['wam-1']],
+      ['大小写与名称不同', '@bot 看下排期', ['wam-3']],
+      ['英文名紧挨着同事', '@Bot@周航 看下排期', ['wam-3', 'user:U2']],
     ])('%s可以发送', async (_label, text, mentions) => {
       const { wrapper, type, alert, send } = mountGroup()
       await type(text)

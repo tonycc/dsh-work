@@ -153,6 +153,60 @@ test('GC-S1 群聊：带群组、发问人与项目简报，历史写明发言�
   await drainRuntime()
 })
 
+test('GC-S1 群聊重试：“我”仍指原来提问的人，授权身份是重试的人；简报照常带上', async () => {
+  await drainRuntime()
+  const ws = await seedSpace('retry')
+  const agentMemberId = await joinAgent(ws, 'retry')
+  await api('PUT', `${base}/workspaces/${ws.id}/brief`, { as: ws.owner, body: { content: '目标：本季度缺货率降到 3%' } })
+  const session = (await api('POST', `${base}/sessions`, { as: ws.owner, body: { title: '重试', workspaceId: ws.id } })).body.data as { id: string }
+  const failed = async (runId: string, afterAttempt?: string) => {
+    await waitForCondition(async () => Boolean(runtime.manifest(runId)) && runtime.manifest(runId)!.attempt_id !== afterAttempt)
+    const manifest = runtime.manifest(runId)!
+    runtime.failAll()
+    await waitForRun(runId)
+    return manifest
+  }
+  const retry = async (runId: string, as: string) => {
+    const response = await api('POST', `${base}/runs/${runId}/retry`, { as })
+    assert.equal(response.status, 202, JSON.stringify(response.body))
+    return (response.body.data as { id: string }).id
+  }
+  const expectAsker = (manifest: RuntimeManifest, requester: string) => {
+    assert.equal(manifest.group_context?.asker, 'retry-member')
+    assert.equal(manifest.user_context.user_id, requester)
+    assert.equal(manifest.project_context?.brief?.version_no, 1)
+    assert.equal(manifest.project_task_thread, undefined)
+  }
+  const asked = await api('POST', `${base}/sessions/${session.id}/runs`, {
+    as: ws.member, body: { prompt: '@项目助手 我负责的那批到了吗', workspaceAgentMemberId: agentMemberId, idempotencyKey: randomUUID() },
+  })
+  const runId = (asked.body.data as { id: string }).id
+  const first = await failed(runId)
+  expectAsker(first, ws.member)
+
+  // 本人重试：同一个 Run 的新 Attempt。
+  assert.equal(await retry(runId, ws.member), runId)
+  expectAsker(await failed(runId, first.attempt_id), ws.member)
+
+  // 他人重试：新的 Run 归重试的人，再由他本人或第三人重试，发问人都不变。
+  const byOwner = await retry(runId, ws.owner)
+  assert.notEqual(byOwner, runId)
+  const second = await failed(byOwner)
+  expectAsker(second, ws.owner)
+  assert.equal(await retry(byOwner, ws.owner), byOwner)
+  expectAsker(await failed(byOwner, second.attempt_id), ws.owner)
+  expectAsker(await failed(await retry(byOwner, ws.admin)), ws.admin)
+
+  // 升级前固定的 Manifest 没有群组信息：取原 Run 的发起人。
+  await database`
+    update run_attempts set manifest = manifest - 'group_context'
+     where tenant_id = ${tenantId} and run_id = ${runId}
+  `
+  await database`update runs set status = 'failed' where tenant_id = ${tenantId} and id = ${runId}`
+  expectAsker(await failed(await retry(runId, ws.other)), ws.other)
+  await drainRuntime()
+})
+
 // ---------------------------------------------------------------------------
 // 员工任务
 // ---------------------------------------------------------------------------

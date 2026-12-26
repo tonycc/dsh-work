@@ -277,15 +277,34 @@ const MENTION_BOUNDARY = String.raw`[\s,，、。！？!?；;：:@]`
 /** `@` 左侧若是单词字符/`.`/`@`/`-`，说明它嵌在邮箱、句柄等 token 内部，不算提及起点。 */
 const MENTION_LEFT_TOKEN = /[\w.@-]/
 
-function findMentionPositions(text: string, name: string) {
-  const pattern = new RegExp(`@${escapeRegExp(name)}(?=$|${MENTION_BOUNDARY})`, 'g')
-  const positions: number[] = []
-  for (const match of text.matchAll(pattern)) {
-    const pos = match.index ?? 0
-    if (pos > 0 && MENTION_LEFT_TOKEN.test(text.charAt(pos - 1))) continue
-    positions.push(pos)
+/** `@` 之后是不是这个名称，与菜单一样不分大小写；以字母数字结尾的名称后面还有字母数字时是另一个词（`@Bottle` 不是 `@Bot`）。 */
+function nameFollows(text: string, pos: number, name: string) {
+  const end = pos + 1 + name.length
+  return text.slice(pos + 1, end).toLowerCase() === name.toLowerCase()
+    && !(/\w$/.test(name) && /\w/.test(text.charAt(end)))
+}
+
+/**
+ * 可以作为提及起点的 `@` 及其后最长的候选名：左侧不在单词里，或紧跟在另一个提及之后（`@Bot@采购助手`）。
+ * 这里不要求名称后有分隔，提交时的解析再收紧（findMentionPositions）。
+ */
+function mentionStarts(text: string) {
+  const longestFirst = [...props.mentionOptions].sort((a, b) => b.name.length - a.name.length)
+  const starts = new Map<number, { id: string; name: string } | undefined>()
+  let previousEnd = -1
+  for (let pos = text.indexOf('@'); pos >= 0; pos = text.indexOf('@', pos + 1)) {
+    if (pos > 0 && pos !== previousEnd && MENTION_LEFT_TOKEN.test(text.charAt(pos - 1))) continue
+    const option = longestFirst.find(item => nameFollows(text, pos, item.name))
+    starts.set(pos, option)
+    if (option) previousEnd = pos + 1 + option.name.length
   }
-  return positions
+  return starts
+}
+
+function findMentionPositions(text: string, name: string) {
+  const pattern = new RegExp(`@${escapeRegExp(name)}(?=$|${MENTION_BOUNDARY})`, 'gi')
+  const starts = mentionStarts(text)
+  return [...text.matchAll(pattern)].map(match => match.index).filter(pos => starts.has(pos))
 }
 
 /** 文本里的提及及其位置，不改动选择记录；`retained` 是仍然有效的下拉选择。 */
@@ -344,15 +363,7 @@ const agentMentions = computed(() => {
   const text = prompt.value
   const found = new Map<number, string>()
   if (!text.includes('@') || !props.mentionOptions.length) return found
-  const longestFirst = [...props.mentionOptions].sort((a, b) => b.name.length - a.name.length)
-  let previousEnd = -1
-  for (let pos = text.indexOf('@'); pos >= 0; pos = text.indexOf('@', pos + 1)) {
-    if (pos > 0 && pos !== previousEnd && MENTION_LEFT_TOKEN.test(text.charAt(pos - 1))) continue
-    const option = longestFirst.find(item => text.startsWith(item.name, pos + 1))
-    if (!option) continue
-    previousEnd = pos + 1 + option.name.length
-    found.set(pos, option.id)
-  }
+  for (const [pos, option] of mentionStarts(text)) if (option) found.set(pos, option.id)
   for (const { id, pos } of locateMentions(text).resolved) found.set(pos, id)
   const colleagues = new Set(props.mentionOptions.filter(item => item.kind === 'member').map(item => item.id))
   return new Map([...found].filter(([, id]) => !colleagues.has(id)))

@@ -871,11 +871,21 @@ export class PostgresConversationRepository {
    * conversation instead of later messages from the Session.
    */
   async getConversationHistory(sessionId: string, beforeRunId: string): Promise<HistoryMessage[]> {
-    const recent = await this.database<HistoryMessage[]>`
-      select m.role, m.content
+    // TW-10：团队会话的讨论消息（run_id 为空）同样进入上下文窗口——@ 触发时
+    // Agent 需要看到讨论语境；为区分多位发言人，团队空间里的 user 消息统一加
+    // 「发送者：」前缀（个人会话发送者唯一，不加前缀以保持既有契约不变）。
+    const recent = await this.database<(HistoryMessage & { senderName: string | null; team: boolean })[]>`
+      select m.role, m.content, su.display_name as "senderName",
+             (w.workspace_type = 'team') as team
         from messages m
         join runs current_run
           on current_run.tenant_id = m.tenant_id and current_run.id = ${beforeRunId}
+        join sessions s on s.tenant_id = m.tenant_id and s.id = m.session_id
+        join workspaces w on w.tenant_id = s.tenant_id and w.id = s.workspace_id
+        left join runs mr on mr.tenant_id = m.tenant_id and mr.id = m.run_id
+        left join users su
+          on su.tenant_id = m.tenant_id
+         and su.id = coalesce(m.sender_user_id, mr.requested_by, s.created_by)
        where m.tenant_id = ${tenantId}
          and m.session_id = ${sessionId}
          and current_run.session_id = ${sessionId}
@@ -890,9 +900,17 @@ export class PostgresConversationRepository {
     let remaining = conversationHistoryCharacterLimit
     return recent.map(message => {
       // 平台追加的资料页脚不发回模型（domain/citation-footer）；整条只有页脚时保留原文。
-      const stripped = message.role === 'assistant' ? stripCitationFooters(message.content) : ''
-      const text = stripped.trim() ? stripped : message.content
-      const content = remaining > 0 ? text.slice(-remaining) : ''
+      if (message.role === 'assistant') {
+        const stripped = stripCitationFooters(message.content)
+        if (stripped.trim()) message = { ...message, content: stripped }
+      }
+      const prefix = message.team && message.role === 'user' && message.senderName
+        ? `${message.senderName}：`
+        : ''
+      const contentBudget = remaining - prefix.length
+      const content = contentBudget > 0
+        ? `${prefix}${message.content.slice(-contentBudget)}`
+        : ''
       remaining -= content.length
       return { role: message.role, content }
     }).filter(message => message.content).reverse()
