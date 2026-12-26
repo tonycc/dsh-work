@@ -299,6 +299,68 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     expect(wrapper.text()).not.toContain('服务暂时不可用')
   })
 
+  describe('断线期间新增的超过一页', () => {
+    const PAGE = 5
+    const name = (index: number) => `第${index}条`
+    let total = 0
+    /** 按 5 条一页、新到旧返回第 1～total 条。 */
+    const serve = (_workspaceId: string, before?: string) => {
+      const end = before ? Number(before) - 1 : total
+      const start = Math.max(1, end - PAGE + 1)
+      const page = Array.from({ length: end - start + 1 }, (_, offset) => end - offset)
+        .map(index => topicMessage(`m:${index}`, 's', '讨论', name(index), new Date(Date.UTC(2026, 11, 26, 8, index)).toISOString()))
+      return Promise.resolve({ workspaceId: 'ws-1', items: page, nextCursor: start > 1 ? String(start) : null })
+    }
+    const shown = (wrapper: Awaited<ReturnType<typeof mountTimeline>>) =>
+      wrapper.findAllComponents(ConversationMessageItem).map(item => (item.props('message') as { content: string }).content)
+    const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, offset) => name(from + offset))
+    const reconnect = async (wrapper: Awaited<ReturnType<typeof mountTimeline>>, request: number) => {
+      await wrapper.setProps({ refreshRequest: request })
+      await flushPromises()
+    }
+
+    beforeEach(() => {
+      total = 10
+      api.getWorkspaceTimeline.mockImplementation(serve)
+    })
+
+    it('往前补到与已有内容相接，中间不缺', async () => {
+      const wrapper = await mountTimeline()
+      expect(shown(wrapper)).toEqual(range(6, 10))
+      total = 23
+      await reconnect(wrapper, 1)
+      expect(shown(wrapper)).toEqual(range(6, 23))
+
+      // 没有缺口时只取一页。
+      const calls = api.getWorkspaceTimeline.mock.calls.length
+      total = 24
+      await reconnect(wrapper, 2)
+      expect(shown(wrapper)).toEqual(range(6, 24))
+      expect(api.getWorkspaceTimeline).toHaveBeenCalledTimes(calls + 1)
+    })
+
+    it('多到补不齐时只留新内容，不留看不见的缺口', async () => {
+      const wrapper = await mountTimeline()
+      total = 100
+      await reconnect(wrapper, 1)
+      expect(shown(wrapper)).toEqual(range(51, 100))
+    })
+
+    it('较早发起的重取后返回时，不盖掉较新的内容', async () => {
+      const wrapper = await mountTimeline()
+      total = 11
+      const stale = await serve('ws-1')
+      let release!: () => void
+      api.getWorkspaceTimeline.mockReturnValueOnce(new Promise((resolve) => { release = () => resolve(stale) }))
+      await reconnect(wrapper, 1)
+      total = 12
+      await reconnect(wrapper, 2)
+      release()
+      await flushPromises()
+      expect(shown(wrapper)).toEqual(range(6, 12))
+    })
+  })
+
   it('宿主请求刷新时重取最新一页：新的系统消息出现在底部，停在底部时贴底，上翻阅读时不动', async () => {
     const wrapper = await mountTimeline()
     expect(api.getWorkspaceTimeline).toHaveBeenCalledTimes(1)

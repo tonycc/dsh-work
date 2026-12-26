@@ -137,11 +137,13 @@ export const useTaskStore = defineStore('tasks', () => {
     return localAttemptId === null || localAttemptId === attemptId
   }
 
-  async function loadTask(id: string, terminalAttemptId?: string) {
+  /** `wanted`：响应回来时已不需要这次重取的，不写入页面，也不据此移出缓存。 */
+  async function loadTask(id: string, terminalAttemptId?: string, wanted: () => boolean = () => true) {
     const current = generation
     try {
       const task = await workbenchApi.getRun(id)
       requireGeneration(current)
+      if (!wanted()) return null
       if (terminalAttemptId !== undefined && (
         !isTerminal(task.status)
         || task.attemptId !== terminalAttemptId
@@ -153,7 +155,7 @@ export const useTaskStore = defineStore('tasks', () => {
     } catch (cause) {
       // 只有服务端答复不存在或已无权访问时才移出缓存；服务暂时不可用时保留已有内容，
       // 正在查看的对话不会因一次刷新失败变成“未找到对话”。
-      if (current === generation && isMissingResource(cause)) {
+      if (current === generation && wanted() && isMissingResource(cause)) {
         tasks.value = tasks.value.filter(item => item.id !== id)
         closeStream(id)
       }
@@ -399,9 +401,10 @@ export const useTaskStore = defineStore('tasks', () => {
       endpoint: { method: 'GET', path: `/runs/${encodeURIComponent(runId)}/events` },
     })
     const timer = setTimeout(() => {
-      // 账号切换、对话删除、重试执行都会关掉这次等待；已删除或无权查看时 loadTask 也会关掉。
+      // 账号切换、对话删除、重试执行或别处已重新订阅，都让这次等待失效：迟到的结果不能盖掉它们。
+      // 已删除或无权查看时 loadTask 会关掉等待。
       const waiting = () => runRetries.get(runId)?.timer === timer && !streams.has(runId)
-      loadTask(runId).then(
+      loadTask(runId, undefined, waiting).then(
         () => { if (waiting()) closeStream(runId) },
         () => { if (waiting()) retryRunStream(runId) },
       )

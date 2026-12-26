@@ -576,18 +576,44 @@ async function load() {
   }
 }
 
+/** 断线期间新增的超过一页时，最多往前补这么多页。 */
+const CATCH_UP_PAGES = 10
+let reloadSequence = 0
+let appliedReload = 0
+
+/** 取最新一页；与已有内容之间还有没取到的，继续往前取到相接为止。 */
+async function fetchNewest(current: number) {
+  const page = await workbenchApi.getWorkspaceTimeline(props.workspaceId)
+  const { autoReplyPrompt } = page
+  const fetched = [...page.items]
+  let cursor = page.nextCursor
+  const newest = items.value[0]
+  const reaches = () => !newest || !cursor || fetched.some(item => item.id === newest.id || item.at < newest.at)
+  for (let count = 1; count < CATCH_UP_PAGES && current === generation && !reaches(); count++) {
+    const earlier = await workbenchApi.getWorkspaceTimeline(props.workspaceId, cursor!)
+    const known = new Set(fetched.map(item => item.id))
+    fetched.push(...earlier.items.filter(item => !known.has(item.id)))
+    cursor = earlier.nextCursor
+  }
+  return { items: fetched, nextCursor: cursor, autoReplyPrompt, connected: reaches() }
+}
+
 /** 重取最新一页并与已展开的更早内容合并。`follow`：换上新内容前停在底部的，随后贴底。 */
 async function reloadNewest(options: { follow?: boolean } = {}) {
   const current = generation
-  const page = await workbenchApi.getWorkspaceTimeline(props.workspaceId)
-  if (current !== generation) return
+  const sequence = ++reloadSequence
+  const page = await fetchNewest(current)
+  // 较晚发起的重取已经换上：这次的内容更旧。
+  if (current !== generation || sequence < appliedReload) return
+  appliedReload = sequence
   // 请求期间可能已上翻，或首次加载刚按通知定位好：以这一刻的位置为准。首次加载自己决定停在哪里。
   const stick = options.follow && !loading.value && isNearBottom()
   loadedPrompt.value = page.autoReplyPrompt ?? null
   const fresh = new Set(page.items.map(item => item.id))
   const oldestFresh = page.items.at(-1)
   // 服务端按微秒时间与 id 排序，这里的时间只到毫秒：与这一页最后一条同一毫秒、却不在这一页里的条目排在它之后，也属于更早内容。
-  const older = oldestFresh ? items.value.filter(item => !fresh.has(item.id) && item.at <= oldestFresh.at) : []
+  // 补了多页仍接不上的，不留缺口：只保留新内容，更早的从这里往前加载。
+  const older = oldestFresh && page.connected ? items.value.filter(item => !fresh.has(item.id) && item.at <= oldestFresh.at) : []
   items.value = [...reuseUnchanged(page.items), ...older]
   if (!older.length) nextCursor.value = page.nextCursor
   if (stick) await scrollToBottom('auto')

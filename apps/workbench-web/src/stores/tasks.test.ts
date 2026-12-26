@@ -897,6 +897,71 @@ describe('task store', () => {
       expect(api.getRun).toHaveBeenCalledTimes(calls)
     })
 
+    describe('重取还没返回时', () => {
+      const run = (attemptId: string, status: TaskRun['status']) => ({ ...structuredClone(baseTask), id: 'run-late', attemptId, status })
+      /** 断线 3 秒后发出重取，返回放行它的函数。 */
+      async function dropAndHold() {
+        const { useTaskStore } = await import('./tasks')
+        const store = useTaskStore()
+        store.upsert(run('attempt-1', 'running'))
+        store.subscribe('run-late')
+        let release!: (task: TaskRun) => void
+        let refuse!: (cause: Error) => void
+        api.getRun.mockReturnValueOnce(new Promise<TaskRun>((resolve, reject) => { release = resolve; refuse = reject }))
+        latest().reject()
+        await seconds(3)
+        return { store, release, refuse }
+      }
+
+      it('停止后重新执行：迟到的结果不盖掉新的执行', async () => {
+        const { store, release } = await dropAndHold()
+        api.cancelRun.mockResolvedValue(run('attempt-1', 'cancelled'))
+        await store.cancelTask('run-late')
+        api.retryRun.mockResolvedValue(run('attempt-2', 'queued'))
+        await store.retryTask('run-late')
+        release(run('attempt-1', 'cancelled'))
+        await seconds(0)
+        expect(store.getTask('run-late')).toMatchObject({ attemptId: 'attempt-2', status: 'queued' })
+        expect(latest().closed).toBe(false)
+      })
+
+      it('重新执行后迟到的 404 不移出新的执行', async () => {
+        const { store, refuse } = await dropAndHold()
+        api.retryRun.mockResolvedValue(run('attempt-2', 'queued'))
+        await store.retryTask('run-late')
+        refuse(Object.assign(new Error('不存在'), { status: 404 }))
+        await seconds(0)
+        expect(store.getTask('run-late')?.attemptId).toBe('attempt-2')
+        expect(latest().closed).toBe(false)
+      })
+
+      it('删除对话：迟到的结果不让它重新出现', async () => {
+        const { store, release } = await dropAndHold()
+        await store.deleteConversation('session-001')
+        release(run('attempt-1', 'failed'))
+        await seconds(60)
+        expect(store.getTask('run-late')).toBeUndefined()
+        expect(FakeEventSource.instances).toHaveLength(1)
+      })
+
+      it('别处已重取并订阅：迟到的结果不冲掉已显示的正文', async () => {
+        const { store, release } = await dropAndHold()
+        api.getRun.mockResolvedValueOnce(run('attempt-1', 'running'))
+        await store.refreshRun('run-late')
+        const delta = (text: string) => latest().emit('assistant.delta', {
+          event_id: `event-${text}`, run_id: 'run-late', attempt_id: 'attempt-1', sequence: 1, event_type: 'assistant.delta',
+          occurred_at: '2026-12-26T08:00:00.000Z', display_message: text, safe_metadata: {}, trace_id: 'trace-late',
+        })
+        delta('前半段')
+        await seconds(0)
+        release(run('attempt-1', 'running'))
+        await seconds(0)
+        delta('后半段')
+        await seconds(0)
+        expect(store.getTask('run-late')?.messages.at(-1)?.content).toBe('前半段后半段')
+      })
+    })
+
     it('运行事件流四次都没重连上时上报一次', async () => {
       const { useTaskStore } = await import('./tasks')
       const store = useTaskStore()
