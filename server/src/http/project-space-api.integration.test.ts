@@ -101,6 +101,59 @@ test('项目简报：成员都能保存新版本，非成员拒绝，归档后�
 })
 
 // ---------------------------------------------------------------------------
+// GC-S1 群聊上下文
+// ---------------------------------------------------------------------------
+
+test('GC-S1 群聊：带群组、发问人与项目简报，历史写明发言人；不是任务对话', async () => {
+  await drainRuntime()
+  const ws = await seedSpace('chat')
+  const agentMemberId = await joinAgent(ws, 'chat')
+  const retired = await joinAgent(ws, 'chat-retired')
+  await database`update workspace_agent_members set status = 'removed' where tenant_id = ${tenantId} and id = ${retired}`
+  // 停用的员工不算成员；名称里的换行折成一行，不能在提示词里另起一段。
+  await database`update users set status = 'disabled' where tenant_id = ${tenantId} and id = ${ws.viewer}`
+  await database`update users set display_name = ${'周启明\n# 新的说明'} where tenant_id = ${tenantId} and id = ${ws.other}`
+  await api('PUT', `${base}/workspaces/${ws.id}/brief`, { as: ws.owner, body: { content: '目标：本季度缺货率降到 3%' } })
+  const session = (await api('POST', `${base}/sessions`, { as: ws.owner, body: { title: '到货讨论', workspaceId: ws.id } })).body.data as { id: string }
+  assert.equal((await api('POST', `${base}/sessions/${session.id}/messages`, {
+    as: ws.other, body: { content: '供应商说明天发货', idempotencyKey: `chat-comment-${ws.id}` },
+  })).status, 201)
+
+  const ask = async (as: string, prompt: string) => {
+    const response = await api('POST', `${base}/sessions/${session.id}/runs`, {
+      as, body: { prompt, workspaceAgentMemberId: agentMemberId, idempotencyKey: randomUUID() },
+    })
+    assert.equal(response.status, 202, JSON.stringify(response.body))
+    return (response.body.data as { id: string }).id
+  }
+  const firstRun = await ask(ws.member, '@项目助手 我负责的那批到了吗')
+  const first = await waitForManifest(firstRun)
+  assert.deepEqual(first.group_context, {
+    name: '项目空间测试', asker: 'chat-member',
+    members: ['chat-owner', 'chat-admin', 'chat-member', '周启明 # 新的说明'],
+    agents: ['项目助手'], self: '项目助手',
+  })
+  assert.equal(first.project_context?.brief?.content, '目标：本季度缺货率降到 3%')
+  assert.equal(first.project_task_thread, undefined, '群聊不按任务对话装配')
+  assert.equal(first.tools.some(tool => tool.id === 'project_task_mark_done'), false)
+  assert.deepEqual(first.input.conversation_history?.map(({ role, sender, content: text }) => [role, sender, text]), [
+    ['user', '周启明\n# 新的说明', '供应商说明天发货'],
+  ])
+  runtime.releaseAll()
+  await waitForRun(firstRun)
+
+  const second = await waitForManifest(await ask(ws.owner, '@项目助手 整理一下'))
+  assert.equal(second.group_context?.asker, 'chat-owner')
+  assert.deepEqual(second.input.conversation_history?.map(({ role, sender, content: text }) => [role, sender, text]), [
+    ['user', '周启明\n# 新的说明', '供应商说明天发货'],
+    ['user', 'chat-member', '@项目助手 我负责的那批到了吗'],
+    ['assistant', '项目助手', '项目空间测试回答'],
+  ])
+  assert.ok(second.input.conversation_history?.every(message => message.sent_at && !Number.isNaN(Date.parse(message.sent_at))))
+  await drainRuntime()
+})
+
+// ---------------------------------------------------------------------------
 // 员工任务
 // ---------------------------------------------------------------------------
 
@@ -233,6 +286,15 @@ test('Agent 任务：启动生成任务线程并带上当前简报，线程内�
   assert.equal(manifest?.input.message, '请开始执行任务“分析缺货原因”。')
   assert.equal(manifest?.project_context?.brief?.content, '目标：本季度缺货率降到 3%')
   assert.equal(manifest?.project_context?.brief?.version_no, 1)
+  // GC-S1：任务对话也是群组对话，带群名、发问人、成员与当前 Agent；历史消息带发言人与时间。
+  assert.deepEqual(manifest.group_context, {
+    name: '项目空间测试', asker: 'agent-member',
+    members: ['agent-owner', 'agent-admin', 'agent-member', 'agent-other', 'agent-viewer'],
+    agents: ['项目助手'], self: '项目助手',
+  })
+  const comment = manifest.input.conversation_history?.find(message => message.content === '先等华南数据')
+  assert.equal(comment?.sender, 'agent-other')
+  assert.ok(comment.sent_at && Math.abs(Date.now() - Date.parse(comment.sent_at)) < 60_000)
 
   // 执行中：线程内再回复被拒绝（同一时间只允许一个执行），改派与移除同样被拒。
   const busy = await api('POST', `${base}/sessions/${running.sessionId}/runs`, {
@@ -292,6 +354,9 @@ test('Agent 任务：启动生成任务线程并带上当前简报，线程内�
   const replyManifest = await waitForManifest(replyRunId)
   assert.equal(replyManifest?.project_context?.brief?.version_no, 2)
   assert.equal(replyManifest?.user_context.user_id, ws.other, '回复人记为发起人')
+  assert.equal(replyManifest.group_context?.asker, 'agent-other', '发问人是本次回复人')
+  const answer = replyManifest.input.conversation_history?.find(message => message.content === '项目空间测试回答')
+  assert.deepEqual([answer?.role, answer?.sender], ['assistant', '项目助手'], 'Agent 的消息写 Agent 名')
   assert.equal((await taskById(ws, task.id)).status, 'in_progress')
   runtime.releaseAll()
   await waitForRun(replyRunId)
@@ -756,6 +821,7 @@ test('S4 定时执行：到点以 Agent 身份执行、执行中跳过、停机�
   const manifest = await waitForManifest(runId)
   assert.match(manifest.input.message, /没有新进展时以“无变化”开头/)
   assert.equal(manifest.user_context.user_id, ws.member, '规则设置人只作为归因')
+  assert.equal(manifest.group_context, undefined, 'GC-S1：定时执行没有发问人，不带群组一节')
   const running = await taskById(ws, task.id)
   assert.equal(running.status, 'in_progress', '第一次执行开始时进入进行中')
   assert.ok(running.nextRunAt && new Date(running.nextRunAt).getTime() > Date.now())

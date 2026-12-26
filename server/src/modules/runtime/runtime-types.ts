@@ -1,3 +1,4 @@
+import type { HistoryMessage } from '../../domain/conversation-context.ts'
 import type { SkillTestScenario } from '../../domain/skill-test-scenario.ts'
 
 export type RuntimeRunStatus =
@@ -154,7 +155,21 @@ export interface RuntimeManifest {
   /** PF-05 reviewed, ACL-filtered memory versions fixed for this Attempt. */
   memory_context?: RuntimeControlledMemory[]
   /**
-   * 项目空间 S1/S2：项目任务线程的执行固定当时的项目简报版本。参考资料，不是操作授权。
+   * 群组中由员工发起的执行（群聊与任务对话）：群名、发问人与成员，只有名称，写入“本轮上下文”。
+   * 个人对话与定时执行没有这一项。
+   */
+  group_context?: {
+    name: string
+    asker: string
+    /** 在职的员工成员，含发问人。 */
+    members: string[]
+    /** 可用的 Agent 成员。 */
+    agents: string[]
+    /** 本次执行的 Agent 的名称：历史里其他 Agent 的回复也是 assistant，靠它分辨哪些是自己说的。 */
+    self: string
+  }
+  /**
+   * 项目空间的群聊与任务对话固定当时的项目简报版本。参考资料，不是操作授权。
    */
   project_context?: {
     brief?: {
@@ -177,7 +192,8 @@ export interface RuntimeManifest {
   model_requirements?: Array<'long-context' | 'structured-output'>
   input: {
     message: string
-    conversation_history?: Array<{ role: 'user' | 'assistant'; content: string }>
+    /** 群组会话的消息带发言人名称与发送时间（ISO，UTC），个人对话没有这两项。 */
+    conversation_history?: HistoryMessage[]
     /** EX-02: DSH-generated summary of the conversation between the first message and the recent history. */
     conversation_summary?: { content: string; covered_message_count: number; sha256: string }
     file_mounts: FileMount[]

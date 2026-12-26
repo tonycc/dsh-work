@@ -505,19 +505,46 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     expect(start).toHaveBeenLastCalledWith('s-new', expect.objectContaining({ workspaceAgentMemberId: 'wam-2', mentionedUserIds: ['U2'] }))
   })
 
-  it('sends a colleague-only mention as discussion instead of handing it to the preselected Agent (D38)', async () => {
+  it('有其他同事的群不预选 Agent：不 @ 就是讨论，@ 了才执行（GC-S1）', async () => {
     const wrapper = await mountTimeline({ colleagueOptions: [{ id: 'user:U2', name: '周航', kind: 'member' }] })
     const store = useTaskStore()
     const post = vi.spyOn(store, 'postSessionMessage').mockResolvedValue(undefined as never)
     const start = vi.spyOn(store, 'startRunWithSessionFiles').mockResolvedValue({ id: 'run-z' } as TaskRun)
     vi.spyOn(store, 'subscribe').mockImplementation(() => undefined)
-    await submit(wrapper, '@周航 一起看看', ['user:U2'])
-    expect(post).toHaveBeenCalledWith('s-new', '@周航 一起看看', ['U2'])
+    expect(wrapper.find('[data-testid="group-preset"]').exists()).toBe(false)
+    expect(wrapper.findComponent(TaskComposer).props('filesRequireMention')).toBe(true)
+    await submit(wrapper, '分析一下')
+    expect(post).toHaveBeenCalledWith('s-new', '分析一下', [])
     expect(start).not.toHaveBeenCalled()
 
-    // 没有 @ 任何人时仍交给预选的 Agent。
-    await submit(wrapper, '分析一下')
-    expect(start).toHaveBeenCalledWith('s-new', expect.objectContaining({ workspaceAgentMemberId: 'wam-1', mentionedUserIds: [] }))
+    await submit(wrapper, '@库存助手 分析一下', ['wam-1'])
+    expect(start).toHaveBeenCalledWith('s-new', expect.objectContaining({ workspaceAgentMemberId: 'wam-1' }))
+  })
+
+  it('同事加入后预选消失，剩下自己和一个工作 Agent 时恢复；多个工作 Agent 不预选（GC-S1）', async () => {
+    const wrapper = await mountTimeline()
+    const preset = () => wrapper.find('[data-testid="group-preset"]')
+    expect(preset().text()).toBe('@库存助手')
+    await wrapper.setProps({ colleagueOptions: [{ id: 'user:U2', name: '周航', kind: 'member' }] })
+    expect(preset().exists()).toBe(false)
+    await wrapper.setProps({ colleagueOptions: [] })
+    expect(preset().exists()).toBe(true)
+    await wrapper.setProps({ mentionOptions: [{ id: 'wam-1', name: '库存助手' }, { id: 'wam-2', name: '排产助手' }] })
+    expect(preset().exists()).toBe(false)
+  })
+
+  it('输入框里 @ 了两个 Agent 时，提示代替预选标签并禁止发送（GC-S1）', async () => {
+    const wrapper = await mountTimeline({
+      mentionOptions: [{ id: 'wam-1', name: '库存助手' }, { id: 'wam-plan', name: '规划助手' }], plannerMemberId: 'wam-plan',
+    } as never)
+    const input = wrapper.get<HTMLTextAreaElement>('[aria-label="对话输入"]')
+    await input.setValue('@库存助手 @规划助手 一起看看')
+    expect(wrapper.get('[role="alert"]').text()).toBe('单条消息只能交给一位 AI 同事')
+    expect(wrapper.find('[data-testid="group-preset"]').exists()).toBe(false)
+    expect(wrapper.get('[aria-label="发送消息"]').attributes('disabled')).toBeDefined()
+    await input.setValue('@规划助手 一起看看')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="group-preset"]').exists()).toBe(true)
   })
 
   it('tags messages from others that mention me with “@了你” (D38)', async () => {

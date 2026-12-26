@@ -80,6 +80,8 @@ export class AttemptDispatcher {
      * 有 purpose 的运行（发布试运行、定时与主动任务、系统与管理运行）不装配。
      */
     personalConversation?: boolean
+    /** 团队空间会话（群聊与任务对话）中由员工发起的执行：带上群组、发问人与项目简报（功能规则 3.4、3.9）。 */
+    groupConversation?: boolean
     /**
      * 审核报告 2.4.4：员工发消息（POST /runs）时为 true，知识检索与 Attempt 创建在返回 202 之后进行。
      * 不需要知识检索的运行不受影响，仍同步创建 Attempt。
@@ -162,6 +164,12 @@ export class AttemptDispatcher {
     const thread = run.sessionId && !input.purpose && this.deps.projectTasks
       ? await this.deps.projectTasks.resolveTaskThread(run.sessionId)
       : null
+    // 群聊没有任务线程：简报另取，不能借用 thread，否则会按任务对话装配“标记完成”等。
+    const groupConversation = run.sessionId && !input.purpose && input.groupConversation ? this.deps.projectTasks : undefined
+    const groupContext = await groupConversation?.resolveGroupContext({
+      workspaceId: input.workspaceId, askerUserId: input.userId, agentVersionId: input.agentVersionId,
+    })
+    const projectContext = thread ? thread.projectContext : await groupConversation?.resolveProjectContext(input.workspaceId)
     const attemptId = input.attemptId ?? `attempt-${randomUUID()}`
     const limits = {
       timeout_seconds: Math.min(agent.timeoutSeconds, runtimePolicy?.timeoutSeconds ?? agent.timeoutSeconds, input.limits?.timeoutSeconds ?? Number.POSITIVE_INFINITY),
@@ -317,7 +325,8 @@ export class AttemptDispatcher {
         excerpt: memory.excerpt,
       })) } : {}),
       ...(thread ? { project_task_thread: true as const } : {}),
-      ...(thread?.projectContext ? { project_context: thread.projectContext } : {}),
+      ...(groupContext ? { group_context: groupContext } : {}),
+      ...(projectContext ? { project_context: projectContext } : {}),
       input: {
         message: (input.message ?? input.prompt).trim(),
         file_mounts: preparedFiles.flatMap(file => file.mount ? [file.mount] : []),

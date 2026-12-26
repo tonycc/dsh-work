@@ -18,7 +18,7 @@ import {
   TEXT_EXTRACTOR_VERSIONS,
 } from './artifact-text-preview.ts'
 import { notFound, stateConflict } from '../../../domain/request-errors.ts'
-import type { ContextMessage, MessagePosition, StoredConversationSummary } from '../../../domain/conversation-context.ts'
+import type { ContextMessage, HistoryMessage, MessagePosition, StoredConversationSummary } from '../../../domain/conversation-context.ts'
 import { RECONCILED_RECEIPT_KEY } from '../../task/task-types.ts'
 import { recordMentionNotifications } from '../../notification/user-notification-writer.ts'
 import { stripCitationFooters } from '../../../domain/citation-footer.ts'
@@ -156,9 +156,24 @@ interface MessageRow {
   mentionedUserIds: string[]
 }
 
-export interface ConversationHistoryMessage {
+/** 交给模型的消息行：团队空间另有发言人与发送时间。 */
+interface AttributedMessageRow {
   role: 'user' | 'assistant'
   content: string
+  team: boolean | null
+  /** 员工消息为发言人姓名，Agent 消息为 Agent 名称。 */
+  senderName: string | null
+  createdAt: string
+}
+
+/** 发言人与时间单独成字段，不拼进正文，避免模型照抄；个人与管理会话不带这两项。 */
+function toHistoryMessage(row: AttributedMessageRow): HistoryMessage {
+  return {
+    role: row.role,
+    ...(row.team && row.senderName?.trim() ? { sender: row.senderName } : {}),
+    ...(row.team ? { sent_at: new Date(row.createdAt).toISOString() } : {}),
+    content: row.content,
+  }
 }
 
 interface EventRow {
@@ -796,13 +811,14 @@ export class PostgresConversationRepository {
   }
 
   async getRunPrompt(runId: string) {
-    const [row] = await this.database<{ content: string }[]>`
-      select content from messages
-       where tenant_id = ${tenantId} and run_id = ${runId} and role = 'user'
-       order by created_at asc limit 1
-    `
-    if (!row) throw new Error(`Run 没有关联的用户消息：${runId}`)
-    return row.content
+    return (await this.getRunQuestion(runId)).content
+  }
+
+  /** The Run's own user message as history carries it (sender and time in team Sessions). */
+  async getRunQuestion(runId: string): Promise<HistoryMessage> {
+    const [question] = await this.runMessages(runId, 'user')
+    if (!question) throw new Error(`Run 没有关联的用户消息：${runId}`)
+    return question
   }
 
   /**
@@ -812,11 +828,39 @@ export class PostgresConversationRepository {
    * so a retry can continue from the confirmed partial output as ordinary
    * conversation context (not a checkpoint resume of the old Attempt).
    */
-  async getRunAssistantOutputs(runId: string): Promise<ConversationHistoryMessage[]> {
-    return this.database<ConversationHistoryMessage[]>`
-      select role, content from messages
-       where tenant_id = ${tenantId} and run_id = ${runId} and role = 'assistant'
-       order by created_at asc, id asc
+  async getRunAssistantOutputs(runId: string): Promise<HistoryMessage[]> {
+    return this.runMessages(runId, 'assistant')
+  }
+
+  private async runMessages(runId: string, role: 'user' | 'assistant'): Promise<HistoryMessage[]> {
+    const rows = await this.database<AttributedMessageRow[]>`
+      select m.role, m.content, ${this.attributionColumns()}
+        from messages m
+        ${this.attributionJoins()}
+       where m.tenant_id = ${tenantId} and m.run_id = ${runId} and m.role = ${role}
+       order by m.created_at asc, m.id asc
+    `
+    return rows.map(toHistoryMessage)
+  }
+
+  /** 发言人与时间（{@link AttributedMessageRow}）：Agent 名与群聊时间线同一取法，与 @ 用的名称一致。 */
+  private attributionColumns() {
+    return this.database`
+      (w.workspace_type = 'team') as team,
+      case when m.role = 'assistant' then ag.name else su.display_name end as "senderName",
+      to_char(m.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "createdAt"
+    `
+  }
+
+  private attributionJoins() {
+    return this.database`
+      left join sessions s on s.tenant_id = m.tenant_id and s.id = m.session_id
+      left join workspaces w on w.tenant_id = s.tenant_id and w.id = s.workspace_id
+      left join runs mr on mr.tenant_id = m.tenant_id and mr.id = m.run_id
+      left join users su on su.tenant_id = m.tenant_id and su.id = coalesce(m.sender_user_id, mr.requested_by, s.created_by)
+      left join run_attempts ma on ma.tenant_id = mr.tenant_id and ma.id = mr.current_attempt_id
+      left join agent_versions mav on mav.tenant_id = mr.tenant_id and mav.id = ma.manifest_agent_version_id
+      left join agents ag on ag.tenant_id = mav.tenant_id and ag.id = mav.agent_id
     `
   }
 
@@ -826,22 +870,12 @@ export class PostgresConversationRepository {
    * authoritative `input.message`, and a retry receives the same preceding
    * conversation instead of later messages from the Session.
    */
-  async getConversationHistory(sessionId: string, beforeRunId: string): Promise<ConversationHistoryMessage[]> {
-    // TW-10：团队会话的讨论消息（run_id 为空）同样进入上下文窗口——@ 触发时
-    // Agent 需要看到讨论语境；为区分多位发言人，团队空间里的 user 消息统一加
-    // 「发送者：」前缀（个人会话发送者唯一，不加前缀以保持既有契约不变）。
-    const recent = await this.database<(ConversationHistoryMessage & { senderName: string | null; team: boolean })[]>`
-      select m.role, m.content, su.display_name as "senderName",
-             (w.workspace_type = 'team') as team
+  async getConversationHistory(sessionId: string, beforeRunId: string): Promise<HistoryMessage[]> {
+    const recent = await this.database<HistoryMessage[]>`
+      select m.role, m.content
         from messages m
         join runs current_run
           on current_run.tenant_id = m.tenant_id and current_run.id = ${beforeRunId}
-        join sessions s on s.tenant_id = m.tenant_id and s.id = m.session_id
-        join workspaces w on w.tenant_id = s.tenant_id and w.id = s.workspace_id
-        left join runs mr on mr.tenant_id = m.tenant_id and mr.id = m.run_id
-        left join users su
-          on su.tenant_id = m.tenant_id
-         and su.id = coalesce(m.sender_user_id, mr.requested_by, s.created_by)
        where m.tenant_id = ${tenantId}
          and m.session_id = ${sessionId}
          and current_run.session_id = ${sessionId}
@@ -856,17 +890,9 @@ export class PostgresConversationRepository {
     let remaining = conversationHistoryCharacterLimit
     return recent.map(message => {
       // 平台追加的资料页脚不发回模型（domain/citation-footer）；整条只有页脚时保留原文。
-      if (message.role === 'assistant') {
-        const stripped = stripCitationFooters(message.content)
-        if (stripped.trim()) message = { ...message, content: stripped }
-      }
-      const prefix = message.team && message.role === 'user' && message.senderName
-        ? `${message.senderName}：`
-        : ''
-      const contentBudget = remaining - prefix.length
-      const content = contentBudget > 0
-        ? `${prefix}${message.content.slice(-contentBudget)}`
-        : ''
+      const stripped = message.role === 'assistant' ? stripCitationFooters(message.content) : ''
+      const text = stripped.trim() ? stripped : message.content
+      const content = remaining > 0 ? text.slice(-remaining) : ''
       remaining -= content.length
       return { role: message.role, content }
     }).filter(message => message.content).reverse()
@@ -877,21 +903,15 @@ export class PostgresConversationRepository {
    * buildConversationContext. With `beforeRunId` only messages that existed before
    * that Run (excluding its own) are returned, like getConversationHistory; without
    * it the whole Session is returned (used after a Run to decide on a summary).
-   * The first user message and the newest 500 messages are loaded; team Sessions
-   * prefix user messages with the sender's name.
+   * The first user message and the newest 500 messages are loaded; messages of team
+   * Sessions carry the sender's name (employee or Agent) and time.
    */
   async getConversationMessages(sessionId: string, beforeRunId: string | null): Promise<ContextMessage[]> {
-    const rows = await this.database<Array<ContextMessage & { senderName: string | null; team: boolean }>>`
+    const rows = await this.database<Array<AttributedMessageRow & { id: string }>>`
       with scoped as (
-        select m.id, m.role, m.content, m.created_at, su.display_name as "senderName",
-               (w.workspace_type = 'team') as team
+        select m.id, m.role, m.content, m.created_at, ${this.attributionColumns()}
           from messages m
-          join sessions s on s.tenant_id = m.tenant_id and s.id = m.session_id
-          join workspaces w on w.tenant_id = s.tenant_id and w.id = s.workspace_id
-          left join runs mr on mr.tenant_id = m.tenant_id and mr.id = m.run_id
-          left join users su
-            on su.tenant_id = m.tenant_id
-           and su.id = coalesce(m.sender_user_id, mr.requested_by, s.created_by)
+          ${this.attributionJoins()}
           left join runs current_run
             on current_run.tenant_id = m.tenant_id and current_run.id = ${beforeRunId}
          where m.tenant_id = ${tenantId}
@@ -910,17 +930,11 @@ export class PostgresConversationRepository {
         union
         (select * from scoped order by created_at desc, id desc limit 500)
       )
-      select id, role, content, "senderName", team,
-             to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "createdAt"
+      select id, role, content, team, "senderName", "createdAt"
         from selected
        order by created_at, id
     `
-    return rows.map(row => ({
-      id: row.id,
-      createdAt: row.createdAt,
-      role: row.role,
-      content: row.team && row.role === 'user' && row.senderName ? `${row.senderName}：${row.content}` : row.content,
-    }))
+    return rows.map(row => ({ id: row.id, createdAt: row.createdAt, ...toHistoryMessage(row) }))
   }
 
   /**

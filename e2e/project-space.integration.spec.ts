@@ -388,11 +388,11 @@ test.describe('MODE-E2E-09/10 群聊（S5d）', () => {
     const chat = page.getByRole('region', { name: '群聊' })
     await expect(page.getByRole('tab', { name: '对话' })).toHaveAttribute('aria-selected', 'true')
 
-    // 只有一个可发起的 Agent 时预选它；改为讨论后发送不产生执行。
+    // 群里有其他同事：不预选 Agent，直接发送就是讨论，不产生执行。
     const discussion = uniqueTitle('MODE-09 讨论')
     const entriesBefore = await chat.getByTestId('group-run-entry').count()
-    const preset = page.getByRole('button', { name: '改为讨论' })
-    if (await preset.isVisible()) await preset.click()
+    await expect(page.getByLabel('对话输入')).toBeVisible()
+    await expect(page.getByTestId('group-preset')).toHaveCount(0)
     await page.getByLabel('对话输入').fill(discussion)
     await page.getByRole('button', { name: '发送消息', exact: true }).click()
     await expect(chat.locator('.user-message', { hasText: discussion })).toBeVisible()
@@ -401,8 +401,8 @@ test.describe('MODE-E2E-09/10 群聊（S5d）', () => {
     // @Agent：回复进入时间线并标注发起人，问题与回复之间不再单独显示执行记录（D36）；续写最近一段讨论（不新增话题）。
     const dividers = await chat.locator('.collab-group-timeline__divider').count()
     const ask = uniqueTitle('MODE-09 执行')
-    await page.getByRole('button', { name: /^交给 @/ }).click()
-    await page.getByLabel('对话输入').fill(ask)
+    await mention(page, '项目空间助手')
+    await page.getByLabel('对话输入').pressSequentially(ask)
     await page.getByRole('button', { name: '发送消息', exact: true }).click()
     await expect(chat.getByText(/受控测试运行已完成/).last()).toBeVisible({ timeout: 20_000 })
     await expect(chat.getByTestId('group-run-entry')).toHaveCount(entriesBefore)
@@ -556,13 +556,7 @@ test.describe('MODE-E2E-13 群组未读（S5e）', () => {
       const memberPage = await member.newPage()
       await memberPage.goto(`/c/chats/group/${seed.workspaceId}`)
       const message = uniqueTitle('MODE-13 新进展')
-      // 等输入区就绪后再取消单 Agent 预选：这条应是讨论，不触发执行。
-      // 夹具群组只有一个 Agent：预选条与“交给 @”二者必出现其一。
-      const preset = memberPage.getByRole('button', { name: '改为讨论' })
-      const handOver = memberPage.getByRole('button', { name: /^交给 @/ })
-      await expect(preset.or(handOver)).toBeVisible()
-      if (await preset.isVisible()) await preset.click()
-      await expect(handOver).toBeVisible()
+      // 群里有其他同事，不预选 Agent：这条是讨论，不触发执行。
       await memberPage.getByLabel('对话输入').fill(message)
       await memberPage.getByRole('button', { name: '发送消息', exact: true }).click()
       await expect(memberPage.getByRole('region', { name: '群聊' }).locator('.user-message', { hasText: message })).toBeVisible()
@@ -672,11 +666,6 @@ test.describe('MODE-E2E-17 @ 同事站内提醒（P1）', () => {
       await expect(receiver.page.getByRole('heading', { name: '群组', exact: true })).toBeVisible()
 
       // 第 5 步：再被 @ 一次后移出空间，提醒不再显示。
-      const preset = page.getByRole('button', { name: '改为讨论' })
-      const handOver = page.getByRole('button', { name: /^交给 @/ })
-      await expect(preset.or(handOver)).toBeVisible()
-      if (await preset.isVisible()) await preset.click()
-      await expect(handOver).toBeVisible()
       await mention(page, '陈默')
       const again = uniqueTitle('MODE-17 再提醒')
       await page.getByLabel('对话输入').pressSequentially(again)

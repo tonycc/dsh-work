@@ -94,7 +94,7 @@ export class AdminRunEntry implements AdminRunLauncher {
         this.deps.conversations,
         await this.deps.conversations.getConversationHistory(run.sessionId!, run.id),
         run.id,
-        await this.deps.conversations.getRunPrompt(run.id),
+        await this.deps.conversations.getRunQuestion(run.id),
         adminContinuationBounds,
       )
       const retryPurpose: AdminRunPurpose = manifest.purpose && isAdminRunPurpose(manifest.purpose) ? manifest.purpose : 'admin-skill-install'

@@ -464,6 +464,7 @@ export class RunOrchestrationService {
           ? (input.scheduled ? 'read' : 'read-write')
           : 'none',
         personalConversation: session.workspaceType === 'personal' && !input.scheduled,
+        groupConversation: session.workspaceType === 'team' && !input.scheduled,
         knowledgeInBackground: true,
       })
     })
@@ -689,7 +690,8 @@ export class RunOrchestrationService {
           selectedSkillReference: session.selectedSkillReference,
           ...authorizationContext,
         })
-    const prompt = await this.deps.conversations.getRunPrompt(run.id)
+    const question = await this.deps.conversations.getRunQuestion(run.id)
+    const prompt = question.content
     // 输入文件固定到已校验的来源 Attempt，而不是可变 current 指针（评审中2）。
     const fileIds = this.deps.content ? await this.deps.content.getRunInputFileIds(run.id, run.currentAttemptId) : []
     // TW-10：他人重试 = 发起人变更。执行身份契约要求
@@ -711,7 +713,7 @@ export class RunOrchestrationService {
       })
       if (retried.currentAttemptId || retried.status !== 'queued') return retried
       await this.dispatcher.failUndispatchedRun(retried, async () => {
-        // 新 Run 的用户消息：成果归因、getRunPrompt 与共享线程展示都依赖它；
+        // 新 Run 的用户消息：成果归因、getRunQuestion 与共享线程展示都依赖它；
         // 发送者是本次操作者，不是原 Run 发起人。
         await this.deps.conversations.appendMessage({
           sessionId: session.id,
@@ -735,6 +737,7 @@ export class RunOrchestrationService {
           // 重试由人发起：团队空间与原运行一样装配项目任务工具（S6）。
           projectTaskToolMode: workspaceType === 'team' ? 'read-write' : 'none',
           personalConversation: workspaceType === 'personal',
+          groupConversation: workspaceType === 'team',
         })
       })
       await this.deps.operations?.appendAudit(userId, 'run.retry', retried.id, 'success', `trace-${retried.id}`, `员工重新发起共享运行（来源 ${run.id}）`)
@@ -745,7 +748,7 @@ export class RunOrchestrationService {
       this.deps.conversations,
       context.history,
       run.id,
-      prompt,
+      question,
     )
     await this.dispatcher.dispatch(run, {
       prompt,
@@ -763,6 +766,7 @@ export class RunOrchestrationService {
         : undefined,
       projectTaskToolMode: workspaceType === 'team' ? 'read-write' : 'none',
       personalConversation: workspaceType === 'personal',
+      groupConversation: workspaceType === 'team',
     })
     await this.deps.operations?.appendAudit(userId, 'run.retry', runId, 'success', `trace-${runId}`, '员工创建新的不可变 Attempt')
     return this.deps.runs.getRun(tenantId, run.id)
