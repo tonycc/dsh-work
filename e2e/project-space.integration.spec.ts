@@ -920,6 +920,8 @@ test.describe('MODE-E2E-17 @ 同事站内提醒（P1）', () => {
       await expect(page.getByLabel('对话输入')).toBeVisible()
       // 群聊里已有其他用例留下的同文案回复：按回复条数加 1 判断这次确实执行了。
       const replies = chat.locator('.conversation-message--assistant', { hasText: '受控测试运行已完成' })
+      // 输入框先于消息出现：等已有的内容加载出来再数。
+      await expect(chat.locator('[data-entry-id]').first()).toBeVisible()
       const repliesBefore = await replies.count()
       await mention(page, '陈默')
       await mention(page, '项目空间助手')
