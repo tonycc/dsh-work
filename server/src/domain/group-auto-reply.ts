@@ -38,10 +38,16 @@ const discussionMessageChars = 2_000
 const discussionTotalChars = 12_000
 
 /** 提问者输入区上方的提示行（GC17、GC19）。 */
-export const autoReplyPromptText = {
-  searching: '群助手正在查找解答…',
-  failed: '暂时没有结果，可以稍后再问或 @ 同事',
+export interface AutoReplyPrompt {
+  text: string
+  /** 还在查找，界面显示进行中的样式。 */
+  searching: boolean
 }
+
+export const autoReplyPrompts = {
+  searching: { text: '群助手正在查找解答…', searching: true },
+  failed: { text: '暂时没有结果，可以稍后再问或 @ 同事', searching: false },
+} satisfies Record<string, AutoReplyPrompt>
 
 /** 回答的依据：知识库文档或项目简报；存在 `group_auto_replies.sources`，时间线从这里取。 */
 export type AutoReplySource =
@@ -93,8 +99,8 @@ const systemPrompt = [
   '1. silent：不需要你回。包括闲聊、寒暄、感叹、通知、安排、对某个人说的话；讨论里已经有答案或结论；拿不准是不是在提问。',
   '2. recommend 并把 private_only 设为 true：问题涉及提问者自己的个人信息（假期余额、工资、社保、考勤、绩效、报销进度、健康等），即使材料里有相关制度也不在群里回答。只选 can_chat_privately 为 true 且职责相符的同事；没有这样的同事时用 unanswered。',
   '3. answer：knowledge 或 brief 里有直接、明确的依据，能完整回答这个问题。',
-  '4. recommend：要查业务数据、处理文件、做分析，或问题明显属于某位同事的职责。先选 in_group 为 true 的，没有合适的再选其他同事。',
-  '5. unanswered：是提问，但以上都不符合。通用常识也用 unanswered，不要凭自己的知识回答。',
+  '4. recommend：要查具体的业务数据或进度、处理文件、做分析，并且有职责相符的同事。先选 in_group 为 true 的，没有合适的再选其他同事。',
+  '5. unanswered：是提问，但以上都不符合。问公司制度、标准、流程而材料里没有依据的，用 unanswered，不推荐同事；通用常识也用 unanswered，不要凭自己的知识回答。',
   '',
   '# 写法',
   '- answer 的 text 只写依据里有的内容，直接给结论，用两三句话说清楚；不补充、不推测，不写“根据知识库”一类的话，也不写 K1、B 这样的编号。sources 列出实际用到的依据 id，至少一个。依据只能部分回答时用 unanswered。',

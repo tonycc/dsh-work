@@ -27,7 +27,9 @@ import type {
   GroupRecommendation,
   MentionSummary,
   UserNotification,
-  WorkspaceTimelineItem,
+  GroupAutoReplyMode,
+  GroupAutoReplySettings,
+  WorkspaceTimelinePage,
   WorkbenchAgent,
   WorkbenchSession,
   WorkbenchSkill,
@@ -145,7 +147,7 @@ export const workbenchApi = {
       `/me/conversation-targets/agent/${encodeURIComponent(agentId)}/sessions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`,
     ),
   getWorkspaceTimeline: (workspaceId: string, before?: string) =>
-    request<{ workspaceId: string; items: WorkspaceTimelineItem[]; nextCursor: string | null }>(
+    request<WorkspaceTimelinePage>(
       `/workspaces/${encodeURIComponent(workspaceId)}/timeline${before ? `?before=${encodeURIComponent(before)}` : ''}`,
     ),
   /** GC-S3：回答群里 Agent 的提问；已被别人回答时 `accepted` 为 false，`question` 里是那份回答。 */
@@ -159,6 +161,16 @@ export const workbenchApi = {
     request<{ accepted: boolean; recommendations: GroupRecommendation[] }>(
       `/workspaces/${encodeURIComponent(workspaceId)}/agent-recommendations/${encodeURIComponent(recommendationId)}/handoff`,
       { method: 'POST' },
+    ),
+  /** GC-S5：群助手自动回复的设置，创建人可改。 */
+  getGroupAutoReply: (workspaceId: string) =>
+    request<GroupAutoReplySettings>(`/workspaces/${encodeURIComponent(workspaceId)}/auto-reply`),
+  updateGroupAutoReply: (workspaceId: string, change: { mode?: GroupAutoReplyMode; helperUserId?: string }) =>
+    request<GroupAutoReplySettings>(`/workspaces/${encodeURIComponent(workspaceId)}/auto-reply`, { method: 'PUT', body: JSON.stringify(change) }),
+  /** GC-S5：群助手答不上时，提问者请同事协助。 */
+  askAutoReplyHelper: (workspaceId: string, autoReplyId: string) =>
+    request<{ asked: true }>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/auto-replies/${encodeURIComponent(autoReplyId)}/ask-helper`, { method: 'POST' },
     ),
   /** S5e：本人在对话对象上的已读位置前进到 upTo（缺省为当前时间），只进不退。 */
   markConversationTargetRead: (type: 'agent' | 'group', id: string, upTo?: string) =>
@@ -273,7 +285,7 @@ export const workbenchApi = {
     { method: 'GET' },
   ),
   /** 新建项目空间（群组）：agentIds 为创建时加入的 Agent 成员，至少一个（功能规则 3.3、方案 12.8）。 */
-  createWorkspace: (input: { name: string; description: string; agentIds: string[]; memberUserIds?: string[] }) => request<Workspace>('/workspaces', {
+  createWorkspace: (input: { name: string; description: string; agentIds: string[]; memberUserIds?: string[]; autoReply?: boolean }) => request<Workspace>('/workspaces', {
     method: 'POST',
     body: JSON.stringify(input),
   }),

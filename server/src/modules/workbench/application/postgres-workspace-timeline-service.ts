@@ -2,7 +2,7 @@ import { tenantId } from '../../../domain/tenant.ts'
 import type { DatabaseClient } from '../../../infrastructure/postgres/database.ts'
 import { requestInvalid } from '../../../domain/authorization-errors.ts'
 import { decodeTargetCursor, encodeTargetCursor, previewText } from './conversation-targets.ts'
-import type { AutoReplySource } from '../../../domain/group-auto-reply.ts'
+import type { AutoReplyPrompt, AutoReplySource } from '../../../domain/group-auto-reply.ts'
 import type { GroupQuestionView, GroupRecommendationView } from '../../../domain/types.ts'
 import { helperUserIdSql } from './postgres-group-auto-reply-service.ts'
 import type { PostgresWorkspaceService } from './postgres-workspace-service.ts'
@@ -28,7 +28,7 @@ export interface TimelineRecommendationReader {
 
 /** 提问者自己的自动回复提示（GC-S5）。 */
 export interface TimelineAutoReplyReader {
-  promptFor(workspaceId: string, userId: string): Promise<string | null>
+  promptFor(workspaceId: string, userId: string): Promise<AutoReplyPrompt | null>
 }
 
 /**
@@ -153,7 +153,7 @@ export interface TimelineAutoReply {
 export interface WorkspaceTimelinePage {
   workspaceId: string
   /** GC-S5：查看者自己的自动回复提示（输入区上方），没有时为 null。 */
-  autoReplyPrompt: string | null
+  autoReplyPrompt: AutoReplyPrompt | null
   items: WorkspaceTimelineItem[]
   nextCursor: string | null
 }

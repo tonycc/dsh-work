@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
 import { workbenchApi } from '../api/client'
-import type { RunStatus, TaskRun } from '../types/domain'
+import type { AutoReplyPrompt, RunStatus, TaskRun } from '../types/domain'
 import { AttachmentUploadError, SESSION_UPLOAD_CONCURRENCY, leavesEmptySession, type AttachmentFailure } from '@/utils/attachment-upload'
 import { isMissingResource } from '@/utils/missing-resource'
 import { runAgentName } from '@/utils/run-agent-name'
@@ -54,6 +54,7 @@ export const useTaskStore = defineStore('tasks', () => {
     runtimeEventQueues.clear()
     sessionActivity.value = {}
     workspaceActivity.value = {}
+    autoReplyPrompts.value = {}
     tasks.value = []; loading.value = false; initialized.value = false
   }
   function requireGeneration(value: number) {
@@ -69,6 +70,8 @@ export const useTaskStore = defineStore('tasks', () => {
    * 视图（群聊时间线、空间对话列表）监听这里，其他空间的事件不会触发它们重取。
    */
   const workspaceActivity = ref<Record<string, string>>({})
+  /** 群助手自动回复的提示（GC-S5），由会话活动流推送；没有连接时不含该空间。 */
+  const autoReplyPrompts = ref<Record<string, AutoReplyPrompt | null>>({})
 
   const activeTasks = computed(() =>
     tasks.value.filter((task) => ['queued', 'running', 'awaiting_approval'].includes(task.status)),
@@ -410,6 +413,10 @@ export const useTaskStore = defineStore('tasks', () => {
       const event = parseMarker(message)
       if (event?.session_id) bump(event.session_id, `updated:${event.activity_at ?? ''}`)
     })
+    source.addEventListener('auto_reply.prompt', (message) => {
+      const { prompt } = JSON.parse((message as MessageEvent<string>).data) as { prompt: AutoReplyPrompt | null }
+      if (sessionStreams.get(workspaceId)?.source === source) autoReplyPrompts.value = { ...autoReplyPrompts.value, [workspaceId]: prompt }
+    })
     source.addEventListener('session.archived', (message) => {
       const event = parseMarker(message)
       if (event?.session_id) bump(event.session_id, 'archived')
@@ -435,6 +442,8 @@ export const useTaskStore = defineStore('tasks', () => {
     if (entry.refs <= 0) {
       entry.source.close()
       sessionStreams.delete(workspaceId)
+      const { [workspaceId]: _closed, ...open } = autoReplyPrompts.value
+      autoReplyPrompts.value = open
     }
   }
 
@@ -576,7 +585,7 @@ export const useTaskStore = defineStore('tasks', () => {
   }
 
   return {
-    tasks, loading, initialized, activeTasks, recentTasks, sessionActivity, workspaceActivity, reset, load, getTask, loadTask,
+    tasks, loading, initialized, activeTasks, recentTasks, sessionActivity, workspaceActivity, autoReplyPrompts, reset, load, getTask, loadTask,
     createTask, sendMessage, postSessionMessage, loadSessionThread, loadEarlierThreadMessages, uploadSessionFiles,
     startRunWithSessionFiles, cancelTask, retryTask, deleteConversation, removeRound, refreshRun,
     upsert, subscribe, subscribeWorkspaceSessions, unsubscribeWorkspaceSessions,

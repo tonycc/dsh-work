@@ -6,11 +6,12 @@ import {
   autoReplyFollowUpSeconds,
   autoReplyHelpingMinutes,
   autoReplyPauseSeconds,
-  autoReplyPromptText,
+  autoReplyPrompts,
   type ActiveAutoReplyMode,
   type AutoReplyDecision,
   type AutoReplyInputs,
   type AutoReplyMode,
+  type AutoReplyPrompt,
 } from '../../../domain/group-auto-reply.ts'
 import { authorizationDenied } from '../../../domain/authorization-errors.ts'
 import { notFound } from '../../../domain/request-errors.ts'
@@ -399,7 +400,7 @@ export class PostgresGroupAutoReplyService {
   }
 
   /** 提问者输入区上方的提示行；没有时为 null。只在“立即”档出现，提问者下次发言时消失。 */
-  async promptFor(workspaceId: string, userId: string): Promise<string | null> {
+  async promptFor(workspaceId: string, userId: string): Promise<AutoReplyPrompt | null> {
     const rows = await this.database<Array<{ live: boolean; due: boolean; status: string; note: string | null; spoken: boolean }>>`
       select r.status in ('waiting', 'running') as live, r.due_at <= now() as due, r.status, r.note,
              exists (
@@ -415,10 +416,11 @@ export class PostgresGroupAutoReplyService {
        order by r.created_at desc, r.id desc limit 2
     `
     // 最多两条：执行中的一条，和它之后新登记的一条。
-    if (rows.some(row => row.live && (row.status === 'running' || row.due))) return autoReplyPromptText.searching
+    if (rows.some(row => row.live && (row.status === 'running' || row.due))) return autoReplyPrompts.searching
     const [latest] = rows
     if (!latest || latest.live || latest.spoken) return null
-    return latest.status === 'failed' || latest.status === 'expired' ? autoReplyPromptText.failed : latest.note
+    if (latest.status === 'failed' || latest.status === 'expired') return autoReplyPrompts.failed
+    return latest.note === null ? null : { text: latest.note, searching: false }
   }
 
   /**

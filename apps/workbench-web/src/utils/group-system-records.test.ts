@@ -31,6 +31,12 @@ describe('群组系统消息合并（SM7、SM8）', () => {
     expect(joinsSystemGroup(system({ activityKind: 'workspace_archived' }), system())).toBe(false)
   })
 
+  it('写明自动回复的“群助手 加入了群组”单独一行（GC-S5）', () => {
+    const joined = system({ activityKind: 'agent_member_added', subjectName: '群助手', safeMetadata: { autoReplyMode: 'idle' } })
+    expect(joinsSystemGroup(created, joined)).toBe(false)
+    expect(joinsSystemGroup(joined, system())).toBe(false)
+  })
+
   it('按操作人 id 区分重名的人；没有 id 的旧数据按名称', () => {
     expect(joinsSystemGroup(system({ actorId: 'U1' }), system({ actorId: 'U9', actorName: '林岚' }))).toBe(false)
     expect(joinsSystemGroup(system({ actorId: null }), system({ actorId: null }))).toBe(true)

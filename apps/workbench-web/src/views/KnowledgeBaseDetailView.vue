@@ -406,10 +406,7 @@ onMounted(() => { void reload() })
 
     <KnowledgeGrantDialog v-if="base" v-model="grantOpen" :base="base" @changed="onGrantsChanged" />
 
-    <el-dialog :model-value="Boolean(preview)" :title="preview ? `预览：${preview.title}` : '预览'" width="720px" append-to-body @close="preview = null">
-      <pre class="knowledge-preview">{{ preview?.text }}</pre>
-      <p v-if="preview?.truncated" class="knowledge-empty-hint">预览只显示前 200 KB，完整内容请下载原文件。</p>
-    </el-dialog>
+    <KnowledgeDocumentPreview :preview="preview" @close="preview = null" />
   </div>
 </template>
 
@@ -750,17 +747,6 @@ onMounted(() => { void reload() })
 
 .knowledge-aside__delete {
   align-self: flex-start;
-}
-
-.knowledge-preview {
-  max-height: 60vh;
-  margin: 0;
-  overflow: auto;
-  color: var(--dsh-color-text);
-  font-family: inherit;
-  font-size: var(--dsh-font-size-caption);
-  line-height: 1.7;
-  white-space: pre-wrap;
 }
 
 @media (max-width: 960px) {

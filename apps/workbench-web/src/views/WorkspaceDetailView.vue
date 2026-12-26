@@ -227,7 +227,7 @@ watch(
 )
 
 /**
- * 成员、Agent、创建人与归档状态的变动写入空间动态，并在群聊留下系统消息，两者都不经推送更新：
+ * 成员、Agent、创建人、自动回复与归档状态的变动写入空间动态，并在群聊留下系统消息，两者都不经推送更新：
  * 每完成一次这类变动，重取群信息的最近动态，并请群聊重取最新一页。
  */
 function reloadSpaceActivity() {
@@ -545,6 +545,7 @@ const chatScope = computed(() => ({
         @close="panelCollapsed = true"
         @add-members="memberDialogOpen = true"
         @add-agents="agentDialogOpen = true"
+        @auto-reply-changed="reloadSpaceActivity"
         @open-settings="settingsDialogOpen = true"
         @archive="settingsDialog?.archive()"
         @restore="settingsDialog?.restore()"
@@ -597,6 +598,7 @@ const chatScope = computed(() => ({
           @close="mobileInfoOpen = false"
           @add-members="memberDialogOpen = true"
           @add-agents="agentDialogOpen = true"
+          @auto-reply-changed="reloadSpaceActivity"
           @open-settings="settingsDialogOpen = true"
           @archive="settingsDialog?.archive()"
           @restore="settingsDialog?.restore()"

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '@/stores/auth'
 import { useTaskStore } from '@/stores/tasks'
 import { notifyActionFailure } from '@/utils/feedback'
-import type { GroupQuestion, GroupRecommendation, TaskRun, WorkspaceFile, WorkspaceTimelineItem } from '@/types/domain'
+import type { AutoReplyPrompt, GroupQuestion, GroupRecommendation, TaskRun, TimelineAutoReply, WorkspaceFile, WorkspaceTimelineItem } from '@/types/domain'
 import TaskComposer from '@/components/TaskComposer.vue'
 import CollabGroupTimeline from './CollabGroupTimeline.vue'
 import ConversationMessageItem from '@/components/conversation/ConversationMessageItem.vue'
@@ -20,6 +20,8 @@ const api = vi.hoisted(() => ({
   runEventsUrl: vi.fn((id: string) => `/runs/${id}/events`),
   answerAgentQuestion: vi.fn(),
   handOffRecommendation: vi.fn(),
+  askAutoReplyHelper: vi.fn(),
+  previewKnowledgeDocument: vi.fn(),
   listConversationTargets: vi.fn(),
   workspaceSessionEventsUrl: vi.fn((id: string) => `/events/${id}`),
 }))
@@ -308,6 +310,34 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     await flushPromises()
     expect(api.getWorkspaceTimeline).toHaveBeenCalledTimes(3)
     expect(scrollTo).not.toHaveBeenCalled()
+  })
+
+  it('活动流推送的新内容同样：停在底部时跟随，上翻阅读时不动', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const wrapper = await mountTimeline()
+      const store = useTaskStore()
+      const scrollTo = vi.mocked(Element.prototype.scrollTo)
+      const push = async (marker: string) => {
+        scrollTo.mockClear()
+        store.workspaceActivity = { ...store.workspaceActivity, 'ws-1': marker }
+        await flushPromises()
+        await vi.advanceTimersByTimeAsync(300)
+        await flushPromises()
+      }
+      await push('updated:1')
+      expect(scrollTo).toHaveBeenCalled()
+      Object.defineProperties(wrapper.get('.collab-group-timeline__scroll').element, {
+        scrollHeight: { configurable: true, value: 2000 },
+        clientHeight: { configurable: true, value: 600 },
+        scrollTop: { configurable: true, writable: true, value: 200 },
+      })
+      await push('updated:2')
+      expect(api.getWorkspaceTimeline).toHaveBeenCalledTimes(3)
+      expect(scrollTo).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('刷新最新一页时，已加载的更早内容里与这一页最后一条同一毫秒的条目不丢', async () => {
@@ -805,12 +835,25 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
       timeline(user('q1', 0, 'U2', '周航', '问'), run('run-1', 1, 'succeeded'), agent('a1', 2, 'run-1', '答'), run('run-2', 3, 'failed'))
       const wrapper = await mountTimeline({ mentionOptions, colleagueOptions, focusRunId: 'run-1' } as never)
       expect(wrapper.get('[data-entry-id="m:a1"]').classes()).toContain('is-highlighted')
-      expect(wrapper.emitted('run-focused')).toHaveLength(1)
+      expect(wrapper.emitted('focused')).toHaveLength(1)
       await wrapper.setProps({ focusRunId: undefined } as never)
       await wrapper.setProps({ focusRunId: 'run-2' } as never)
       await flushPromises()
       expect(wrapper.get('[data-entry-id="r:run-2"]').classes()).toContain('is-highlighted')
-      expect(wrapper.emitted('run-focused')).toHaveLength(2)
+      expect(wrapper.emitted('focused')).toHaveLength(2)
+    })
+
+    it('@ 通知带来的消息：定位到那条消息；已经找不到时说明', async () => {
+      const info = vi.spyOn(ElMessage, 'info').mockReturnValue(undefined as never)
+      timeline(user('q1', 0, 'U2', '周航', '问'), user('q2', 1, 'U2', '周航', '再问'))
+      const wrapper = await mountTimeline({ mentionOptions, colleagueOptions, focusMessageId: 'q1' } as never)
+      expect(wrapper.get('[data-entry-id="m:q1"]').classes()).toContain('is-highlighted')
+      expect(wrapper.emitted('focused')).toHaveLength(1)
+      await wrapper.setProps({ focusMessageId: undefined } as never)
+      await wrapper.setProps({ focusMessageId: 'gone' } as never)
+      await flushPromises()
+      expect(info).toHaveBeenCalledWith('没有找到原消息')
+      expect(wrapper.emitted('focused')).toHaveLength(2)
     })
 
     it('手机上长按员工的消息弹出“回复”“复制”；移动手指、按在按钮上或用鼠标都不弹', async () => {
@@ -921,6 +964,83 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
       expect(router.push).toHaveBeenCalledWith({
         name: 'collab-agent-chat', params: { agentId: 'agent-hr' }, state: { agentRecommendationPrefill: '我去年 3 月入职，还能休几天年假？' },
       })
+    })
+  })
+
+  describe('群助手自动回复（GC-S5）', () => {
+    const autoReply = (extra: Partial<TimelineAutoReply> = {}, content = '知识库中没有查到这个问题。'): WorkspaceTimelineItem => ({
+      kind: 'message', id: 'm:auto', at: '2026-12-26T02:00:00Z', sessionId: 's1', sessionTitle: '到货', role: 'assistant', content,
+      senderId: null, senderName: null, agentName: '群助手', runId: 'run-auto', runRequesterName: '林岚', agentMemberId: 'wam-g',
+      autoReply: { id: 'auto-1', sources: [], helper: null, asked: null, ...extra },
+    })
+    const show = (item: WorkspaceTimelineItem, autoReplyPrompt: AutoReplyPrompt | null = null) =>
+      api.getWorkspaceTimeline.mockResolvedValue({ workspaceId: 'ws-1', items: [item], nextCursor: null, autoReplyPrompt })
+    const entry = (wrapper: Awaited<ReturnType<typeof mountTimeline>>) => wrapper.get('[data-entry-id="m:auto"]')
+    const buttons = (wrapper: Awaited<ReturnType<typeof mountTimeline>>) => entry(wrapper).findAll('button').map(button => button.text())
+    const prompt = (wrapper: Awaited<ReturnType<typeof mountTimeline>>) => wrapper.find('[data-testid="group-auto-reply-prompt"]')
+
+    it('来源在正文下：文档打开预览，简报交给宿主打开；没有“查看执行详情”', async () => {
+      show(autoReply({ sources: [{ kind: 'knowledge', knowledgeBaseId: 'kb-1', documentId: 'doc-1', title: 'IT 服务手册' }, { kind: 'brief' }] }, '每 90 天更换一次。'))
+      const wrapper = await mountTimeline()
+      expect(buttons(wrapper)).toEqual(['IT 服务手册', '项目简报', '回复', '复制'])
+      const [document, brief] = entry(wrapper).findAll('button')
+      api.previewKnowledgeDocument.mockResolvedValueOnce({ text: 'VPN 密码每 90 天更换一次', truncated: false })
+      await document!.trigger('click')
+      await flushPromises()
+      expect(api.previewKnowledgeDocument).toHaveBeenCalledWith('kb-1', 'doc-1')
+      expect(window.document.body.textContent).toContain('VPN 密码每 90 天更换一次')
+      await brief!.trigger('click')
+      expect(wrapper.emitted('open-brief')).toHaveLength(1)
+
+      api.previewKnowledgeDocument.mockRejectedValueOnce(new Error('没有权限'))
+      await document!.trigger('click')
+      await flushPromises()
+      expect(notifyActionFailure).toHaveBeenCalledWith('打开', 'IT 服务手册', expect.any(Error), expect.any(String))
+    })
+
+    it('请协助：只提交一次，原处变成谁请了谁；失败时按钮保留', async () => {
+      show(autoReply({ helper: { userId: 'U4', name: '周宁' } }))
+      const wrapper = await mountTimeline()
+      const ask = () => entry(wrapper).findAll('button').find(button => button.text().endsWith('请 周宁 协助'))
+      api.askAutoReplyHelper.mockRejectedValueOnce(new Error('现在没有可以协助的同事'))
+      await ask()!.trigger('click')
+      await flushPromises()
+      expect(notifyActionFailure).toHaveBeenCalledWith('请同事协助', '周宁', expect.any(Error), expect.any(String))
+      expect(ask()).toBeDefined()
+
+      let finish: (value: unknown) => void = () => {}
+      api.askAutoReplyHelper.mockReset().mockReturnValue(new Promise(resolve => { finish = resolve }))
+      await ask()!.trigger('click')
+      await ask()!.trigger('click')
+      expect(api.askAutoReplyHelper).toHaveBeenCalledExactlyOnceWith('ws-1', 'auto-1')
+      finish({ asked: true })
+      await flushPromises()
+      expect(entry(wrapper).text()).toContain('林岚 已请 周宁 协助')
+      expect(ask()).toBeUndefined()
+    })
+
+    it('请过之后全体都看得到；归档后没有按钮', async () => {
+      show(autoReply({ asked: { askerName: '赵越', helperName: '周宁' } }))
+      expect(entry(await mountTimeline()).text()).toContain('赵越 已请 周宁 协助')
+      show(autoReply({ helper: { userId: 'U4', name: '周宁' } }))
+      expect(entry(await mountTimeline({ canWrite: false, archived: true })).text()).not.toContain('协助')
+    })
+
+    it('输入区上方的提示：没有活动流时取最近读到的，有推送时以推送为准', async () => {
+      show(autoReply(), { text: '群助手正在查找解答…', searching: true })
+      const wrapper = await mountTimeline()
+      expect(prompt(wrapper).text()).toBe('群助手正在查找解答…')
+      expect(prompt(wrapper).attributes('role')).toBe('status')
+      expect(prompt(wrapper).find('.run-progress-step__spinner').exists()).toBe(true)
+
+      const store = useTaskStore()
+      store.autoReplyPrompts = { 'ws-1': { text: '暂时没有结果，可以稍后再问或 @ 同事', searching: false } }
+      await flushPromises()
+      expect(prompt(wrapper).text()).toBe('暂时没有结果，可以稍后再问或 @ 同事')
+      expect(prompt(wrapper).find('.run-progress-step__spinner').exists()).toBe(false)
+      store.autoReplyPrompts = { 'ws-1': null }
+      await flushPromises()
+      expect(prompt(wrapper).exists()).toBe(false)
     })
   })
 

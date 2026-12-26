@@ -145,6 +145,15 @@ describe('Runtime Manifest Schema / compiler boundary', () => {
     const withTools = structuredClone(summaryRun)
     withTools.tools = [{ id: 'read', version: '1.0.0' }]
     assert.throws(() => compileRuntimeManifest(withTools), /session-summary runs carry no Agent/)
+    // GC-S5：自动回复带空间与群助手的版本，但没有会话、工具、文件和历史。
+    const autoReply = baseManifest()
+    autoReply.purpose = 'group-auto-reply'
+    autoReply.session_id = null
+    autoReply.skills = []
+    autoReply.tools = []
+    assertBothAccept(autoReply, 'group-auto-reply run')
+    autoReply.tools = [{ id: 'read', version: '1.0.0' }]
+    assert.throws(() => compileRuntimeManifest(autoReply), /group-auto-reply/)
     const strayTarget = baseManifest()
     strayTarget.summary_target = { session_id: 's', covered_through_message_id: 'm' }
     assert.throws(() => compileRuntimeManifest(strayTarget), /summary_target is required for and only allowed/)

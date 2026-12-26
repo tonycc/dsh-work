@@ -367,16 +367,16 @@ test('“立即”：到点显示“正在查找”，只有提问者看得到�
   knowledge = { status: 'ok', citations: [] }
   const group = await createGroup('help', { mode: 'now' })
   await say(group, group.member, '在吗')
-  assert.equal((await timeline(group, group.member)).autoReplyPrompt, null, '停顿期间不提示')
+  assert.equal((await timeline(group, group.member)).autoReplyPrompt?.text ?? null, null, '停顿期间不提示')
   const asked = await say(group, group.member, '差旅超标找谁批？')
   assert.ok((await records(group))[0]!.dueInSeconds <= 5)
   const { runId } = await runDue(group)
-  assert.equal((await timeline(group, group.member)).autoReplyPrompt, searching)
-  assert.equal((await timeline(group, group.other)).autoReplyPrompt, null)
+  assert.equal((await timeline(group, group.member)).autoReplyPrompt?.text ?? null, searching)
+  assert.equal((await timeline(group, group.other)).autoReplyPrompt?.text ?? null, null)
   runtime.reply(runId, { result: 'unanswered' })
   const record = await ended(group)
   const page = await timeline(group, group.member)
-  assert.equal(page.autoReplyPrompt, null)
+  assert.equal(page.autoReplyPrompt?.text ?? null, null)
   assert.equal(replyOf(page, runId).content, '知识库中没有查到这个问题。')
   assert.deepEqual(replyOf(page, runId).autoReply?.helper, { userId: group.owner, name: 'help-owner' })
   assert.equal(replyOf(await timeline(group, group.other), runId).autoReply?.helper, null, '只有提问者能点')
@@ -400,7 +400,7 @@ test('“立即”：到点显示“正在查找”，只有提问者看得到�
   await say(group, group.member, '那机票呢？')
   runtime.reply((await runDue(group)).runId, { result: 'unanswered' })
   assert.equal((await ended(group)).replyMessageId, null)
-  assert.equal((await timeline(group, group.member)).autoReplyPrompt, '知识库中没有查到这个问题')
+  assert.equal((await timeline(group, group.member)).autoReplyPrompt?.text ?? null, '知识库中没有查到这个问题')
   // 协助同事在群里说话：不登记。
   const before = (await records(group)).length
   await say(group, group.owner, '机票也找我')
@@ -432,11 +432,11 @@ test('失败、解析不了与知识库不可用：不说“没有查到”，�
   await ask()
   runtime.fail((await runDue(group)).runId)
   assert.equal((await ended(group)).status, 'failed')
-  assert.equal((await timeline(group, group.member)).autoReplyPrompt, failedPrompt)
-  assert.equal((await timeline(group, group.other)).autoReplyPrompt, null)
+  assert.equal((await timeline(group, group.member)).autoReplyPrompt?.text ?? null, failedPrompt)
+  assert.equal((await timeline(group, group.other)).autoReplyPrompt?.text ?? null, null)
 
   await ask()
-  assert.equal((await timeline(group, group.member)).autoReplyPrompt, null, '再发言时消失')
+  assert.equal((await timeline(group, group.member)).autoReplyPrompt?.text ?? null, null, '再发言时消失')
   runtime.reply((await runDue(group)).runId, '我来帮你查一下')
   assert.equal((await ended(group)).status, 'failed')
 
@@ -501,7 +501,7 @@ test('“立即”：已显示提示后提问者再 @ 同事不取消，停顿�
   await say(group, group.other, '我看看')
   runtime.reply(runId, answer)
   await until('写入回复', async () => await replyCount(group) === 1)
-  assert.equal((await timeline(group, group.member)).autoReplyPrompt, null)
+  assert.equal((await timeline(group, group.member)).autoReplyPrompt?.text ?? null, null)
 
   // 同事那句“我看看”也会判断一次，不出声。
   runtime.reply((await runDue(group)).runId, { result: 'silent' })
@@ -512,7 +512,7 @@ test('“立即”：已显示提示后提问者再 @ 同事不取消，停顿�
   runtime.reply((await runDue(group)).runId, { result: 'unanswered' })
   assert.equal((await ended(group)).outcome, 'unanswered')
   assert.equal(await replyCount(group), 1)
-  assert.equal((await timeline(group, group.member)).autoReplyPrompt, '知识库中没有查到这个问题')
+  assert.equal((await timeline(group, group.member)).autoReplyPrompt?.text ?? null, '知识库中没有查到这个问题')
 })
 
 test('执行中提问者又发言：这次照常完成，新发言另登记', async () => {
@@ -542,7 +542,7 @@ test('追问：自动回复后 2 分钟内原提问者接着问，停顿 5 秒�
   assert.ok(followUp!.followUp && followUp!.dueInSeconds <= 5)
   await say(group, group.member, '在哪个页面')
   assert.ok((await records(group))[1]!.dueInSeconds <= 5, '合并后仍是追问')
-  assert.equal((await timeline(group, group.member)).autoReplyPrompt, null, '追问不显示提示')
+  assert.equal((await timeline(group, group.member)).autoReplyPrompt?.text ?? null, null, '追问不显示提示')
   runtime.reply((await runDue(group)).runId, { result: 'unanswered' })
   await until('追问有结果', async () => (await records(group))[1]!.status === 'done')
   assert.equal(await replyCount(group), 1, '追问答不上不出声')
@@ -563,7 +563,7 @@ test('过期与截止：等名额太久不再回复；过了截止时间才返�
   await say(now, now.member, 'VPN 密码多久换一次？')
   await makeDue(now, 70)
   assert.equal((await ended(now)).status, 'expired')
-  assert.equal((await timeline(now, now.member)).autoReplyPrompt, failedPrompt)
+  assert.equal((await timeline(now, now.member)).autoReplyPrompt?.text ?? null, failedPrompt)
 
   const idle = await createGroup('expire-idle')
   await say(idle, idle.member, 'VPN 密码多久换一次？')

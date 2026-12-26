@@ -639,6 +639,18 @@ describe('WorkspaceDetailView 群信息最近动态（TW-08 / 3-T8）', () => {
     expect(workbenchApi.getWorkspaceNotifications).not.toHaveBeenCalled()
   })
 
+  it('最近动态：名字只写一次；群助手开着自动回复加入的那条以群助手开头（GC-S5）', async () => {
+    vi.mocked(workbenchApi.listWorkspaceActivity).mockResolvedValue(activityPage([
+      memberAdded(),
+      activityItem({ id: 'a-3', kind: 'agent_member_added', objectType: 'agent_member', objectId: 'm-1', actorDisplayName: '林岚', subjectDisplayName: '群助手', safeMetadata: { autoReplyMode: 'idle' } }),
+    ]))
+    const { wrapper } = await mountView(workspace())
+    const rows = wrapper.findAll('[data-testid="group-info-activity"] p')
+    expect(rows[0]!.get('b').text()).toBe(memberAdded().actorDisplayName)
+    expect(rows[1]!.get('b').text()).toBe('群助手')
+    expect(rows[1]!.text()).toBe('群助手 加入了群组，没人回应的提问由它回复')
+  })
+
   const memberAdded = () => activityItem({
     id: 'a-2',
     kind: 'member_added',

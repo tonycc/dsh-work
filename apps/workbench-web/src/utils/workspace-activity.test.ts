@@ -6,7 +6,7 @@ import { describeWorkspaceActivity, type WorkspaceActivityKind } from '@/utils/w
 import type { WorkspaceActivityItem, WorkspaceFile } from '@/types/domain'
 import { buildActivityDisplayItems, resolveActivityFileName } from './workspace-activity'
 
-/** 服务端动态 kind 的闭合集合（迁移 0026，0088、0170、0171 扩充项目空间动态），前端必须逐一给出可读文案。 */
+/** 服务端动态 kind 的闭合集合（迁移 0026，0088、0170、0171、0195 扩充），前端必须逐一给出可读文案。 */
 const ALL_KINDS: WorkspaceActivityKind[] = [
   'member_added',
   'member_removed',
@@ -21,6 +21,7 @@ const ALL_KINDS: WorkspaceActivityKind[] = [
   'file_version_added',
   'workspace_restored',
   'brief_updated',
+  'auto_reply_changed',
   'project_task_created',
   'project_task_completed',
   'project_task_reassigned',
@@ -56,6 +57,19 @@ const files: WorkspaceFile[] = [
 ]
 
 describe('团队动态文案（design §2.9 / TW-08）', () => {
+  it('群助手自动回复（GC-S5）：加入时写明会回复，开关与换档分别说明', () => {
+    const joined = (safeMetadata: Record<string, unknown>) =>
+      describeWorkspaceActivity({ kind: 'agent_member_added', actorDisplayName: '林岚', subjectDisplayName: '群助手', safeMetadata })
+    expect(joined({ autoReplyMode: 'idle' })).toBe('群助手 加入了群组，没人回应的提问由它回复')
+    expect(joined({ autoReplyMode: 'now' })).toBe('群助手 加入了群组，提问由它回复')
+    expect(joined({})).toBe('林岚 添加了 Agent 群助手')
+    const changed = (mode: string, previousMode: string) =>
+      describeWorkspaceActivity({ kind: 'auto_reply_changed', actorDisplayName: '林岚', safeMetadata: { mode, previousMode } })
+    expect(changed('off', 'now')).toBe('林岚 关闭了群助手自动回复')
+    expect(changed('idle', 'off')).toBe('林岚 开启了群助手自动回复')
+    expect(changed('now', 'idle')).toBe('林岚 把群助手自动回复改为“立即”')
+  })
+
   it('全部 kind 都映射为非空且互不相同的描述', () => {
     const descriptions = ALL_KINDS.map(kind => describeWorkspaceActivity({ kind, actorDisplayName: '林岚' }))
 
@@ -205,10 +219,10 @@ describe('任务类动态文案', () => {
 })
 
 describe('团队动态 kind 集合与服务端契约一致', () => {
-  it('前端 kind 集合与最新迁移（0171）的 CHECK 约束逐一相等', () => {
+  it('前端 kind 集合与最新迁移（0195）的 CHECK 约束逐一相等', () => {
     // 判别性：任何一侧加了新 kind 而另一侧没跟上，这条用例都会红——避免只靠
     // 「两处联合类型长得一样」这种人工同步。
-    const sql = readFileSync(findMigration('0171_project_task_progress.sql'), 'utf8')
+    const sql = readFileSync(findMigration('0195_group_auto_reply.sql'), 'utf8')
     const check = sql.match(/workspace_activity_events_kind_check\s+check\s*\(kind\s+in\s*\(([\s\S]*?)\)\)/i)
     expect(check).not.toBeNull()
     const serverKinds = [...check![1]!.matchAll(/'([a-z_]+)'/g)].map(match => match[1]!).sort()

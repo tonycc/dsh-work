@@ -526,6 +526,7 @@ export type WorkspaceActivityKind =
   | 'workspace_archived'
   | 'workspace_restored'
   | 'brief_updated'
+  | 'auto_reply_changed'
   | 'project_task_created'
   | 'project_task_completed'
   | 'project_task_reassigned'
@@ -965,6 +966,40 @@ export interface GroupRecommendation {
   handedOffBy: { userId: string; userName: string } | null
 }
 
+/** 群助手自动回复的档位（GC-S5）：关闭、没人回应时、立即。 */
+export type GroupAutoReplyMode = 'off' | 'idle' | 'now'
+
+export interface GroupAutoReplySettings {
+  mode: GroupAutoReplyMode
+  /** “立即”档答不上时可请的同事。 */
+  helper: { userId: string; name: string } | null
+}
+
+/** 自动回复的依据：知识库文档或项目简报。 */
+export type AutoReplySource = { kind: 'knowledge'; knowledgeBaseId: string; documentId: string; title: string } | { kind: 'brief' }
+
+export interface TimelineAutoReply {
+  id: string
+  sources: AutoReplySource[]
+  /** 可以请来协助的同事，只有提问者能点。 */
+  helper: { userId: string; name: string } | null
+  /** 已经请过同事：全体可见。 */
+  asked: { askerName: string; helperName: string } | null
+}
+
+/** 输入区上方的提示，只有提问者自己看得到。 */
+export interface AutoReplyPrompt {
+  text: string
+  searching: boolean
+}
+
+export interface WorkspaceTimelinePage {
+  workspaceId: string
+  items: WorkspaceTimelineItem[]
+  nextCursor: string | null
+  autoReplyPrompt?: AutoReplyPrompt | null
+}
+
 /** 群聊里的引用（GC-S2）：回复的消息，或 Agent 所答的问题。原消息不可用时 text 为 null。 */
 export interface TimelineMessageQuote {
   messageId: string
@@ -993,6 +1028,8 @@ export type WorkspaceTimelineItem =
       userQuestion?: GroupQuestion
       /** GC-S4：这次执行推荐的 AI 同事，挂在最后一条回复上。 */
       recommendations?: GroupRecommendation[]
+      /** GC-S5：群助手的自动回复；其他消息没有。 */
+      autoReply?: TimelineAutoReply | null
     }
   | {
       kind: 'run'; id: string; at: string; sessionId: string; sessionTitle: string; runId: string

@@ -111,7 +111,7 @@ describe('NotificationCenter', () => {
     itemButton('中 @ 了你')!.click()
     await flushPromises()
     expect(workbenchApi.markNotificationRead).toHaveBeenCalledWith('n-mention')
-    expect(router.currentRoute.value.fullPath).toBe('/c/chats/group/ws-supply')
+    expect(router.currentRoute.value.fullPath).toBe('/c/chats/group/ws-supply?message=msg-1')
     expect(panel()).toBeNull()
     expect(wrapper.emitted('navigate')).toHaveLength(1)
     wrapper.unmount()
