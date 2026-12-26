@@ -252,7 +252,7 @@ function recommendation(value: unknown, written: string, inputs: AutoReplyInputs
   }
   if (!chosen.size) return null
   const agents = [...chosen.values()]
-  const text = withoutRefs(written, agents.map(agent => agent.ref))
+  const text = withoutRefs(written, [...agents.map(agent => agent.ref), ...inputs.sources.map(item => item.ref)])
   // 群外同事的名字全群可见（GC16）：只写这次推荐的；模型写了别的或漏写时，改用平台的说法。
   const outside = agents.filter(agent => !agent.inGroup)
   const leaked = inputs.agents.some(agent => !agent.inGroup && !chosen.has(agent.agentId) && mentions(text, agent.name, agents))
