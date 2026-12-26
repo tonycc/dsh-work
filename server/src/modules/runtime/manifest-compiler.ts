@@ -3,6 +3,7 @@ import { MODEL_KEY_PATTERN } from '../../domain/model-key.ts'
 import { MAX_SKILL_FILES, MAX_SKILL_BYTES } from '../../domain/skill-package-limits.ts'
 import { SKILL_ARTIFACT_REF_PATTERN } from '../../domain/skill-artifact-ref.ts'
 import { isBuiltinSkillReference } from '../../domain/builtin-skill-ref.ts'
+import { quotedMessageMaxChars } from '../../domain/conversation-context.ts'
 import { canonicalJson, sha256 } from './canonical-json.ts'
 import { isValidTimezone } from '../../domain/execution-time.ts'
 import { isSafeResumeWorkspacePath } from './resume-workspace-path.ts'
@@ -22,6 +23,7 @@ const ARTIFACT_REF_PATTERN = SKILL_ARTIFACT_REF_PATTERN
 const SKILL_FIELDS = new Set(['id', 'name', 'description', 'version', 'instructions', 'artifact_ref', 'instructions_sha256', 'dependencies', 'disable_model_invocation', 'files'])
 const SKILL_FILE_FIELDS = new Set(['path', 'content', 'sha256', 'size'])
 const HISTORY_FIELDS = new Set(['role', 'sender', 'sent_at', 'content'])
+const QUOTED_MESSAGE_FIELDS = new Set(['role', 'sender', 'sent_at', 'content', 'truncated'])
 const GROUP_CONTEXT_FIELDS = new Set(['name', 'asker', 'members', 'agents', 'self'])
 const PROJECT_BRIEF_FIELDS = new Set(['version_id', 'version_no', 'content', 'content_sha256', 'due_date'])
 
@@ -208,6 +210,16 @@ export function compileRuntimeManifest(input: RuntimeManifest): CompiledRuntimeM
     || (message.sender !== undefined && !isName(message.sender))
     || (message.sent_at !== undefined && !isUtcTimestamp(message.sent_at)))) {
     throw new TypeError('conversation_history sender or sent_at is invalid')
+  }
+  const quoted = input.input.quoted_message
+  if (quoted !== undefined) {
+    if (!input.group_context) throw new TypeError('quoted_message requires group_context')
+    if (!quoted || typeof quoted !== 'object' || ('unavailable' in quoted
+      ? quoted.unavailable !== true || Object.keys(quoted).length !== 1
+      : Object.keys(quoted).some(key => !QUOTED_MESSAGE_FIELDS.has(key))
+        || !['user', 'assistant'].includes(quoted.role) || !isName(quoted.sender) || !isUtcTimestamp(quoted.sent_at)
+        || !isName(quoted.content) || quoted.content.length > quotedMessageMaxChars
+        || (quoted.truncated !== undefined && quoted.truncated !== true))) throw new TypeError('quoted_message is invalid')
   }
   const summary = input.input.conversation_summary
   if (summary !== undefined) {

@@ -172,6 +172,8 @@ export class AttemptDispatcher {
     const groupContext = group ? await this.deps.projectTasks?.resolveGroupContext({
       workspaceId: input.workspaceId, askerUserId: group.askerUserId, agentVersionId: input.agentVersionId,
     }) : null
+    // 引用从本次执行的提问读取原文（GC-S2）：首次执行、本人重试与他人重试同一来源。
+    const quoted = group ? await this.deps.conversations.getRunQuotedMessage(run.id) : null
     const projectContext = thread ? thread.projectContext
       : group ? await this.deps.projectTasks?.resolveProjectContext(input.workspaceId) : null
     const attemptId = input.attemptId ?? `attempt-${randomUUID()}`
@@ -337,6 +339,7 @@ export class AttemptDispatcher {
         ...(originalMounts.length ? { original_mounts: originalMounts } : {}),
         ...(input.history?.length ? { conversation_history: input.history } : {}),
         ...(input.history?.length && input.conversationSummary ? { conversation_summary: input.conversationSummary } : {}),
+        ...(quoted ? { quoted_message: quoted } : {}),
       },
       budget,
       limits,

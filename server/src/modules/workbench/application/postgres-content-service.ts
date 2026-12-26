@@ -1456,7 +1456,7 @@ export class PostgresContentService {
     return this.runtimeInputs.prepareRuntimeFiles(input)
   }
 
-  listCarriedSessionFileIds(input: { sessionId: string; userId: string }): Promise<string[]> {
+  listCarriedSessionFileIds(input: { sessionId: string; userId: string; ownUploadsOnly?: boolean }): Promise<string[]> {
     return this.runtimeInputs.listCarriedSessionFileIds(input)
   }
 

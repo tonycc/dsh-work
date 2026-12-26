@@ -18,7 +18,7 @@ import { PostgresTaskRepository, TaskContractConflictError } from '../task/postg
 import { TaskBudgetExceededError } from '../task/task-budget-types.ts'
 import { RequestError, accessDenied, notFound, stateConflict } from '../../domain/request-errors.ts'
 import { backgroundLaneMaxConcurrent, backgroundPurposes, isBackgroundLanePurpose, isBackgroundPurpose, type BackgroundLanePurpose } from '../../domain/background-lanes.ts'
-import { recordAutomationOutcomeNotification } from '../notification/user-notification-writer.ts'
+import { lockWorkspaceForRunNotification, recordAgentRunNotification, recordAutomationOutcomeNotification } from '../notification/user-notification-writer.ts'
 import { notifyRunEvent } from './run-event-notifier.ts'
 
 interface RunRow {
@@ -189,10 +189,11 @@ export class PostgresRunRepository implements RunRepository {
       }
       const [created] = await transaction<RunRow[]>`
         insert into runs (
-          id, tenant_id, task_id, session_id, requested_by, idempotency_key, status, client_terminal
+          id, tenant_id, task_id, session_id, requested_by, idempotency_key, status, client_terminal, original_asker_id
         ) values (
           ${runId}, ${input.tenantId}, ${task.id}, ${input.sessionId}, ${input.requestedBy}, ${input.idempotencyKey}, 'queued',
-          ${input.clientTerminal ?? 'none'}
+          ${input.clientTerminal ?? 'none'},
+          ${input.originalAskerId && input.originalAskerId !== input.requestedBy ? input.originalAskerId : null}
         )
         on conflict do nothing
         returning id, tenant_id as "tenantId", task_id as "taskId", session_id as "sessionId", requested_by as "requestedBy",
@@ -438,6 +439,7 @@ export class PostgresRunRepository implements RunRepository {
 
   async transitionRun(tenantId: string, runId: string, to: RunState): Promise<RunRecord> {
     const result = await this.database.begin(async (transaction) => {
+      if (to === 'succeeded' || to === 'failed' || to === 'waiting') await lockWorkspaceForRunNotification(transaction, runId)
       const [current] = await transaction<RunRow[]>`
         select id, tenant_id as "tenantId", task_id as "taskId", session_id as "sessionId", requested_by as "requestedBy",
                idempotency_key as "idempotencyKey", status, current_attempt_id as "currentAttemptId",
@@ -457,6 +459,10 @@ export class PostgresRunRepository implements RunRepository {
       if (!updated) throw new Error(`Run 状态更新失败：${runId}`)
       // 站内通知 NC-S3：定时任务的执行失败通知所有者，与失败状态同一事务；不是定时任务的 Run 无操作。
       if (to === 'failed') await recordAutomationOutcomeNotification(transaction, { runId }, 'failed')
+      // 群聊讨论的执行结果通知提问的人（GC-S2），其他执行无操作。员工已请求停止、收尾时落为失败的不通知。
+      if (to === 'succeeded') await recordAgentRunNotification(transaction, runId, { kind: 'agent_replied' })
+      else if (to === 'failed' && current.status !== 'cancel_requested') await recordAgentRunNotification(transaction, runId, { kind: 'agent_run_failed' })
+      else if (to === 'waiting') await recordAgentRunNotification(transaction, runId, { kind: 'agent_waiting', waitKey: current.currentAttemptId ?? runId })
       return { record: mapRun(updated), changed: true }
     })
     if (result.changed) notifyRunEvent(runId)
@@ -626,6 +632,7 @@ export class PostgresRunRepository implements RunRepository {
     to: 'failed' | 'cancelled',
   ): Promise<boolean> {
     const converged = await this.database.begin(async (transaction) => {
+      if (to === 'failed') await lockWorkspaceForRunNotification(transaction, runId)
       const updated = await transaction`
         update runs set status = ${to}, updated_at = now()
          where tenant_id = ${tenantId} and id = ${runId}
@@ -635,6 +642,7 @@ export class PostgresRunRepository implements RunRepository {
       // 之后进程退出也不会丢；随后的执行记录收敛（markAdmission）只会合并到这一条。
       if (updated.count > 0 && to === 'failed') {
         await recordAutomationOutcomeNotification(transaction, { runId }, 'interrupted')
+        await recordAgentRunNotification(transaction, runId, { kind: 'agent_run_failed' })
       }
       return updated.count > 0
     })
@@ -968,6 +976,7 @@ export class PostgresRunRepository implements RunRepository {
            where tenant_id = ${tenantId} and id = ${row.runId}
         `
         await recordAutomationOutcomeNotification(transaction, { runId: row.runId }, 'failed')
+        if (row.runStatus !== 'cancel_requested') await recordAgentRunNotification(transaction, row.runId, { kind: 'agent_run_failed' })
         await transaction`
           insert into run_events (
             id, tenant_id, run_id, attempt_id, sequence, event_type,
@@ -983,20 +992,24 @@ export class PostgresRunRepository implements RunRepository {
       }
 
       // Attempt 与 Run 的终态分两次写入；在两次之间中断时 Run 会一直停在运行中，按 Attempt 的结果补上。
-      const settled = await transaction<Array<RestartRecoveryResult['settled'][number] & { errorCode: string | null; elapsedMs: number | null; recent: boolean }>>`
+      const settled = await transaction<Array<RestartRecoveryResult['settled'][number] & { errorCode: string | null; elapsedMs: number | null; recent: boolean; stopping: boolean }>>`
         update runs r set status = a.status, updated_at = now()
-          from run_attempts a
+          from run_attempts a, runs prior
          where r.tenant_id = ${tenantId} and a.tenant_id = r.tenant_id and a.id = r.current_attempt_id
+           and prior.tenant_id = r.tenant_id and prior.id = r.id
            and a.runtime_id = ${runtimeId}
            and a.status in ('succeeded', 'failed', 'cancelled')
            and r.status in ('queued', 'running', 'waiting', 'cancel_requested')
         returning r.id as "runId", a.id as "attemptId", a.status, a.error_code as "errorCode",
                   round(extract(epoch from a.ended_at - coalesce(a.started_at, a.created_at)) * 1000)::float8 as "elapsedMs",
-                  coalesce(a.ended_at >= now() - interval '1 day', false) as recent
+                  coalesce(a.ended_at >= now() - interval '1 day', false) as recent,
+                  prior.status = 'cancel_requested' as stopping
       `
       for (const row of settled) {
-        // 很久以前留下的只补状态，不再打扰所有者。
+        // 很久以前留下的只补状态，不再打扰所有者与提问的人。
         if (row.status === 'failed' && row.recent) await recordAutomationOutcomeNotification(transaction, { runId: row.runId }, 'failed')
+        if (row.status === 'succeeded' && row.recent) await recordAgentRunNotification(transaction, row.runId, { kind: 'agent_replied' })
+        if (row.status === 'failed' && row.recent && !row.stopping) await recordAgentRunNotification(transaction, row.runId, { kind: 'agent_run_failed' })
         // 运行中得出的终态先写事件；启动前失败等则先写状态，可能还没有终态事件，页面会一直等它。
         await transaction`
           insert into run_events (
@@ -1040,14 +1053,17 @@ export class PostgresRunRepository implements RunRepository {
       // 员工对话的 Attempt 在进程内准备（含返回 202 后的后台知识检索，审核报告 2.4.4）；进程中断时
       // Run 会停在“无 Attempt 的 queued”，重启后没有谁再派发它，收敛为失败。自动任务与主动任务
       // 由各自的受理记录收敛，这里只处理会话来源的 Run。
-      const undispatched = await transaction<{ id: string }[]>`
+      const undispatched = await transaction<{ id: string; recent: boolean }[]>`
         update runs r set status = 'failed', updated_at = now()
           from tasks t
          where r.tenant_id = ${tenantId} and t.tenant_id = r.tenant_id and t.id = r.task_id
            and t.source_type = 'session' and r.session_id is not null
            and r.status = 'queued' and r.current_attempt_id is null
-        returning r.id
+        returning r.id, r.created_at >= now() - interval '1 day' as recent
       `
+      for (const row of undispatched) {
+        if (row.recent) await recordAgentRunNotification(transaction, row.id, { kind: 'agent_run_failed' })
+      }
       return {
         failed,
         settled: settled.map(({ runId, attemptId, status }) => ({ runId, attemptId, status })),

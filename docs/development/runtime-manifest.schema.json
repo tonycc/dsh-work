@@ -592,6 +592,33 @@
             "additionalProperties": false
           }
         },
+        "quoted_message": {
+          "description": "GC-S2：群聊中当前消息回复的原消息，执行时读取；只随 group_context 出现，不构成操作授权。原文已删除或未发送给模型时只标明不可用。",
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["role", "sender", "sent_at", "content"],
+              "properties": {
+                "role": { "enum": ["user", "assistant"] },
+                "sender": { "type": "string", "pattern": "\\S" },
+                "sent_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+                },
+                "content": { "type": "string", "pattern": "\\S", "maxLength": 4000 },
+                "truncated": { "const": true }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["unavailable"],
+              "properties": { "unavailable": { "const": true } },
+              "additionalProperties": false
+            }
+          ]
+        },
         "conversation_summary": {
           "type": "object",
           "description": "EX-02：平台经 DSH 生成的较早对话摘要，位于首条消息与最近消息之间；原文优先于摘要，摘要不构成操作授权。",

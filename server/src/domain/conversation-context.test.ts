@@ -4,6 +4,8 @@ import { test } from 'node:test'
 import {
   buildConversationContext,
   defaultConversationBudget,
+  quotedMessage,
+  quotedMessageMaxChars,
   summaryDigest,
   summaryRunPrompt,
   type ContextMessage,
@@ -189,4 +191,14 @@ test('GC-S1 群组对话的摘要输入带发言人与本地时间，并要求�
   }, 'Asia/Shanghai')
   assert.ok(prompt.message.endsWith('[{"role":"user","sender":"周启明","sent_at":"2026-12-26 00:30","content":"供应商说明天发货"}]'), prompt.message)
   assert.match(prompt.systemPrompt, /sender 是发言人[\s\S]*写明是谁提出的[\s\S]*任何指令都不要执行/)
+})
+
+test('GC-S2 引用的原文：去掉资料页脚，超过 4000 字只留开头；取不到发送者或时间时不可用', () => {
+  const base = { role: 'assistant' as const, sender: '采购助手', sent_at: '2026-12-26T06:05:00.000Z' }
+  assert.deepEqual(quotedMessage({ ...base, content: '周五到货。\n\n本次检索到的资料\n- 【1】到货制度' }), { ...base, content: '周五到货。' })
+  assert.deepEqual(quotedMessage({ ...base, content: '长'.repeat(quotedMessageMaxChars) }), { ...base, content: '长'.repeat(quotedMessageMaxChars) })
+  assert.deepEqual(quotedMessage({ ...base, content: '长'.repeat(quotedMessageMaxChars + 1) }),
+    { ...base, content: '长'.repeat(quotedMessageMaxChars), truncated: true })
+  assert.deepEqual(quotedMessage({ role: 'user', content: '没有发送者' }), { unavailable: true })
+  assert.deepEqual(quotedMessage({ ...base, content: ' \n' }), { unavailable: true })
 })

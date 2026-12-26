@@ -50,6 +50,28 @@ export interface HistoryMessage {
   content: string
 }
 
+/** 引用的原文最多交给模型这么多字（GC-S2）。 */
+export const quotedMessageMaxChars = 4_000
+
+/** 当前消息回复的原消息（GC-S2），在执行时读取；原文已删除或未发送给模型时只说明不可用。 */
+export type QuotedMessage =
+  | { role: 'user' | 'assistant'; sender: string; sent_at: string; content: string; truncated?: true }
+  | { unavailable: true }
+
+/** 从原消息生成引用：去掉平台追加的资料页脚，超长时只留开头。取不到发送者、时间或正文时按不可用处理。 */
+export function quotedMessage(message: HistoryMessage): QuotedMessage {
+  const stripped = message.role === 'assistant' ? stripCitationFooters(message.content) : message.content
+  const content = (stripped.trim() ? stripped : message.content).trim()
+  if (!content || !message.sender || !message.sent_at) return { unavailable: true }
+  return {
+    role: message.role,
+    sender: message.sender,
+    sent_at: message.sent_at,
+    content: content.slice(0, quotedMessageMaxChars),
+    ...(content.length > quotedMessageMaxChars ? { truncated: true as const } : {}),
+  }
+}
+
 export interface ContextMessage extends HistoryMessage {
   id: string
   /** Database timestamp as an ISO string with microseconds; ordering key with `id`. */
@@ -129,6 +151,15 @@ export function renderHistory(messages: readonly HistoryMessage[], timezone?: st
   return JSON.stringify(messages.map(message => message.sent_at && timezone
     ? historyMessage({ ...message, sent_at: formatMessageTime(message.sent_at, timezone) })
     : message))
+}
+
+/** 引用的消息写进提示词的形式；时间与历史消息一样换算为执行时区。 */
+export function renderQuotedMessage(quoted: Exclude<QuotedMessage, { unavailable: true }>, timezone?: string): string {
+  return JSON.stringify({
+    sender: quoted.sender,
+    sent_at: timezone ? formatMessageTime(quoted.sent_at, timezone) : quoted.sent_at,
+    content: quoted.content,
+  })
 }
 
 /**

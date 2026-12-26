@@ -76,6 +76,11 @@ export interface CreateRunInput {
    * 不传按 `none`（定时任务、主动任务、按计划自动执行的项目任务与系统运行）。
    */
   clientTerminal?: RunClientTerminal
+  /**
+   * 原提问者（GC-S2）：由别人代为发起时（如他人重试）传入，与发起人相同则不记。只用于通知接收人与
+   * 发问人名称，不参与授权。
+   */
+  originalAskerId?: string
 }
 
 export interface CreateAttemptInput {

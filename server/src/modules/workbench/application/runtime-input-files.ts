@@ -265,8 +265,13 @@ export class RuntimeInputFiles {
    * 追问仍能就同一文件作答；那一轮本身是延续来的也照样沿用，因此会一直延续到用户发送新文件为止。
    * 只取上传到本会话的附件；成果版本经“继续修改”显式引用，不隐式延续；他人在共享会话中发送的
    * 附件不带入。本轮选择了文件时调用方不调用本方法，避免“这个文件”指代不清。
+   *
+   * `ownUploadsOnly`（群聊讨论，GC-S2）：回复 Agent 时可以带上其他成员上传的附件，这里只沿用本人上传的，
+   * 并跳过只含他人附件的执行，否则下次 @Agent 会不知不觉带上别人的文件。回复可以跨讨论，因此本人上传到
+   * 同一群其他讨论的附件也沿用。
    */
-  async listCarriedSessionFileIds(input: { sessionId: string; userId: string }): Promise<string[]> {
+  async listCarriedSessionFileIds(input: { sessionId: string; userId: string; ownUploadsOnly?: boolean }): Promise<string[]> {
+    const ownUploadsOnly = input.ownUploadsOnly === true
     const rows = await this.database<{ fileId: string }[]>`
       with latest as (
         select r.id from runs r
@@ -275,7 +280,17 @@ export class RuntimeInputFiles {
            and r.removed_at is null
            and exists (
              select 1 from run_input_files any_input
+               join file_objects input_file on input_file.tenant_id = any_input.tenant_id and input_file.id = any_input.file_id
               where any_input.tenant_id = r.tenant_id and any_input.run_id = r.id
+                and (
+                  not ${ownUploadsOnly}::boolean
+                  or input_file.session_id is null
+                  or input_file.uploaded_by = ${input.userId}
+                  or exists (
+                    select 1 from artifact_versions input_version
+                     where input_version.tenant_id = input_file.tenant_id and input_version.file_object_id = input_file.id
+                  )
+                )
            )
          order by r.created_at desc, r.id desc
          limit 1
@@ -284,7 +299,10 @@ export class RuntimeInputFiles {
         from latest
         join run_input_files rif on rif.tenant_id = ${tenantId} and rif.run_id = latest.id
         join file_objects f on f.tenant_id = rif.tenant_id and f.id = rif.file_id
-       where f.session_id = ${input.sessionId} and f.removed_at is null
+       where f.removed_at is null
+         and case when ${ownUploadsOnly}::boolean
+               then f.session_id is not null and f.uploaded_by = ${input.userId}
+               else f.session_id = ${input.sessionId} end
          and not exists (
            select 1 from artifact_versions av
             where av.tenant_id = f.tenant_id and av.file_object_id = f.id

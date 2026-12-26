@@ -7,6 +7,7 @@ function input(overrides: {
   url: unknown
   message?: string
   history?: Array<{ role: 'user' | 'assistant'; content: string }>
+  quoted?: { role: 'user' | 'assistant'; sender: string; sent_at: string; content: string } | { unavailable: true }
   summary?: string
   search?: string[]
   allowedSoFar?: number
@@ -19,6 +20,7 @@ function input(overrides: {
       input: {
         message: overrides.message ?? '',
         conversation_history: overrides.history,
+        ...(overrides.quoted ? { quoted_message: overrides.quoted } : {}),
         ...(overrides.summary ? { conversation_summary: { content: overrides.summary, covered_message_count: 3, sha256: 'x'.repeat(64) } } : {}),
         file_mounts: [],
       },
@@ -44,6 +46,12 @@ describe('web_fetch server check (web fetch plan 6.2)', () => {
     ]
     assert.equal((await checkWebFetch(input({ url: 'https://docs.example.com/guide', history }))).allowed, true)
     assert.equal((await checkWebFetch(input({ url: 'https://agent-suggested.example.com/page', history }))).allowed, false)
+    // 引用的员工消息算来源，引用的 Agent 回复不算（GC-S2）。
+    const url = 'https://quoted.example.com/page'
+    const quoted = { sender: '周启明', sent_at: '2026-12-26T06:05:00.000Z', content: `看 ${url}` }
+    assert.equal((await checkWebFetch(input({ url, quoted: { role: 'user', ...quoted } }))).allowed, true)
+    assert.equal((await checkWebFetch(input({ url, quoted: { role: 'assistant', ...quoted } }))).allowed, false)
+    assert.equal((await checkWebFetch(input({ url, quoted: { unavailable: true } }))).allowed, false)
     // 搜索结果只认结构化条目的网址。
     assert.equal((await checkWebFetch(input({ url: 'https://news.example.net/item/9', search: ['https://news.example.net/item/9'] }))).allowed, true)
   })

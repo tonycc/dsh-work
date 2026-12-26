@@ -133,10 +133,12 @@ export function urlsInText(text: string): string[] {
   return urls
 }
 
-/** 员工本轮消息与近期历史中员工的消息（对话摘要由模型生成，不算来源），加上本 Attempt 的搜索结果网址。 */
+/** 员工本轮消息、它引用的员工消息与近期历史中员工的消息（对话摘要由模型生成，不算来源），加上本 Attempt 的搜索结果网址。 */
 function allowedSources(input: WebFetchCheckInput): Set<string> {
+  const quoted = input.manifest.input.quoted_message
   const texts = [
     input.manifest.input.message,
+    ...(quoted && !('unavailable' in quoted) && quoted.role === 'user' ? [quoted.content] : []),
     ...(input.manifest.input.conversation_history ?? []).filter(item => item.role === 'user').map(item => item.content),
   ]
   const sources = new Set<string>()

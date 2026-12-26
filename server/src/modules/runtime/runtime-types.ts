@@ -1,4 +1,4 @@
-import type { HistoryMessage } from '../../domain/conversation-context.ts'
+import type { HistoryMessage, QuotedMessage } from '../../domain/conversation-context.ts'
 import type { SkillTestScenario } from '../../domain/skill-test-scenario.ts'
 
 export type RuntimeRunStatus =
@@ -196,6 +196,8 @@ export interface RuntimeManifest {
     conversation_history?: HistoryMessage[]
     /** EX-02: DSH-generated summary of the conversation between the first message and the recent history. */
     conversation_summary?: { content: string; covered_message_count: number; sha256: string }
+    /** GC-S2：群聊中当前消息回复的原消息，执行时读取；原文已删除或未发送给模型时只标明不可用。 */
+    quoted_message?: QuotedMessage
     file_mounts: FileMount[]
     /**
      * 执行隔离 2b-4：装配 bash 时，输入文件的原始字节另挂在 input/original/。Manifest 只带引用与摘要，
