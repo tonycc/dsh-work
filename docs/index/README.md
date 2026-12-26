@@ -23,7 +23,7 @@
 | 已实现（迁移 0182）：员工端流式语音输入（云端 ASR，音频不经数据防护、结束自动发送、总开关默认开启） | [语音输入方案](../design/voice-input-plan.md)、[开发计划](../design/voice-input-dev-plan.md)、[交互原型](../design/voice-input-prototype.html) |
 | 方案已确认（FP-1～FP-5），FP-S0、FP-S1a 已实现，FP-S1b 已实现，FP-S2 不做，FP-S3（扫描件识别）已实现：上传附件统一到容器解析（修复中文 PDF 读不对、大表格取样、长文档截取） | [附件解析方案](../design/attachment-parsing-plan.md) |
 | 已实现（TP-1～TP-6，迁移 0191）：定时任务因权限不足等原因连续 3 次无法执行时自动暂停并通知 | [定时任务自动暂停方案](../design/automation-auto-pause-plan.md) |
-| 尚未开发，GC14～GC18、GC26～GC28 待确认：群聊中员工与 Agent 协作（听懂上下文、回复引用、群里提问、群助手自动回复） | [群聊协作方案](../design/group-agent-collaboration-plan.md)、[交互原型](../design/group-agent-collaboration-prototype.html) |
+| 已确认、尚未开发：群聊中员工与 Agent 协作（听懂上下文、回复引用、群里提问、群助手自动回复） | [群聊协作方案](../design/group-agent-collaboration-plan.md)、[交互原型](../design/group-agent-collaboration-prototype.html) |
 | 独立账号登录 | [独立登录](../release/local-authentication.md) |
 | 安装、验证与升级执行内核 | [DSH Runtime](../release/dsh-runtime-delivery.md) |
 | 发布、首次安装、升级、备份、恢复及地址变更 | [Mac mini 部署手册](../release/mac-mini-deployment-runbook.md) |

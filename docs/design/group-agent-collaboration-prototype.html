@@ -571,8 +571,8 @@ function add(chatId, item) {
 }
 
 /* ---------- 群助手自动回复 ----------
-   没人回应时：提问没 @ 任何人，一段时间内没有同事说话才回；原型把 5 分钟缩短为 5 秒。
-   群助手刚回复过，原提问者紧接着追问时不再等 5 分钟。
+   没人回应时：提问没 @ 任何人，一段时间内没有同事说话才回；等待时间在管理端“平台配置”中设置，默认 5 分钟，原型缩短为 5 秒。
+   群助手刚回复过，原提问者紧接着追问时不再等这么久。
    立即：等提问者停顿 2 秒，把连着发的几条合成一个问题；停顿结束后只对提问者显示“正在查找解答”。
    两档都由群助手判断要不要回：闲聊不出声；没有把握时，前者不出声，后者 @ 兜底同事。
    自动回复只看不改：新建、修改任务都要有人 @ 它。 */
@@ -639,8 +639,8 @@ const plans = {
   price: { text: '新建了 3 个任务，1 月 10 日前完成。', tasks: [['整理竞品近三个月的价格', 'price'], ['测算三档售价的毛利', 'price'], ['确定新品售价', 'lin']] },
   review: { text: '新建了 3 个任务，周五前完成。', tasks: [['汇总 12 月经营数据', 'helper'], ['补上库存部分', 'zhou'], ['确认复盘结论', 'wang']] },
 }
-/* 群里有这个 Agent 就在群里交给它；没有就请提问者去单聊，不拉它进群，正文也不写它的名字 */
-const refer = (chatId, bot, what) => chats[chatId].bots.includes(bot) ? { text: `${people[bot].name}能查${what}。`, hand: bot } : { text: `群里的 Agent 查不了${what}。`, meet: bot }
+/* 群里有这个 Agent 就在群里交给它；没有就请提问者去单聊，不拉它进群 */
+const refer = (chatId, bot, what) => chats[chatId].bots.includes(bot) ? { text: `${people[bot].name}能查${what}。`, hand: bot } : { text: `群里的 Agent 查不了${what}，可以问${people[bot].name}。`, meet: bot }
 /* 单聊里没有群聊历史：把提问者前面说的情况和问题合成一句完整的话 */
 function complete(text, burst = []) {
   const told = burst.map(item => item.text.replace(/[。，,.]$/, '')).filter(line => line !== text && line.length > 5)
@@ -648,7 +648,7 @@ function complete(text, burst = []) {
 }
 function assist(chatId, text, burst) {
   if (planning.test(text)) return { text: '可以。点“拆解项目”或 @我，我再按项目简报新建任务。', offer: true }
-  if (/年假|工资|社保|考勤|报销/.test(text)) return { text: '这个要查你的个人信息，不适合在群里回答。', meet: 'hr', prompt: complete(text, burst) }
+  if (/年假|工资|社保|考勤|报销/.test(text)) return { text: '这个要查你的个人信息，不适合在群里回答，可以问人事助手。', meet: 'hr', prompt: complete(text, burst) }
   if (chatId === 'it') {
     if (/VPN|证书/i.test(text)) return { text: '在“自助服务”里点“更新证书”，再重启 VPN 客户端，约 1 分钟。', source: 'VPN 使用手册' }
     if (/邮箱|密码|账号|登录/.test(text)) return { text: '在登录页点“忘记密码”，用手机验证码重置。连续输错 5 次会锁定 15 分钟。', source: '账号与密码说明' }
