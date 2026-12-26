@@ -1,6 +1,6 @@
 # 群聊中员工与 Agent 协作方案
 
-状态：2026-12-26 用户确认；GC-S1～S4 已实现（迁移 0192～0194），GC-S5 尚未开发。原型：[group-agent-collaboration-prototype.html](group-agent-collaboration-prototype.html)。
+状态：2026-12-26 用户确认；GC-S1～S5 已实现（迁移 0192～0195）；GC-S5 上线前还须用真实 DSH 跑一遍第 11 节的样本。原型：[group-agent-collaboration-prototype.html](group-agent-collaboration-prototype.html)。
 
 ## 1. 目标
 
@@ -47,7 +47,7 @@
 | GC8 | “没人回应时”：提问没 @ 任何人、期间没有其他同事说话才回；只有一位员工的群不触发 |
 | GC9 | “立即”：等提问者停顿 5 秒，把连发的几条合成一个问题。答不上时回复“知识库中没有查到这个问题。”，下面给提问者一个按钮“请 周宁 协助”，点了才 @ 对方。协助同事默认创建人，可改 |
 | GC10 | 自动回复的发起人记为提问者。“交给它”由能使用该 Agent 的成员点，点击人是这次执行的发起人，权限按点击人算 |
-| GC11 | 老群保持关闭，由创建人打开。建群时开关打开的，系统记录写“群助手 加入了群组，没人回应的提问由它回复”；关闭的只写“群助手 加入了群组”。开关和切换档位也留系统记录。写明自动回复的这条单独显示，不与“创建群组”“添加成员”合并成一行 |
+| GC11 | 老群保持关闭，由创建人打开。建群时开关打开的，系统记录写“群助手 加入了群组，没人回应的提问由它回复”；关闭的不写自动回复，与其他“添加了 Agent”一样记录和合并。开关和切换档位也留系统记录。写明自动回复的那条单独显示，不与“创建群组”“添加成员”合并成一行 |
 | GC12 | 只有创建人能改自动回复，其他成员只读可见 |
 | GC13 | 群里先能用企业知识库，再上线自动回复，两档一起开放 |
 | GC20 | 涉及个人信息（如年假、工资）不在群里回答，推荐提问者去单聊；对应的 Agent 就在群里时也一样 |
@@ -242,11 +242,11 @@
 | `POST /sessions/:id/messages`、`/runs` | 增加 `replyToMessageId` |
 | `POST /workspaces/:id/agent-questions/:questionId/answer` | 新增，回答提问；已被别人回答时返回那份回答 |
 | `POST /workspaces/:id/agent-recommendations/:id/handoff` | 新增，“交给它” |
-| `PUT /workspaces/:id/auto-reply` | 新增，只限创建人 |
+| `GET`、`PUT /workspaces/:id/auto-reply` | 新增；全体成员可看，只限创建人修改 |
 | `POST /workspaces` | 增加自动回复开关，省略时为开启 |
 | `POST /workspaces/:id/auto-replies/:id/ask-helper` | 新增，“请协助”，只限提问者 |
 | `GET`、`POST /workspaces/:id/knowledge-bases`，`DELETE …/:knowledgeBaseId` | 新增，返回是否暂停；添加成员前可查会暂停哪些。逐个添加和移除，不整表替换，避免误删自己看不到的 |
-| `GET /workspaces/:id/timeline` | 增加引用、附件 ID、提问卡、推荐与来源；推荐按查看者的使用权限过滤，`suggestedPrompt` 只返回给提问者；“立即”档向提问者返回提示行的状态 |
+| `GET /workspaces/:id/timeline` | 增加引用、附件 ID、提问卡、推荐与来源；推荐按查看者的使用权限过滤，`suggestedPrompt` 只返回给提问者；“立即”档向提问者返回提示行的文字与是否仍在查找 |
 | `GET /workspaces/:id/session-events` | 增加自动回复状态变化，只推给提问者 |
 
 现在的推送只看会话和执行的变化，写入回复时会立即推送；判为不出声或失败时没有任何写入，靠新增的状态变化更新提示行。
