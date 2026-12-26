@@ -26,6 +26,7 @@ import { registerIdentityAdministrationRoutes } from './http/admin/identity-rout
 import { Router, envelope, httpResult } from './http/router.ts'
 import { registerConversationRoutes } from './http/workbench/conversation-routes.ts'
 import { registerContentRoutes } from './http/workbench/content-routes.ts'
+import { registerGroupAutoReplyRoutes } from './http/workbench/group-auto-reply-routes.ts'
 import { registerWorkspaceLifecycleRoutes } from './http/workbench/workspace-lifecycle-routes.ts'
 import { registerWorkspaceActivityRoutes } from './http/workbench/workspace-activity-routes.ts'
 import { registerWorkspaceUsageRoutes } from './http/workbench/workspace-usage-routes.ts'
@@ -105,6 +106,8 @@ import {
 import { PostgresContentService } from './modules/workbench/application/postgres-content-service.ts'
 import { createTextExtractor } from './modules/workbench/application/extraction-container.ts'
 import { PostgresWorkspaceMemberService } from './modules/workbench/application/postgres-workspace-member-service.ts'
+import { PostgresAutoReplySettingsService } from './modules/workbench/application/postgres-auto-reply-settings-service.ts'
+import { PostgresGroupAutoReplyService } from './modules/workbench/application/postgres-group-auto-reply-service.ts'
 import { PostgresWorkspaceLifecycleService } from './modules/workbench/application/postgres-workspace-lifecycle-service.ts'
 import { PostgresWorkspaceAgentMemberService } from './modules/workbench/application/postgres-workspace-agent-member-service.ts'
 import { PostgresProjectService } from './modules/workbench/application/postgres-project-service.ts'
@@ -747,6 +750,7 @@ async function start() {
   conversations.setMcpSkipReader(mcpUserConnections)
   // AG-03：仓库先建，orchestration 的执行前复核用它反查任务状态（暂停/停用兜底）。
   const automationRepository = new PostgresAutomationRepository(database)
+  const autoReplies = new PostgresGroupAutoReplyService(database, { idleWaitMinutes: () => platformSettings.get('auto_reply.idle_wait_minutes') })
   const orchestration = runtimePorts.provide('orchestration', new RunOrchestrationService(
     runs,
     conversations,
@@ -762,6 +766,7 @@ async function start() {
       agentMembers: workspaceAgentMembers,
       agentQuestions,
       agentRecommendations,
+      autoReplies,
       automationMaxConcurrent: () => platformSettings.get('automation.max_concurrent'),
       automationStatusLookup: runId => automationRepository.automationStatusForRun(runId),
       // 领取后、恢复前与每次工具调用时复核 MCP 连接仍有效。
@@ -863,6 +868,7 @@ async function start() {
     database, automationRepository, automationService, defaultAutomationConfig, agentRoutineService, projects,
   )
   await automationSweep.start()
+  orchestration.startAutoReplies()
   registerAutomationRoutes(router, automationService)
   registerAgentRoutineRoutes(router, agentRoutineService)
   registerAgentRoutineRecipientRoutes(router, agentRoutineService)
@@ -870,10 +876,11 @@ async function start() {
   registerTaskOperationAdminRoutes(router, tasks, authorization)
   registerPersistentApprovalRoutes(router, persistentWait, authorization)
   registerAdminExperienceIterationRoutes(router, controlledMemory, authorization)
-  registerConversationRoutes(router, conversations, orchestration, runs, agents, authorization, operations, skills, workspaceAgentMembers)
+  registerConversationRoutes(router, conversations, orchestration, runs, agents, authorization, operations, skills, workspaceAgentMembers, autoReplies)
   registerContentRoutes(router, content, authorization, workspaceAgentMembers)
   registerWorkspaceMemberRoutes(router, workspaceMembers, authorization)
   registerWorkspaceLifecycleRoutes(router, workspaceLifecycle, authorization)
+  registerGroupAutoReplyRoutes(router, new PostgresAutoReplySettingsService(database, () => orchestration.wakeAutoReplies()), autoReplies, authorization)
   registerWorkspaceActivityRoutes(router, workspaceActivity, authorization)
   registerDingTalkBindingRoutes(router, new PostgresDingTalkSelfBindingService(database, dingtalkSettings))
   registerMcpConnectionRoutes(router, mcpUserConnections, mcpAuthorizations)
@@ -928,7 +935,7 @@ async function start() {
   purgeNotifications()
   notificationRetentionSweep = setInterval(purgeNotifications, 24 * 60 * 60 * 1000)
   notificationRetentionSweep.unref()
-  registerWorkspaceTimelineRoutes(router, new PostgresWorkspaceTimelineService(database, new PostgresWorkspaceService(database), agentQuestions, agentRecommendations), authorization)
+  registerWorkspaceTimelineRoutes(router, new PostgresWorkspaceTimelineService(database, new PostgresWorkspaceService(database), agentQuestions, agentRecommendations, autoReplies), authorization)
   registerWorkspaceUsageRoutes(router, workspaceUsage, authorization)
   registerWorkspaceAgentMemberRoutes(router, workspaceAgentMembers, authorization)
   registerProjectRoutes(router, projects, authorization)

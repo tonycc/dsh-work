@@ -821,9 +821,10 @@
         "agent-release-trial",
         "automation",
         "agent-routine",
-        "session-summary"
+        "session-summary",
+        "group-auto-reply"
       ],
-      "description": "管理侧 purpose（admin-* 与 agent-release-trial）的运行不绑定员工 Workspace/Agent；automation 是员工拥有的自动任务，agent-routine 是 Agent Principal 拥有的主动任务，二者均要求 workspace_id 与 agent_version_id；session-summary 是平台为长对话生成摘要的系统运行，不绑定 Agent、不带工具，必须带 summary_target。"
+      "description": "管理侧 purpose（admin-* 与 agent-release-trial）的运行不绑定员工 Workspace/Agent；automation 是员工拥有的自动任务，agent-routine 是 Agent Principal 拥有的主动任务，二者均要求 workspace_id 与 agent_version_id；session-summary 是平台为长对话生成摘要的系统运行，不绑定 Agent、不带工具，必须带 summary_target；group-auto-reply 是群助手自动回复的系统运行，绑定 workspace_id 与群助手的 agent_version_id，不绑定 Session、不带工具和 Skill。"
     },
     "summary_target": {
       "type": "object",
@@ -1127,6 +1128,36 @@
   },
   "additionalProperties": false,
   "allOf": [
+    {
+      "if": {
+        "required": [
+          "purpose"
+        ],
+        "properties": {
+          "purpose": {
+            "const": "group-auto-reply"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "session_id": {
+            "type": "null"
+          },
+          "agent_version_id": {
+            "type": "string"
+          },
+          "tools": {
+            "type": "array",
+            "maxItems": 0
+          },
+          "skills": {
+            "type": "array",
+            "maxItems": 0
+          }
+        }
+      }
+    },
     {
       "if": {
         "required": [

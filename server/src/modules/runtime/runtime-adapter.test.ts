@@ -1060,7 +1060,7 @@ describe('DSH ACP Runtime Adapter', () => {
     assert.match(renderSystemPrompt({ ...base, purpose: 'automation' }), layout)
     assert.match(renderSystemPrompt({ ...base, purpose: 'agent-routine' }), layout)
     assert.match(renderSystemPrompt({ ...base, purpose: 'agent-release-trial' }), layout, 'release trials see the production text (F-02)')
-    for (const purpose of ['admin-assistant', 'admin-skill-install', 'session-summary'] as const) {
+    for (const purpose of ['admin-assistant', 'admin-skill-install', 'session-summary', 'group-auto-reply'] as const) {
       assert.doesNotMatch(renderSystemPrompt({ ...base, purpose }), /# 回答排版/, `${purpose} output is not read by employees as a reply`)
     }
   })

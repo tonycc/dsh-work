@@ -190,6 +190,7 @@ flowchart LR
 | `external_knowledge_bases` | 经平台创建的知识库 | 同一连接下外部 ID 唯一；有且只有一个归属部门；记录建库时的嵌入模型；删除为置 `deleted`，不再检索；更换连接地址后原有知识库置 `unavailable`（原连接已更换），不参与检索、员工端不显示，平台管理员确认新地址中存在后可恢复 |
 | `external_knowledge_base_grants` | 知识库按部门的可见范围授权 | 同一知识库同一部门只有一条有效授权；可选包含下级；区分员工与管理员授予；可见范围读取时实时计算 |
 | `session_knowledge_bases` | 会话所选知识库 | 员工在个人空间对话中添加；每次执行与员工当前可见知识库取交集后检索 |
+| `group_auto_replies` | 群助手自动回复的待回复记录（迁移 0195，功能规则 3.4） | 随发言在同一事务登记，保存合并的消息、档位、到点与截止时间、状态、结果、来源、执行、回复消息与“请协助”的消息，不保存正文；同一群最多一条执行中，同一位提问者在一个群里最多一条等待中，由唯一索引保证。档位与协助同事在 `workspaces.auto_reply_mode`、`auto_reply_helper_user_id` |
 | `workspace_knowledge_bases` | 群里添加的知识库（迁移 0194） | 只存选择与添加人；是否因有成员无权访问而暂停不落库，读取与检索时按在职员工成员计算 |
 | `run_knowledge_citations` | Attempt 注入的企业知识引用快照 | 不依赖外部文档仍存在；同一 Attempt 内按序号唯一；`source` 区分执行前检索与 Agent 检索工具（迁移 0128），两者共用序号，同一分段在同一 Attempt 中只记一次；用于回答末尾的引用与执行详情来源 |
 | `memory_proposals` | Agent 在运行中提出的短期记忆建议 | 只有人能确认范围与保留期后提交审核；按 Attempt + 提案键幂等 |
@@ -263,6 +264,7 @@ Run 和 Attempt 的普通状态转换不能从终态回退。只有失败或取�
 - [群聊回复与执行通知](../../server/migrations/0192_group_reply_notifications.sql)：消息引用、原提问者、三类群聊执行通知。
 - [群里提问与代答](../../server/migrations/0193_group_agent_questions.sql)：提问受理的回答、回答人与对应执行，并入卡片的消息标记。
 - [群助手](../../server/migrations/0194_group_assistant.sql)：推荐的“只能单聊”与“交给它”受理记录、转出问题的标记、群知识库，内置规划助手改为群助手并更新各空间的成员版本。
+- [群助手自动回复](../../server/migrations/0195_group_auto_reply.sql)：空间的档位与协助同事、待回复记录、动态类型 `auto_reply_changed`。
 - [删除 AI Hub 登录](../../server/migrations/0129_remove_ai_hub_login.sql)：删除 0014～0020、0042 建立的 OIDC 事务、初始管理员认领与目录同步表及会话令牌列。
 - [Agent 发布治理](../../server/migrations/0039_agent_release_governance.sql)、[自动任务](../../server/migrations/0040_agent_automations.sql)、[工具绑定修订](../../server/migrations/0047_tool_binding_revisions.sql)、[MCP 治理](../../server/migrations/0053_mcp_connector_governance.sql)。
 - [PF-01 Task 与外部操作基础](../../server/migrations/0050_task_operation_foundation.sql)、[无 Session 执行与 Task Artifact](../../server/migrations/0051_session_neutral_task_execution.sql)、[累计预算](../../server/migrations/0052_task_cumulative_budgets.sql)。

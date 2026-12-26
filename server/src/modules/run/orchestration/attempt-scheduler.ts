@@ -14,6 +14,7 @@ import { ConnectionLossRetry, isConnectionLoss } from '../../../infrastructure/p
 const backgroundCapacityMessage: Record<BackgroundLanePurpose, string> = {
   'session-summary': 'Runtime 容量不足以在保留交互余量的同时生成摘要',
   'agent-release-trial': 'Runtime 容量不足以在保留交互余量的同时运行验证案例',
+  'group-auto-reply': 'Runtime 容量不足以在保留交互余量的同时自动回复',
 }
 
 /**

@@ -29,6 +29,8 @@ export interface PersonalBrowserRuntimeHooks {
    * （对应真实 DSH 中模型调用 ask_user），随后以一句说明结束本轮。
    */
   askUser?: (manifest: RuntimeManifest) => Promise<void>
+  /** 群助手自动回复的判断结果（GC-S5）：由启动脚本按提问给出模型应输出的 JSON；未提供时不出声。 */
+  autoReply?: (manifest: RuntimeManifest) => Promise<Record<string, unknown>>
 }
 
 interface PersonalBrowserRuntimeState {
@@ -61,6 +63,16 @@ export class PersonalBrowserRuntime implements AgentRuntimePort {
         void (async () => {
           if (this.states.get(manifest.run_id)?.snapshot.status === 'cancelled') return
           snapshot.status = 'running'; snapshot.startedAt = new Date().toISOString(); emit('run.started', 'P1 受控运行开始')
+          // 自动回复的材料里带着群里之前的发言，不能按下面的标记判断。
+          if (manifest.purpose === 'group-auto-reply') {
+            const result = await this.hooks.autoReply?.(manifest) ?? { result: 'silent' }
+            if (this.states.get(manifest.run_id)?.snapshot.status === 'cancelled') return
+            emit('assistant.completed', JSON.stringify(result))
+            snapshot.status = 'completed'; snapshot.endedAt = new Date().toISOString()
+            emit('run.completed', 'P1 受控运行完成')
+            resolve(structuredClone(snapshot))
+            return
+          }
           // B-05/AC-20/22/24 夹具：保持一个真实 running Attempt，用于观察
           // 重叠跳过、暂停后新触发拒绝及交互车道保留。
           if (manifest.input.message.includes('P1-保持运行')) {

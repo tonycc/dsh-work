@@ -65,7 +65,7 @@ export interface RuntimeManifest {
   manifest_version: '1.0'
   /** Admin-authored, immutable expectations for one trial scenario. */
   test_scenario?: SkillTestScenario
-  purpose?: AdminRunPurpose | 'automation' | 'agent-routine' | 'session-summary'
+  purpose?: AdminRunPurpose | 'automation' | 'agent-routine' | 'session-summary' | 'group-auto-reply'
   /** EX-02: the Session and last message a `session-summary` run summarizes. */
   summary_target?: { session_id: string; covered_through_message_id: string }
   installation_source?: string

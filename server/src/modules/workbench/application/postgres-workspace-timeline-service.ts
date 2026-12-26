@@ -2,7 +2,9 @@ import { tenantId } from '../../../domain/tenant.ts'
 import type { DatabaseClient } from '../../../infrastructure/postgres/database.ts'
 import { requestInvalid } from '../../../domain/authorization-errors.ts'
 import { decodeTargetCursor, encodeTargetCursor, previewText } from './conversation-targets.ts'
+import type { AutoReplyPrompt, AutoReplySource } from '../../../domain/group-auto-reply.ts'
 import type { GroupQuestionView, GroupRecommendationView } from '../../../domain/types.ts'
+import { helperUserIdSql } from './postgres-group-auto-reply-service.ts'
 import type { PostgresWorkspaceService } from './postgres-workspace-service.ts'
 import { activitySubjectNameSql } from './workspace-activity-subject.ts'
 
@@ -24,6 +26,11 @@ export interface TimelineRecommendationReader {
   loadForGroup(runIds: string[], viewerUserId: string): Promise<Array<{ runId: string; replyMessageId: string | null; recommendations: GroupRecommendationView[] }>>
 }
 
+/** 提问者自己的自动回复提示（GC-S5）。 */
+export interface TimelineAutoReplyReader {
+  promptFor(workspaceId: string, userId: string): Promise<AutoReplyPrompt | null>
+}
+
 /**
  * 群聊时间线（员工端双模式 S5d，项目空间方案 12.6，D26～D28）：一个群组（项目空间）的讨论话题
  * 消息、执行记录、任务卡片与系统记录按时间合并。只读，读取轨（归档空间现任成员可读）。
@@ -35,7 +42,8 @@ export interface TimelineRecommendationReader {
  * - 任务卡片：任务创建、Agent 任务每次执行结束（定时执行“无变化”标为 quiet）、任务标记完成，
  *   以及经 Agent 的编辑 / 改派 / 状态推进（S6）。卡片取自 project_tasks / runs /
  *   project_task_events，不写入消息表，不进 Agent 对话历史。
- * - 系统记录：群组创建，以及成员、Agent 成员、创建人、归档与恢复相关的空间动态。
+ * - 群助手自动回复（GC-S5）：执行没有会话，只显示它的回复，不出执行记录。
+ * - 系统记录：群组创建，以及成员、Agent 成员、创建人、自动回复、归档与恢复相关的空间动态。
  */
 export type WorkspaceTimelineItem =
   | {
@@ -67,6 +75,8 @@ export type WorkspaceTimelineItem =
       userQuestion?: GroupQuestionView
       /** GC-S4：这次执行推荐的 AI 同事，挂在最后一条回复上。 */
       recommendations?: GroupRecommendationView[]
+      /** GC-S5：群助手自动回复；其他回复为 null。 */
+      autoReply?: TimelineAutoReply | null
     }
   | {
       kind: 'run'
@@ -129,8 +139,21 @@ export type WorkspaceTimelineItem =
       safeMetadata: Record<string, unknown>
     }
 
+/** 自动回复的来源与“请 X 协助”（GC-S5）。 */
+export interface TimelineAutoReply {
+  id: string
+  /** 回答的依据：知识库文档或项目简报。 */
+  sources: AutoReplySource[]
+  /** 可以请来协助的同事，只有提问者能点；已经请过、问题已答上或查看者不是提问者时为 null。 */
+  helper: { userId: string; name: string } | null
+  /** 已经请过同事：全群可见。 */
+  asked: { askerName: string; helperName: string } | null
+}
+
 export interface WorkspaceTimelinePage {
   workspaceId: string
+  /** GC-S5：查看者自己的自动回复提示（输入区上方），没有时为 null。 */
+  autoReplyPrompt: AutoReplyPrompt | null
   items: WorkspaceTimelineItem[]
   nextCursor: string | null
 }
@@ -138,7 +161,7 @@ export interface WorkspaceTimelinePage {
 /** 在群聊中显示为系统记录的空间动态（文件、简报与任务另有页签或卡片）。 */
 export const timelineSystemKinds = [
   'member_added', 'member_removed', 'member_exit', 'role_changed', 'owner_transferred',
-  'agent_member_added', 'agent_member_removed', 'workspace_archived', 'workspace_restored',
+  'agent_member_added', 'agent_member_removed', 'workspace_archived', 'workspace_restored', 'auto_reply_changed',
 ] as const
 
 interface TimelineRow {
@@ -154,17 +177,20 @@ export class PostgresWorkspaceTimelineService {
   private readonly workspaces: PostgresWorkspaceService
   private readonly questions?: TimelineQuestionReader
   private readonly recommendations?: TimelineRecommendationReader
+  private readonly autoReplies?: TimelineAutoReplyReader
 
   constructor(
     database: DatabaseClient,
     workspaces: PostgresWorkspaceService,
     questions?: TimelineQuestionReader,
     recommendations?: TimelineRecommendationReader,
+    autoReplies?: TimelineAutoReplyReader,
   ) {
     this.database = database
     this.workspaces = workspaces
     this.questions = questions
     this.recommendations = recommendations
+    this.autoReplies = autoReplies
   }
 
   async getTimeline(input: { workspaceId: string; actorUserId: string; before?: string; limit?: number }): Promise<WorkspaceTimelinePage> {
@@ -241,7 +267,10 @@ export class PostgresWorkspaceTimelineService {
            and (e.kind = 'completed'
              or (e.kind in ('edited', 'reassigned', 'status_changed') and e.metadata ? 'via'))
         union all
-        select 'system', 'a', 'a:' || ae.id, ae.occurred_at, ae.id, null
+        -- 写明自动回复的“群助手 加入了群组”单独一行（GC11），排在同一批加入的成员之后，不把它们拆成两段。
+        select 'system', 'a', 'a:' || ae.id,
+               ae.occurred_at + case when ae.safe_metadata ? 'autoReplyMode' then interval '1 microsecond' else interval '0' end,
+               ae.id, null
           from workspace_activity_events ae
          where ae.tenant_id = ${tenantId} and ae.workspace_id = ${workspaceId}
            and ae.kind in ${sql([...timelineSystemKinds])}
@@ -287,7 +316,10 @@ export class PostgresWorkspaceTimelineService {
                      ) input
                  ) end,
                  'replyTo', case when m.role = 'user' then (${messageQuoteSql(sql, sql`q.id = m.reply_to_message_id`)}) end,
-                 'question', case when m.role = 'assistant' then (${messageQuoteSql(sql, answeredMessageSql(sql))}) end,
+                 -- 自动回复自己记着答的是哪条发言，其他回复按执行取。
+                 'question', case when m.role = 'assistant' then (${messageQuoteSql(sql, sql`q.id = coalesce(m.reply_to_message_id, ${answeredMessageIdSql(sql)})`)}) end,
+                 'autoReply', case when m.role = 'assistant' and m.run_id is not null and r.session_id is null
+                   then (${autoReplySql(sql, input.actorUserId)}) end,
                  'agentMemberId', case when m.role = 'assistant' then (
                    select wam.id from workspace_agent_members wam
                     where wam.tenant_id = m.tenant_id and wam.workspace_id = ${workspaceId} and wam.agent_id = mag.id
@@ -319,7 +351,7 @@ export class PostgresWorkspaceTimelineService {
                  'sessionId', d.id, 'sessionTitle', d.title, 'runId', r.id, 'status', r.status,
                  'requesterName', ru.display_name, 'agentName', rag.name,
                  'stoppedByName', case when r.status = 'cancelled' then stopper.display_name end,
-                 'question', (${messageQuoteSql(sql, answeredMessageSql(sql))}))
+                 'question', (${messageQuoteSql(sql, sql`q.id = ${answeredMessageIdSql(sql)}`)}))
           from page p
           join runs r on r.tenant_id = ${tenantId} and r.id = p.ref_id
           join discussions d on d.id = r.session_id
@@ -404,9 +436,14 @@ export class PostgresWorkspaceTimelineService {
     `
     const page = rows.slice(0, limit)
     const last = page.at(-1)
+    const [items, autoReplyPrompt] = await Promise.all([
+      this.withRunCards(page.map(toItem), input.actorUserId),
+      this.autoReplies?.promptFor(workspaceId, input.actorUserId) ?? null,
+    ])
     return {
       workspaceId,
-      items: await this.withRunCards(page.map(toItem), input.actorUserId),
+      autoReplyPrompt,
+      items,
       nextCursor: rows.length > limit && last ? encodeTargetCursor(last.cursorTimestamp, last.kind, last.id) : null,
     }
   }
@@ -438,14 +475,31 @@ export class PostgresWorkspaceTimelineService {
 }
 
 /**
- * 执行 `r` 所答的消息 `q`：触发它的发言。提问卡片上的回答不单独显示，改为引用 Agent 的那条提问（GC-S3）。
+ * 执行 `r` 所答的消息：触发它的发言。提问卡片上的回答不单独显示，改为引用 Agent 的那条提问（GC-S3）。
  */
-function answeredMessageSql(sql: DatabaseClient): ReturnType<DatabaseClient> {
-  return sql`q.id = (
+function answeredMessageIdSql(sql: DatabaseClient): ReturnType<DatabaseClient> {
+  return sql`(
     select case when tm.merged then tm.reply_to_message_id else tm.id end from messages tm
      where tm.tenant_id = r.tenant_id and tm.run_id = r.id and tm.role = 'user'
      order by tm.created_at, tm.id limit 1
   )`
+}
+
+/** 自动回复的消息 `m`（GC-S5）：来源，以及提问者能不能请同事协助。 */
+function autoReplySql(sql: DatabaseClient, viewerUserId: string) {
+  return sql`
+    select jsonb_build_object('id', ar.id, 'sources', ar.sources,
+             'helper', case when helper.id is not null then jsonb_build_object('userId', helper.id, 'name', helper.display_name) end,
+             'asked', case when helped.id is not null then jsonb_build_object('askerName', asker.display_name, 'helperName', helped.display_name) end)
+      from group_auto_replies ar
+      join workspaces w on w.tenant_id = ar.tenant_id and w.id = ar.workspace_id
+      join users asker on asker.tenant_id = ar.tenant_id and asker.id = ar.asker_user_id
+      left join users helped on helped.tenant_id = ar.tenant_id and helped.id = ar.help_user_id
+      left join users helper on helper.tenant_id = ar.tenant_id and helper.id = ${helperUserIdSql(sql)}
+        and ar.outcome = 'unanswered' and ar.help_message_id is null and ar.asker_user_id = ${viewerUserId}
+        and helper.id <> ar.asker_user_id and w.status = 'active'
+     where ar.tenant_id = m.tenant_id and ar.run_id = m.run_id
+  `
 }
 
 /** 引用的原文只取开头一段，足够生成单行预览；`q` 是被引用的消息。 */

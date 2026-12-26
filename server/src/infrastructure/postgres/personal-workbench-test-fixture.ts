@@ -57,6 +57,9 @@ import { registerWorkspaceActivityRoutes } from '../../http/workbench/workspace-
 import { registerWorkspaceUsageRoutes } from '../../http/workbench/workspace-usage-routes.ts'
 import { registerSkillSubmissionRoutes } from '../../http/workbench/skill-submission-routes.ts'
 import { registerUserNotificationRoutes } from '../../http/workbench/user-notification-routes.ts'
+import { PostgresAutoReplySettingsService } from '../../modules/workbench/application/postgres-auto-reply-settings-service.ts'
+import { PostgresGroupAutoReplyService } from '../../modules/workbench/application/postgres-group-auto-reply-service.ts'
+import { registerGroupAutoReplyRoutes } from '../../http/workbench/group-auto-reply-routes.ts'
 import { PostgresUserNotificationService } from '../../modules/workbench/application/postgres-user-notification-service.ts'
 import { registerAppShortcutRoutes } from '../../http/workbench/app-shortcut-routes.ts'
 import { PostgresAppShortcutService } from '../../modules/workbench/application/postgres-app-shortcut-service.ts'
@@ -110,6 +113,7 @@ export async function personalWorkbenchFixture(prefix: string, options: {
   const inputPolicy = new DataProtectionInputPreflight({
     store: new PostgresDataProtectionStore(db.client), tenantId: 'tenant-dsh-work', routeTrustLevel: async () => 'external',
   })
+  const autoReplies = options.projectSpace ? new PostgresGroupAutoReplyService(db.client, { idleWaitMinutes: () => 5 }) : undefined
   const orchestration = new RunOrchestrationService(runs, conversations,
     new ModelGovernanceService(new PostgresModelGovernanceRepository(db.client)), runtime,
     content, undefined, agents, undefined, auth, {
@@ -120,6 +124,7 @@ export async function personalWorkbenchFixture(prefix: string, options: {
       agentRecommendations: recommendations,
       tasks: new PostgresTaskRepository(db.client),
       projectTasks: projects,
+      autoReplies,
       inputPolicy,
     })
   if (projects) projects.attachRunStarter(orchestration)
@@ -146,10 +151,10 @@ export async function personalWorkbenchFixture(prefix: string, options: {
     const name = user?.name ?? identity.profile.name
     return { ...identity, userId, profile: { ...identity.profile, id: userId, name, avatarText: name.slice(0, 1) } }
   } })
-  registerConversationRoutes(router, conversations, orchestration, runs, agents, auth)
+  registerConversationRoutes(router, conversations, orchestration, runs, agents, auth, undefined, undefined, workspaceAgentMembers, autoReplies)
   // 对话删除（CD-S1）：按轮删除、删除 AI 同事全部对话、群组从本人列表移除。
   registerConversationDeletionRoutes(router, new PostgresConversationDeletionService(conversations, new PostgresConversationTargetService(db.client, agents)), { authorization: auth })
-  registerContentRoutes(router, content, auth)
+  registerContentRoutes(router, content, auth, workspaceAgentMembers)
   registerSkillSubmissionRoutes(router, skillSubmissions)
   // 站内通知（NC-S1/S2）：两种模式的铃铛都会请求，与 main.ts 一致挂上。
   registerUserNotificationRoutes(router, new PostgresUserNotificationService(db.client), auth)
@@ -174,7 +179,8 @@ export async function personalWorkbenchFixture(prefix: string, options: {
     registerWorkspaceLifecycleRoutes(router, lifecycle, auth)
     registerWorkspaceActivityRoutes(router, activity, auth)
     registerWorkspaceUsageRoutes(router, usage, auth)
-    registerWorkspaceTimelineRoutes(router, new PostgresWorkspaceTimelineService(db.client, workspaceService, agentQuestions, recommendations), auth)
+    registerWorkspaceTimelineRoutes(router, new PostgresWorkspaceTimelineService(db.client, workspaceService, agentQuestions, recommendations, autoReplies), auth)
+    registerGroupAutoReplyRoutes(router, new PostgresAutoReplySettingsService(db.client, () => orchestration.wakeAutoReplies()), autoReplies!, auth)
     // 夹具没有配置知识库连接：群知识库为空，添加成员前的预检照常可用（GC-S4）。
     registerWorkspaceKnowledgeRoutes(router, new PostgresWorkspaceKnowledgeService(db.client, new PostgresOperationsService(db.client), new PostgresKnowledgeConnection(db.client)), auth)
     projectResources = { workspaceAgentMembers, projects, workspaceMembers, lifecycle, activity, usage }

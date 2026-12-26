@@ -95,7 +95,7 @@ export function notificationGlyph(item: UserNotification): string {
 }
 
 /**
- * 点击通知去往的地址：任务与项目打开群组对应页，@ 我打开群聊（讨论消息在群聊中），Agent 的执行结果
+ * 点击通知去往的地址：任务与项目打开群组对应页，@ 我打开群聊并定位到那条消息（GC-S5），Agent 的执行结果
  * 打开群聊并定位到那次执行（GC-S2）。定时任务与
  * Skill 审核打开对应对话（`/sessions/:id`），没有对话时打开所在列表页。不可见的通知没有去向。
  */
@@ -109,7 +109,7 @@ export function notificationLocation(item: UserNotification): RouteLocationRaw |
   const workspaceId = item.workspace.id
   switch (item.target.type) {
     case 'message':
-      return { name: 'collab-group-chat', params: { id: workspaceId } }
+      return { name: 'collab-group-chat', params: { id: workspaceId }, query: { message: item.target.id } }
     case 'run':
       return { name: 'collab-group-chat', params: { id: workspaceId }, query: { run: item.target.id } }
     case 'project_task':

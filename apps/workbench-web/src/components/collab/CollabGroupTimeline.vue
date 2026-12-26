@@ -10,6 +10,7 @@ import { joinsSystemGroup, systemGroupSummary, type SystemTimelineItem } from '@
 import ConversationMessageItem from '@/components/conversation/ConversationMessageItem.vue'
 import MessageQuote from '@/components/conversation/MessageQuote.vue'
 import CollabGroupRunEntry from './CollabGroupRunEntry.vue'
+import GroupAutoReplyDetails from './GroupAutoReplyDetails.vue'
 import GroupQuestionCard from './GroupQuestionCard.vue'
 import GroupRecommendations from './GroupRecommendations.vue'
 import { workbenchApi } from '@/api/client'
@@ -17,7 +18,7 @@ import { spaceRoutes } from '@/composables/space-routes'
 import { useAuthStore } from '@/stores/auth'
 import { useCollabConversationStore } from '@/stores/collab-conversations'
 import { useTaskStore } from '@/stores/tasks'
-import type { GroupRecommendation, QuestionResponse, TimelineMessageQuote, WorkspaceFile, WorkspaceTimelineItem } from '@/types/domain'
+import type { AutoReplyPrompt, GroupRecommendation, QuestionResponse, TimelineMessageQuote, WorkspaceFile, WorkspaceTimelineItem } from '@/types/domain'
 import { leavesEmptySession } from '@/utils/attachment-upload'
 import { notifyActionFailure } from '@/utils/feedback'
 import { useLongPress } from '@/composables/useLongPress'
@@ -36,6 +37,7 @@ import '@/styles/conversation-thread.css'
  * 群里只有自己和一个工作 Agent 时预选它且可取消，一条消息只交给一个 Agent；发送续写最近一段讨论，没有讨论时开启第一段。
  * @ 同事只登记站内提醒、不执行（D38），可与 @Agent 同时出现；
  * @ 本人的发言标注“@了你”。
+ * 群助手的自动回复（GC-S5）带来源与“请协助”，没有执行详情；只给提问者看的进展写在输入区上方。
  * 任务卡片进入群组的任务详情，执行记录进入群组内的执行详情（与 A 同一页面）。
  */
 const props = defineProps<{
@@ -48,6 +50,8 @@ const props = defineProps<{
   focusSessionId?: string
   /** 通知带来的执行：定位到它的回复或执行条目并高亮（GC-S2）。 */
   focusRunId?: string
+  /** @ 通知带来的消息：定位并高亮（GC-S5）。 */
+  focusMessageId?: string
   /** 文件页签“引用到对话”带来的空间文件。 */
   pendingFile: WorkspaceFile | null
   /** 群助手成员：不算工作 Agent，不预选（3.4）。 */
@@ -57,7 +61,7 @@ const props = defineProps<{
   /** 宿主每次加一时重取最新一页：成员与群组状态变动的系统消息不经会话活动流推送。 */
   refreshRequest?: number
 }>()
-const emit = defineEmits<{ 'clear-file': []; 'draft-applied': []; 'run-focused': [] }>()
+const emit = defineEmits<{ 'clear-file': []; 'draft-applied': []; focused: []; 'open-brief': [] }>()
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -500,6 +504,39 @@ async function handOff(runId: string, recommendation: GroupRecommendation) {
   }
 }
 
+const askingHelperIds = ref(new Set<string>())
+
+/** 群助手答不上，提问者请同事协助（GC-S5）；只受理一次。 */
+async function askHelper(autoReplyId: string, helperName: string) {
+  if (askingHelperIds.value.has(autoReplyId)) return
+  const current = generation
+  askingHelperIds.value = new Set(askingHelperIds.value).add(autoReplyId)
+  try {
+    await workbenchApi.askAutoReplyHelper(props.workspaceId, autoReplyId)
+    if (current !== generation) return
+    // 按钮可能在已展开的更早内容里，重取最新一页取不到：先替换本地的。
+    items.value = items.value.map(item => item.kind === 'message' && item.autoReply?.id === autoReplyId
+      ? { ...item, autoReply: { ...item.autoReply, helper: null, asked: { askerName: authStore.user.name, helperName } } }
+      : item)
+  } catch (cause) {
+    notifyActionFailure('请同事协助', helperName, cause, '稍后重试，或直接 @ 对方。')
+    if (current === generation) void reloadNewest().catch(() => undefined)
+  } finally {
+    const next = new Set(askingHelperIds.value)
+    next.delete(autoReplyId)
+    askingHelperIds.value = next
+  }
+}
+
+/** 输入区上方的提示：连着活动流时以推送为准，否则取最近一次读到的。 */
+const loadedPrompt = ref<AutoReplyPrompt | null>(null)
+const autoReplyPrompt = computed(() => {
+  const pushed = taskStore.autoReplyPrompts[props.workspaceId]
+  if (pushed !== undefined) return pushed
+  // 活动流断开后等不到结果，不能一直显示“正在查找”。
+  return loadedPrompt.value?.searching && taskStore.closedWorkspaceStreams.has(props.workspaceId) ? null : loadedPrompt.value
+})
+
 const openAgentChat = useOpenAgentChat()
 
 function openTask(item: Extract<WorkspaceTimelineItem, { kind: 'task' }>) {
@@ -526,8 +563,10 @@ async function load() {
     if (current !== generation) return
     items.value = page.items
     nextCursor.value = page.nextCursor
+    loadedPrompt.value = page.autoReplyPrompt ?? null
     loading.value = false
     if (props.focusRunId) await focusRun(props.focusRunId, current)
+    else if (props.focusMessageId) await focusMessage(props.focusMessageId, current)
     else if (props.focusSessionId) await focusSession(props.focusSessionId, current)
     else await scrollToBottom('auto')
   } catch (cause) {
@@ -537,17 +576,21 @@ async function load() {
   }
 }
 
-/** 重取最新一页并与已展开的更早内容合并。 */
-async function reloadNewest() {
+/** 重取最新一页并与已展开的更早内容合并。`follow`：换上新内容前停在底部的，随后贴底。 */
+async function reloadNewest(options: { follow?: boolean } = {}) {
   const current = generation
   const page = await workbenchApi.getWorkspaceTimeline(props.workspaceId)
   if (current !== generation) return
+  // 请求期间可能已上翻，或首次加载刚按通知定位好：以这一刻的位置为准。首次加载自己决定停在哪里。
+  const stick = options.follow && !loading.value && isNearBottom()
+  loadedPrompt.value = page.autoReplyPrompt ?? null
   const fresh = new Set(page.items.map(item => item.id))
   const oldestFresh = page.items.at(-1)
   // 服务端按微秒时间与 id 排序，这里的时间只到毫秒：与这一页最后一条同一毫秒、却不在这一页里的条目排在它之后，也属于更早内容。
   const older = oldestFresh ? items.value.filter(item => !fresh.has(item.id) && item.at <= oldestFresh.at) : []
   items.value = [...reuseUnchanged(page.items), ...older]
   if (!older.length) nextCursor.value = page.nextCursor
+  if (stick) await scrollToBottom('auto')
 }
 
 /** 实时刷新重取的最新一页里，内容没变的条目沿用已有对象，未变的消息不重渲染。 */
@@ -613,17 +656,26 @@ async function jumpToMessage(messageId: string) {
 }
 
 /** 通知指向的执行：有回复时定位到回复，否则定位到执行条目。 */
-async function focusRun(runId: string, current: number) {
-  const find = () => (items.value.find(item => item.kind === 'message' && item.role === 'assistant' && item.runId === runId)
-    ?? items.value.find(item => item.kind === 'run' && item.runId === runId))?.id
-  // 群聊已打开时，刚写入的回复可能还没有随活动流刷新出来。
+function focusRun(runId: string, current: number) {
+  return focusEntry(() => (items.value.find(item => item.kind === 'message' && item.role === 'assistant' && item.runId === runId)
+    ?? items.value.find(item => item.kind === 'run' && item.runId === runId))?.id, '没有找到这次执行', current)
+}
+
+/** @ 通知指向的消息。 */
+function focusMessage(messageId: string, current: number) {
+  const id = timelineMessageId(messageId)
+  return focusEntry(() => items.value.some(item => item.id === id) ? id : undefined, '没有找到原消息', current)
+}
+
+async function focusEntry(find: () => string | undefined, missing: string, current: number) {
+  // 群聊已打开时，刚写入的内容可能还没有随活动流刷新出来。
   if (!find()) await reloadNewest().catch(() => undefined)
   if (current !== generation) return
   if (!await jumpTo(find, current)) {
-    ElMessage.info('没有找到这次执行')
+    ElMessage.info(missing)
     await scrollToBottom('auto')
   }
-  if (current === generation) emit('run-focused')
+  if (current === generation) emit('focused')
 }
 
 async function focusSession(sessionId: string, current: number) {
@@ -701,22 +753,16 @@ watch(() => [props.workspaceId, taskStore.workspaceActivity[props.workspaceId]] 
   if (!marker || workspaceId !== previousWorkspaceId) return
   if (refreshTimer) clearTimeout(refreshTimer)
   refreshTimer = setTimeout(() => {
-    void reloadNewest().catch(() => undefined)
+    void followNewest()
     void conversations.refresh()
   }, 300)
 })
 
-// 添加或移除成员与 Agent、转交创建人、归档与恢复由宿主通知：重取最新一页，原本停在底部时贴底，
-// 新的系统消息随即可见。
-watch(() => props.refreshRequest, async () => {
-  const stick = isNearBottom()
-  try {
-    await reloadNewest()
-  } catch {
-    return
-  }
-  if (stick) await scrollToBottom()
-})
+/** 重取最新一页；停在底部时贴底，新的内容随即可见。取不到时等下一次变化。 */
+const followNewest = () => reloadNewest({ follow: true }).catch(() => undefined)
+
+// 添加或移除成员与 Agent、转交创建人、归档与恢复由宿主通知。
+watch(() => props.refreshRequest, () => void followNewest())
 
 // 输入区在滚动区之外：归档与恢复、出现预选的 Agent 会改变它的高度。
 // 原本停在底部的在更新后再贴底，刚出现的系统消息不被挤到可见区下方（与上面的重取谁先完成都一样）。
@@ -724,8 +770,8 @@ const dockLayout = computed(() => {
   if (props.canWrite) return singleAgent.value ? 'composer-preset' : 'composer'
   return props.archived ? 'archived' : 'none'
 })
-// 回调在更新 DOM 之前执行：按切换前的输入区判断是否停在底部。输入框里出现引用与附件时同样会变高。
-watch([dockLayout, reply, () => replyFiles.value.length], () => {
+// 回调在更新 DOM 之前执行：按切换前的输入区判断是否停在底部。出现引用、附件与自动回复的提示时同样会变高。
+watch([dockLayout, reply, () => replyFiles.value.length, () => Boolean(autoReplyPrompt.value)], () => {
   if (isNearBottom()) void scrollToBottom('auto')
 })
 
@@ -734,6 +780,7 @@ watch(() => props.workspaceId, (workspaceId, previous) => {
   taskStore.subscribeWorkspaceSessions(workspaceId, new Date().toISOString())
   cancelReply()
   pressMenu.value = undefined
+  loadedPrompt.value = null
   void load()
 }, { immediate: true })
 watch(() => props.focusSessionId, (sessionId) => {
@@ -741,6 +788,9 @@ watch(() => props.focusSessionId, (sessionId) => {
 })
 watch(() => props.focusRunId, (runId) => {
   if (runId && !loading.value) void focusRun(runId, generation)
+})
+watch(() => props.focusMessageId, (messageId) => {
+  if (messageId && !loading.value) void focusMessage(messageId, generation)
 })
 onBeforeUnmount(() => {
   if (refreshTimer) clearTimeout(refreshTimer)
@@ -808,6 +858,14 @@ onBeforeUnmount(() => {
                   <MessageQuote v-if="item.replyTo" :quote="item.replyTo" @jump="jumpToMessage(item.replyTo.messageId)" />
                   <MessageQuote v-else-if="item.showQuestion" :quote="questionQuote(item)" @jump="jumpToMessage(item.question!.messageId)" />
                 </template>
+                <GroupAutoReplyDetails
+                  v-if="item.autoReply"
+                  :reply="item.autoReply"
+                  :can-ask="canWrite"
+                  :sending="askingHelperIds.has(item.autoReply.id)"
+                  @ask-helper="askHelper(item.autoReply!.id, item.autoReply!.helper!.name)"
+                  @open-brief="emit('open-brief')"
+                />
                 <GroupQuestionCard
                   v-if="item.userQuestion"
                   :question="item.userQuestion"
@@ -827,7 +885,8 @@ onBeforeUnmount(() => {
                 />
                 <div v-if="canWrite || item.runId" class="collab-group-timeline__links">
                   <button v-if="canWrite" type="button" class="collab-group-timeline__run-link" :disabled="sending" @click="startReply(item)">回复</button>
-                  <button v-if="item.runId" type="button" class="collab-group-timeline__run-link" @click="openRun(item.runId)">查看执行详情</button>
+                  <button v-if="item.autoReply" type="button" class="collab-group-timeline__run-link" @click="copyMessage(item)">复制</button>
+                  <button v-else-if="item.runId" type="button" class="collab-group-timeline__run-link" @click="openRun(item.runId)">查看执行详情</button>
                 </div>
               </ConversationMessageItem>
             </div>
@@ -957,6 +1016,9 @@ onBeforeUnmount(() => {
     <div class="collab-group-timeline__dock">
       <div class="collab-group-timeline__dock-inner">
         <template v-if="canWrite">
+          <p v-if="autoReplyPrompt" class="collab-group-timeline__auto-reply" role="status" data-testid="group-auto-reply-prompt">
+            <span v-if="autoReplyPrompt.searching" class="run-progress-step__spinner" aria-hidden="true"></span>{{ autoReplyPrompt.text }}
+          </p>
           <div v-if="pendingFile" class="referenced-artifacts" data-testid="group-referenced-file">
             <span>引用文件</span>
             <el-tag closable effect="plain" @close="emit('clear-file')">{{ pendingFile.name }}</el-tag>
@@ -1404,6 +1466,12 @@ onBeforeUnmount(() => {
 @keyframes collab-group-highlight {
   0%, 55% { background: #fff6d8; box-shadow: 0 0 0 8px #fff6d8; }
 }
+
+.collab-group-timeline__auto-reply {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 8px;
+  color: var(--dsh-color-muted); font-size: var(--dsh-font-size-caption);
+}
+.collab-group-timeline__auto-reply .run-progress-step__spinner { flex: none; }
 
 .collab-group-timeline__reply-notice {
   margin: 0;

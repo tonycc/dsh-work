@@ -18,6 +18,7 @@ import type { ProjectTaskThreadPort } from '../../workbench/application/postgres
 import type { BuiltinSkillCatalog } from '../../skill/builtin-skills.ts'
 import type { AgentUserQuestionService } from '../../agent/agent-user-question-service.ts'
 import type { AgentRecommendationService } from '../../agent/agent-recommendation-service.ts'
+import type { PostgresGroupAutoReplyService } from '../../workbench/application/postgres-group-auto-reply-service.ts'
 
 export { tenantId } from '../../../domain/tenant.ts'
 export const runtimeId = 'runtime-local-01'
@@ -26,8 +27,12 @@ export type PersistentWaitPort = Pick<PostgresPersistentWaitService, 'cancelRun'
 export type { ExecutionToolCheckPort }
 /** GC-S3：群里的提问与受理的回答。 */
 export type AgentQuestionPort = Pick<AgentUserQuestionService, 'findForGroup' | 'findOpenByReply' | 'accept'>
-/** GC-S4：群里的推荐与“交给它”。 */
-export type AgentRecommendationPort = Pick<AgentRecommendationService, 'findForGroup' | 'acceptHandoff' | 'loadForGroup'>
+/** GC-S4：群里的推荐与“交给它”；GC-S5：自动回复里的推荐。 */
+export type AgentRecommendationPort = Pick<AgentRecommendationService, 'findForGroup' | 'acceptHandoff' | 'loadForGroup' | 'colleaguesInGroup' | 'recordForAutoReply'>
+/** GC-S5：群助手自动回复的登记、领取、复核与写入。 */
+export type AutoReplyRecordPort = Pick<PostgresGroupAutoReplyService,
+  | 'noteDiscussionMessage' | 'noteAgentMention' | 'settle' | 'searchingWorkspaces' | 'nextDue' | 'claim'
+  | 'runningByRun' | 'saveInputs' | 'recheck' | 'end' | 'finish'>
 
 /**
  * Collaborators shared by the orchestration components. Optional members are absent in
@@ -37,6 +42,8 @@ export type AgentRecommendationPort = Pick<AgentRecommendationService, 'findForG
  */
 export interface RunInputPolicyPort {
   check(input: { userId: string; entry: 'conversation' | 'task-execution'; sessionId: string | null; text: string; dedupeKey?: string }): Promise<{ blocked: boolean }>
+  /** 只判断、不拦截：群聊的讨论消息发出时不检查，另外带出它们之前先看有没有密钥。 */
+  containsSecrets(text: string): Promise<boolean>
   /** 拦截时返回给接口的错误（D7 固定说明）。 */
   blockedError(): Error
 }
@@ -74,9 +81,17 @@ export interface OrchestrationDependencies {
   persistentWait?: PersistentWaitPort
   /** EX-02 conversation summaries; wired by the facade after construction. */
   sessionSummaries?: SessionSummaryPort
+  /** GC-S5 群助手自动回复的执行；未接线（测试替身等）时不登记也不执行。 */
+  autoReplies?: GroupAutoReplyRunPort
 }
 
 export interface SessionSummaryPort {
   scheduleAfterRun(run: RunRecord): Promise<void>
   onRunTerminal(run: RunRecord, status: 'succeeded' | 'failed' | 'cancelled', output: string): Promise<boolean>
+}
+
+export interface GroupAutoReplyRunPort {
+  recheck(runId: string): Promise<boolean>
+  /** `rawOutput`：模型的原始回复，不含平台追加的页脚。 */
+  onRunTerminal(run: RunRecord, status: 'succeeded' | 'failed' | 'cancelled', rawOutput: string): Promise<void>
 }

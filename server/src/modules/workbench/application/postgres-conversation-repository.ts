@@ -9,6 +9,7 @@ import type { JsonObject, RunState } from '../../../domain/run-state.ts'
 import { PostgresWorkspaceService, readableWorkspacePredicate } from './postgres-workspace-service.ts'
 import { authorizationDenied, requestInvalid } from '../../../domain/authorization-errors.ts'
 import { workspaceStateConflict } from './workspace-state-conflict-error.ts'
+import { recordMentions } from './message-mentions.ts'
 import {
   artifactTextPreviewColumns,
   artifactTextPreviewJoinSql,
@@ -22,7 +23,6 @@ import { quotedMessage, type ContextMessage, type HistoryMessage, type MessagePo
 import { groupDiscussionPredicate } from '../../notification/group-discussion.ts'
 import { visibleBaseIdsSql } from '../../knowledge/knowledge-access.ts'
 import { RECONCILED_RECEIPT_KEY } from '../../task/task-types.ts'
-import { recordMentionNotifications } from '../../notification/user-notification-writer.ts'
 import { stripCitationFooters } from '../../../domain/citation-footer.ts'
 import { formatHourMinuteZh, formatMonthDayTimeZh } from '../../../domain/date-format.ts'
 import { notifyWorkspaceActivity } from '../../../infrastructure/events/workspace-activity-notifier.ts'
@@ -870,9 +870,15 @@ export class PostgresConversationRepository {
              coalesce(question.handed_off, false) as "handedOff"
         from runs r
         left join lateral (
-          select m.id, m.reply_to_message_id, m.merged, m.sender_user_id, m.handed_off from messages m
+          select m.id, m.reply_to_message_id, m.merged, m.sender_user_id, m.handed_off, m.created_at from messages m
            where m.tenant_id = r.tenant_id and m.run_id = r.id and m.role = 'user'
-           order by m.created_at, m.id limit 1
+          union all
+          -- 自动回复的执行没有自己的提问消息，取它所答的那条发言（GC-S5）。
+          select m.id, m.reply_to_message_id, m.merged, m.sender_user_id, m.handed_off, m.created_at
+            from group_auto_replies gar
+            join messages m on m.tenant_id = gar.tenant_id and m.id = gar.trigger_message_id
+           where gar.tenant_id = r.tenant_id and gar.run_id = r.id
+           order by created_at, id limit 1
         ) question on true
        where r.tenant_id = ${tenantId} and r.id = ${runId}
     `
@@ -910,11 +916,53 @@ export class PostgresConversationRepository {
     return (await this.getRunQuestion(runId)).content
   }
 
-  /** The Run's own user message as history carries it (sender and time in team Sessions). */
+  /**
+   * The Run's own user message as history carries it (sender and time in team Sessions). 自动回复的执行没有自己的提问消息，
+   * 取它合并的几条发言（GC-S5）。
+   */
   async getRunQuestion(runId: string): Promise<HistoryMessage> {
     const [question] = await this.runMessages(runId, 'user')
-    if (!question) throw new Error(`Run 没有关联的用户消息：${runId}`)
-    return question
+    if (question) return question
+    const [autoReply] = await this.database<{ messageIds: string[] }[]>`
+      select message_ids as "messageIds" from group_auto_replies where tenant_id = ${tenantId} and run_id = ${runId}
+    `
+    const said = autoReply ? await this.getMessagesByIds(autoReply.messageIds) : []
+    if (!said.length) throw new Error(`Run 没有关联的用户消息：${runId}`)
+    return { ...said[said.length - 1]!, content: said.map(message => message.content).join('\n') }
+  }
+
+  /** 按时间顺序取这几条消息；已删除或未发送给模型的不取。 */
+  async getMessagesByIds(messageIds: string[]): Promise<HistoryMessage[]> {
+    const rows = await this.database<AttributedMessageRow[]>`
+      select m.role, m.content, ${this.attributionColumns()}
+        from messages m
+        ${this.attributionJoins()}
+       where m.tenant_id = ${tenantId} and m.id = any(${messageIds}) and m.removed_at is null and not m.not_sent_to_model
+       order by m.created_at, m.id
+    `
+    return rows.map(toHistoryMessage)
+  }
+
+  /** 自动回复（GC-S5）看懂问题用的讨论：同一段讨论里，截至这几条发言的最后一条、最近的 30 条，不含它们自己。 */
+  async getDiscussionBefore(messageIds: string[]): Promise<HistoryMessage[]> {
+    const rows = await this.database<AttributedMessageRow[]>`
+      select m.role, m.content, ${this.attributionColumns()}
+        from (
+          select session_id, created_at, id from messages
+           where tenant_id = ${tenantId} and id = any(${messageIds}) order by created_at desc, id desc limit 1
+        ) last
+        join messages m on m.tenant_id = ${tenantId} and m.session_id = last.session_id
+          and (m.created_at, m.id) < (last.created_at, last.id)
+        ${this.attributionJoins()}
+       where m.id <> all(${messageIds}) and m.role in ('user', 'assistant')
+         and m.removed_at is null and not m.not_sent_to_model and not m.handed_off
+         and not (m.merged and mr.current_attempt_id is null and coalesce(mr.status in ('failed', 'cancelled'), false))
+       order by m.created_at desc, m.id desc limit 30
+    `
+    return rows.reverse().map(row => {
+      const message = toHistoryMessage(row)
+      return message.role === 'assistant' ? { ...message, content: stripCitationFooters(message.content) } : message
+    })
   }
 
   /**
@@ -941,7 +989,8 @@ export class PostgresConversationRepository {
 
   /**
    * 发言人与时间（{@link AttributedMessageRow}）：Agent 名与群聊时间线同一取法，与 @ 用的名称一致。
-   * 由别人重试的提问仍算原提问者说的（GC-S2）；在提问卡片上代答的写明谁替谁回答（GC-S3）。
+   * 由别人重试的提问仍算原提问者说的（GC-S2）；在提问卡片上代答的写明谁替谁回答（GC-S3）；没有执行的并入消息
+   * 是提问者点“请协助”写下的，就是本人说的（GC-S5）。
    */
   private attributionColumns() {
     return this.database`
@@ -959,7 +1008,7 @@ export class PostgresConversationRepository {
       left join workspaces w on w.tenant_id = s.tenant_id and w.id = s.workspace_id
       left join runs mr on mr.tenant_id = m.tenant_id and mr.id = m.run_id
       left join users su on su.tenant_id = m.tenant_id
-        and su.id = coalesce(mr.original_asker_id, case when not m.merged then m.sender_user_id end, mr.requested_by, s.created_by)
+        and su.id = coalesce(mr.original_asker_id, case when not m.merged or m.run_id is null then m.sender_user_id end, mr.requested_by, s.created_by)
       left join users answerer on m.merged and answerer.tenant_id = m.tenant_id and answerer.id = m.sender_user_id
       left join run_attempts ma on ma.tenant_id = mr.tenant_id and ma.id = mr.current_attempt_id
       left join agent_versions mav on mav.tenant_id = mr.tenant_id and mav.id = ma.manifest_agent_version_id
@@ -1044,7 +1093,7 @@ export class PostgresConversationRepository {
            -- “交给它”转出的问题在原处已有一条（GC-S4）。
            and not m.handed_off
            -- 没有开始执行的回答不算数：提问恢复可答，会有另一份回答（GC-S3）。
-           and not (m.merged and mr.current_attempt_id is null and mr.status in ('failed', 'cancelled'))
+           and not (m.merged and mr.current_attempt_id is null and coalesce(mr.status in ('failed', 'cancelled'), false))
            and (${beforeRunId}::text is null or (
              current_run.session_id = ${sessionId}
              and m.run_id is distinct from current_run.id
@@ -2806,31 +2855,4 @@ function decodeSessionCursor(cursor: string): { lastActiveAt: string; id: string
   } catch {
     throw requestInvalid('无效的分页游标')
   }
-}
-
-/**
- * D38：为一条消息登记 @ 提醒。接收人只取消息所在团队空间的现任成员（账号有效），
- * 发送者本人与非成员被忽略；按“消息 + 接收人”去重，幂等重放不重复登记。
- */
-async function recordMentions(
-  sql: DatabaseTransaction,
-  messageId: string,
-  sessionId: string,
-  senderUserId: string,
-  mentionedUserIds: string[],
-) {
-  const candidates = [...new Set(mentionedUserIds)].filter(userId => userId !== senderUserId)
-  if (!candidates.length) return
-  await sql`
-    insert into message_mentions (tenant_id, message_id, mentioned_user_id, workspace_id, session_id, sender_user_id)
-    select ${tenantId}, ${messageId}, wm.user_id, s.workspace_id, s.id, ${senderUserId}
-      from sessions s
-      join workspaces w on w.tenant_id = s.tenant_id and w.id = s.workspace_id and w.workspace_type = 'team'
-      join workspace_members wm on wm.tenant_id = s.tenant_id and wm.workspace_id = s.workspace_id
-      join users u on u.tenant_id = wm.tenant_id and u.id = wm.user_id and u.status = 'active'
-     where s.tenant_id = ${tenantId} and s.id = ${sessionId}
-       and wm.user_id in ${sql(candidates)}
-    on conflict do nothing
-  `
-  await recordMentionNotifications(sql, messageId)
 }

@@ -14,6 +14,7 @@ export type PlatformSettingKey =
   | 'web_fetch.max_per_attempt'
   | 'egress.max_upload_mb'
   | 'automation.max_concurrent'
+  | 'auto_reply.idle_wait_minutes'
   | 'notifications.retention_days'
   | 'error_records.retention_days'
   | 'page_views.retention_days'
@@ -113,6 +114,11 @@ export const PLATFORM_SETTING_DEFINITIONS: readonly PlatformSettingDefinition[] 
     key: 'automation.max_concurrent', storage: 'platform', savePermission: 'config', group: 'run',
     label: '自动任务并发', description: '同时执行的定时任务数；实际不超过 Runtime 容量减 1，始终为员工对话保留一路。',
     unit: '个', defaultValue: 2, min: 1, max: 20, timing: '下次调度',
+  },
+  {
+    key: 'auto_reply.idle_wait_minutes', storage: 'platform', savePermission: 'config', group: 'run',
+    label: '群助手自动回复等待时间', description: '群里设为“没人回应时”的，提问后这么久仍没人回应才由群助手回复。',
+    unit: '分钟', defaultValue: 5, min: 1, max: 60, timing: '之后的发言',
   },
   {
     key: 'notifications.retention_days', storage: 'platform', savePermission: 'config', group: 'retention',

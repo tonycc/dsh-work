@@ -715,6 +715,29 @@ describe('task store', () => {
     expect(FakeEventSource.instances[1]?.closed).toBe(true)
   })
 
+  it('drops the pushed auto-reply prompt once the stream is closed for good, until the next subscription', async () => {
+    const { useTaskStore } = await import('./tasks')
+    const store = useTaskStore()
+    store.subscribeWorkspaceSessions('ws-team')
+    const stream = FakeEventSource.instances[0]!
+    const searching = { text: '群助手正在查找解答…', searching: true }
+    stream.emit('auto_reply.prompt', { prompt: searching })
+    expect(store.autoReplyPrompts).toEqual({ 'ws-team': searching })
+
+    // 浏览器自己会重连的断开：保留，重连后服务端重新推送。
+    stream.readyState = FakeEventSource.CONNECTING
+    stream.onerror?.()
+    expect(store.autoReplyPrompts).toEqual({ 'ws-team': searching })
+    expect(store.closedWorkspaceStreams.has('ws-team')).toBe(false)
+
+    stream.readyState = FakeEventSource.CLOSED
+    stream.onerror?.()
+    expect(store.autoReplyPrompts).toEqual({})
+    expect(store.closedWorkspaceStreams.has('ws-team')).toBe(true)
+    store.subscribeWorkspaceSessions('ws-team')
+    expect(store.closedWorkspaceStreams.has('ws-team')).toBe(false)
+  })
+
   it('measures the clock offset from live events and keeps it across refreshes (EX-PROGRESS-01)', async () => {
     const { useTaskStore } = await import('./tasks')
     vi.useFakeTimers({ toFake: ['Date'] })

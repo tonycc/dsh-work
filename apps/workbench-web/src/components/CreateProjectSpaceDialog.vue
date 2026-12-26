@@ -24,6 +24,8 @@ const name = ref('')
 const description = ref('')
 const selectedAgents = ref<MemberPickerItem[]>([])
 const selectedPeople = ref<MemberPickerItem[]>([])
+/** 群助手自动回复，默认开启（GC-S5）。 */
+const autoReply = ref(true)
 const submitting = ref(false)
 let agentsFetch: Promise<void> | null = null
 
@@ -71,6 +73,7 @@ function resetForm() {
   description.value = ''
   selectedAgents.value = []
   selectedPeople.value = []
+  autoReply.value = true
 }
 
 watch(() => props.modelValue, open => {
@@ -90,6 +93,7 @@ async function submit() {
       description: description.value.trim(),
       agentIds,
       memberUserIds,
+      autoReply: autoReply.value,
     })
     ElMessage.success(`已创建${noun.value}“${finalName}”`)
     resetForm()
@@ -130,6 +134,10 @@ async function submit() {
           @agents-loaded="onAgentsLoaded"
         />
       </el-form-item>
+      <div class="create-space-auto-reply">
+        <span id="create-space-auto-reply">群助手自动回复</span>
+        <el-switch v-model="autoReply" aria-labelledby="create-space-auto-reply" />
+      </div>
     </el-form>
     <template #footer>
       <el-button @click="visible = false">取消</el-button>
@@ -139,3 +147,7 @@ async function submit() {
     </template>
   </el-dialog>
 </template>
+
+<style scoped>
+.create-space-auto-reply { display: flex; align-items: center; justify-content: space-between; color: var(--dsh-color-text); font-size: var(--dsh-font-size-body); }
+</style>

@@ -87,6 +87,6 @@ export class MemoryWorkspaceTimeline {
       activityKind: 'workspace_created', actorId: null, actorName: workspace.owner, subjectName: null, safeMetadata: {},
     })
     items.sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))
-    return { workspaceId: workspace.id, items: items.slice(0, input.limit ?? 40), nextCursor: null }
+    return { workspaceId: workspace.id, autoReplyPrompt: null, items: items.slice(0, input.limit ?? 40), nextCursor: null }
   }
 }

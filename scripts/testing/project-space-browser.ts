@@ -1,5 +1,5 @@
 /**
- * P1 项目空间浏览器夹具（PS-E2E-00/03/04/07/08、TW-E2E-10/11、MODE-E2E-09/10/13/16/17/22/23/24）。
+ * P1 项目空间浏览器夹具（PS-E2E-00/03/04/07/08、TW-E2E-10/11、MODE-E2E-09/10/13/16/17/22/23/24/26）。
  *
  * 专用可丢弃 PostgreSQL + 真实 HTTP API；Runtime 是确定性合成实现，
  * 不连接模型、MCP 或真实 DSH，不证明真实模型质量。
@@ -69,6 +69,16 @@ runtime.hooks.recommendAgents = async manifest => {
       { agentId: 'agent-ps-p1-scoped', reason: '能按区域查询数据。', suggestedPrompt: '华东区 12 月有哪些订单延误？' },
     ],
   })
+}
+
+// GC-S5：群助手自动回复的判断（合成 Runtime，非真实 DSH）：只看这次提问里的标记，其他话不出声。停一会儿，页面上看得到“正在查找”。
+runtime.hooks.autoReply = async manifest => {
+  await new Promise(resolve => setTimeout(resolve, 1_500))
+  const question = (JSON.parse(manifest.input.message) as { question: Array<{ content: string }> }).question.map(item => item.content).join('\n')
+  if (question.includes('P1-自动回复失败')) throw new Error('P1 自动回复失败')
+  if (question.includes('P1-简报里有')) return { result: 'answer', text: '周五前完成复盘。', sources: ['B'] }
+  if (question.includes('P1-没查到')) return { result: 'unanswered' }
+  return { result: 'silent' }
 }
 
 const { db, content, agents } = fixture
