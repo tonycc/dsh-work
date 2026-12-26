@@ -2,7 +2,7 @@ import { tenantId } from '../../../domain/tenant.ts'
 import { extname } from 'node:path'
 
 import type { DatabaseClient } from '../../../infrastructure/postgres/database.ts'
-import type { ObjectStorage } from '../../../domain/object-storage.ts'
+import { ObjectNotFoundError, type ObjectStorage } from '../../../domain/object-storage.ts'
 import type { PostgresAuthorizationService } from '../../authorization/postgres-authorization-service.ts'
 import { authorizationDenied, isAuthorizationDenial, requestInvalid } from '../../../domain/authorization-errors.ts'
 import { invalidRequest } from '../../../domain/request-errors.ts'
@@ -191,7 +191,10 @@ export class RuntimeInputFiles {
      * 失败即拒绝。
      */
     carriedFileIds?: string[]
-    /** GC-S3：`fileIds` 取自提问那次执行，已移除或不再可用的跳过，由调用方告诉 Agent 缺了哪份。 */
+    /**
+     * GC-S3：`fileIds` 取自提问那次执行，回答的人不能换掉附件；已移除、不再可用或存储里已没有解析文本的跳过，
+     * 由调用方告诉 Agent 缺了哪份。其他读取错误照常抛出。
+     */
     skipUnavailable?: boolean
   }): Promise<PreparedRuntimeFile[]> {
     const fileIds = [...new Set(input.fileIds.map(id => id.trim()).filter(Boolean))]
@@ -205,7 +208,11 @@ export class RuntimeInputFiles {
           throw error
         })
       if (!row) continue
-      const file = await this.toPreparedRuntimeFile(row, index)
+      const file = await this.toPreparedRuntimeFile(row, index).catch((error: unknown) => {
+        if (input.skipUnavailable && error instanceof ObjectNotFoundError) return null
+        throw error
+      })
+      if (!file) continue
       totalBytes += file.textBytes
       if (totalBytes > maxRuntimeTextBytes) throw invalidRequest('本次 Run 的文件解析文本合计超过 1 MB，请减少或拆分文件')
       prepared.push(file.prepared)

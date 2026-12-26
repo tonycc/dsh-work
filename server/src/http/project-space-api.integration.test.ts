@@ -694,7 +694,7 @@ test('GC-S3 没能开始执行时卡片恢复可答：检查不通过、派发�
   await drainRuntime()
 })
 
-test('GC-S3 附件：取自提问那次执行的全部 Attempt；已移除的跳过并告诉 Agent，他人重试照样带上', async () => {
+test('GC-S3 附件：取自提问那次执行的全部 Attempt；已移除、存储里已丢失的跳过并告诉 Agent，他人重试照样带上', async () => {
   await drainRuntime()
   const ws = await seedSpace('attach')
   const agentMemberId = await joinAgent(ws, 'attach', { askUser: true })
@@ -702,7 +702,8 @@ test('GC-S3 附件：取自提问那次执行的全部 Attempt；已移除的跳
   const upload = async (name: string) => (await content.storeSessionFile(session, name, 'text/markdown', Buffer.from(`# ${name}\n`), ws.member)).id
   const kept = await upload('订单.md')
   const removed = await upload('库存.md')
-  const asked = await askAgent(session, ws.member, agentMemberId, '@项目助手 统计销售额', { fileIds: [kept, removed] })
+  const lost = await upload('排期.md')
+  const asked = await askAgent(session, ws.member, agentMemberId, '@项目助手 统计销售额', { fileIds: [kept, removed, lost] })
   const firstAttempt = (await waitForManifest(asked)).attempt_id
   runtime.failAll()
   await waitForRun(asked)
@@ -712,13 +713,14 @@ test('GC-S3 附件：取自提问那次执行的全部 Attempt；已移除的跳
   await database`delete from run_input_files where tenant_id = ${tenantId} and attempt_id = ${runtime.manifest(asked)!.attempt_id}`
   await askQuestion(asked)
   await database`update file_objects set removed_at = now() where tenant_id = ${tenantId} and id = ${removed}`
+  await database`update file_extractions set text_storage_key = ${`lost/${lost}`} where tenant_id = ${tenantId} and file_id = ${lost}`
 
   const card = await questionCard(ws.id, ws.owner, asked)
   assert.equal((await answerCard(ws.id, ws.owner, card.id, [{ id: 'period', selected: ['本月'] }])).status, 200)
   const answered = (await answerRun(card.id))!
   const manifest = await waitForManifest(answered)
   assert.deepEqual(manifest.input.file_mounts.map(mount => mount.file_id), [kept])
-  assert.deepEqual(manifest.input.unavailable_files, ['库存.md'])
+  assert.deepEqual([...manifest.input.unavailable_files!].sort(), ['库存.md', '排期.md'])
   runtime.failAll()
   await waitForRun(answered)
 
@@ -730,7 +732,7 @@ test('GC-S3 附件：取自提问那次执行的全部 Attempt；已移除的跳
   const second = await waitForManifest(retried)
   assert.equal(second.input.message, '要统计哪个时间范围？：本月')
   assert.deepEqual(pick(second.group_context, ['asker', 'answered_by']), { asker: 'attach-member', answered_by: 'attach-owner' })
-  assert.deepEqual(second.input.unavailable_files, ['库存.md'])
+  assert.deepEqual(second.input.unavailable_files, manifest.input.unavailable_files)
   runtime.releaseAll()
   await waitForRun(retried)
   assert.deepEqual(await runNotifications(ws.member, retried), ['agent_replied'])
