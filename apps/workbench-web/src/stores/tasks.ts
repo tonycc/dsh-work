@@ -55,6 +55,7 @@ export const useTaskStore = defineStore('tasks', () => {
     sessionActivity.value = {}
     workspaceActivity.value = {}
     autoReplyPrompts.value = {}
+    closedWorkspaceStreams.value = new Set()
     tasks.value = []; loading.value = false; initialized.value = false
   }
   function requireGeneration(value: number) {
@@ -72,6 +73,8 @@ export const useTaskStore = defineStore('tasks', () => {
   const workspaceActivity = ref<Record<string, string>>({})
   /** 群助手自动回复的提示（GC-S5），由会话活动流推送；没有连接时不含该空间。 */
   const autoReplyPrompts = ref<Record<string, AutoReplyPrompt | null>>({})
+  /** 活动流已断开、不会再有推送的空间；重新订阅后移除。 */
+  const closedWorkspaceStreams = ref<ReadonlySet<string>>(new Set())
 
   const activeTasks = computed(() =>
     tasks.value.filter((task) => ['queued', 'running', 'awaiting_approval'].includes(task.status)),
@@ -407,7 +410,12 @@ export const useTaskStore = defineStore('tasks', () => {
     // 断开则停在 CONNECTING 交给内置重连，重连成功由上面的 onopen 用
     // resync 补缺口。CLOSED 条目留在 map 中，下次订阅按 readyState 重建。
     source.onerror = () => {
-      if (source.readyState === EventSource.CLOSED) source.close()
+      if (source.readyState !== EventSource.CLOSED) return
+      source.close()
+      if (sessionStreams.get(workspaceId)?.source !== source) return
+      // 推送的提示行不会再更新，不能一直盖住重取时间线读到的。
+      dropAutoReplyPrompt(workspaceId)
+      closedWorkspaceStreams.value = new Set(closedWorkspaceStreams.value).add(workspaceId)
     }
     source.addEventListener('session.updated', (message) => {
       const event = parseMarker(message)
@@ -427,6 +435,7 @@ export const useTaskStore = defineStore('tasks', () => {
     source.addEventListener('session.resync', () => {
       bump('*', 'resync')
     })
+    reopenWorkspaceStream(workspaceId)
     if (entry) {
       entry.source = source
       entry.refs += 1
@@ -442,9 +451,19 @@ export const useTaskStore = defineStore('tasks', () => {
     if (entry.refs <= 0) {
       entry.source.close()
       sessionStreams.delete(workspaceId)
-      const { [workspaceId]: _closed, ...open } = autoReplyPrompts.value
-      autoReplyPrompts.value = open
+      dropAutoReplyPrompt(workspaceId)
+      reopenWorkspaceStream(workspaceId)
     }
+  }
+
+  function dropAutoReplyPrompt(workspaceId: string) {
+    const { [workspaceId]: _dropped, ...rest } = autoReplyPrompts.value
+    autoReplyPrompts.value = rest
+  }
+
+  function reopenWorkspaceStream(workspaceId: string) {
+    if (!closedWorkspaceStreams.value.has(workspaceId)) return
+    closedWorkspaceStreams.value = new Set([...closedWorkspaceStreams.value].filter(id => id !== workspaceId))
   }
 
   async function applyEvent(event: RuntimeEvent) {
@@ -585,7 +604,7 @@ export const useTaskStore = defineStore('tasks', () => {
   }
 
   return {
-    tasks, loading, initialized, activeTasks, recentTasks, sessionActivity, workspaceActivity, autoReplyPrompts, reset, load, getTask, loadTask,
+    tasks, loading, initialized, activeTasks, recentTasks, sessionActivity, workspaceActivity, autoReplyPrompts, closedWorkspaceStreams, reset, load, getTask, loadTask,
     createTask, sendMessage, postSessionMessage, loadSessionThread, loadEarlierThreadMessages, uploadSessionFiles,
     startRunWithSessionFiles, cancelTask, retryTask, deleteConversation, removeRound, refreshRun,
     upsert, subscribe, subscribeWorkspaceSessions, unsubscribeWorkspaceSessions,

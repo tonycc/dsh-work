@@ -10,7 +10,7 @@ import type { RuntimeManifest } from '../../runtime/runtime-types.ts'
 import { withoutUnmentionedLinks } from '../../runtime/web-fetch-check.ts'
 import type { RunRecord } from '../run-types.ts'
 import type { AttemptBudget } from './attempt-budget.ts'
-import { knowledgeQuery, type AttemptDispatcher } from './attempt-dispatcher.ts'
+import { groupKnowledgeQuery, type AttemptDispatcher } from './attempt-dispatcher.ts'
 import type { RunCancellation } from './run-cancellation.ts'
 import { runtimeId, tenantId, type AutoReplyRecordPort, type OrchestrationDependencies } from './orchestration-dependencies.ts'
 
@@ -165,14 +165,16 @@ export class GroupAutoReplyEntry {
     if (!asked) throw new Error('提问已删除')
     const knowledge = await this.deps.knowledge?.resolveContext({
       sessionId, workspaceId, userId: askerUserId, agentVersionId, query: asked,
-      fallbackQuery: knowledgeQuery(asked, discussion, { sender: question[0]!.sender ?? '', agentNames: [] }),
+      fallbackQuery: await groupKnowledgeQuery(this.deps.inputPolicy, asked, discussion, { sender: question[0]!.sender ?? '', agentNames: [] }),
     })
-    // 知识库连不上时不能说“没有查到”，按失败处理（8.3）。
-    if (knowledge?.status === 'unavailable' && knowledge.failureReason !== 'not_configured') {
-      await this.deps.operations?.appendAudit(
-        askerUserId, 'knowledge.retrieve.unavailable', run.id, 'failed', `trace-${run.id}`,
-        `企业知识库不可用，本次自动回复未执行（${knowledge.failureReason ?? 'unknown'}）`,
-      )
+    // 知识库不可用时不能说“没有查到”或“答不上”，按失败处理（8.3）。连接停用、未配置是配置状态，不写失败审计（第 11 节）。
+    if (knowledge?.status === 'unavailable') {
+      if (knowledge.failureReason !== 'not_configured') {
+        await this.deps.operations?.appendAudit(
+          askerUserId, 'knowledge.retrieve.unavailable', run.id, 'failed', `trace-${run.id}`,
+          `企业知识库不可用，本次自动回复未执行（${knowledge.failureReason ?? 'unknown'}）`,
+        )
+      }
       throw new Error('企业知识库不可用')
     }
     const prompt = autoReplyRunPrompt({
@@ -183,6 +185,7 @@ export class GroupAutoReplyEntry {
         knowledgeBaseName: citation.knowledgeBaseName,
         documentId: citation.externalDocumentId,
         title: citation.title,
+        fileName: citation.fileName,
         updatedAt: citation.documentUpdatedAt,
         excerpt: citation.excerpt,
       })),

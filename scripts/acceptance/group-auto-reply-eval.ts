@@ -61,7 +61,7 @@ export function samplePrompt(set: SampleSet, sample: Sample, now = new Date()) {
     knowledge: (sample.knowledge ?? []).map(key => {
       const document = set.knowledge[key]
       if (!document) throw new Error(`${sample.id} 引用了不存在的知识片段 ${key}`)
-      return { knowledgeBaseId: document.base, knowledgeBaseName: document.base, documentId: key, title: document.title, updatedAt: '2026-11-02T00:00:00Z', excerpt: document.excerpt }
+      return { knowledgeBaseId: document.base, knowledgeBaseName: document.base, documentId: key, title: document.title, fileName: `${document.title}.md`, updatedAt: '2026-11-02T00:00:00Z', excerpt: document.excerpt }
     }),
     knowledgeSearched: true,
     brief: { content: set.brief.content, dueDate: set.brief.due_date },

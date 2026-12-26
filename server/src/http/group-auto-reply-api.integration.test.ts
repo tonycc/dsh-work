@@ -70,6 +70,7 @@ let idleWaitMinutes = 5
 let knowledge: Partial<KnowledgeResolution> = {}
 let knowledgeQueries: Array<{ query: string; fallbackQuery?: string; workspaceId?: string }> = []
 let policy: () => Promise<{ blocked: boolean }> = async () => ({ blocked: false })
+const secret = 'sk-test'
 
 const emptyKnowledge: KnowledgeResolution = { status: 'not_applicable', documents: [], citations: [], skippedBases: [] }
 const handbook = {
@@ -169,7 +170,7 @@ before(async () => {
     runs, conversations, new ModelGovernanceService(new PostgresModelGovernanceRepository(database)), runtime,
     content, undefined, agents, provider, authorization, {
       agentMembers, agentRecommendations: recommendations, projectTasks: projects, tasks: new PostgresTaskRepository(database), autoReplies,
-      inputPolicy: { check: () => policy(), blockedError: () => new Error('含密钥') },
+      inputPolicy: { check: () => policy(), containsSecrets: async text => text.includes(secret), blockedError: () => new Error('含密钥') },
     },
   )
   projects.attachRunStarter(orchestration)
@@ -309,6 +310,20 @@ test('@ 了 Agent：提问者的记录取消，“没人回应时”其他人的
   assert.equal((await records(group)).at(-1)!.status, 'cancelled')
 })
 
+test('转交创建人期间，原创建人等到锁之后不能再改设置', async () => {
+  const group = await createGroup('transfer')
+  let changing: ReturnType<typeof api> | undefined
+  await database.begin(async transaction => {
+    await transaction`select 1 from workspaces where id = ${group.id} for update`
+    changing = api('PUT', `${base}/workspaces/${group.id}/auto-reply`, { as: group.owner, body: { mode: 'off' } })
+    await until('在等空间锁', async () => (await database`select 1 from pg_locks where not granted`).length > 0)
+    await transaction`update workspace_members set member_role = 'member' where workspace_id = ${group.id} and user_id = ${group.owner}`
+    await transaction`update workspace_members set member_role = 'owner' where workspace_id = ${group.id} and user_id = ${group.member}`
+  })
+  assert.equal((await changing!).status, 403)
+  assert.equal((await settings(group, group.member)).mode, 'idle')
+})
+
 test('回答：带上来源、引用所答的发言，通知提问者并计入用量，不出执行记录', async () => {
   knowledge = { status: 'ok', citations: [handbook] }
   const group = await createGroup('answer')
@@ -332,7 +347,7 @@ test('回答：带上来源、引用所答的发言，通知提问者并计入�
   const reply = replyOf(await timeline(group, group.other), runId)
   assert.deepEqual([reply.content, reply.agentName, reply.question?.messageId, reply.question?.text], [answer.text, '群助手', asked, '多久换一次？'])
   assert.deepEqual(reply.autoReply, {
-    id: record.id, sources: [{ kind: 'knowledge', knowledgeBaseId: 'kb-it', documentId: 'doc-vpn', title: 'VPN 使用说明' }], helper: null, asked: null,
+    id: record.id, sources: [{ kind: 'knowledge', knowledgeBaseId: 'kb-it', documentId: 'doc-vpn', title: 'VPN 使用说明', fileName: 'vpn.md' }], helper: null, asked: null,
   })
   assert.equal((await timeline(group, group.other)).items.some(item => item.kind === 'run'), false)
 
@@ -452,6 +467,12 @@ test('失败、解析不了与知识库不可用：不说“没有查到”，�
   assert.equal(unavailable.status, 'failed')
   assert.equal(runtime.manifest(unavailable.runId!), undefined, '不跑模型')
   assert.equal((await runs.getRun(tenantId, unavailable.runId!))?.status, 'failed')
+
+  // 连接被停用同样是不可用：不说“答不上”。
+  knowledge = { status: 'unavailable', failureReason: 'not_configured' }
+  await ask()
+  await makeDue(group)
+  assert.equal((await ended(group)).status, 'failed')
 
   assert.equal((await timeline(group, group.member)).items.some(item => item.kind === 'message' && item.role === 'assistant'), false)
   assert.deepEqual(await notifications(group.member), [])
@@ -628,7 +649,7 @@ test('服务重启：等待中的接着处理，执行中断的收尾为失败',
 
 test('含密钥的发言不交给模型；数据防护检查不可用时留着', async () => {
   const group = await createGroup('secret')
-  await say(group, group.member, '这个 key 能用吗 sk-test')
+  await say(group, group.member, `这个 key 能用吗 ${secret}`)
   policy = async () => { throw new Error('数据防护不可用') }
   await makeDue(group)
   await new Promise(resolve => setTimeout(resolve, 200))
@@ -637,6 +658,14 @@ test('含密钥的发言不交给模型；数据防护检查不可用时留着',
   await makeDue(group)
   const record = await ended(group)
   assert.deepEqual([record.status, record.runId], ['cancelled', null])
+
+  // 接着正常提问：补充检索词不带上一条里的密钥。
+  policy = async () => ({ blocked: false })
+  knowledge = { status: 'ok', citations: [] }
+  await say(group, group.member, 'VPN 密码多久换一次？')
+  runtime.reply((await runDue(group)).runId, { result: 'silent' })
+  await ended(group)
+  assert.deepEqual(knowledgeQueries.map(item => item.fallbackQuery), ['VPN 密码多久换一次？'])
 })
 
 test('推荐：群外的写出名字，任一成员可以交出；个人信息只能由提问者去单聊；不能带入没人说过的网址', async () => {

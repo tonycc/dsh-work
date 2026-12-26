@@ -42,6 +42,8 @@ export type AutoReplyRecordPort = Pick<PostgresGroupAutoReplyService,
  */
 export interface RunInputPolicyPort {
   check(input: { userId: string; entry: 'conversation' | 'task-execution'; sessionId: string | null; text: string; dedupeKey?: string }): Promise<{ blocked: boolean }>
+  /** 只判断、不拦截：群聊的讨论消息发出时不检查，另外带出它们之前先看有没有密钥。 */
+  containsSecrets(text: string): Promise<boolean>
   /** 拦截时返回给接口的错误（D7 固定说明）。 */
   blockedError(): Error
 }

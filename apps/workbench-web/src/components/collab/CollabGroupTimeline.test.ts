@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useAuthStore } from '@/stores/auth'
 import { useTaskStore } from '@/stores/tasks'
+import { WorkbenchApiError } from '@/api/client'
 import { notifyActionFailure } from '@/utils/feedback'
+import { saveBlobAsFile } from '@/utils/save-file'
 import type { AutoReplyPrompt, GroupQuestion, GroupRecommendation, TaskRun, TimelineAutoReply, WorkspaceFile, WorkspaceTimelineItem } from '@/types/domain'
 import TaskComposer from '@/components/TaskComposer.vue'
 import CollabGroupTimeline from './CollabGroupTimeline.vue'
@@ -22,11 +24,16 @@ const api = vi.hoisted(() => ({
   handOffRecommendation: vi.fn(),
   askAutoReplyHelper: vi.fn(),
   previewKnowledgeDocument: vi.fn(),
+  downloadKnowledgeDocument: vi.fn(),
   listConversationTargets: vi.fn(),
   workspaceSessionEventsUrl: vi.fn((id: string) => `/events/${id}`),
 }))
 vi.mock('vue-router', () => ({ useRouter: () => router }))
-vi.mock('@/api/client', () => ({ workbenchApi: api }))
+vi.mock('@/api/client', () => ({
+  workbenchApi: api,
+  WorkbenchApiError: class extends Error { constructor(readonly code: string) { super(code) } },
+}))
+vi.mock('@/utils/save-file', () => ({ saveBlobAsFile: vi.fn() }))
 vi.mock('@/utils/feedback', () => ({ notifyActionFailure: vi.fn() }))
 
 class FakeEventSource {
@@ -338,6 +345,44 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('是否贴底以新内容换上的那一刻为准：请求期间上翻的不拉回，首次加载还没完成时不跟随', async () => {
+    const page = { workspaceId: 'ws-1', items, nextCursor: null }
+    const wrapper = await mountTimeline()
+    const scroller = wrapper.get('.collab-group-timeline__scroll').element
+    const scrollTo = vi.mocked(Element.prototype.scrollTo)
+    Object.defineProperties(scroller, {
+      scrollHeight: { configurable: true, value: 2000 }, clientHeight: { configurable: true, value: 600 },
+      scrollTop: { configurable: true, writable: true, value: 1400 },
+    })
+    let finish: (value: unknown) => void = () => {}
+    api.getWorkspaceTimeline.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    scrollTo.mockClear()
+    await wrapper.setProps({ refreshRequest: 1 })
+    scroller.scrollTop = 200
+    finish(page)
+    await flushPromises()
+    expect(scrollTo).not.toHaveBeenCalled()
+
+    // 从通知打开：首次加载还在骨架屏时活动流先触发了重取，定位完成后它才返回。
+    let load: (value: unknown) => void = () => {}
+    api.getWorkspaceTimeline
+      .mockReturnValueOnce(new Promise(resolve => { load = resolve }))
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const opened = await mountTimeline({ focusMessageId: '1' } as never)
+    await opened.setProps({ refreshRequest: 1 })
+    load(page)
+    await flushPromises()
+    expect(opened.get('[data-entry-id="m:1"]').classes()).toContain('is-highlighted')
+    Object.defineProperties(opened.get('.collab-group-timeline__scroll').element, {
+      scrollHeight: { configurable: true, value: 2000 }, clientHeight: { configurable: true, value: 600 },
+      scrollTop: { configurable: true, writable: true, value: 300 },
+    })
+    scrollTo.mockClear()
+    finish(page)
+    await flushPromises()
+    expect(scrollTo).not.toHaveBeenCalled()
   })
 
   it('刷新最新一页时，已加载的更早内容里与这一页最后一条同一毫秒的条目不丢', async () => {
@@ -980,7 +1025,7 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
     const prompt = (wrapper: Awaited<ReturnType<typeof mountTimeline>>) => wrapper.find('[data-testid="group-auto-reply-prompt"]')
 
     it('来源在正文下：文档打开预览，简报交给宿主打开；没有“查看执行详情”', async () => {
-      show(autoReply({ sources: [{ kind: 'knowledge', knowledgeBaseId: 'kb-1', documentId: 'doc-1', title: 'IT 服务手册' }, { kind: 'brief' }] }, '每 90 天更换一次。'))
+      show(autoReply({ sources: [{ kind: 'knowledge', knowledgeBaseId: 'kb-1', documentId: 'doc-1', title: 'IT 服务手册', fileName: 'it.pdf' }, { kind: 'brief' }] }, '每 90 天更换一次。'))
       const wrapper = await mountTimeline()
       expect(buttons(wrapper)).toEqual(['IT 服务手册', '项目简报', '回复', '复制'])
       const [document, brief] = entry(wrapper).findAll('button')
@@ -996,6 +1041,18 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
       await document!.trigger('click')
       await flushPromises()
       expect(notifyActionFailure).toHaveBeenCalledWith('打开', 'IT 服务手册', expect.any(Error), expect.any(String))
+      expect(api.downloadKnowledgeDocument).not.toHaveBeenCalled()
+
+      // PDF、Word 等不能预览：直接下载原文件。
+      const file = new Blob(['pdf'])
+      vi.mocked(notifyActionFailure).mockClear()
+      api.previewKnowledgeDocument.mockRejectedValueOnce(new (WorkbenchApiError as unknown as new (code: string) => Error)('preview_unsupported'))
+      api.downloadKnowledgeDocument.mockResolvedValueOnce(file)
+      await document!.trigger('click')
+      await flushPromises()
+      expect(api.downloadKnowledgeDocument).toHaveBeenCalledWith('kb-1', 'doc-1')
+      expect(saveBlobAsFile).toHaveBeenCalledWith(file, 'it.pdf')
+      expect(notifyActionFailure).not.toHaveBeenCalled()
     })
 
     it('请协助：只提交一次，原处变成谁请了谁；失败时按钮保留', async () => {
@@ -1041,6 +1098,19 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
       store.autoReplyPrompts = { 'ws-1': null }
       await flushPromises()
       expect(prompt(wrapper).exists()).toBe(false)
+    })
+
+    it('活动流断开后不再显示“正在查找”；最近读到的其他提示照常显示', async () => {
+      show(autoReply(), { text: '群助手正在查找解答…', searching: true })
+      const wrapper = await mountTimeline()
+      const store = useTaskStore()
+      store.closedWorkspaceStreams = new Set(['ws-1'])
+      await flushPromises()
+      expect(prompt(wrapper).exists()).toBe(false)
+      show(autoReply(), { text: '暂时没有结果，可以稍后再问或 @ 同事', searching: false })
+      await wrapper.setProps({ refreshRequest: 1 })
+      await flushPromises()
+      expect(prompt(wrapper).text()).toBe('暂时没有结果，可以稍后再问或 @ 同事')
     })
   })
 

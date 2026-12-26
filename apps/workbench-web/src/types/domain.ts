@@ -976,7 +976,7 @@ export interface GroupAutoReplySettings {
 }
 
 /** 自动回复的依据：知识库文档或项目简报。 */
-export type AutoReplySource = { kind: 'knowledge'; knowledgeBaseId: string; documentId: string; title: string } | { kind: 'brief' }
+export type AutoReplySource = { kind: 'knowledge'; knowledgeBaseId: string; documentId: string; title: string; fileName: string } | { kind: 'brief' }
 
 export interface TimelineAutoReply {
   id: string

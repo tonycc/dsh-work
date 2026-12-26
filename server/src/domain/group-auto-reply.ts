@@ -51,13 +51,14 @@ export const autoReplyPrompts = {
 
 /** 回答的依据：知识库文档或项目简报；存在 `group_auto_replies.sources`，时间线从这里取。 */
 export type AutoReplySource =
-  | { kind: 'knowledge'; knowledgeBaseId: string; documentId: string; title: string }
+  | { kind: 'knowledge'; knowledgeBaseId: string; documentId: string; title: string; fileName: string }
   | { kind: 'brief' }
 
 /** 这次交给模型的来源与 AI 同事：平台按编号核对结果，不含正文。 */
 export interface AutoReplyInputs {
   sources: Array<{ ref: string; source: AutoReplySource }>
-  agents: Array<{ ref: string; agentId: string; name: string; inGroup: boolean; canChatPrivately: boolean }>
+  /** `named`：材料里已经写着这个名字，回答照着写不算透露。 */
+  agents: Array<{ ref: string; agentId: string; name: string; inGroup: boolean; canChatPrivately: boolean; named: boolean }>
   /** 群里有可以检索的知识库；没有时不能说“知识库中没有查到”。 */
   knowledgeSearched: boolean
 }
@@ -76,7 +77,7 @@ export interface AutoReplyMaterial {
   question: HistoryMessage[]
   /** 截至该提问的讨论，最早的在前。 */
   discussion: HistoryMessage[]
-  knowledge: Array<{ knowledgeBaseId: string; knowledgeBaseName: string; documentId: string; title: string; updatedAt: string; excerpt: string }>
+  knowledge: Array<{ knowledgeBaseId: string; knowledgeBaseName: string; documentId: string; title: string; fileName: string; updatedAt: string; excerpt: string }>
   knowledgeSearched: boolean
   brief: { content: string; dueDate: string | null } | null
   colleagues: AutoReplyColleague[]
@@ -119,13 +120,20 @@ const systemPrompt = [
 export function autoReplyRunPrompt(material: AutoReplyMaterial, timezone: string): { systemPrompt: string; message: string; inputs: AutoReplyInputs } {
   const knowledge = material.knowledge.map((item, index) => ({ ref: `K${index + 1}`, item }))
   const colleagues = material.colleagues.slice(0, agentMax).map((agent, index) => ({ ref: `A${index + 1}`, agent }))
-  const message = JSON.stringify({
-    question: material.question.map(item => said(item, timezone)),
-    discussion: recentDiscussion(material.discussion).map(item => said(item, timezone)),
+  const said = {
+    question: material.question.map(item => attributed(item, timezone)),
+    discussion: recentDiscussion(material.discussion).map(item => attributed(item, timezone)),
     knowledge: knowledge.map(({ ref, item }) => ({
       id: ref, knowledge_base: item.knowledgeBaseName, title: item.title, updated: item.updatedAt.slice(0, 10), content: item.excerpt,
     })),
     brief: material.brief ? { id: 'B', content: material.brief.content, due_date: material.brief.dueDate } : null,
+  }
+  const saidText = [
+    ...said.question.map(item => item.content), ...said.discussion.map(item => item.content),
+    ...said.knowledge.flatMap(item => [item.title, item.content]), said.brief?.content ?? '',
+  ].join('\n')
+  const message = JSON.stringify({
+    ...said,
     colleagues: colleagues.map(({ ref, agent }) => ({
       id: ref,
       name: agent.name,
@@ -142,19 +150,19 @@ export function autoReplyRunPrompt(material: AutoReplyMaterial, timezone: string
       sources: [
         ...knowledge.map(({ ref, item }) => ({
           ref,
-          source: { kind: 'knowledge' as const, knowledgeBaseId: item.knowledgeBaseId, documentId: item.documentId, title: item.title },
+          source: { kind: 'knowledge' as const, knowledgeBaseId: item.knowledgeBaseId, documentId: item.documentId, title: item.title, fileName: item.fileName },
         })),
         ...(material.brief ? [{ ref: 'B', source: { kind: 'brief' as const } }] : []),
       ],
       agents: colleagues.map(({ ref, agent }) => ({
-        ref, agentId: agent.id, name: agent.name, inGroup: agent.inGroup, canChatPrivately: agent.canChatPrivately,
+        ref, agentId: agent.id, name: agent.name, inGroup: agent.inGroup, canChatPrivately: agent.canChatPrivately, named: saidText.includes(agent.name),
       })),
       knowledgeSearched: material.knowledgeSearched,
     },
   }
 }
 
-function said(message: HistoryMessage, timezone: string) {
+function attributed(message: HistoryMessage, timezone: string) {
   return {
     sender: message.sender ?? (message.role === 'assistant' ? 'AI 同事' : '成员'),
     ...(message.sent_at ? { sent_at: formatMessageTime(message.sent_at, timezone) } : {}),
@@ -208,7 +216,11 @@ export function decideAutoReply(raw: string, inputs: AutoReplyInputs, question: 
     case 'answer': {
       const refs = new Set(stringList(result['sources']))
       const sources = distinctSources(inputs.sources.filter(item => refs.has(item.ref)).map(item => item.source))
-      return text && sources.length ? { outcome: 'answer', text, sources } : unanswered
+      const answer = withoutRefs(text, inputs.sources.map(item => item.ref))
+      // 群外同事的名字只在推荐时写（GC16）；材料里没有却写进回答的，也已经超出依据。
+      const known = inputs.agents.filter(agent => agent.inGroup || agent.named)
+      const leaked = inputs.agents.some(agent => !agent.inGroup && !agent.named && mentions(answer, agent.name, known))
+      return answer && sources.length && !leaked ? { outcome: 'answer', text: answer, sources } : unanswered
     }
     case 'recommend':
       return recommendation(result['agents'], text, inputs, question) ?? { outcome: 'unanswered', text: cannotAnswerText }
@@ -217,7 +229,7 @@ export function decideAutoReply(raw: string, inputs: AutoReplyInputs, question: 
   }
 }
 
-function recommendation(value: unknown, text: string, inputs: AutoReplyInputs, question: string): AutoReplyDecision | null {
+function recommendation(value: unknown, written: string, inputs: AutoReplyInputs, question: string): AutoReplyDecision | null {
   const chosen = new Map<string, AutoReplyRecommendation & { ref: string; name: string; inGroup: boolean }>()
   for (const item of Array.isArray(value) ? value as unknown[] : []) {
     if (!item || typeof item !== 'object') continue
@@ -227,19 +239,20 @@ function recommendation(value: unknown, text: string, inputs: AutoReplyInputs, q
     const privateOnly = entry['private_only'] === true
     // 只能单聊的，必须是提问者自己能用的（8.2）。
     if (privateOnly && !agent.canChatPrivately) continue
-    const written = typeof entry['suggested_prompt'] === 'string' ? entry['suggested_prompt'].trim() : ''
+    const prompt = typeof entry['suggested_prompt'] === 'string' ? entry['suggested_prompt'].trim() : ''
     chosen.set(agent.agentId, {
       agentId: agent.agentId,
       ref: agent.ref,
       name: agent.name,
       inGroup: agent.inGroup,
-      suggestedPrompt: headOf(written || question.trim(), suggestedPromptMaxChars),
+      suggestedPrompt: headOf(prompt || question.trim(), suggestedPromptMaxChars),
       privateOnly,
     })
     if (chosen.size === recommendationMax) break
   }
   if (!chosen.size) return null
   const agents = [...chosen.values()]
+  const text = withoutRefs(written, agents.map(agent => agent.ref))
   // 群外同事的名字全群可见（GC16）：只写这次推荐的；模型写了别的或漏写时，改用平台的说法。
   const outside = agents.filter(agent => !agent.inGroup)
   const leaked = inputs.agents.some(agent => !agent.inGroup && !chosen.has(agent.agentId) && mentions(text, agent.name, agents))
@@ -274,10 +287,20 @@ function parseResult(raw: string): Record<string, unknown> | null {
   }
 }
 
-/** 去掉模型照抄的资料页脚与材料编号。 */
+/** 去掉模型照抄的资料页脚。 */
 function replyText(value: unknown): string {
-  if (typeof value !== 'string') return ''
-  return headOf(stripCitationFooters(value).replace(/\s?[[【(（](?:[KA]\d+|B)(?:\s*[,，、]\s*(?:[KA]\d+|B))*[\]】)）]/g, '').trim(), replyMaxChars)
+  return typeof value === 'string' ? headOf(stripCitationFooters(value).trim(), replyMaxChars) : ''
+}
+
+/**
+ * 去掉模型写进正文的材料编号，如“【K1】”“（K1、K2）”。只认 `refs` 里的编号；圆括号里单独一个 B 不动：“2 号楼（B）”
+ * 是原文，去掉后员工看不出少了内容。
+ */
+function withoutRefs(text: string, refs: readonly string[]): string {
+  return text.replace(/\s?([[【(（])((?:[KA]\d+|B)(?:\s*[,，、]\s*(?:[KA]\d+|B))*)[\]】)）]/g, (written, open: string, list: string) => {
+    const marker = list.split(/\s*[,，、]\s*/).every(ref => refs.includes(ref)) && (list !== 'B' || '[【'.includes(open))
+    return marker ? '' : written
+  }).trim()
 }
 
 function stringList(value: unknown): string[] {

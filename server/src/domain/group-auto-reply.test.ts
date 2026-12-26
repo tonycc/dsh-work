@@ -5,14 +5,14 @@ import { autoReplyRunPrompt, decideAutoReply, type AutoReplyInputs, type AutoRep
 
 const inputs: AutoReplyInputs = {
   sources: [
-    { ref: 'K1', source: { kind: 'knowledge', knowledgeBaseId: 'kb-1', documentId: 'doc-1', title: '差旅制度' } },
-    { ref: 'K2', source: { kind: 'knowledge', knowledgeBaseId: 'kb-1', documentId: 'doc-1', title: '差旅制度' } },
+    { ref: 'K1', source: { kind: 'knowledge', knowledgeBaseId: 'kb-1', documentId: 'doc-1', title: '差旅制度', fileName: '差旅制度.pdf' } },
+    { ref: 'K2', source: { kind: 'knowledge', knowledgeBaseId: 'kb-1', documentId: 'doc-1', title: '差旅制度', fileName: '差旅制度.pdf' } },
     { ref: 'B', source: { kind: 'brief' } },
   ],
   agents: [
-    { ref: 'A1', agentId: 'agent-supply', name: '供应链分析助手', inGroup: true, canChatPrivately: false },
-    { ref: 'A2', agentId: 'agent-hr', name: '人事助手', inGroup: false, canChatPrivately: true },
-    { ref: 'A3', agentId: 'agent-hr-pro', name: '高级人事助手', inGroup: false, canChatPrivately: true },
+    { ref: 'A1', agentId: 'agent-supply', name: '供应链分析助手', inGroup: true, canChatPrivately: false, named: false },
+    { ref: 'A2', agentId: 'agent-hr', name: '人事助手', inGroup: false, canChatPrivately: true, named: false },
+    { ref: 'A3', agentId: 'agent-hr-pro', name: '高级人事助手', inGroup: false, canChatPrivately: true, named: false },
   ],
   knowledgeSearched: true,
 }
@@ -24,12 +24,31 @@ test('自动回复只认这次输入里的来源，同一文档只列一次', ()
   assert.deepEqual(decide({ result: 'answer', text: '每晚上限 500 元【K1】。', sources: ['K1', 'K2', 'B'] }), {
     outcome: 'answer',
     text: '每晚上限 500 元。',
-    sources: [{ kind: 'knowledge', knowledgeBaseId: 'kb-1', documentId: 'doc-1', title: '差旅制度' }, { kind: 'brief' }],
+    sources: [{ kind: 'knowledge', knowledgeBaseId: 'kb-1', documentId: 'doc-1', title: '差旅制度', fileName: '差旅制度.pdf' }, { kind: 'brief' }],
   })
   const notFound = { outcome: 'unanswered', text: '知识库中没有查到这个问题。' }
   assert.deepEqual(decide({ result: 'answer', text: '每晚上限 500 元。', sources: ['K9'] }), notFound)
   assert.deepEqual(decide({ result: 'answer', text: '每晚上限 500 元。' }), notFound)
   assert.deepEqual(decide({ result: 'answer', text: ' ', sources: ['K1'] }), notFound)
+})
+
+test('正文只去掉这次输入里的材料编号，原文里的括号保留', () => {
+  const answered = (text: string) => {
+    const decision = decide({ result: 'answer', text, sources: ['K1'] })
+    return decision?.outcome === 'answer' ? decision.text : null
+  }
+  assert.equal(answered('每晚上限 500 元【K1】，超出要审批（K1、K2），周五前交[B]。'), '每晚上限 500 元，超出要审批，周五前交。')
+  const original = '请用标准纸张（A4）打印两份，交到 2 号楼（B）前台，型号写 [K9]。'
+  assert.equal(answered(original), original)
+})
+
+test('回答写出材料里没有的群外同事名字时不发出', () => {
+  const answered = (text: string, agents = inputs.agents) => decide({ result: 'answer', text, sources: ['K1'] }, { agents })?.outcome
+  assert.equal(answered('每晚上限 500 元，也可以问人事助手。'), 'unanswered')
+  assert.equal(answered('每晚上限 500 元，数据找供应链分析助手。'), 'answer', '群里的同事可以写')
+  const named = inputs.agents.map(agent => ({ ...agent, named: agent.ref === 'A3' }))
+  assert.equal(answered('每晚上限 500 元，超标找高级人事助手。', named), 'answer', '材料里写着的可以照写')
+  assert.equal(answered('每晚上限 500 元，超标找人事助手。', named), 'unanswered')
 })
 
 test('没有可检索的知识库时不说“知识库中没有查到”', () => {
@@ -92,10 +111,13 @@ test('材料带上编号、发言人与时间，讨论从最近的开始取', ()
       { role: 'user', sender: '周宁', sent_at: '2026-12-26T01:00:00.000000Z', content: '最早的一条' },
       ...Array.from({ length: 30 }, (_, index) => ({ role: 'user' as const, sender: '周宁', content: `第 ${index + 1} 条` })),
     ],
-    knowledge: [{ knowledgeBaseId: 'kb-1', knowledgeBaseName: '行政制度', documentId: 'doc-1', title: '差旅制度', updatedAt: '2026-10-01T00:00:00.000Z', excerpt: '每晚上限 500 元' }],
+    knowledge: [{ knowledgeBaseId: 'kb-1', knowledgeBaseName: '行政制度', documentId: 'doc-1', title: '差旅制度', fileName: '差旅制度.pdf', updatedAt: '2026-10-01T00:00:00.000Z', excerpt: '每晚上限 500 元' }],
     knowledgeSearched: true,
-    brief: { content: '一期 12 月上线', dueDate: '2026-12-31' },
-    colleagues: [{ id: 'agent-supply', name: '供应链分析助手', description: '查库存', examplePrompts: ['A', 'B', 'C', 'D'], inGroup: true, canChatPrivately: false }],
+    brief: { content: '一期 12 月上线，找上线助手', dueDate: '2026-12-31' },
+    colleagues: [
+      { id: 'agent-supply', name: '供应链分析助手', description: '查库存', examplePrompts: ['A', 'B', 'C', 'D'], inGroup: true, canChatPrivately: false },
+      { id: 'agent-it', name: '上线助手', description: '', examplePrompts: [], inGroup: false, canChatPrivately: true },
+    ],
   }
   const prompt = autoReplyRunPrompt(material, 'Asia/Shanghai')
   const sent = JSON.parse(prompt.message)
@@ -103,11 +125,14 @@ test('材料带上编号、发言人与时间，讨论从最近的开始取', ()
   assert.equal(sent.discussion.length, 30)
   assert.equal(sent.discussion[0].content, '第 1 条')
   assert.deepEqual(sent.knowledge, [{ id: 'K1', knowledge_base: '行政制度', title: '差旅制度', updated: '2026-10-01', content: '每晚上限 500 元' }])
-  assert.deepEqual(sent.brief, { id: 'B', content: '一期 12 月上线', due_date: '2026-12-31' })
+  assert.deepEqual(sent.brief, { id: 'B', content: '一期 12 月上线，找上线助手', due_date: '2026-12-31' })
   assert.deepEqual(sent.colleagues[0].examples, ['A', 'B', 'C'])
   assert.deepEqual(prompt.inputs, {
-    sources: [{ ref: 'K1', source: { kind: 'knowledge', knowledgeBaseId: 'kb-1', documentId: 'doc-1', title: '差旅制度' } }, { ref: 'B', source: { kind: 'brief' } }],
-    agents: [{ ref: 'A1', agentId: 'agent-supply', name: '供应链分析助手', inGroup: true, canChatPrivately: false }],
+    sources: [{ ref: 'K1', source: { kind: 'knowledge', knowledgeBaseId: 'kb-1', documentId: 'doc-1', title: '差旅制度', fileName: '差旅制度.pdf' } }, { ref: 'B', source: { kind: 'brief' } }],
+    agents: [
+      { ref: 'A1', agentId: 'agent-supply', name: '供应链分析助手', inGroup: true, canChatPrivately: false, named: false },
+      { ref: 'A2', agentId: 'agent-it', name: '上线助手', inGroup: false, canChatPrivately: true, named: true },
+    ],
     knowledgeSearched: true,
   })
   // 核对用的编号里不留正文。

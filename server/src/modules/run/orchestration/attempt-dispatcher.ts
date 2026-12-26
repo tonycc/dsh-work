@@ -15,7 +15,7 @@ import { removeProxiedWebFetch, removeUnsupportedImageReading, removeUnsupported
 import { dshHomeProxyConfigured } from '../../runtime/dsh-home-proxy.ts'
 import type { ModelRouteSnapshot } from '../../model/model-types.ts'
 import type { KnowledgeResolution } from '../../knowledge/knowledge-provider.ts'
-import { tenantId, runtimeId, type OrchestrationDependencies } from './orchestration-dependencies.ts'
+import { tenantId, runtimeId, type OrchestrationDependencies, type RunInputPolicyPort } from './orchestration-dependencies.ts'
 
 /** Turns an accepted request into a persisted, queued Attempt with an immutable Manifest. */
 export class AttemptDispatcher {
@@ -182,8 +182,9 @@ export class AttemptDispatcher {
           agentVersionId: input.agentVersionId,
           // 功能规则第 11 节：先只用本次提问检索，没有结果时再带上一条提问；群聊里只取发问人自己的上一条。
           query: withoutMentions(input.prompt, agentNames) || input.prompt.trim(),
-          fallbackQuery: knowledgeQuery(input.prompt, input.history,
-            groupContext ? { sender: group?.asker ?? groupContext.asker, agentNames } : undefined),
+          fallbackQuery: groupContext
+            ? await groupKnowledgeQuery(this.deps.inputPolicy, input.prompt, input.history, { sender: group?.asker ?? groupContext.asker, agentNames })
+            : knowledgeQuery(input.prompt, input.history),
         }
       : null
     const attemptId = input.attemptId ?? `attempt-${randomUUID()}`
@@ -522,4 +523,15 @@ export function knowledgeQuery(
     .find(content => content && content !== current)
   if (!previous) return current
   return `${previous.length > previousQuestionChars ? previous.slice(-previousQuestionChars) : previous}\n${current}`
+}
+
+/** 群聊的补充检索词：上一条可能是没检查过的讨论消息，检索不经过模型网关的遮盖，含密钥时只用本次提问。 */
+export async function groupKnowledgeQuery(
+  inputPolicy: Pick<RunInputPolicyPort, 'containsSecrets'> | undefined,
+  prompt: string,
+  history: RuntimeManifest['input']['conversation_history'] | undefined,
+  group: { sender: string; agentNames: string[] },
+): Promise<string> {
+  const query = knowledgeQuery(prompt, history, group)
+  return await inputPolicy?.containsSecrets(query) ? knowledgeQuery(prompt, undefined, group) : query
 }

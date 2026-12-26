@@ -532,7 +532,9 @@ async function askHelper(autoReplyId: string, helperName: string) {
 const loadedPrompt = ref<AutoReplyPrompt | null>(null)
 const autoReplyPrompt = computed(() => {
   const pushed = taskStore.autoReplyPrompts[props.workspaceId]
-  return pushed === undefined ? loadedPrompt.value : pushed
+  if (pushed !== undefined) return pushed
+  // 活动流断开后等不到结果，不能一直显示“正在查找”。
+  return loadedPrompt.value?.searching && taskStore.closedWorkspaceStreams.has(props.workspaceId) ? null : loadedPrompt.value
 })
 
 const openAgentChat = useOpenAgentChat()
@@ -574,11 +576,13 @@ async function load() {
   }
 }
 
-/** 重取最新一页并与已展开的更早内容合并。 */
-async function reloadNewest() {
+/** 重取最新一页并与已展开的更早内容合并。`follow`：换上新内容前停在底部的，随后贴底。 */
+async function reloadNewest(options: { follow?: boolean } = {}) {
   const current = generation
   const page = await workbenchApi.getWorkspaceTimeline(props.workspaceId)
   if (current !== generation) return
+  // 请求期间可能已上翻，或首次加载刚按通知定位好：以这一刻的位置为准。首次加载自己决定停在哪里。
+  const stick = options.follow && !loading.value && isNearBottom()
   loadedPrompt.value = page.autoReplyPrompt ?? null
   const fresh = new Set(page.items.map(item => item.id))
   const oldestFresh = page.items.at(-1)
@@ -586,6 +590,7 @@ async function reloadNewest() {
   const older = oldestFresh ? items.value.filter(item => !fresh.has(item.id) && item.at <= oldestFresh.at) : []
   items.value = [...reuseUnchanged(page.items), ...older]
   if (!older.length) nextCursor.value = page.nextCursor
+  if (stick) await scrollToBottom('auto')
 }
 
 /** 实时刷新重取的最新一页里，内容没变的条目沿用已有对象，未变的消息不重渲染。 */
@@ -753,17 +758,8 @@ watch(() => [props.workspaceId, taskStore.workspaceActivity[props.workspaceId]] 
   }, 300)
 })
 
-/** 重取最新一页；原本停在底部时贴底，新的内容随即可见。 */
-async function followNewest() {
-  const current = generation
-  const stick = isNearBottom()
-  try {
-    await reloadNewest()
-  } catch {
-    return
-  }
-  if (stick && current === generation) await scrollToBottom()
-}
+/** 重取最新一页；停在底部时贴底，新的内容随即可见。取不到时等下一次变化。 */
+const followNewest = () => reloadNewest({ follow: true }).catch(() => undefined)
 
 // 添加或移除成员与 Agent、转交创建人、归档与恢复由宿主通知。
 watch(() => props.refreshRequest, () => void followNewest())

@@ -2,14 +2,15 @@
 import { ref } from 'vue'
 import { Reading } from '@element-plus/icons-vue'
 
-import { workbenchApi } from '@/api/client'
+import { workbenchApi, WorkbenchApiError } from '@/api/client'
 import KnowledgeDocumentPreview from '@/components/KnowledgeDocumentPreview.vue'
 import type { AutoReplySource, TimelineAutoReply } from '@/types/domain'
 import { notifyActionFailure } from '@/utils/feedback'
+import { saveBlobAsFile } from '@/utils/save-file'
 import CollabAvatar from './CollabAvatar.vue'
 
 /**
- * 群助手自动回复的正文下方（GC-S5）：回答的来源，点开看原文（按查看者的权限核对）；答不上时提问者可以请同事协助，
+ * 群助手自动回复的正文下方（GC-S5）：回答的来源，点开看原文，PDF、Word 等不能预览的直接下载（都按查看者的权限核对）；答不上时提问者可以请同事协助，
  * 请过后原处变成谁请了谁。
  */
 defineProps<{
@@ -28,7 +29,12 @@ async function openSource(source: AutoReplySource) {
   if (opening.value) return
   opening.value = true
   try {
-    preview.value = { title: source.title, ...await workbenchApi.previewKnowledgeDocument(source.knowledgeBaseId, source.documentId) }
+    const content = await workbenchApi.previewKnowledgeDocument(source.knowledgeBaseId, source.documentId).catch((cause: unknown) => {
+      if (cause instanceof WorkbenchApiError && cause.code === 'preview_unsupported') return null
+      throw cause
+    })
+    if (content) preview.value = { title: source.title, ...content }
+    else await saveBlobAsFile(await workbenchApi.downloadKnowledgeDocument(source.knowledgeBaseId, source.documentId), source.fileName || source.title)
   } catch (cause) {
     notifyActionFailure('打开', source.title, cause, '资料可能已删除，或你没有查看权限。')
   } finally {

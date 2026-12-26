@@ -250,6 +250,10 @@ test('KB-04 文档列表、修改、重新解析、删除、预览与下载；�
   await ok(users.docs, 'POST', `${base}/knowledge-bases/${planBase}/documents/${document.id}/reparse`)
   const preview = await ok(users.viewer, 'GET', `${base}/knowledge-bases/${planBase}/documents/${document.id}/preview`)
   assert.equal(preview.text, 'preview:安全库存计算口径')
+  double.previewType = 'application/pdf'
+  const unsupported = await api(users.viewer, 'GET', `${base}/knowledge-bases/${planBase}/documents/${document.id}/preview`)
+  assert.deepEqual([unsupported.status, unsupported.error?.code], [422, 'preview_unsupported'])
+  double.previewType = 'text/html'
   const download = await api(users.viewer, 'GET', `${base}/knowledge-bases/${planBase}/documents/${document.id}/download`)
   assert.equal(download.status, 200)
   assert.equal(download.text, 'download:安全库存计算口径')

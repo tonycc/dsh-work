@@ -32,17 +32,18 @@ export class PostgresAutoReplySettingsService {
   async update(workspaceId: string, actorUserId: string, change: { mode?: AutoReplyMode; helperUserId?: string }): Promise<GroupAutoReplySettings> {
     let switched = false
     const settings = await this.database.begin(async transaction => {
-      const [group] = await transaction<Array<{ mode: AutoReplyMode; status: string; ownerId: string | null }>>`
-        select w.auto_reply_mode as mode, w.status,
-               (select user_id from workspace_members wm
-                 where wm.tenant_id = w.tenant_id and wm.workspace_id = w.id and wm.member_role = 'owner') as "ownerId"
-          from workspaces w
-         where w.tenant_id = ${tenantId} and w.id = ${workspaceId} and w.workspace_type = 'team'
-         for update of w
+      const [group] = await transaction<Array<{ mode: AutoReplyMode; status: string }>>`
+        select auto_reply_mode as mode, status from workspaces
+         where tenant_id = ${tenantId} and id = ${workspaceId} and workspace_type = 'team'
+         for update
       `
-      // 创建人可能在等锁期间转交，以锁内读到的为准。
       if (!group || group.status !== 'active') throw authorizationDenied('工作空间不存在、已归档或不可访问')
-      if (group.ownerId !== actorUserId) throw authorizationDenied('仅空间创建人可以修改自动回复')
+      // 创建人可能在等锁期间转交：拿到锁后另起一条语句读。放进上面那条的子查询里，读到的仍是等锁前的。
+      const [owner] = await transaction<{ userId: string }[]>`
+        select user_id as "userId" from workspace_members
+         where tenant_id = ${tenantId} and workspace_id = ${workspaceId} and member_role = 'owner'
+      `
+      if (owner?.userId !== actorUserId) throw authorizationDenied('仅空间创建人可以修改自动回复')
       if (change.helperUserId !== undefined) {
         const [member] = await transaction`
           select 1 from workspace_members wm
@@ -52,7 +53,7 @@ export class PostgresAutoReplySettingsService {
         if (!member) throw invalidRequest('协助同事必须是群里的在职成员')
         // 选创建人即默认值：以后转交时跟着新的创建人。
         await transaction`
-          update workspaces set auto_reply_helper_user_id = ${change.helperUserId === group.ownerId ? null : change.helperUserId}
+          update workspaces set auto_reply_helper_user_id = ${change.helperUserId === owner.userId ? null : change.helperUserId}
            where tenant_id = ${tenantId} and id = ${workspaceId}
         `
       }

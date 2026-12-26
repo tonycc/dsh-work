@@ -11,7 +11,7 @@ import { PostgresWorkspaceKnowledgeService } from '../../modules/knowledge/postg
 import { minimumRelevanceScore, WeKnoraKnowledgeProvider } from '../../modules/knowledge/weknora-knowledge-provider.ts'
 import { ModelGovernanceService } from '../../modules/model/model-governance-service.ts'
 import { PostgresModelGovernanceRepository } from '../../modules/model/postgres-model-governance-repository.ts'
-import { knowledgeQuery } from '../../modules/run/orchestration/attempt-dispatcher.ts'
+import { groupKnowledgeQuery, knowledgeQuery } from '../../modules/run/orchestration/attempt-dispatcher.ts'
 import { PostgresRunRepository } from '../../modules/run/postgres-run-repository.ts'
 import { RunOrchestrationService } from '../../modules/run/run-orchestration-service.ts'
 import type {
@@ -692,6 +692,10 @@ test('群聊 @Agent 检索群里的知识库：检索词不带 @，不沿用别�
   // 去掉 @ 的 Agent（交出的问题 @ 的是群助手）；历史里的同一个问题不算上一条。
   const history = [{ role: 'user' as const, sender: '林岚', content: '@采购助手 调拨流程是什么？' }, { role: 'user' as const, sender: '林岚', content: '@群助手 那跨仓呢？' }]
   assert.equal(knowledgeQuery('@群助手 那跨仓呢？', history, { sender: '林岚', agentNames: ['采购助手', '群助手'] }), '调拨流程是什么？\n那跨仓呢？')
+  // 上一条讨论消息含密钥时只用本次提问（检索不经过模型网关的遮盖）。
+  const policy = { containsSecrets: async (text: string) => text.includes('调拨流程') }
+  assert.equal(await groupKnowledgeQuery(policy, '@群助手 那跨仓呢？', history, { sender: '林岚', agentNames: ['采购助手', '群助手'] }), '那跨仓呢？')
+  assert.equal(await groupKnowledgeQuery(undefined, '@群助手 那跨仓呢？', history, { sender: '林岚', agentNames: ['采购助手', '群助手'] }), '调拨流程是什么？\n那跨仓呢？')
   assert.equal(await provider.addCitationFooter(missed.attemptId, '回答'), '回答')
   const personal = await ask(await session(['kb-supply']), '那调拨呢？')
   assert.match(await provider.addCitationFooter(personal.attemptId, '回答'), /没有找到/)
