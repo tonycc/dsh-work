@@ -120,7 +120,9 @@ export const useTaskStore = defineStore('tasks', () => {
     try {
       const loaded = await workbenchApi.getTasks()
       if (current !== generation) return
-      tasks.value = loaded
+      // 列表返回前可能已按详情读过其中几条；列表不带草稿、推荐等卡片，保留已读到的。
+      const listed = new Set(loaded.map(task => task.id))
+      tasks.value = [...tasks.value.filter(task => !listed.has(task.id)), ...loaded.map(task => getTask(task.id) ?? task)]
       initialized.value = true
       for (const task of activeTasks.value) subscribe(task.id)
     } finally {

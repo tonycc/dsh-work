@@ -185,6 +185,24 @@ describe('task store', () => {
     expect(store.getTask(initial.id)).toBeDefined()
   })
 
+  it('启动时的执行列表后到时，不盖掉已读到的详情（列表不带草稿、推荐等卡片）', async () => {
+    const { useTaskStore } = await import('./tasks')
+    const listed = (id: string): TaskRun => ({ ...structuredClone(baseTask), id, sessionId: `session-${id}`, status: 'succeeded' })
+    const detail = (id: string): TaskRun => ({ ...listed(id), messages: [{ id: 'reply', role: 'assistant', content: '草稿已生成', createdAt: '刚刚' }] })
+    let arrive!: (tasks: TaskRun[]) => void
+    api.getTasks.mockReturnValueOnce(new Promise<TaskRun[]>((resolve) => { arrive = resolve }))
+    const store = useTaskStore()
+    const loading = store.load()
+    api.getRun.mockImplementation((id: string) => Promise.resolve(detail(id)))
+    await store.refreshRun('run-listed')
+    await store.refreshRun('run-older')
+    arrive([listed('run-other'), listed('run-listed')])
+    await loading
+    expect(store.tasks.map(task => task.id)).toEqual(['run-older', 'run-other', 'run-listed'])
+    expect(store.getTask('run-listed')?.messages).toHaveLength(1)
+    expect(store.getTask('run-older')?.messages).toHaveLength(1)
+  })
+
   it('EX-STATE-01: keeps a cached conversation when a refresh fails temporarily, drops it once it is missing', async () => {
     const { useTaskStore } = await import('./tasks')
     api.getTasks.mockResolvedValue([structuredClone(baseTask)])
