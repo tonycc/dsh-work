@@ -339,6 +339,18 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
       expect(api.getWorkspaceTimeline).toHaveBeenCalledTimes(calls + 1)
     })
 
+    it('原来最新的一条移到了新一页（任务执行重试后按新时间排序）：仍补齐中间的', async () => {
+      const wrapper = await mountTimeline()
+      total = 23
+      api.getWorkspaceTimeline.mockImplementationOnce(async () => {
+        const page = await serve('ws-1')
+        const moved = topicMessage('m:10', 's', '讨论', name(10), new Date(Date.UTC(2026, 11, 26, 8, 24)).toISOString())
+        return { ...page, items: [moved, ...page.items] }
+      })
+      await reconnect(wrapper, 1)
+      expect(shown(wrapper)).toEqual([...range(6, 9), ...range(11, 23), name(10)])
+    })
+
     it('多到补不齐时只留新内容，不留看不见的缺口', async () => {
       const wrapper = await mountTimeline()
       total = 100

@@ -588,7 +588,8 @@ async function fetchNewest(current: number) {
   const fetched = [...page.items]
   let cursor = page.nextCursor
   const newest = items.value[0]
-  const reaches = () => !newest || !cursor || fetched.some(item => item.id === newest.id || item.at < newest.at)
+  // 任务执行的条目按更新时间排序，会移到更新的位置：时间没变才说明接上了。
+  const reaches = () => !newest || !cursor || fetched.some(item => item.at < newest.at || (item.id === newest.id && item.at === newest.at))
   for (let count = 1; count < CATCH_UP_PAGES && current === generation && !reaches(); count++) {
     const earlier = await workbenchApi.getWorkspaceTimeline(props.workspaceId, cursor!)
     const known = new Set(fetched.map(item => item.id))
