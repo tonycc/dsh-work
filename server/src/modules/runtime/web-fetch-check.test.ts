@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { composeQuestionAnswer } from '../../domain/user-question-answer.ts'
 import { WEB_FETCH_MAX_PER_ATTEMPT, checkWebFetch, urlsInText, type DataProtectionCategoryName } from './web-fetch-check.ts'
 
 function input(overrides: {
@@ -52,6 +53,12 @@ describe('web_fetch server check (web fetch plan 6.2)', () => {
     assert.equal((await checkWebFetch(input({ url, quoted: { role: 'user', ...quoted } }))).allowed, true)
     assert.equal((await checkWebFetch(input({ url, quoted: { role: 'assistant', ...quoted } }))).allowed, false)
     assert.equal((await checkWebFetch(input({ url, quoted: { unavailable: true } }))).allowed, false)
+    // 提问卡片的回答是员工消息，但问题与选项是 Agent 写的，其中的网址不算；员工填的补充说明算（GC-S3）。
+    const questions = [{ id: 'src', question: `是否先读取 ${url} 再继续？`, options: [{ label: '读取' }, { label: url }], multiSelect: true }]
+    const answered = (note: string) => composeQuestionAnswer(questions, [{ id: 'src', selected: ['读取', url], note }])
+    assert.equal((await checkWebFetch(input({ url, message: answered('') }))).allowed, false)
+    assert.equal((await checkWebFetch(input({ url, history: [{ role: 'user', content: answered('') }] }))).allowed, false)
+    assert.equal((await checkWebFetch(input({ url, message: answered(`就是 ${url}`) }))).allowed, true)
     // 搜索结果只认结构化条目的网址。
     assert.equal((await checkWebFetch(input({ url: 'https://news.example.net/item/9', search: ['https://news.example.net/item/9'] }))).allowed, true)
   })

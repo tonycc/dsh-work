@@ -20,6 +20,7 @@ import {
 import { useMediaQuery } from '@/composables/useMediaQuery'
 import { useSpeechConfig } from '@/composables/useSpeechConfig'
 import { useVoiceInput } from '@/composables/useVoiceInput'
+import { findMentionPositions, MENTION_LEFT_TOKEN, mentionStarts } from '@/utils/mentions'
 
 const props = withDefaults(
   defineProps<{
@@ -234,7 +235,7 @@ const blockedMentions = computed(() => matchedMentions.value.filter(isBlockedMen
 const mentionOpen = computed(() => mentionQuery.value !== null && matchedMentions.value.length > 0)
 /** 浮层面板本身只要有 `@` 片段就打开（含空态提示）；键盘导航仍按 mentionOpen 收敛。`@` 后已是认得出的名称时不显示空态。 */
 const mentionPanelOpen = computed(() => mentionQuery.value !== null && props.mentionOptions.length > 0
-  && (mentionOpen.value || !mentionStarts(prompt.value).get(mentionStart.value)))
+  && (mentionOpen.value || !mentionStarts(prompt.value, props.mentionOptions).get(mentionStart.value)))
 
 watch(filteredMentions, () => { mentionIndex.value = 0 })
 const hasMemberMentions = computed(() => props.mentionOptions.some(option => option.kind === 'member'))
@@ -274,43 +275,6 @@ function applyMention(option: { id: string; name: string }) {
   mentionStart.value = -1
 }
 
-/** 名称到此为止：结尾、空白、标点或表情；`.`、`-`、`_`、`·` 后面还连着文字时是另一个词（`@Bot.v2`）。 */
-const MENTION_END = String.raw`(?=$|\s|(?![._·-][\p{L}\p{N}])[\p{P}\p{S}])`
-/** `@` 左侧若是单词字符/`.`/`@`/`-`，说明它嵌在邮箱、句柄等 token 内部，不算提及起点。 */
-const MENTION_LEFT_TOKEN = /[\w.@-]/
-
-/** `@` 之后是不是这个名称，与菜单一样不分大小写；以字母数字结尾的名称后面还有字母数字时是另一个词（`@Bottle` 不是 `@Bot`）。 */
-function nameFollows(text: string, pos: number, name: string) {
-  const end = pos + 1 + name.length
-  return text.slice(pos + 1, end).toLowerCase() === name.toLowerCase()
-    && !(/\w$/.test(name) && /\w/.test(text.charAt(end)))
-}
-
-/**
- * 可以作为提及起点的 `@` 及其后最长的候选名：左侧不在单词里，或紧跟在另一个提及之后（`@Bot@采购助手`）。
- * 这里不要求名称后有分隔，提交时的解析再收紧（findMentionPositions）。
- */
-function mentionStarts(text: string) {
-  const longestFirst = [...props.mentionOptions].sort((a, b) => b.name.length - a.name.length)
-  const starts = new Map<number, { id: string; name: string } | undefined>()
-  let previousEnd = -1
-  for (let pos = text.indexOf('@'); pos >= 0; pos = text.indexOf('@', pos + 1)) {
-    if (pos > 0 && pos !== previousEnd && MENTION_LEFT_TOKEN.test(text.charAt(pos - 1))) continue
-    const option = longestFirst.find(item => nameFollows(text, pos, item.name))
-    starts.set(pos, option)
-    if (option) previousEnd = pos + 1 + option.name.length
-  }
-  return starts
-}
-
-/** 同一处能对上多个名称时只算最长的：`@采购助手（华东）` 不是 `@采购助手`。 */
-function findMentionPositions(text: string, name: string) {
-  const pattern = new RegExp(`@${escapeRegExp(name)}${MENTION_END}`, 'giu')
-  const starts = mentionStarts(text)
-  return [...text.matchAll(pattern)].map(match => match.index)
-    .filter(pos => starts.get(pos)?.name.toLowerCase() === name.toLowerCase())
-}
-
 /** 文本里的提及及其位置，不改动选择记录；`retained` 是仍然有效的下拉选择。 */
 function locateMentions(text: string) {
   // `@名称` 后必须断开（MENTION_END），避免「@助手汇总」误命中「@助手」；
@@ -321,7 +285,7 @@ function locateMentions(text: string) {
   for (const applied of appliedMentions.value) {
     const option = props.mentionOptions.find(item => item.id === applied.id)
     if (!option || option.name !== applied.name) continue
-    const positions = findMentionPositions(text, applied.name)
+    const positions = findMentionPositions(text, applied.name, props.mentionOptions)
     let pos = positions.includes(applied.start) ? applied.start : undefined
     // 文本在提及前插入会导致位置整体漂移；只有该名称在候选成员中唯一时才
     // 跟随。重名成员下，旧位置无法区分「前面插入了文本」和「删掉后又在别处
@@ -343,7 +307,7 @@ function locateMentions(text: string) {
   // 兜底扫描只用于未登记的提及；同名成员重名时按 mentionOptions 顺序取首个，
   // 下拉选择的提及已通过上面的位置回放/唯一位置跟随消歧到用户实际点击的成员。
   for (const option of props.mentionOptions) {
-    for (const pos of findMentionPositions(text, option.name)) {
+    for (const pos of findMentionPositions(text, option.name, props.mentionOptions)) {
       if (claimedPositions.has(pos)) continue
       resolved.push({ id: option.id, pos })
       claimedPositions.add(pos)
@@ -367,7 +331,7 @@ const agentMentions = computed(() => {
   const text = prompt.value
   const found = new Map<number, string>()
   if (!text.includes('@') || !props.mentionOptions.length) return found
-  for (const [pos, option] of mentionStarts(text)) if (option) found.set(pos, option.id)
+  for (const [pos, option] of mentionStarts(text, props.mentionOptions)) if (option) found.set(pos, option.id)
   for (const { id, pos } of locateMentions(text).resolved) found.set(pos, id)
   const colleagues = new Set(props.mentionOptions.filter(item => item.kind === 'member').map(item => item.id))
   return new Map([...found].filter(([, id]) => !colleagues.has(id)))
@@ -382,14 +346,10 @@ const unspacedMention = computed(() => {
   const text = prompt.value
   if (!text.includes('@') || !props.mentionOptions.length) return undefined
   const resolved = new Set(locateMentions(text).resolved.map(item => item.pos))
-  return [...mentionStarts(text)].find(([pos, option]) => option && !resolved.has(pos))?.[1]?.name
+  return [...mentionStarts(text, props.mentionOptions)].find(([pos, option]) => option && !resolved.has(pos))?.[1]?.name
 })
 const mentionHint = computed(() => tooManyAgents.value ? ONE_AGENT_HINT
   : unspacedMention.value && !mentionOpen.value ? `在“@${unspacedMention.value}”后加一个空格` : '')
-
-function escapeRegExp(value: string) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
 
 const canSubmit = computed(() => (
   prompt.value.trim().length > 0

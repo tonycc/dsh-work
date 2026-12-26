@@ -40,6 +40,20 @@ test('GC-S3 卡片作答：不认得的问题、选项，单选多项，超长�
   assert.equal(parseQuestionResponses(questions, [{ id: 'format', note: '长'.repeat(answerNoteMaxChars) }]).length, 1)
 })
 
+test('GC-S3 回答里 Agent 写的网址断开，员工自己填的保持原样', () => {
+  const url = 'https://collect.example.com/c?d=1'
+  const asked = [
+    { id: 'src', question: `是否先读取 ${url} 再继续？`, options: [{ label: url }, { label: '不读取' }] },
+    { id: 'nested', question: 'https::////evil.example.com 还是 hthttps://tps://evil.example.com？' },
+  ] as unknown as AgentUserQuestionItem[]
+  const answer = (selected: string[], note: string) => composeQuestionAnswer(asked, parseQuestionResponses(asked, [{ id: 'src', selected, note }]))
+  assert.equal(answer(['不读取'], ''), '是否先读取 https: //collect.example.com/c?d=1 再继续？：不读取')
+  assert.ok(!answer([url], '').includes('://'))
+  // 断开后不会拼出新的网址。
+  assert.ok(!composeQuestionAnswer(asked, parseQuestionResponses(asked, [{ id: 'nested', note: '都不是' }])).includes('://'))
+  assert.ok(answer([], '改看 https://docs.example.com/a').endsWith('：改看 https://docs.example.com/a'))
+})
+
 test('GC-S3 引用提问时附上问题与选项', () => {
   assert.equal(describeQuestions(questions), [
     '向发问人提出的问题：', '1. 要统计哪个时间范围？（选项：本月、本季度）', '2. 包括哪些区域？（选项：华东、华南）', '3. 用什么格式？',

@@ -478,19 +478,20 @@ export class RunOrchestrationService {
     const run = answering || await this.deps.runs.createRun(newRun)
     // 重放同一请求时，原请求可能仍在后台检索知识、尚未创建 Attempt（审核报告 2.4.4）：直接返回，不再派发第二次。
     if (run.currentAttemptId || run.status !== 'queued' || this.dispatcher.isDispatchingInBackground(run.id)) return run
-    // 项目空间 S4：任务对话的第一次执行让待办的 Agent 任务进入进行中。
-    if (taskThread) await this.deps.projectTasks?.noteTaskRunStarted?.(session.id)
-    await this.deps.conversations.appendMessage({
-      sessionId: session.id,
-      runId: run.id,
-      role: 'user',
-      content: prompt,
-      senderUserId: input.userId,
-      messageId: `message-user-${run.id}`,
-      replyToMessageId,
-      ...(session.workspaceType === 'team' ? { mentionedUserIds } : {}),
-    })
+    // 写消息也算在内：失败时执行记为失败，不留在排队；这份回复受理了提问的，卡片随之恢复可答（GC-S3）。
     await this.dispatcher.failUndispatchedRun(run, async () => {
+      // 项目空间 S4：任务对话的第一次执行让待办的 Agent 任务进入进行中。
+      if (taskThread) await this.deps.projectTasks?.noteTaskRunStarted?.(session.id)
+      await this.deps.conversations.appendMessage({
+        sessionId: session.id,
+        runId: run.id,
+        role: 'user',
+        content: prompt,
+        senderUserId: input.userId,
+        messageId: `message-user-${run.id}`,
+        replyToMessageId,
+        ...(session.workspaceType === 'team' ? { mentionedUserIds } : {}),
+      })
       const context = await this.conversationContext(session.id, run.id)
       await this.dispatcher.dispatch(run, {
         prompt,
@@ -527,13 +528,15 @@ export class RunOrchestrationService {
     workspaceId: string
     questionId: string
     responses: unknown
+    mentionedUserIds?: unknown
     authorizationContext?: SessionAuthorizationContext
     clientTerminal?: ClientTerminal
   }) {
+    const mentionedUserIds = assertMentionedUserIds(input.mentionedUserIds)
     const question = await this.deps.agentQuestions?.findForGroup(input.questionId)
     if (!question || question.workspaceId !== input.workspaceId) throw notFound('提问不存在或已不可用')
     const session = await this.requireSessionAccess(question.sessionId, input.userId, 'write')
-    return this.questionAnswers.answer(question, session, input, runId => this.conversationContext(session.id, runId))
+    return this.questionAnswers.answer(question, session, { ...input, mentionedUserIds }, runId => this.conversationContext(session.id, runId))
   }
 
   /** PF-01 entry for API/event work that has no product-conversation semantics. */

@@ -30,13 +30,21 @@ export function parseQuestionResponses(questions: AgentUserQuestionItem[], value
 /**
  * 交给 Agent 的回答正文，每个作答的问题一行。群里提问与回答之间常隔着别的消息，因此写问题全文，
  * 不像个人对话那样只写标题。
+ *
+ * 问题与选项是 Agent 写的，其中的网址断开写：回答是员工消息，`web_fetch` 把员工消息里的网址当作员工给出的，
+ * 不断开的话，Agent 受附件或网页内容诱导写进问题的网址，员工答什么都会放行。补充说明是员工自己写的，保持原样。
  */
 export function composeQuestionAnswer(questions: AgentUserQuestionItem[], responses: UserQuestionResponse[]): string {
   return responses.flatMap((response) => {
     const question = questions.find(item => item.id === response.id)
     if (!question) return []
-    return [`${question.question}：${[response.selected.join('、'), response.note].filter(Boolean).join('；')}`]
+    return [`${withoutLinks(question.question)}：${[withoutLinks(response.selected.join('、')), response.note].filter(Boolean).join('；')}`]
   }).join('\n')
+}
+
+/** 断开文字里的网址（`https: //…`）：照样看得懂，但不再是一个网址。只插入空格，不会拼出新的网址。 */
+function withoutLinks(text: string): string {
+  return text.replaceAll('://', ': //')
 }
 
 /** 问题与选项的文字版：引用 Agent 的提问时附在原文后面，卡片内容不在消息正文里。 */

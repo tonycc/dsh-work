@@ -21,7 +21,7 @@ import { leavesEmptySession } from '@/utils/attachment-upload'
 import { notifyActionFailure } from '@/utils/feedback'
 import { useLongPress } from '@/composables/useLongPress'
 import { useSendLock } from '@/composables/useSendLock'
-import { colleagueMentionId, mentionsUser, splitMentions, type MentionOption } from '@/utils/mentions'
+import { colleagueMentionId, mentionsUser, readMentions, splitMentions, type MentionOption } from '@/utils/mentions'
 import { scheduleLabel } from '@/utils/project-task-schedule'
 import '@/styles/conversation-thread.css'
 
@@ -437,15 +437,22 @@ function canAnswer(item: MessageItem | RunItem) {
   return props.canWrite && props.mentionOptions.some(option => option.id === item.agentMemberId)
 }
 
-const answeringQuestionId = ref<string>()
+const answeringQuestionIds = ref(new Set<string>())
 
 /** 在提问卡片上作答（GC-S3）：先用返回的卡片替换本地的那张——它可能在已展开的更早内容里，重取最新一页取不到。 */
 async function answerQuestion(questionId: string, responses: QuestionResponse[]) {
-  if (answeringQuestionId.value) return
+  if (answeringQuestionIds.value.has(questionId)) return
+  const mentions = readMentions(responses.map(response => response.note).join('\n'), composerOptions.value)
+  if (mentions.unspaced) {
+    ElMessage.warning(`在“@${mentions.unspaced}”后加一个空格`)
+    return
+  }
   const current = generation
-  answeringQuestionId.value = questionId
+  answeringQuestionIds.value = new Set(answeringQuestionIds.value).add(questionId)
   try {
-    const { accepted, question } = await workbenchApi.answerAgentQuestion(props.workspaceId, questionId, responses)
+    const { accepted, question } = await workbenchApi.answerAgentQuestion(
+      props.workspaceId, questionId, responses, splitMentions(mentions.ids).userIds,
+    )
     if (current !== generation) return
     items.value = items.value.map(item =>
       (item.kind === 'message' || item.kind === 'run') && item.userQuestion?.id === questionId ? { ...item, userQuestion: question } : item)
@@ -459,7 +466,9 @@ async function answerQuestion(questionId: string, responses: QuestionResponse[])
   } catch (cause) {
     notifyActionFailure('发送回答', '群聊', cause, '稍后重试，已选和已填的内容仍在卡片上。')
   } finally {
-    answeringQuestionId.value = undefined
+    const next = new Set(answeringQuestionIds.value)
+    next.delete(questionId)
+    answeringQuestionIds.value = next
   }
 }
 
@@ -776,7 +785,7 @@ onBeforeUnmount(() => {
                   :viewer-id="authStore.user.id"
                   :agent-name="item.agentName"
                   :can-answer="canAnswer(item)"
-                  :sending="answeringQuestionId === item.userQuestion.id"
+                  :sending="answeringQuestionIds.has(item.userQuestion.id)"
                   @answer="responses => answerQuestion(item.userQuestion!.id, responses)"
                 />
                 <div v-if="canReply || item.runId" class="collab-group-timeline__links">
@@ -809,7 +818,7 @@ onBeforeUnmount(() => {
                   :viewer-id="authStore.user.id"
                   :agent-name="item.agentName"
                   :can-answer="canAnswer(item)"
-                  :sending="answeringQuestionId === item.userQuestion.id"
+                  :sending="answeringQuestionIds.has(item.userQuestion.id)"
                   @answer="responses => answerQuestion(item.userQuestion!.id, responses)"
                 />
               </template>

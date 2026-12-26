@@ -284,13 +284,14 @@ export function registerConversationRoutes(
   // GC-S3：在群里的提问卡片上作答；已被回答时返回那份回答，不再执行。
   router.post(`${basePath}/workspaces/:workspaceId/agent-questions/:questionId/answer`, async (request, context) => {
     const identity = requireRequestIdentity(context, 'workbench')
-    const body = await readJsonBody<{ responses?: unknown } | null>(request)
+    const body = await readJsonBody<{ responses?: unknown; mentionedUserIds?: unknown } | null>(request)
     if (body === null || typeof body !== 'object' || Array.isArray(body)) throw routeValidationFailed('请求体必须是 JSON 对象')
     return envelope('workbench', await orchestration.answerAgentQuestion({
       userId: identity.userId,
       workspaceId: context.params['workspaceId'] ?? '',
       questionId: context.params['questionId'] ?? '',
       responses: body.responses,
+      mentionedUserIds: body.mentionedUserIds,
       authorizationContext: sessionAuthorizationContext(identity),
       clientTerminal: requestTerminal(request, identity),
     }), 'postgres')

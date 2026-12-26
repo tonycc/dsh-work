@@ -11,7 +11,15 @@ const props = defineProps<{
   answeredBy?: string
 }>()
 const response = defineModel<UserQuestionResponse>({ required: true })
-defineEmits<{ submit: [] }>()
+const emit = defineEmits<{ submit: [] }>()
+
+/** 回车发送；输入法正在选词时的回车只是确认文字，与对话输入框一致。 */
+function submitOnEnter(event: Event | KeyboardEvent) {
+  const { isComposing, keyCode } = event as KeyboardEvent
+  if (isComposing || keyCode === 229) return
+  event.preventDefault()
+  emit('submit')
+}
 
 function isSelected(label: string) {
   return response.value.selected.includes(label)
@@ -70,7 +78,7 @@ function toggle(label: string) {
       :aria-label="`${question.question} 的${question.options?.length ? '补充说明' : '回答'}`"
       maxlength="500"
       @update:model-value="(custom: string) => { response = { ...response, custom } }"
-      @keydown.enter.prevent="$emit('submit')"
+      @keydown.enter="submitOnEnter"
     />
     <p v-else-if="answeredBy && response.custom" class="user-question__note">{{ response.selected.length ? '' : `${answeredBy}：` }}{{ response.custom }}</p>
   </fieldset>

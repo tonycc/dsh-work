@@ -653,16 +653,27 @@ test('GC-S3 没能开始执行时卡片恢复可答：检查不通过、派发�
   const append = conversations.appendMessage
   conversations.appendMessage = async () => { throw new Error('写入失败') }
   assert.equal((await answer()).status, 500)
-  conversations.appendMessage = append
   const first = await answerRun(card.id)
   assert.ok(first)
+  assert.equal((await questionCard(ws.id, ws.member, asked)).answer, null)
+
+  // 原提问者直接回复，受理后写消息失败：执行同样记为失败，不留在排队里占住卡片。
+  const replyToMessageId = (await timeline(ws.id, ws.member)).find(item => item.kind === 'message' && item.runId === asked && item.role === 'assistant')!.id.slice(2)
+  const direct = await api('POST', `${base}/sessions/${session}/runs`, {
+    as: ws.member, body: { prompt: '@项目助手 本月', workspaceAgentMemberId: agentMemberId, idempotencyKey: randomUUID(), replyToMessageId },
+  })
+  conversations.appendMessage = append
+  assert.equal(direct.status, 500)
+  const failedReply = (await answerRun(card.id))!
+  assert.notEqual(failedReply, first)
+  assert.equal((await runs.getRun(tenantId, failedReply))?.status, 'failed')
   assert.equal((await questionCard(ws.id, ws.member, asked)).answer, null)
 
   // 受理后、建立 Attempt 前服务中断：重启时执行收敛为失败。
   const interrupted = await agentQuestions.accept(
     { questionId: card.id, userId: ws.owner, answer: { responses: [{ id: 'period', selected: ['本月'], note: '' }] } },
     (transaction, previousRunId) => {
-      assert.equal(previousRunId, first)
+      assert.equal(previousRunId, failedReply)
       return runs.createRun({ tenantId, sessionId: session, requestedBy: ws.owner, idempotencyKey: randomUUID() }, transaction)
     },
   )
@@ -674,7 +685,7 @@ test('GC-S3 没能开始执行时卡片恢复可答：检查不通过、派发�
   const again = await answer()
   assert.equal((again.body.data as { accepted: boolean }).accepted, true, JSON.stringify(again.body))
   const runId = (await answerRun(card.id))!
-  assert.ok(![first, interrupted!.id].includes(runId))
+  assert.ok(![first, failedReply, interrupted!.id].includes(runId))
   await waitForManifest(runId)
   runtime.releaseAll()
   await waitForRun(runId)
@@ -764,23 +775,27 @@ test('GC-S3 并入卡片的回答不计未读、不进列表预览；其中的 @
   await askQuestion(asked)
   const before = await target(ws.other)
   const card = await questionCard(ws.id, ws.owner, asked)
-  assert.equal((await answerCard(ws.id, ws.owner, card.id, [{ id: 'period', selected: ['本月'] }])).status, 200)
+  const [state] = await database<{ now: Date }[]>`select now() as now`
+  for (const userId of [ws.other, ws.viewer]) await database`
+    insert into conversation_read_states (tenant_id, user_id, target_type, target_id, last_read_at, hidden_at)
+    values (${tenantId}, ${userId}, 'group', ${ws.id}, '2000-01-01', ${state!.now})
+  `
+  assert.equal(await target(ws.other), undefined)
+  // 补充说明里 @ 的同事照常提醒；作答的人自己与非成员不登记。
+  const note = '@merged-other 帮忙核对'
+  assert.equal((await answerCard(ws.id, ws.owner, card.id, [{ id: 'period', selected: ['本月'], note }], { mentionedUserIds: '不是数组' })).status, 422)
+  assert.equal((await answerCard(ws.id, ws.owner, card.id, [{ id: 'period', selected: ['本月'], note }],
+    { mentionedUserIds: [ws.other, ws.owner, ws.outsider] })).status, 200)
   const runId = (await answerRun(card.id))!
   await waitForManifest(runId)
-  assert.deepEqual(pick(await target(ws.other), ['unreadCount', 'lastMessage']), pick(before, ['unreadCount', 'lastMessage']))
-
-  const [state] = await database<{ now: Date }[]>`select now() as now`
-  await database`
-    insert into conversation_read_states (tenant_id, user_id, target_type, target_id, last_read_at, hidden_at)
-    values (${tenantId}, ${ws.other}, 'group', ${ws.id}, ${state!.now}, ${state!.now})
+  const notified = await database<{ userId: string }[]>`
+    select recipient_user_id as "userId" from user_notifications
+     where tenant_id = ${tenantId} and kind = 'mention' and object_id = ${`message-user-${runId}`}
   `
-  await database`update messages set created_at = now() where tenant_id = ${tenantId} and id = ${`message-user-${runId}`}`
-  assert.equal(await target(ws.other), undefined, '没有 @ 时不重新出现')
-  await database`
-    insert into message_mentions (tenant_id, message_id, mentioned_user_id, workspace_id, session_id, sender_user_id)
-    values (${tenantId}, ${`message-user-${runId}`}, ${ws.other}, ${ws.id}, ${session}, ${ws.owner})
-  `
-  assert.deepEqual(pick(await target(ws.other), ['mentioned', 'unreadCount']), { mentioned: true, unreadCount: 0 })
+  assert.deepEqual(notified.map(row => row.userId), [ws.other])
+  assert.deepEqual(pick(await target(ws.other), ['mentioned', 'unreadCount', 'lastMessage']),
+    { mentioned: true, ...pick(before, ['unreadCount', 'lastMessage']) })
+  assert.equal(await target(ws.viewer), undefined, '没有 @ 本人时不重新出现')
   assert.equal((await api('POST', `${base}/me/conversation-targets/group/${ws.id}/read`, { as: ws.other, body: { upTo: state!.now.toISOString() } })).status, 200)
   const [mention] = await database<{ read: boolean }[]>`
     select read_at is not null as read from message_mentions where tenant_id = ${tenantId} and mentioned_user_id = ${ws.other} and workspace_id = ${ws.id}
@@ -1916,8 +1931,8 @@ async function questionCard(workspaceId: string, as: string, runId: string): Pro
   return cards[0]!
 }
 
-function answerCard(workspaceId: string, as: string, questionId: string, responses: unknown) {
-  return api('POST', `${base}/workspaces/${workspaceId}/agent-questions/${questionId}/answer`, { as, body: { responses } })
+function answerCard(workspaceId: string, as: string, questionId: string, responses: unknown, extra: Record<string, unknown> = {}) {
+  return api('POST', `${base}/workspaces/${workspaceId}/agent-questions/${questionId}/answer`, { as, body: { responses, ...extra } })
 }
 
 /** 受理记录指向的执行；没有受理过时为 null。 */

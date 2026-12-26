@@ -898,7 +898,7 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
       await button(wrapper, '发送回答')!.trigger('click')
       await flushPromises()
 
-      expect(api.answerAgentQuestion).toHaveBeenCalledExactlyOnceWith('ws-1', 'q-1', responses)
+      expect(api.answerAgentQuestion).toHaveBeenCalledExactlyOnceWith('ws-1', 'q-1', responses, [])
       const done = wrapper.get('[data-testid="group-question"]')
       expect(done.find('h3').exists()).toBe(false)
       expect(done.findAll('.user-question__option').every(option => option.attributes('disabled') !== undefined)).toBe(true)
@@ -945,6 +945,51 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
       expect(notifyActionFailure).toHaveBeenCalled()
       expect(button(wrapper, '恒达')!.attributes('aria-checked')).toBe('true')
       expect(button(wrapper, '发送回答')!.attributes('disabled')).toBeUndefined()
+    })
+
+    it('does not send while an input method is composing, and sends on a plain Enter', async () => {
+      show(reply(card({ askedUserId: 'U1' })))
+      const wrapper = await mountTimeline()
+      await button(wrapper, '恒达')!.trigger('click')
+      api.answerAgentQuestion.mockResolvedValue({ accepted: true, question: card({ askedUserId: 'U1' }) })
+      const input = wrapper.get('[data-testid="group-question"] input')
+      await input.trigger('keydown', { key: 'Enter', isComposing: true })
+      await input.trigger('keydown', { key: 'Enter', keyCode: 229 })
+      expect(api.answerAgentQuestion).not.toHaveBeenCalled()
+      await input.trigger('keydown', { key: 'Enter' })
+      expect(api.answerAgentQuestion).toHaveBeenCalledTimes(1)
+      await flushPromises()
+    })
+
+    it('reminds colleagues mentioned in a note, and asks for the missing space first', async () => {
+      show(reply(card({ askedUserId: 'U1' })))
+      const wrapper = await mountTimeline({ colleagueOptions: [{ id: 'user:U2', name: '周航', kind: 'member' }] })
+      const input = wrapper.get('[data-testid="group-question"] input')
+      const warning = vi.spyOn(ElMessage, 'warning')
+      api.answerAgentQuestion.mockResolvedValue({ accepted: true, question: card({ askedUserId: 'U1' }) })
+      await input.setValue('@周航帮忙核对')
+      await button(wrapper, '发送回答')!.trigger('click')
+      expect(warning).toHaveBeenCalledWith('在“@周航”后加一个空格')
+      expect(api.answerAgentQuestion).not.toHaveBeenCalled()
+      await input.setValue('@周航 帮忙核对')
+      await button(wrapper, '发送回答')!.trigger('click')
+      await flushPromises()
+      expect(api.answerAgentQuestion).toHaveBeenCalledExactlyOnceWith('ws-1', 'q-1', [{ id: 'supplier', selected: [], note: '@周航 帮忙核对' }], ['U2'])
+      warning.mockRestore()
+    })
+
+    it('sends another card while one is still being sent', async () => {
+      const second = { ...reply(card({ id: 'q-2', runId: 'run-q2', askedUserId: 'U1' })), id: 'm:q2', runId: 'run-q2' } as WorkspaceTimelineItem
+      show(second, reply(card({ askedUserId: 'U1' })))
+      const wrapper = await mountTimeline()
+      api.answerAgentQuestion.mockReturnValue(new Promise(() => undefined))
+      for (const section of wrapper.findAll('[data-testid="group-question"]')) {
+        await section.findAll('button').find(item => item.text().startsWith('恒达'))!.trigger('click')
+        const send = section.findAll('button').find(item => item.text() === '发送回答')!
+        await send.trigger('click')
+        await send.trigger('click')
+      }
+      expect(api.answerAgentQuestion.mock.calls.map(call => call[1])).toEqual(['q-1', 'q-2'])
     })
 
     it('only shows the question when the viewer cannot use the Agent or cannot write', async () => {

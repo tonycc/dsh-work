@@ -39,6 +39,8 @@ export class QuestionAnswerEntry {
     input: {
       userId: string
       responses: unknown
+      /** 补充说明里 @ 的同事，照常提醒。 */
+      mentionedUserIds: string[]
       authorizationContext?: SessionAuthorizationContext
       clientTerminal?: ClientTerminal
     },
@@ -95,6 +97,7 @@ export class QuestionAnswerEntry {
         senderUserId: input.userId,
         messageId: `message-user-${run.id}`,
         replyToMessageId: question.replyMessageId,
+        mentionedUserIds: input.mentionedUserIds,
         merged: true,
       })
       const context = await loadContext(run.id)
