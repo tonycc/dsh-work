@@ -148,6 +148,7 @@ button.quote:hover { border-left-color: var(--brand); color: var(--ink); }
 .ask input { width: 100%; height: 34px; padding: 0 11px; border: 1px solid var(--border-strong); border-radius: 8px; }
 .ask input::placeholder { color: var(--subtle); }
 .ask .primary { align-self: flex-end; min-height: 36px; }
+.ask .ghost { align-self: flex-start; }
 .ask .note { color: var(--text); font-size: 13px; }
 
 /* 输入区 */
@@ -165,18 +166,19 @@ button.quote:hover { border-left-color: var(--brand); color: var(--ink); }
 .acts { display: flex; align-items: center; justify-content: space-between; padding: 4px 10px 9px; }
 .send { display: grid; width: 33px; height: 33px; place-items: center; border: 0; border-radius: 50%; background: #242724; color: #fff; }
 .send:disabled { background: #d5d7d5; cursor: default; }
-.pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13px; }
-.pick button { display: inline-flex; height: 32px; align-items: center; gap: 6px; padding: 0 12px 0 5px; border: 1px solid var(--border-strong); border-radius: 9px; background: #fff; }
-.pick button:hover { border-color: var(--brand); background: var(--brand-soft); }
-.pick .ava { width: 22px; height: 22px; border-radius: 6px; font-size: 12px; }
+.finding { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; color: var(--muted); font-size: 13px; }
+.only { margin-bottom: 8px; color: var(--warning); font-size: 13px; }
 .menu { position: absolute; z-index: 6; bottom: calc(100% + 8px); left: 0; width: min(300px, 100%); max-height: 264px; padding: 6px; overflow-y: auto; border: 1px solid #e4e6e3; border-radius: 14px; background: #fff; box-shadow: 0 14px 38px rgb(24 25 24 / 14%), 0 2px 8px rgb(24 25 24 / 6%); }
 .menu button { display: flex; width: 100%; align-items: center; gap: 9px; padding: 7px 9px; border: 0; border-radius: 9px; background: transparent; font-size: 13px; text-align: left; }
 .menu button.on, .menu button:hover { background: #f0f7f4; color: #175e4d; }
+.menu p { padding: 8px 9px 4px; color: var(--muted); font-size: 12px; }
+.menu button:disabled { background: transparent; color: inherit; opacity: .4; cursor: default; }
 .menu .ava { width: 26px; height: 26px; font-size: 12px; }
 .menu .ava.bot { border-radius: 8px; }
 .empty { display: grid; flex: 1; place-items: center; color: var(--muted); }
 
-/* 助手给出的下一步 */
+/* 助手给出的下一步；交出去后原处变为结果 */
+.handed { margin-top: 8px; color: var(--muted); font-size: 13px; }
 .next { display: inline-flex; min-height: 36px; align-items: center; gap: 8px; margin-top: 10px; padding: 0 14px 0 6px; border: 1px solid var(--border-strong); border-radius: 10px; background: #fff; font-size: 14px; font-weight: 550; }
 .next:hover { border-color: var(--brand); background: var(--brand-soft); }
 .next .ava { width: 24px; height: 24px; border-radius: 7px; font-size: 12px; }
@@ -285,6 +287,8 @@ button.quote:hover { border-left-color: var(--brand); color: var(--ink); }
   <button class="act" type="button" data-play="leave">离开后收到回复</button>
   <button class="act" type="button" data-play="fail">执行失败</button>
   <button class="act" type="button" data-play="quiet">提问没人回应</button>
+  <button class="act" type="button" data-play="handed">同事帮忙交给 Agent</button>
+  <button class="act" type="button" data-play="private">去单聊</button>
   <button class="act" type="button" data-play="desk">答疑群</button>
   <span class="gap"></span>
   <div class="seg" id="devices" role="group" aria-label="切换设备">
@@ -344,6 +348,7 @@ const chats = {
 }
 const autoLabels = { idle: '没人回应时', now: '立即', off: '关闭' }
 const planFile = '1 月生产计划.xlsx'
+const onlyOne = '单条消息只能交给一位 AI 同事'
 
 let S, seq, epoch = 0
 const ago = minutes => Date.now() - minutes * 60000
@@ -351,7 +356,7 @@ const id = () => `i${++seq}`
 function boot() {
   epoch++
   seq = 0
-  S = { viewer: 'lin', device: S?.device ?? 'd', chat: 'supply', view: 'chat', panel: false, notes: [], seen: {}, drafts: {}, toast: '', info: false, wait: {}, backup: {}, auto: { supply: 'idle', it: 'now', price: 'idle', review: 'idle' }, items: {
+  S = { viewer: 'lin', device: S?.device ?? 'd', chat: 'supply', view: 'chat', panel: false, notes: [], seen: {}, drafts: {}, toast: '', info: false, wait: {}, finding: {}, backup: {}, auto: { supply: 'idle', it: 'now', price: 'idle', review: 'idle' }, items: {
     supply: [
       { id: 's1', sys: '林岚 创建了群组，并添加了 5 位成员', at: ago(64) },
       { id: 's2', sys: '群助手 加入了群组，没人回应的提问由它回复', at: ago(64) },
@@ -364,9 +369,9 @@ function boot() {
     ],
     it: [
       { id: 't1', from: 'wang', text: '新同事的邮箱多久能开通？', at: ago(170) },
-      { id: 't2', from: 'guide', ask: 't1', text: '入职当天 18:00 前开通，开通后会发短信通知本人。', source: '入职账号说明', at: ago(170) },
+      { id: 't2', from: 'guide', auto: true, ask: 't1', text: '入职当天 18:00 前开通，开通后会发短信通知本人。', source: '入职账号说明', at: ago(170) },
       { id: 't3', from: 'zhao', text: '三楼打印机又卡纸了', at: ago(128) },
-      { id: 't4', from: 'guide', ask: 't3', text: '@周宁 手册里没有这个问题，麻烦看一下。', at: ago(128) },
+      { id: 't4', from: 'guide', auto: true, ask: 't3', text: '@周宁 手册里没有这个问题，麻烦看一下。', at: ago(128) },
       { id: 't5', from: 'zhou', quote: 't3', text: '@赵越 收到，下午去换搓纸轮', at: ago(121) },
     ],
     price: [{ id: 'p1', from: 'lin', text: '竞品 X2 最近一次调价是什么时候？', at: ago(190), to: 'price' }, { id: 'p2', from: 'price', ask: 'p1', text: '12 月 18 日，从 1,299 元降到 1,199 元。', at: ago(189) }],
@@ -382,7 +387,7 @@ function boot() {
 const chat = () => chats[S.chat]
 const items = () => S.items[S.chat]
 const byId = (itemId, chatId = S.chat) => S.items[chatId].find(item => item.id === itemId)
-const draft = () => S.drafts[S.viewer + S.chat] ??= { text: '', quote: null, dropped: [], preset: true, pick: null }
+const draft = () => S.drafts[S.viewer + S.chat] ??= { text: '', quote: null, dropped: [], preset: true }
 const mobile = () => S.device === 'm' || innerWidth <= 820
 const watching = (who, chatId) => S.viewer === who && S.chat === chatId && (!mobile() || S.view === 'chat')
 const clock = at => { const d = new Date(at), p = n => String(n).padStart(2, '0'); return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}` }
@@ -494,7 +499,8 @@ function renderThread() {
     if (item.run === 'on') return `<article class="msg" data-id="${item.id}">${head()}<div class="body">${quote}<div class="links" style="margin-top:0"><span class="step"><i class="spin"></i>${esc(item.step)}<small data-since="${item.at}">${Math.max(1, Math.round((Date.now() - item.at) / 1000))} 秒</small></span><button type="button" class="link" data-na>查看执行详情</button><button type="button" class="link stop" data-stop="${item.id}">停止</button></div></div></article>`
     if (item.run) return `<article class="msg" data-id="${item.id}">${head(item.run === 'fail' ? '<span class="tag fail">执行失败</span>' : `<span class="tag off">${people[item.stopBy].name} 停止</span>`)}<div class="body">${quote}<div class="links" style="margin-top:0"><button type="button" class="link" data-na>查看执行详情</button></div></div></article>`
     const toMe = chat().group && item.text.includes('@' + people[S.viewer].name)
-    const next = item.hand && !item.handed ? `<button type="button" class="next" data-hand="${item.id}">${ava(item.hand)}交给${people[item.hand].name}</button>`
+    const next = item.handed ? `<p class="handed">${people[item.handed].name} 已交给 ${people[item.hand].name}</p>`
+      : item.hand ? `<button type="button" class="next" data-hand="${item.id}">${ava(item.hand)}交给${people[item.hand].name}</button>`
       : item.meet && byId(item.ask).from === S.viewer ? `<button type="button" class="next" data-meet="${item.id}">${ava(item.meet)}和${people[item.meet].name}单聊</button>` : ''
     const source = item.source ? `<div class="chips"><button type="button" class="chip" data-na>${svg(I.book, 14)}<span>${item.source}</span></button></div>` : ''
     return `<article class="msg" data-id="${item.id}">${head(toMe ? '<span class="tag">@了你</span>' : '')}<div class="body">${quote}${item.text.split('\n\n').map(p => `<p style="white-space:pre-line">${esc(p)}</p>`).join('')}${source}${item.tasks ? `<ul class="tasks">${item.tasks.map(([title, who]) => `<li>${title}<span>${people[who].name}</span></li>`).join('')}</ul>` : ''}${item.card ? cardHtml(item) : ''}${next}<div class="links">${replyable ? `<button type="button" class="link" data-reply="${item.id}">回复</button>` : ''}${item.auto ? '' : '<button type="button" class="link" data-na>查看执行详情</button>'}</div></div></article>`
@@ -502,25 +508,27 @@ function renderThread() {
   if (typing && $(typing.id)) { $(typing.id).focus({ preventScroll: true }); $(typing.id).setSelectionRange(typing.at, typing.at) }
 }
 function cardHtml(item) {
-  const c = item.card, done = c.done, asker = byId(item.ask).from
-  return `<section class="ask" data-card="${item.id}">${done ? '' : `<h2>${asker === S.viewer ? '需要你确认' : `等${people[asker].name}确认`}</h2>`}<b>${c.q}</b><div class="opts" role="radiogroup" aria-label="${c.q}">${c.options.map((label, i) => {
+  const c = item.card, done = c.done, asker = byId(item.ask).from, mine = asker === S.viewer
+  if (!done && !mine && !c.open?.[S.viewer]) return `<section class="ask" data-card="${item.id}"><h2>等${people[asker].name}确认</h2><b>${c.q}</b><button type="button" class="ghost" data-help="${item.id}">我来回答</button></section>`
+  return `<section class="ask" data-card="${item.id}">${done ? '' : `<h2>${mine ? '需要你确认' : `等${people[asker].name}确认`}</h2>`}<b>${c.q}</b><div class="opts" role="radiogroup" aria-label="${c.q}">${c.options.map((label, i) => {
     const on = done ? done.option === label : c.picked === i
     return `<button type="button" class="opt" role="radio" aria-checked="${on}" data-opt="${i}"${done ? ' disabled' : ''}>${label}${done && on ? `<span class="by"><i>${people[done.by].name[0]}</i>${people[done.by].name}</span>` : ''}</button>`
-  }).join('')}</div>${done ? (done.note ? `<p class="note">${done.option ? '' : `${people[done.by].name}：`}${esc(done.note)}</p>` : '') : `<input id="card-${item.id}" maxlength="500" placeholder="补充说明（可选）" aria-label="补充说明" value="${esc(c.note ?? '')}" /><button type="button" class="primary" data-answer="${item.id}"${c.picked == null && !c.note?.trim() ? ' disabled' : ''}>发送回答</button>`}</section>`
+  }).join('')}</div>${done ? (done.note ? `<p class="note">${done.option ? '' : `${people[done.by].name}：`}${esc(done.note)}</p>` : '') : `<input id="card-${item.id}" maxlength="500" placeholder="补充说明（可选）" aria-label="补充说明" value="${esc(c.note ?? '')}" /><button type="button" class="primary" data-answer="${item.id}"${c.picked == null && !c.note?.trim() ? ' disabled' : ''}>${mine ? '发送回答' : `替${people[asker].name}确认`}</button>`}</section>`
 }
 function renderDock() {
   const d = draft(), preset = presetBot()
   const quoted = d.quote && byId(d.quote), files = carried(), stick = near()
-  $('above').innerHTML = d.pick
-    ? `<div class="pick" role="group" aria-label="交给谁执行">交给谁执行？${d.pick.map(who => `<button type="button" data-pick="${who}">${ava(who)}${people[who].name}</button>`).join('')}</div>`
+  const crowded = chat().group && targetBots().length > 1
+  $('above').innerHTML = (S.finding[S.chat]?.who === S.viewer ? '<p class="finding" role="status"><i class="spin"></i>群助手正在查找解答…</p>' : '') + (crowded
+    ? `<p class="only" role="alert">${onlyOne}</p>`
     : preset ? (d.preset
       ? `<span class="preset on">@${people[preset].name}<button type="button" class="x" data-preset aria-label="改为讨论">${svg(I.x, 13)}</button></span>`
-      : `<button type="button" class="preset" data-preset aria-label="交给 ${people[preset].name}">@${people[preset].name}</button>`) : ''
+      : `<button type="button" class="preset" data-preset aria-label="交给 ${people[preset].name}">@${people[preset].name}</button>`) : '')
   $('ctx').innerHTML = (quoted ? `<div class="ctx"><div class="quote"><span>${people[quoted.from].name}：${esc(oneLine(quoted.text))}</span></div><button type="button" class="x" data-unquote aria-label="取消引用">${svg(I.x, 14)}</button></div>` : '')
     + (files.length ? `<div class="chips">${files.map(name => `<span class="chip">${svg(I.clip, 14)}<span>${esc(name)}</span><button type="button" data-drop="${esc(name)}" aria-label="移除 ${esc(name)}">${svg(I.x, 13)}</button></span>`).join('')}</div>` : '')
   const desk = chat().group && S.auto[S.chat] === 'now'
   $('input').placeholder = desk ? '直接提问…' : chat().group && !mobile() ? '发消息，@ Agent 让它执行，@ 同事提醒对方' : '发消息…'
-  $('send').disabled = !$('input').value.trim()
+  $('send').disabled = !$('input').value.trim() || crowded
   if (stick) bottom()
 }
 function renderLayer() {
@@ -563,29 +571,54 @@ function add(chatId, item) {
 }
 
 /* ---------- 群助手自动回复 ----------
-   没人回应时：提问没 @ 任何人，一段时间内没有同事说话才回；原型把几分钟缩短为 5 秒。
-   立即：等提问者停顿 2 秒，把连着发的几条合成一个问题。
+   没人回应时：提问没 @ 任何人，一段时间内没有同事说话才回；原型把 5 分钟缩短为 5 秒。
+   群助手刚回复过，原提问者紧接着追问时不再等 5 分钟。
+   立即：等提问者停顿 2 秒，把连着发的几条合成一个问题；停顿结束后只对提问者显示“正在查找解答”。
    两档都由群助手判断要不要回：闲聊不出声；没有把握时，前者不出声，后者 @ 兜底同事。
    自动回复只看不改：新建、修改任务都要有人 @ 它。 */
 const asking = /[？?]|吗|怎么|如何|哪|谁|多久|多少|什么|为什么|不了|不上|不开|没有声音|坏了|报错|失败|卡|过期/
+function follows(chatId, item) {
+  const before = S.items[chatId].slice(0, S.items[chatId].indexOf(item)), at = before.findLastIndex(other => other.from === 'guide' && other.auto && other.text)
+  const last = before[at]
+  return Boolean(last) && !last.handed && item.at - last.at < 120000 && byId(last.ask, chatId).from === item.from && before.slice(at + 1).every(other => other.sys || other.from === item.from)
+}
 function listen(chatId, item) {
-  const c = chats[chatId], mode = S.auto[chatId], key = mode === 'now' ? chatId + item.from : chatId, token = S.wait[key] = {}
-  if (!c.group || c.people.length < 2 || !c.bots.includes('guide') || mode === 'off' || item.to) return
-  if (c.people.some(who => item.text.includes('@' + people[who].name)) || (item.quote && !people[byId(item.quote, chatId).from].bot)) return
+  const c = chats[chatId], mode = S.auto[chatId], key = mode === 'now' ? chatId + item.from : chatId
+  const toPeople = c.people.some(who => item.text.includes('@' + people[who].name)) || (item.quote && !people[byId(item.quote, chatId).from].bot)
+  /* 已经显示“正在查找解答”后再 @ 同事，不取消；@ 其他 Agent 才取消 */
+  if (S.finding[chatId]?.who === item.from) { if (item.to) S.finding[chatId] = null; else if (toPeople) S.finding[chatId].called = true }
+  const token = S.wait[key] = {}
+  if (!c.group || c.people.length < 2 || !c.bots.includes('guide') || mode === 'off' || item.to || toPeople) return
   if (mode === 'now' && (answering(chatId, item) || takenOver(chatId, item))) { item.heard = true; return }
+  const quick = mode === 'now' || follows(chatId, item)
   const settle = () => {
     if (S.wait[key] !== token || S.auto[chatId] !== mode) return
-    if (S.items[chatId].some(other => other.from === 'guide' && other.run === 'on')) return later(600, settle)
+    if (S.finding[chatId] || S.items[chatId].some(other => other.from === 'guide' && other.run === 'on')) return later(600, settle)
     const burst = S.items[chatId].filter(other => other.from === item.from && !other.to && !other.heard && item.at - other.at < 60000)
     burst.forEach(other => { other.heard = true })
     const question = burst.findLast(other => asking.test(other.text))
-    if (!question) return
-    const result = assist(chatId, question.text) ?? (mode === 'now' && item.from !== backup(chatId) ? { text: `@${people[backup(chatId)].name} 手册里没有这个问题，麻烦看一下。`, call: backup(chatId) } : null)
+    if (mode === 'now') return find(chatId, item.from, question, burst)
+    const result = question && assist(chatId, question.text, burst)
     if (!result) return
-    if (mode === 'idle') toast('几分钟后，没有人回应')
-    execute(chatId, 'guide', { ask: question.id, owner: item.from, auto: true, result, steps: ['正在查找资料', '正在整理回答'], ms: 2600 })
+    if (!quick) toast('几分钟后，没有人回应')
+    execute(chatId, 'guide', { ask: question.id, owner: item.from, auto: true, result, steps: ['', ''], ms: 2600 })
   }
-  later(mode === 'now' ? 2000 : 5000, settle)
+  later(quick ? 2000 : 5000, settle)
+}
+/* “立即”档：提示只给提问者看，结果出来或判断不用回时收起 */
+function find(chatId, who, question, burst) {
+  const job = S.finding[chatId] = { who }, mode = S.auto[chatId]
+  render()
+  later(question ? 3200 : 1800, () => {
+    if (S.finding[chatId] !== job) return render()
+    S.finding[chatId] = null
+    const helper = backup(chatId), result = question && S.auto[chatId] === mode && (assist(chatId, question.text, burst) ?? (who !== helper && !job.called ? { text: `@${people[helper].name} 手册里没有这个问题，麻烦看一下。`, call: helper } : null))
+    if (!result) return render()
+    const reply = add(chatId, { from: 'guide', ask: question.id, auto: true, ...result })
+    notify(who, 'done', chatId, 'guide', reply.id)
+    if (result.call) notify(result.call, 'at', chatId, 'guide', reply.id)
+    render()
+  })
 }
 /* 兜底同事是在回别人（紧跟同事的消息或群助手对他的 @），还是自己在提问 */
 function answering(chatId, item) {
@@ -608,9 +641,14 @@ const plans = {
 }
 /* 群里有这个 Agent 就在群里交给它；没有就请提问者去单聊，不拉它进群，正文也不写它的名字 */
 const refer = (chatId, bot, what) => chats[chatId].bots.includes(bot) ? { text: `${people[bot].name}能查${what}。`, hand: bot } : { text: `群里的 Agent 查不了${what}。`, meet: bot }
-function assist(chatId, text) {
+/* 单聊里没有群聊历史：把提问者前面说的情况和问题合成一句完整的话 */
+function complete(text, burst = []) {
+  const told = burst.map(item => item.text.replace(/[。，,.]$/, '')).filter(line => line !== text && line.length > 5)
+  return told.length ? `${told.join('，')}。${text.replace(/^那/, '')}` : text
+}
+function assist(chatId, text, burst) {
   if (planning.test(text)) return { text: '可以。点“拆解项目”或 @我，我再按项目简报新建任务。', offer: true }
-  if (/年假|工资|社保|考勤|报销/.test(text)) return { text: '这个要查你的个人信息，不适合在群里回答。', meet: 'hr' }
+  if (/年假|工资|社保|考勤|报销/.test(text)) return { text: '这个要查你的个人信息，不适合在群里回答。', meet: 'hr', prompt: complete(text, burst) }
   if (chatId === 'it') {
     if (/VPN|证书/i.test(text)) return { text: '在“自助服务”里点“更新证书”，再重启 VPN 客户端，约 1 分钟。', source: 'VPN 使用手册' }
     if (/邮箱|密码|账号|登录/.test(text)) return { text: '在登录页点“忘记密码”，用手机验证码重置。连续输错 5 次会锁定 15 分钟。', source: '账号与密码说明' }
@@ -621,28 +659,29 @@ function assist(chatId, text) {
   if (/订单|库存|到货|交期|交付|延期|排产|齐料|缺料|外壳|电机|够用|SO-|0821|0818/.test(text)) return refer(chatId, 'supply', '订单、库存和到货计划')
   return null
 }
-/* 点“交给它”的人就是发起人：以本人名义引用原问题并 @ 对应的 Agent */
-function handOver(itemId) {
-  const item = byId(itemId), question = byId(item.ask), bot = item.hand
+/* 点“交给它”：按钮原处记下是谁交的，不替点击人发言；原提问者和点击人都收到通知 */
+function handOver(itemId, who = S.viewer, chatId = S.chat) {
+  const item = byId(itemId, chatId), question = byId(item.ask, chatId), bot = item.hand
   if (item.handed) return
-  item.handed = true
-  const message = add(S.chat, { from: S.viewer, text: `@${people[bot].name}`, quote: question.id, to: bot })
-  execute(S.chat, bot, { ask: message.id, owner: S.viewer, result: /外壳/.test(question.text) ? { text: 'C 款外壳现有 460 件，1 月计划用 380 件，够用。' } : compose(S.chat, bot, question, { owner: S.viewer }) })
+  item.handed = who
+  render()
+  execute(chatId, bot, { ask: question.id, owner: question.from, helper: who, result: /外壳/.test(question.text) ? { text: 'C 款外壳现有 460 件，1 月计划用 380 件，够用。' } : undefined })
   bottom()
 }
 function meet(itemId) {
-  const item = byId(itemId), text = byId(item.ask).text, key = `dm-${S.viewer}-${item.meet}`
+  const item = byId(itemId), text = item.prompt ?? byId(item.ask).text, key = `dm-${S.viewer}-${item.meet}`
   if (!chats[key]) {
     chats[key] = { name: people[item.meet].name, people: [S.viewer], bots: [item.meet] }
     S.items[key] = []
     S.seen[S.viewer + key] = Date.now()
   }
-  S.drafts[S.viewer + key] = { text, quote: null, dropped: [], preset: true, pick: null }
+  S.drafts[S.viewer + key] = { text, quote: null, dropped: [], preset: true }
   open(key); $('input').focus()
 }
 function setAuto(value) {
   if (S.auto[S.chat] === value) return
   S.auto[S.chat] = value
+  S.finding[S.chat] = null
   if (value === 'off') S.items[S.chat] = items().filter(item => !(item.auto && item.run === 'on') || (item.run = 'stop', false))
   add(S.chat, { sys: `${people[S.viewer].name} ${value === 'off' ? '关闭了自动回复' : `把自动回复改为“${autoLabels[value]}”`}` })
   document.querySelector(`[data-auto="${value}"]`)?.focus()
@@ -663,13 +702,14 @@ function execute(chatId, bot, options) {
     const list = S.items[chatId]
     if (options.fail) {
       run.run = 'fail'
-      notify(options.owner, 'fail', chatId, bot, run.id)
+      new Set([options.owner, options.helper]).forEach(to => notify(to, 'fail', chatId, bot, run.id))
       return render()
     }
     const result = options.result ?? compose(chatId, bot, origin, options)
     list.splice(list.indexOf(run), 1)
     const reply = add(chatId, { from: bot, ask: options.ask, answer: options.answer, auto: options.auto, files: origin.files, ...result })
-    notify(options.owner, reply.card ? 'ask' : 'done', chatId, bot, reply.id)
+    if (reply.card) notify(options.owner, 'ask', chatId, bot, reply.id)
+    else new Set([options.owner, options.helper]).forEach(to => notify(to, 'done', chatId, bot, reply.id))
     if (options.result?.call) notify(options.result.call, 'at', chatId, bot, reply.id)
     render()
   })
@@ -698,15 +738,15 @@ function compose(chatId, bot, origin, options) {
   if (/拆|分批|怎么办|方案|办法|赶/.test(text)) return { text: '可以拆成两批：现有库存先交 200 台，1 月 5 日按时上线；剩下 120 台等 1 月 8 日到料后补齐。' }
   return { text: `${asker}，按 1 月生产计划核对，SO-0821 缺 A 款电机 120 台，1 月 8 日到货。0818 用同一批料，两单要一起排。` }
 }
-function submit(chosen) {
+function submit() {
   const d = draft(), text = $('input').value.trim()
   if (!text) return
   const bots = targetBots()
-  if (!chosen && bots.length > 1) { d.pick = bots; renderDock(); $('above').querySelector('button').focus(); return }
-  const to = chosen ?? bots[0], files = carried(), quote = d.quote
-  /* 直接“回复”提问的 Agent 也算回答，卡片随之收起 */
+  if (bots.length > 1) return
+  const to = bots[0], files = carried(), quote = d.quote
+  /* 原提问者直接“回复”这条提问也算回答；其他人的回复不算，卡片仍等原提问者 */
   const asked = quote && byId(quote)
-  if (asked?.card && !asked.card.done && asked.from === to) asked.card.done = { by: S.viewer, note: text.replace(`@${people[to].name}`, '').trim() || text }
+  if (asked?.card && !asked.card.done && asked.from === to && byId(asked.ask).from === S.viewer) asked.card.done = { by: S.viewer, note: text.replace(`@${people[to].name}`, '').trim() || text }
   S.drafts[S.viewer + S.chat] = null
   $('input').value = ''
   closeMenu()
@@ -720,7 +760,7 @@ function reply(itemId) {
   let text = input.value
   if (d.auto && text.startsWith(d.auto)) text = text.slice(d.auto.length)
   d.auto = item.from === S.viewer ? '' : `@${people[item.from].name} `
-  d.quote = itemId; d.dropped = []; d.pick = null; d.text = input.value = d.auto + text
+  d.quote = itemId; d.dropped = []; d.text = input.value = d.auto + text
   S.press = null
   renderDock(); renderLayer(); input.focus(); input.setSelectionRange(input.value.length, input.value.length)
 }
@@ -730,7 +770,7 @@ function answer(itemId) {
   c.done = { by: S.viewer, option, note }
   const origin = byId(item.ask)
   render()
-  execute(S.chat, item.from, { ask: item.id, owner: origin.from, answer: { by: S.viewer, text: [option, note].filter(Boolean).join('，') }, steps: ['正在比较报价与交期', '正在核对到货日期'] })
+  execute(S.chat, item.from, { ask: item.id, owner: origin.from, helper: S.viewer, answer: { by: S.viewer, text: [option, note].filter(Boolean).join('，') }, steps: ['正在比较报价与交期', '正在核对到货日期'] })
   bottom()
 }
 function open(chatId, itemId) {
@@ -747,17 +787,22 @@ function closeMenu() { menu = null; $('menu').innerHTML = '' }
 function refreshMenu() {
   const input = $('input'), match = chat().group && input.value.slice(0, input.selectionStart).match(/(?:^|[^\w@])@([^\s@]*)$/)
   if (!match) return closeMenu()
-  const options = [...chat().bots, ...chat().people.filter(who => who !== S.viewer)].filter(who => people[who].name.includes(match[1]))
-  if (!options.length || (match[1] && options.some(who => people[who].name === match[1]))) return closeMenu()
-  menu = { options, index: Math.min(menu?.index ?? 0, options.length - 1), start: input.selectionStart - match[1].length - 1 }
+  const found = [...chat().bots, ...chat().people.filter(who => who !== S.viewer)].filter(who => people[who].name.includes(match[1]))
+  if (!found.length || (match[1] && found.some(who => people[who].name === match[1]))) return closeMenu()
+  /* 已有一个 Agent 时，其他 Agent 置灰排在最后，键盘也选不中 */
+  const taken = mentioned(input.value).bots, blocked = found.filter(who => people[who].bot && taken.length && !taken.includes(who)), options = found.filter(who => !blocked.includes(who))
+  menu = { options, blocked, index: Math.max(0, Math.min(menu?.index ?? 0, options.length - 1)), start: input.selectionStart - match[1].length - 1 }
   drawMenu()
 }
-function drawMenu() { $('menu').innerHTML = `<div class="menu" role="listbox" aria-label="提及 Agent 或同事">${menu.options.map((who, i) => `<button type="button" role="option" aria-selected="${i === menu.index}" class="${i === menu.index ? 'on' : ''}" data-mention="${who}">${ava(who)}${people[who].name}</button>`).join('')}</div>` }
+function drawMenu() {
+  const row = (who, i) => `<button type="button" role="option" aria-selected="${i === menu.index}" class="${i === menu.index ? 'on' : ''}" data-mention="${who}">${ava(who)}${people[who].name}</button>`
+  $('menu').innerHTML = `<div class="menu" role="listbox" aria-label="提及 Agent 或同事">${menu.options.map(row).join('')}${menu.blocked.length ? `<p>${onlyOne}</p>${menu.blocked.map(who => `<button type="button" role="option" aria-disabled="true" disabled>${ava(who)}${people[who].name}</button>`).join('')}` : ''}</div>`
+}
 function mention(who) {
   const input = $('input'), before = input.value.slice(0, menu.start), after = input.value.slice(input.selectionStart), name = `@${people[who].name} `
   input.value = before + name + after.trimStart()
   input.focus(); input.setSelectionRange(before.length + name.length, before.length + name.length)
-  closeMenu(); draft().text = input.value; draft().pick = null; renderDock()
+  closeMenu(); draft().text = input.value; renderDock()
 }
 
 /* ---------- 场景 ---------- */
@@ -769,9 +814,20 @@ function play(name) {
     add('it', { from: asker, text: '在吗' })
     return later(1100, () => { add('it', { from: asker, text: 'VPN 连不上，提示证书过期' }); if (S.chat === 'it') bottom() })
   }
+  if (name === 'private') {
+    open('it')
+    const lines = ['我去年 3 月入职，之前在上家做了 6 年', '今年已经休了 5 天', '那我这种情况还能休几天年假？']
+    return lines.forEach((text, i) => later(i * 900, () => { add('it', { from: S.viewer, text }); if (S.chat === 'it') bottom() }))
+  }
   if (S.chat !== 'supply' || S.view !== 'chat' || S.panel) open('supply')
   const other = S.viewer === 'lin' ? 'zhou' : 'lin'
   if (name === 'quiet') { S.auto.supply = 'idle'; add('supply', { from: S.viewer, text: 'C 款外壳 1 月还够用吗？' }); return bottom() }
+  if (name === 'handed') {
+    const question = add('supply', { from: S.viewer, text: 'C 款外壳 1 月还够用吗？' })
+    S.wait.supply = {}; question.heard = true
+    later(1200, () => { const tip = add('supply', { from: 'guide', ask: question.id, auto: true, text: '供应链分析助手能查订单、库存和到货计划。', hand: 'supply' }); later(1800, () => handOver(tip.id, other, 'supply')) })
+    return bottom()
+  }
   if (name === 'both') {
     const first = add('supply', { from: S.viewer, text: '@供应链分析助手 SO-0821 有没有办法赶上 1 月 5 日？', to: 'supply' })
     execute('supply', 'supply', { ask: first.id, owner: S.viewer, ms: 6500 })
@@ -807,8 +863,8 @@ document.addEventListener('click', event => {
   if ((node = hit('[data-jump]'))) return jump(node.dataset.jump)
   if ((node = hit('[data-stop]'))) { const run = byId(node.dataset.stop); run.run = 'stop'; run.stopBy = S.viewer; return render() }
   if ((node = hit('[data-opt]'))) { const c = byId(hit('[data-card]').dataset.card).card; const i = +node.dataset.opt; c.picked = c.picked === i ? null : i; renderThread(); return document.querySelector(`[data-card] [data-opt="${i}"]:not(:disabled)`)?.focus() }
+  if ((node = hit('[data-help]'))) { const c = byId(node.dataset.help).card; (c.open ??= {})[S.viewer] = true; renderThread(); return document.querySelector(`[data-card="${node.dataset.help}"] [data-opt]`)?.focus() }
   if ((node = hit('[data-answer]'))) return answer(node.dataset.answer)
-  if ((node = hit('[data-pick]'))) return submit(node.dataset.pick)
   if ((node = hit('[data-hand]'))) return handOver(node.dataset.hand)
   if ((node = hit('[data-meet]'))) return meet(node.dataset.meet)
   if ((node = hit('[data-auto]'))) return setAuto(node.dataset.auto)
@@ -821,10 +877,11 @@ document.addEventListener('click', event => {
   if (hit('[data-na]')) return toast('原型未包含')
 })
 document.addEventListener('mousedown', event => { const node = event.target.closest('[data-mention]'); if (node) { event.preventDefault(); mention(node.dataset.mention) } })
-$('input').addEventListener('input', () => { draft().text = $('input').value; draft().pick = null; refreshMenu(); renderDock() })
+$('input').addEventListener('input', () => { draft().text = $('input').value; refreshMenu(); renderDock() })
 $('input').addEventListener('keydown', event => {
   if (event.isComposing) return
   if (menu) {
+    if (!menu.options.length && ['ArrowDown', 'ArrowUp', 'Enter', 'Tab'].includes(event.key)) return event.preventDefault()
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); menu.index = (menu.index + (event.key === 'ArrowDown' ? 1 : -1) + menu.options.length) % menu.options.length; return drawMenu() }
     if (event.key === 'Enter' || event.key === 'Tab') { event.preventDefault(); return mention(menu.options[menu.index]) }
     if (event.key === 'Escape') return closeMenu()
