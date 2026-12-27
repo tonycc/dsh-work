@@ -447,19 +447,21 @@ export class PostgresModelGovernanceRepository implements ModelGovernanceReposit
   /** 不推进 agents.revision：模型不属于草稿，不应让正在编辑草稿的管理员保存冲突。 */
   async setAgentModel(tenantId: string, input: SetAgentModelInput): Promise<void> {
     await this.database.begin(async (transaction) => {
-      const [agent] = await transaction<{ modelId: string | null; modelKey: string | null }[]>`
-        select a.provider_model_id as "modelId", m.model_key as "modelKey"
+      const [agent] = await transaction<{ modelId: string | null; label: string | null }[]>`
+        select a.provider_model_id as "modelId", p.key || '/' || m.model_key as label
           from agents a
           left join provider_models m on m.tenant_id = a.tenant_id and m.id = a.provider_model_id
+          left join model_providers p on p.tenant_id = m.tenant_id and p.id = m.provider_id
          where a.tenant_id = ${tenantId} and a.id = ${input.agentId}
            for update of a
       `
       if (!agent) throw notFound(`Agent 不存在：${input.agentId}`)
       if (agent.modelId === input.modelId) return
-      let modelKey: string | null = null
+      // 模型标识只在 Provider 内唯一，审计写成“Provider/模型”。
+      let label: string | null = null
       if (input.modelId !== null) {
         // for share of m：与 assertRouteTarget 相同，避免保存期间模型被删除。
-        const [target] = await transaction<(Parameters<typeof isSelectableModel>[0] & { modelKey: string })[]>`
+        const [target] = await transaction<(Parameters<typeof isSelectableModel>[0] & { providerKey: string; modelKey: string })[]>`
           select ${routeTargetColumns(transaction)}
             from provider_models m
             join model_providers p on p.tenant_id = m.tenant_id and p.id = m.provider_id
@@ -469,14 +471,14 @@ export class PostgresModelGovernanceRepository implements ModelGovernanceReposit
         `
         if (!target) throw invalidRequest(`目标模型不存在：${input.modelId}`)
         if (!isSelectableModel(target)) throw agentModelNotSelectable()
-        modelKey = target.modelKey
+        label = `${target.providerKey}/${target.modelKey}`
       }
       await transaction`
         update agents set provider_model_id = ${input.modelId} where tenant_id = ${tenantId} and id = ${input.agentId}
       `
       await this.appendAudit(tenantId, input.actor, 'agent.model.update', input.agentId, {
-        detail: modelKey ? `指定模型：${modelKey}` : '改为跟随平台默认模型',
-        before: agent.modelKey, after: modelKey,
+        detail: label ? `指定模型：${label}` : '改为跟随平台默认模型',
+        before: agent.label, after: label,
       }, transaction, 'agent')
     })
   }

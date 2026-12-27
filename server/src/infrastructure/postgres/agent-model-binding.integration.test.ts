@@ -104,7 +104,9 @@ test('存量 Agent 跟随平台默认；指定后立即使用该模型，清空�
      where tenant_id = ${tenantId} and action = 'agent.model.update' and object_type = 'agent' and object_id = ${agentId}
      order by occurred_at
   `
-  assert.deepEqual(audits.map(item => [item.context.before, item.context.after]), [[null, model.modelKey], [model.modelKey, null]])
+  assert.deepEqual(audits.map(item => [item.context.before, item.context.after]), [
+    [null, `${provider.key}/${model.modelKey}`], [`${provider.key}/${model.modelKey}`, null],
+  ], '不同 Provider 可以有同名模型，审计须带 Provider')
 })
 
 test('指定的模型停用、缺少能力时报错，不回退到平台默认', async () => {
