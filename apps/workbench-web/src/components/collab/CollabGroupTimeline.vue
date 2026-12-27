@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, Close, Document, Paperclip } from '@element-plus/icons-vue'
 import TaskComposer from '@/components/TaskComposer.vue'
 import { describeWorkspaceActivity } from '@/utils/workspace-activity-copy'
@@ -432,6 +432,33 @@ async function stopRun(item: RunItem) {
     next.delete(item.runId)
     stoppingRunIds.value = next
   }
+}
+
+/**
+ * 输入框的停止按钮针对本人最近发起、还在排队或执行的那一次；其他人发起的在各自的条目上停止。
+ * 执行详情先于群聊状态收到结束事件时，不再显示停止。
+ */
+const ownActiveRun = computed(() => {
+  if (!props.canWrite || props.archived) return undefined
+  return items.value.find((item): item is RunItem => {
+    if (item.kind !== 'run' || (item.status !== 'queued' && item.status !== 'running')) return false
+    const task = taskStore.getTask(item.runId)
+    return task?.requestedBy === authStore.user.id && !['succeeded', 'failed', 'cancelled'].includes(task.status)
+  })
+})
+
+/** 与单聊一样先确认：发送按钮刚变成停止按钮时，连点不会误停。 */
+async function confirmStopOwnRun() {
+  const run = ownActiveRun.value
+  if (!run) return
+  try {
+    await ElMessageBox.confirm('停止后这一轮不会继续执行，已有对话和结果会保留。', `停止 ${run.agentName ?? 'Agent'} 的执行？`, {
+      confirmButtonText: '停止本轮执行', cancelButtonText: '继续等待', type: 'warning',
+    })
+  } catch {
+    return
+  }
+  await stopRun(run)
 }
 
 /** 能回答提问：在群里能发言，且能使用提问的 Agent（回答会交给它继续执行）。 */
@@ -1085,6 +1112,9 @@ onBeforeUnmount(() => {
             :reserved-file-count="replyFiles.length + (pendingFile ? 1 : 0)"
             :placeholder="mentionOptions.length ? '发消息，@ Agent 让它执行，@ 同事提醒对方' : '发消息，@ 同事提醒对方'"
             :submitting="sending"
+            :stoppable="Boolean(ownActiveRun)"
+            :stopping="Boolean(ownActiveRun && stoppingRunIds.has(ownActiveRun.runId))"
+            @stop="confirmStopOwnRun"
             @submit="payload => sendOnce(() => submit(payload))"
           >
             <template #attachments>
