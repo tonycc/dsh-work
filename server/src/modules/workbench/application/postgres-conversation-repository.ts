@@ -914,7 +914,13 @@ export class PostgresConversationRepository {
         from messages question
         join messages replied on replied.tenant_id = question.tenant_id and replied.id = question.reply_to_message_id
         join messages m on m.tenant_id = question.tenant_id
-          and m.id = case when question.merged and replied.role = 'user' then replied.reply_to_message_id else replied.id end
+          and m.id = case when question.merged and replied.role = 'user' then coalesce(replied.reply_to_message_id, (
+            -- 来源的提问是几条合并的：引用可能在并入的那条上。
+            select merged_question.reply_to_message_id from messages merged_question
+             where merged_question.tenant_id = ${tenantId} and merged_question.role = 'user' and merged_question.reply_to_message_id is not null
+               and merged_question.run_id in (${this.supersededRunIdsSql(this.database`replied.run_id`)})
+             order by merged_question.created_at desc limit 1
+          )) else replied.id end
         ${this.attributionJoins()}
        where question.tenant_id = ${tenantId} and question.role = 'user'
          and (question.run_id = ${runId} or question.run_id in (${this.supersededRunIdsSql(runId)}))
@@ -954,8 +960,8 @@ export class PostgresConversationRepository {
     return { ...said[said.length - 1]!, content: said.map(message => message.content).join('\n') }
   }
 
-  /** 直接或间接并入这次执行的提问的执行（群聊连续提问合并）。 */
-  private supersededRunIdsSql(runId: string) {
+  /** 直接或间接并入这次执行的提问的执行（群聊连续提问合并）。`runId` 也可以是外层查询的列。 */
+  private supersededRunIdsSql(runId: string | ReturnType<DatabaseClient>) {
     return this.database`
       with recursive superseded as (
         select id from runs where tenant_id = ${tenantId} and superseded_by_run_id = ${runId}
@@ -1341,7 +1347,7 @@ export class PostgresConversationRepository {
              s.last_active_at as "lastActiveAt",
              to_char(s.last_active_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "cursorTimestamp",
              (select count(*)::integer from runs r
-               where r.tenant_id = s.tenant_id and r.session_id = s.id) as "runCount",
+               where r.tenant_id = s.tenant_id and r.session_id = s.id and r.superseded_by_run_id is null) as "runCount",
              latest.id as "latestRunId", latest.status as "latestRunStatus",
              pt.id as "projectTaskId"
         from sessions s
@@ -1417,7 +1423,7 @@ export class PostgresConversationRepository {
              to_char(s.last_active_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "cursorTimestamp", w.id as "workspaceId", w.name as "workspaceName",
              w.workspace_type as "workspaceType", w.status as "workspaceStatus",
              (select count(*)::integer from runs r where r.tenant_id = s.tenant_id and r.session_id = s.id
-                and r.removed_at is null) as "runCount",
+                and r.removed_at is null and r.superseded_by_run_id is null) as "runCount",
              latest.id as "latestRunId", latest.status as "latestRunStatus",
              a.id as "agentId", coalesce(cur.agent_spec #>> '{metadata,name}', a.name) as "agentName",
              (w.status = 'active' and (w.workspace_type = 'personal' or exists (

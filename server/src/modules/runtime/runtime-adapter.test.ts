@@ -2743,7 +2743,8 @@ describe('DSH ACP Runtime Adapter', () => {
     assert.equal(await adapter.cancelBeforeToolUse('run-merge-idle', 'usr-linlan'), 'cancelled')
     assert.equal((await idle.done).status, 'cancelled')
     assert.equal(events.find(event => event.event_type === 'run.cancel_requested')?.safe_metadata.cause, 'superseded')
-    assert.equal(await adapter.cancelBeforeToolUse('run-merge-idle', 'usr-linlan'), 'not_running')
+    assert.equal(await adapter.cancelBeforeToolUse('run-merge-idle', 'usr-linlan'), 'cancelled')
+    assert.equal(events.filter(event => event.event_type === 'run.cancel_requested').length, 1)
     assert.equal(await adapter.cancelBeforeToolUse('run-merge-unknown', 'usr-linlan'), 'not_running')
 
     let answered: string | undefined

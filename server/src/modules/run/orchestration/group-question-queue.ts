@@ -50,11 +50,13 @@ export class GroupQuestionQueue {
 
   /**
    * 受理后（在 `serialize` 内）调用。前面没有没结束的提问时返回 false，由调用方照常派发；否则先合并能合并的，
-   * 其余的在后台等它们结束后派发。
+   * 其余的在后台等它们结束后派发。合并中途出错（例如数据库断线）时前一次可能已经停下，由后台接着处理，不让这次请求失败。
    */
   async enqueueBehindEarlier(run: RunRecord): Promise<boolean> {
     if (!(await this.deps.runs.listEarlierGroupQuestions(tenantId, run.id)).length) return false
-    await this.settleEarlier(run)
+    await this.settleEarlier(run, new Set()).catch(error => {
+      console.error('group question merge interrupted, continuing in background', { runId: run.id, error })
+    })
     this.resume(run)
     return true
   }
@@ -73,13 +75,14 @@ export class GroupQuestionQueue {
 
   /** 轮到这次提问时返回 true；它已被停止、已并入后一次，或正在停机时返回 false。 */
   private async waitForTurn(run: RunRecord): Promise<boolean> {
+    const misfits = new Set<string>()
     let waiter: { runId: string; signal: ReturnType<typeof armRunEventWaiter> } | undefined
     try {
       while (!this.closing.signal.aborted) {
         waiter?.signal.reset()
         let blocked: Blocked | 'ready' | 'ended'
         try {
-          blocked = await this.serialize(run.sessionId!, run.requestedBy, () => this.settleEarlier(run))
+          blocked = await this.serialize(run.sessionId!, run.requestedBy, () => this.settleEarlier(run, misfits))
         } catch (error) {
           if (!isConnectionLoss(error)) throw error
           await delay(fallbackPollMs, this.closing.signal)
@@ -101,19 +104,34 @@ export class GroupQuestionQueue {
     }
   }
 
-  private async settleEarlier(run: RunRecord): Promise<Blocked | 'ready' | 'ended'> {
+  /** `misfits`：已知放不下的前几次。提问只会越并越多，放不下就一直放不下，不随前一次的每个事件重新核对。 */
+  private async settleEarlier(run: RunRecord, misfits: Set<string>): Promise<Blocked | 'ready' | 'ended'> {
+    await this.deps.runs.releaseUnstoppedQuestions(tenantId, run.id)
     const current = await this.deps.runs.getRun(tenantId, run.id)
     if (!current || current.status !== 'queued' || current.currentAttemptId) return 'ended'
     let starting = false
-    for (const earlier of await this.deps.runs.listEarlierGroupQuestions(tenantId, run.id)) {
-      if (earlier.mergeable && await this.fitsTogether(run, earlier.id)) starting = await this.merge(run, earlier) === 'starting' || starting
+    // 从最近的一次往前合并，遇到不能合并的就停：不越过中间的提问去并更早的，回答顺序不变。
+    for (const earlier of (await this.deps.runs.listEarlierGroupQuestions(tenantId, run.id)).reverse()) {
+      // 已经在停下的不挡住更早的，等它收尾即可。
+      if (earlier.status === 'cancel_requested') continue
+      if (!earlier.mergeable || misfits.has(earlier.id)) break
+      if (!await this.fitsTogether(run, earlier.id)) {
+        misfits.add(earlier.id)
+        break
+      }
+      const outcome = await this.merge(run, earlier)
+      starting = outcome === 'starting'
+      if (outcome !== 'merged') break
     }
     // 停下的执行也要等它收尾：它的结果与状态都已写完，才轮到这一次。
     const [blocking] = await this.deps.runs.listEarlierGroupQuestions(tenantId, run.id)
     return blocking ? { waitForRunId: blocking.id, starting } : 'ready'
   }
 
-  /** 先标记再停止，时间线不会闪过“已停止”；没停下来时撤销标记。 */
+  /**
+   * 先标记再停止，时间线不会闪过“已停止”；没停下来时撤销标记，撤销时断线的由下一轮 `releaseUnstoppedQuestions` 清掉。
+   * 后一次已被停止时标记不上，前一次不受影响。
+   */
   private async merge(run: RunRecord, earlier: EarlierGroupQuestion): Promise<'merged' | 'starting' | 'tool_used'> {
     const { runs, runtime, operations } = this.deps
     if (!await runs.setSupersededBy(tenantId, earlier.id, run.id)) return 'starting'
@@ -125,6 +143,8 @@ export class GroupQuestionQueue {
       if (outcome !== 'cancelled') await runs.setSupersededBy(tenantId, earlier.id, null)
     }
     if (outcome !== 'cancelled') return outcome === 'not_running' ? 'starting' : 'tool_used'
+    // 停下还没写完时会再走到这里，只记一次。
+    if (earlier.supersededByRunId === run.id) return 'merged'
     await operations?.appendAudit(run.requestedBy, 'run.superseded', earlier.id, 'success', `trace-${earlier.id}`, `连续提问，并入后一次执行 ${run.id}`)
     return 'merged'
   }

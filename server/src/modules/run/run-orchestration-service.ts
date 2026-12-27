@@ -561,7 +561,7 @@ export class RunOrchestrationService {
   }
 
   /** 轮到排队的群聊提问（含并入它的提问）：按这一刻的授权、附件与对话历史执行，前一次的回答也在历史里。 */
-  private async dispatchGroupQuestion(run: RunRecord) {
+  private async dispatchGroupQuestion(run: RunRecord, options: { retry?: boolean; authorizationContext?: SessionAuthorizationContext } = {}) {
     const { conversations, content } = this.deps
     const session = await this.requireSessionAccess(run.sessionId!, run.requestedBy, 'write')
     const question = await conversations.getGroupQuestion(run.id)
@@ -574,13 +574,15 @@ export class RunOrchestrationService {
       agentVersionId,
       additionalSkillReferences,
       selectedSkillReference: session.selectedSkillReference,
+      ...options.authorizationContext,
     })
+    const budget = await this.deps.tasks?.getBudgetSnapshot(tenantId, run.taskId)
     const preparedFiles = await content?.prepareRuntimeFiles({
       sessionId: session.id,
       userId: run.requestedBy,
       fileIds: question.fileIds,
       carriedFileIds: question.carriesFiles
-        ? await content.listCarriedSessionFileIds({ sessionId: session.id, userId: run.requestedBy, ownUploadsOnly: true })
+        ? await content.listCarriedSessionFileIds({ sessionId: session.id, userId: run.requestedBy, ownUploadsOnly: true, beforeRunId: run.id })
         : [],
     }) ?? []
     const context = await this.conversationContext(session.id, run.id)
@@ -598,7 +600,8 @@ export class RunOrchestrationService {
       projectTaskToolMode: 'read-write',
       personalConversation: false,
       groupConversation: { askerUserId: run.requestedBy },
-      requireUndispatched: true,
+      ...(budget ? { limits: attemptLimitsForBudget(budget.limits) } : {}),
+      requireUndispatched: !options.retry,
     })
   }
 
@@ -837,7 +840,16 @@ export class RunOrchestrationService {
     // TW-10：共享会话按消息绑定 Agent——重试必须沿用原 Attempt Manifest 记录的
     // 固定版本（requireWritableRun 已完成写轨校验）。会话级绑定对未绑定讨论串
     // 恒为 null、对已绑定会话也可能与触发时成员版本漂移，不能回落；缺失即拒绝。
-    const manifestAgentVersionId = (lastAttempt?.manifest as RuntimeManifest | undefined)?.agent_version_id
+    // 群聊提问还没轮到就停止或派发失败的没有 Attempt：按提问要交给的 Agent 成员与自己选的附件重新准备。
+    const undispatchedQuestion = lastAttempt ? null : await this.deps.conversations.getGroupQuestion(run.id)
+    if (undispatchedQuestion && run.requestedBy === userId) {
+      await this.dispatchGroupQuestion(run, { retry: true, authorizationContext })
+      await this.deps.operations?.appendAudit(userId, 'run.retry', runId, 'success', `trace-${runId}`, '员工重新执行尚未开始的提问')
+      return this.deps.runs.getRun(tenantId, run.id)
+    }
+    const manifestAgentVersionId = undispatchedQuestion && this.deps.agentMembers
+      ? (await this.deps.agentMembers.requireAvailableAgentMemberVersion(session.workspaceId, undispatchedQuestion.agentMemberId)).agentVersionId
+      : (lastAttempt?.manifest as RuntimeManifest | undefined)?.agent_version_id
     const agentVersionId = workspaceType === 'team'
       ? manifestAgentVersionId ?? null
       : session.agentVersionId
@@ -881,7 +893,8 @@ export class RunOrchestrationService {
         }
       : {}
     // 输入文件固定到已校验的来源 Attempt，而不是可变 current 指针（评审中2）。
-    const fileIds = this.deps.content ? await this.deps.content.getRunInputFileIds(run.id, run.currentAttemptId) : []
+    const fileIds = undispatchedQuestion?.fileIds
+      ?? (this.deps.content ? await this.deps.content.getRunInputFileIds(run.id, run.currentAttemptId) : [])
     // TW-10：他人重试 = 发起人变更。执行身份契约要求
     // run.requested_by === manifest.user_context.user_id（assertCurrentRunAuthorization
     // 与成果发布共用），因此跨成员「重新运行」不在原 Run 上叠加 Attempt，

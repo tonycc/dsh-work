@@ -656,7 +656,7 @@ export class PostgresRunRepository implements RunRepository {
 
   async listEarlierGroupQuestions(tenantId: string, runId: string): Promise<EarlierGroupQuestion[]> {
     return this.database<EarlierGroupQuestion[]>`
-      select r.id, r.status,
+      select r.id, r.status, r.superseded_by_run_id as "supersededByRunId",
              r.status in ('queued', 'running')
                and not exists (select 1 from run_attempts a where a.tenant_id = r.tenant_id and a.run_id = r.id and a.attempt_no > 1)
                and not exists (
@@ -678,9 +678,23 @@ export class PostgresRunRepository implements RunRepository {
     const updated = await this.database`
       update runs set superseded_by_run_id = ${byRunId}
        where tenant_id = ${tenantId} and id = ${runId}
-         and (${byRunId}::text is null or status in ('queued', 'running'))
+         and (${byRunId}::text is null or (status in ('queued', 'running') and exists (
+           select 1 from runs later
+            where later.tenant_id = ${tenantId} and later.id = ${byRunId} and later.status = 'queued' and later.current_attempt_id is null
+         )))
     `
     return updated.count > 0
+  }
+
+  async releaseUnstoppedQuestions(tenantId: string, byRunId: string): Promise<void> {
+    await this.database`
+      update runs r set superseded_by_run_id = null
+       where r.tenant_id = ${tenantId} and r.superseded_by_run_id = ${byRunId}
+         and (r.status in ('succeeded', 'waiting') or (r.status = 'running' and exists (
+           select 1 from run_events e
+            where e.tenant_id = r.tenant_id and e.run_id = r.id and e.event_type in ('tool.started', 'tool.completed', 'approval.required')
+         )))
+    `
   }
 
   async isSuperseded(tenantId: string, runId: string): Promise<boolean> {

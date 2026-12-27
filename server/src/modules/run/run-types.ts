@@ -91,6 +91,7 @@ export interface EarlierGroupQuestion {
   status: RunState
   /** 第一次执行，且事件里没有调用过工具；Runtime 里是否刚开始调用由停止时再判断。 */
   mergeable: boolean
+  supersededByRunId: string | null
 }
 
 export interface CreateAttemptInput {

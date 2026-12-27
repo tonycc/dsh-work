@@ -559,6 +559,8 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
 
   async cancelBeforeToolUse(runId: string, requestedBy: string): Promise<'cancelled' | 'tool_used' | 'not_running'> {
     const record = this.executions.get(runId)
+    // 停下的结果可能还没写进数据库就再问一次：仍答已停下。
+    if (record?.cancelCause === 'superseded') return 'cancelled'
     if (record === undefined || record.terminal || record.cancelCause !== undefined) return 'not_running'
     // 从判断到 cancel 设置 cancelCause 之间没有 await：之后的权限请求与平台工具调用都会被拒绝。
     if (record.permissionRequested || record.liveToolCalls.size > 0 || record.toolEventsEmitted > 0) return 'tool_used'

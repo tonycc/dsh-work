@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 
 import type { DatabaseClient } from '../infrastructure/postgres/database.ts'
 import { createThrowawayDatabase, type ThrowawayDatabase } from '../infrastructure/postgres/test-database.ts'
@@ -15,6 +18,7 @@ import type { RequestIdentity } from '../modules/identity/types.ts'
 import { ModelGovernanceService } from '../modules/model/model-governance-service.ts'
 import { PostgresModelGovernanceRepository } from '../modules/model/postgres-model-governance-repository.ts'
 import { PostgresErrorRecordsService } from '../modules/observability/postgres-error-records-service.ts'
+import { PostgresUsageAnalyticsService } from '../modules/observability/postgres-usage-analytics-service.ts'
 import { PostgresRunRepository } from '../modules/run/postgres-run-repository.ts'
 import { RunOrchestrationService } from '../modules/run/run-orchestration-service.ts'
 import type { AgentRuntimePort, RuntimeEvent, RuntimeExecutionHandle, RuntimeExecutionSnapshot, RuntimeHealth, RuntimeManifest } from '../modules/runtime/runtime-types.ts'
@@ -53,13 +57,14 @@ let orchestration: RunOrchestrationService
 /** 受理后保持运行，直到测试调用工具、给出回复或失败。 */
 class ControlledRuntime implements AgentRuntimePort {
   private readonly executions = new Map<string, {
-    manifest: RuntimeManifest; events: RuntimeEvent[]; listeners: Set<(event: RuntimeEvent) => void>; toolUsed: boolean
+    manifest: RuntimeManifest; events: RuntimeEvent[]; listeners: Set<(event: RuntimeEvent) => void>; toolUsed: boolean; superseded?: boolean
     emit: (type: RuntimeEvent['event_type'], text: string, metadata?: Record<string, unknown>) => void
     end?: (events: Array<[RuntimeEvent['event_type'], string, Record<string, unknown>?]>) => void
   }>()
 
   manifest(runId: string) { return this.executions.get(runId)?.manifest }
   reply(runId: string, text: string) { this.executions.get(runId)?.end?.([['assistant.completed', text], ['run.completed', '已完成']]) }
+  say(runId: string, text: string) { this.executions.get(runId)?.emit('assistant.delta', text) }
   fail(runId: string) { this.executions.get(runId)?.end?.([['run.failed', '执行失败']]) }
   endAll() { for (const runId of this.executions.keys()) this.fail(runId) }
   /** `silent`：Runtime 已经知道，事件还没写入。 */
@@ -114,8 +119,10 @@ class ControlledRuntime implements AgentRuntimePort {
   }
   async cancelBeforeToolUse(runId: string, requestedBy: string) {
     const state = this.executions.get(runId)
+    if (state?.superseded) return 'cancelled' as const
     if (!state?.end) return 'not_running' as const
     if (state.toolUsed) return 'tool_used' as const
+    state.superseded = true
     await this.cancel(runId, requestedBy, 'superseded')
     return 'cancelled' as const
   }
@@ -335,13 +342,150 @@ test('服务重启：排队的提问接着等，前一次中断后照常执行',
   const second = (await stopping.startRun({ userId: group.member, sessionId: group.session, prompt: '@分析师 查二', idempotencyKey: randomUUID(), workspaceAgentMemberId: group.agents.analyst }))!.id
   await stopping.close()
   assert.equal((await runs.getRun(tenantId, second))!.status, 'queued')
+  const drain = fileURLToPath(new URL('../infrastructure/postgres/runtime-drain.ts', import.meta.url))
+  const { stdout } = await promisify(execFile)(process.execPath, ['--experimental-strip-types', '--no-warnings', drain, 'running'], {
+    env: { ...process.env, DSH_WORK_DATABASE_URL: throwaway.url },
+  })
+  assert.equal(stdout.trim(), '1', '发版前只等正在执行的那次，不等排队的提问')
   await orchestration.recoverAfterServiceRestart()
   assert.equal((await runs.getRun(tenantId, first))!.status, 'failed')
   const manifest = await waitForManifest(second)
   assert.equal(manifest.input.message, '@分析师 查二')
 })
 
+test('合并中途断线：请求照常受理，后台接着把两条提问一起回答', async () => {
+  const group = await createGroup('merge-loss')
+  const first = await ask(group, group.member, '@分析师 一')
+  await waitForManifest(first)
+  const restore = failOnce(runs, 'listEarlierGroupQuestions', 3)
+  try {
+    const second = await ask(group, group.member, '@分析师 二')
+    assert.equal((await waitForManifest(second)).input.message, '@分析师 一\n\n@分析师 二')
+  } finally { restore() }
+})
+
+test('没停下来又没能撤销标记：下一轮清掉，前一次照常显示', async () => {
+  const group = await createGroup('unmark-loss')
+  const first = await ask(group, group.member, '@分析师 一')
+  await waitForManifest(first)
+  runtime.useTool(first, { silent: true })
+  const restore = failOnce(runs, 'setSupersededBy', 2)
+  let second = ''
+  try { second = await ask(group, group.member, '@分析师 二') } finally { restore() }
+  runtime.reply(first, '第一次的回答')
+  assert.equal((await waitForManifest(second)).input.message, '@分析师 二')
+  assert.equal(await runs.isSuperseded(tenantId, first), false)
+})
+
+test('合并时后一次刚好被停止：前一次不受影响', async () => {
+  const group = await createGroup('stop-later')
+  const first = await ask(group, group.member, '@分析师 一')
+  await waitForManifest(first)
+  const original = conversations.getGroupQuestion.bind(conversations)
+  conversations.getGroupQuestion = async runId => {
+    conversations.getGroupQuestion = original
+    const [later] = await database<{ id: string }[]>`select id from runs where session_id = ${group.session} and status = 'queued'`
+    await runs.cancelQueuedRun(tenantId, later!.id)
+    return original(runId)
+  }
+  const second = await ask(group, group.member, '@分析师 二')
+  assert.equal((await runs.getRun(tenantId, second))!.status, 'cancelled')
+  assert.equal((await runs.getRun(tenantId, first))!.status, 'running')
+  assert.equal(await runs.isSuperseded(tenantId, first), false)
+})
+
+test('后一次没能开始或排队中被停止：重试时带上全部提问与自己的附件', async () => {
+  const group = await createGroup('retry-undispatched')
+  const file = await upload(group, '清单.md')
+  const first = await ask(group, group.member, '@分析师 一')
+  await waitForManifest(first)
+  const before = conversations.getRunQuestion.bind(conversations)
+  conversations.getRunQuestion = async () => { throw new Error('准备失败') }
+  const second = await ask(group, group.member, '@分析师 二', { fileIds: [file] })
+  try { await finished(second) } finally { conversations.getRunQuestion = before }
+  assert.equal((await runs.getRun(tenantId, second))!.status, 'failed')
+  await orchestration.retry(second, group.member)
+  const manifest = await waitForManifest(second)
+  assert.equal(manifest.input.message, '@分析师 一\n\n@分析师 二')
+  assert.deepEqual(manifest.input.file_mounts.map(item => item.file_id), [file])
+
+  runtime.useTool(second)
+  const third = await ask(group, group.member, '@分析师 三', { fileIds: [file] })
+  await orchestration.cancel(third, group.member)
+  const byColleague = await orchestration.retry(third, group.other)
+  const taken = await waitForManifest(byColleague!.id)
+  assert.equal(taken.input.message, '@分析师 三')
+  assert.deepEqual(taken.input.file_mounts.map(item => item.file_id), [file])
+})
+
+test('排队的追问沿用当时的附件与本次的时限，不带入排队期间发给别的 Agent 的文件', async () => {
+  const group = await createGroup('carried')
+  const [original, contract] = [await upload(group, '原始.md'), await upload(group, '合同.md')]
+  const first = await ask(group, group.member, '@分析师 查销量', { fileIds: [original] })
+  await waitForManifest(first)
+  runtime.useTool(first)
+  const second = (await orchestration.startRun({
+    userId: group.member, sessionId: group.session, prompt: '@分析师 和上月比呢', idempotencyKey: randomUUID(),
+    workspaceAgentMemberId: group.agents.analyst, cumulativeBudget: { maxDurationMs: 60_000 },
+  }))!.id
+  await waitForManifest(await ask(group, group.member, '@校对 看合同', { agent: 'proofreader', fileIds: [contract] }))
+  runtime.reply(first, '120 件')
+  const manifest = await waitForManifest(second)
+  assert.deepEqual(manifest.input.file_mounts.map(item => item.file_id), [original])
+  assert.equal(manifest.limits.timeout_seconds, 60)
+})
+
+test('并入的执行不计入使用次数；“交给它”带上并入提问的引用', async () => {
+  const group = await createGroup('usage')
+  const said = await ask(group, group.other, '@校对 被引用的话', { agent: 'proofreader' })
+  const first = await ask(group, group.member, '@分析师 这个展开', { replyToMessageId: `message-user-${said}` })
+  await waitForManifest(first)
+  const second = await ask(group, group.member, '@分析师 简短些')
+  await waitForManifest(second)
+  runtime.reply(second, '好')
+  await finished(second)
+  const mine = (await new PostgresUsageAnalyticsService(database, 'Asia/Shanghai').person(group.member, '7d'))!
+  assert.deepEqual([mine.runs, mine.succeededRuns, mine.finishedRuns], [1, 1, 1])
+
+  await database`update messages set merged = true, reply_to_message_id = ${`message-user-${second}`} where id = ${`message-user-${said}`}`
+  await database`insert into messages ${database((await database`select * from messages where id = ${`message-user-${said}`}`).map(row => ({ ...row, id: 'quoted-original', run_id: null, merged: false, reply_to_message_id: null })))}`
+  await database`update messages set reply_to_message_id = 'quoted-original' where id = ${`message-user-${first}`}`
+  const quoted = await conversations.getRunQuotedMessage(said)
+  assert.ok(quoted && 'content' in quoted && quoted.content === '@校对 被引用的话')
+})
+
+test('放不下而排队时，不随前一次的每个事件重新核对', async () => {
+  const group = await createGroup('misfit')
+  const first = await ask(group, group.member, `@分析师 ${'长'.repeat(15_000)}`)
+  await waitForManifest(first)
+  await ask(group, group.member, `@分析师 ${'长'.repeat(15_000)}`)
+  await new Promise(resolve => setTimeout(resolve, 200))
+  const original = conversations.getGroupQuestion.bind(conversations)
+  let checks = 0
+  conversations.getGroupQuestion = runId => { checks += 1; return original(runId) }
+  try {
+    for (let index = 0; index < 20; index += 1) {
+      runtime.say(first, `第 ${index} 段`)
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    await new Promise(resolve => setTimeout(resolve, 200))
+  } finally { conversations.getGroupQuestion = original }
+  assert.ok(checks <= 2, `核对了 ${checks} 次`)
+})
+
 // ---- 工具 ----
+
+/** 第 `call` 次调用时像数据库断线一样失败，其余照常。 */
+function failOnce<K extends 'listEarlierGroupQuestions' | 'setSupersededBy'>(target: PostgresRunRepository, method: K, call: number) {
+  const original = target[method].bind(target) as (...args: unknown[]) => Promise<unknown>
+  let calls = 0
+  Object.assign(target, { [method]: async (...args: unknown[]) => {
+    calls += 1
+    if (calls === call) throw Object.assign(new Error('write CONNECTION_CLOSED'), { code: 'CONNECTION_CLOSED' })
+    return original(...args)
+  } })
+  return () => { delete (target as unknown as Record<string, unknown>)[method] }
+}
 
 interface Group { id: string; session: string; owner: string; member: string; other: string; agents: { analyst: string; proofreader: string } }
 type DiscussionItem = Extract<WorkspaceTimelineItem, { kind: 'message' | 'run' }>

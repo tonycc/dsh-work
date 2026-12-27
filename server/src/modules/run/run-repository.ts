@@ -90,6 +90,8 @@ export interface RunRepository {
   listEarlierGroupQuestions(tenantId: string, runId: string): Promise<EarlierGroupQuestion[]>
   /** 标记并入后一次执行；`byRunId` 为 null 时撤销标记。已结束的执行不改。 */
   setSupersededBy(tenantId: string, runId: string, byRunId: string | null): Promise<boolean>
+  /** 清掉标记为并入这次提问、其实没有停下（已调用工具、等待审批或已完成）的执行上的标记。 */
+  releaseUnstoppedQuestions(tenantId: string, byRunId: string): Promise<void>
   isSuperseded(tenantId: string, runId: string): Promise<boolean>
   /**
    * AG-03 暂停/停用清理：原子取消 queued Run（含其 queued Attempt）；
