@@ -313,6 +313,20 @@ describe('TaskComposer', () => {
       expect(wrapper.find('[aria-label="按住说话"]').exists()).toBe(true)
     })
 
+    it('stoppable: keeps hold-to-talk and offers stop beside it, except while recording', async () => {
+      narrowScreen()
+      window.localStorage.setItem('dsh-work.composer.input-mode', 'voice')
+      const wrapper = mountComposer({ compact: true, voiceAvailable: true, stoppable: true })
+      expect(wrapper.find('[aria-label="按住说话"]').exists()).toBe(true)
+      await wrapper.get('[aria-label="停止本轮执行"]').trigger('click')
+      expect(wrapper.emitted('stop')).toEqual([[]])
+      voiceHarness.voice.state.value = 'capturing'
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[aria-label="停止本轮执行"]').exists()).toBe(false)
+      expect(wrapper.find('[aria-label="发送消息"]').exists()).toBe(false)
+      expect(wrapper.find('[aria-label="按住说话"]').exists()).toBe(true)
+    })
+
     it('text mode keeps the #212 capsule: expand, type, send', async () => {
       narrowScreen()
       const wrapper = mountComposer({ compact: true, voiceAvailable: true })

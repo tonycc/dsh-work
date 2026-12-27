@@ -1443,6 +1443,7 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
       it.each([
         ['a colleague started it', detail('U9'), 'running'],
         ['the run detail has already ended', detail('U1', 'succeeded'), 'running'],
+        ['the run detail is already waiting for confirmation', detail('U1', 'awaiting_approval'), 'running'],
         ['it is waiting for confirmation', detail('U1', 'awaiting_approval'), 'awaiting_approval'],
       ])('keeps the send button when %s', async (_name, task, status) => {
         timeline(ask, run(status))
@@ -1451,6 +1452,32 @@ describe('CollabGroupTimeline (S5d 群聊)', () => {
         await flushPromises()
         expect(wrapper.find(stopButton).exists()).toBe(false)
         expect(wrapper.find('.composer [aria-label="发送消息"]').exists()).toBe(true)
+      })
+
+      it('does not stop a run that began waiting for confirmation while the dialog was open', async () => {
+        timeline(ask, run('running'))
+        api.getRun.mockResolvedValue(detail('U1'))
+        vi.spyOn(ElMessageBox, 'confirm').mockImplementationOnce(async () => {
+          useTaskStore().upsert(detail('U1', 'awaiting_approval'))
+          return 'confirm' as never
+        })
+        const info = vi.spyOn(ElMessage, 'info')
+        const wrapper = await mountTimeline()
+        await flushPromises()
+        await wrapper.get(stopButton).trigger('click')
+        await flushPromises()
+        expect(api.cancelRun).not.toHaveBeenCalled()
+        expect(info).toHaveBeenCalledWith('这次执行已结束或正在等待确认')
+      })
+
+      it('reads the run again when it was retried elsewhere after ending here', async () => {
+        useTaskStore().upsert(detail('U1', 'failed'))
+        timeline(ask, run('running'))
+        api.getRun.mockResolvedValue(detail('U1'))
+        const wrapper = await mountTimeline()
+        await flushPromises()
+        expect(api.getRun).toHaveBeenCalledWith('run-p')
+        expect(wrapper.find(stopButton).exists()).toBe(true)
       })
     })
 

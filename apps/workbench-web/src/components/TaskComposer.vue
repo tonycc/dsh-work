@@ -874,7 +874,7 @@ defineExpose({ setDraft, setAutoMention, tooManyAgents, mentionedAgentId })
             <svg v-else width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10a7 7 0 0 0 14 0" /><path d="M12 19v3" /></svg>
           </button>
           <button
-            v-if="!voiceMode"
+            v-if="!voiceMode || showStop"
             class="composer__send"
             :class="{ 'composer__send--stop': showStop }"
             type="button"
