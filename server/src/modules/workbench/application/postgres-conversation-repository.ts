@@ -975,12 +975,12 @@ export class PostgresConversationRepository {
 
   /**
    * 群聊里直接 @ Agent 的提问，连同已并入它的提问：合并前核对上限、轮到它时重新准备执行。`carriesFiles`：其中有没选附件也没带
-   * 引用的，照常沿用本人以前的附件。
+   * 引用的，照常沿用本人以前的附件；它前面的提问已选过附件时，沿用的就是那几份，不再往前找。
    */
   async getGroupQuestion(runId: string): Promise<GroupQuestionInput | null> {
     const [row] = await this.database<GroupQuestionInput[]>`
       with asked as (
-        select r.id, r.question_file_ids, m.content, m.reply_to_message_id
+        select r.id, r.created_at, r.question_file_ids, m.content, m.reply_to_message_id
           from runs r
           join messages m on m.tenant_id = r.tenant_id and m.run_id = r.id and m.role = 'user' and m.removed_at is null
          where r.tenant_id = ${tenantId} and (r.id = ${runId} or r.id in (${this.supersededRunIdsSql(runId)}))
@@ -989,7 +989,10 @@ export class PostgresConversationRepository {
              coalesce((select sum(length(content) + 2)::integer from asked), 0) as "textLength",
              array(select distinct file_id from asked, unnest(question_file_ids) file_id) as "fileIds",
              array(select distinct reply_to_message_id from asked where reply_to_message_id is not null) as "quotedMessageIds",
-             exists (select 1 from asked where question_file_ids = '{}' and reply_to_message_id is null) as "carriesFiles"
+             exists (select 1 from asked where question_file_ids = '{}' and reply_to_message_id is null and not exists (
+               select 1 from asked before
+                where before.question_file_ids <> '{}' and (before.created_at, before.id) < (asked.created_at, asked.id)
+             )) as "carriesFiles"
         from runs r
        where r.tenant_id = ${tenantId} and r.id = ${runId} and r.question_agent_member_id is not null
     `

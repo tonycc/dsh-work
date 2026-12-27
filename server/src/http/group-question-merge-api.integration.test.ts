@@ -435,6 +435,24 @@ test('排队的追问沿用当时的附件与本次的时限，不带入排队�
   assert.equal(manifest.limits.timeout_seconds, 60)
 })
 
+test('合并时沿用附件看先后：已选过附件的不再补旧附件，先问后选的两份都带', async () => {
+  const group = await createGroup('carried-merge')
+  const [old, plan] = [await upload(group, '旧.md'), await upload(group, '方案.md')]
+  for (const [fileIds, expected] of [[[[plan], []], [plan]], [[[], [plan]], [old, plan]]] as const) {
+    const first = await ask(group, group.member, '@分析师 看旧的', { fileIds: [old] })
+    await waitForManifest(first)
+    runtime.useTool(first)
+    const waiting = await ask(group, group.member, '@分析师 一', { fileIds: [...fileIds[0]] })
+    const last = await ask(group, group.member, '@分析师 二', { fileIds: [...fileIds[1]] })
+    await until('并入', async () => runs.isSuperseded(tenantId, waiting))
+    assert.equal((await runs.getRun(tenantId, waiting))!.currentAttemptId, null)
+    runtime.reply(first, '好')
+    assert.deepEqual((await waitForManifest(last)).input.file_mounts.map(item => item.file_id).sort(), [...expected].sort())
+    runtime.reply(last, '好')
+    await finished(last)
+  }
+})
+
 test('并入的执行不计入使用次数；“交给它”带上并入提问的引用', async () => {
   const group = await createGroup('usage')
   const said = await ask(group, group.other, '@校对 被引用的话', { agent: 'proofreader' })
