@@ -19,7 +19,7 @@ import {
   TEXT_EXTRACTOR_VERSIONS,
 } from './artifact-text-preview.ts'
 import { notFound, stateConflict } from '../../../domain/request-errors.ts'
-import { quotedMessage, type ContextMessage, type HistoryMessage, type MessagePosition, type QuotedMessage, type StoredConversationSummary } from '../../../domain/conversation-context.ts'
+import { quotedMessage, tailOf, type ContextMessage, type HistoryMessage, type MessagePosition, type QuotedMessage, type StoredConversationSummary } from '../../../domain/conversation-context.ts'
 import { groupDiscussionPredicate } from '../../notification/group-discussion.ts'
 import { visibleBaseIdsSql } from '../../knowledge/knowledge-access.ts'
 import { RECONCILED_RECEIPT_KEY } from '../../task/task-types.ts'
@@ -1130,7 +1130,7 @@ export class PostgresConversationRepository {
         : ''
       const contentBudget = remaining - prefix.length
       const content = contentBudget > 0
-        ? `${prefix}${message.content.slice(-contentBudget)}`
+        ? `${prefix}${tailOf(message.content, contentBudget)}`
         : ''
       remaining -= content.length
       return { role: message.role, content }

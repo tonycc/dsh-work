@@ -753,6 +753,30 @@ test('retrying a cancelled admin run keeps the earlier conversation and asks the
   }
 })
 
+test('history cut inside an emoji still sends and retries', { skip: real, timeout: 30000 }, async () => {
+  const sessionId = `admin-session-${randomUUID()}`
+  await assistant.send(actor, { sessionId, requestId: randomUUID(), message: '当前平台概况如何？' })
+  const answered = await waitForAssistant(sessionId)
+  // 两条历史合计超过 24000 字，较早那条的截断点正好落在表情中间。
+  const [older, newer] = await database.client<{ id: string }[]>`select id from messages where session_id = ${sessionId} order by created_at, id`
+  await database.client`update messages set content = ${`${'😀'.repeat(20)}${'字'.repeat(13_999)}`} where id = ${older!.id}`
+  await database.client`update messages set content = ${'答'.repeat(9_982)} where id = ${newer!.id}`
+  const sent = await assistant.send(actor, { sessionId, requestId: randomUUID(), message: '[hang] 继续' })
+  const runId = sent.runs.find(run => !answered.runs.some(previous => previous.id === run.id))!.id
+  await assistant.cancel(actor, runId)
+  await waitForAssistant(sessionId)
+  await assistant.retry(actor, runId)
+  try {
+    const [attempt] = await database.client<{ first: string }[]>`
+      select ra.manifest #>> '{input,conversation_history,0,content}' as first from runs r
+        join run_attempts ra on ra.tenant_id = r.tenant_id and ra.id = r.current_attempt_id where r.id = ${runId}`
+    assert.equal(attempt!.first, `${'😀'.repeat(9)}${'字'.repeat(13_999)}`)
+  } finally {
+    await assistant.cancel(actor, runId)
+    await waitForAssistant(sessionId)
+  }
+})
+
 test('a later message selects the previous repository and snapshots only its own conversation', { skip: real }, async () => {
   const first = await send('https://github.com/fixture/multiple')
   const before = await wait(first.sessionId)
