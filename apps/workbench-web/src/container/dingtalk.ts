@@ -7,7 +7,7 @@
 interface DingTalkJsApi {
   runtime?: { permission?: { requestAuthCode?: (options: { corpId: string; onSuccess: (result: { code: string }) => void; onFail: (error: unknown) => void }) => void } }
   requestAuthCode?: (options: { corpId: string; clientId?: string; onSuccess: (result: { code?: string; authCode?: string }) => void; onFail: (error: unknown) => void }) => void
-  biz?: { navigation?: { setTitle?: (options: { title: string }) => void; close?: (options?: object) => void } }
+  biz?: { navigation?: { setTitle?: (options: { title: string }) => void } }
   ready?: (callback: () => void) => void
 }
 
