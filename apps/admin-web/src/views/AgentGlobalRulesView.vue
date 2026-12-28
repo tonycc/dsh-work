@@ -202,7 +202,7 @@ onMounted(load)
 .rules-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: 14px; margin-bottom: 14px; }
 .rules-usage, .rule__index, .rule__count, .rule-form__count { color: var(--color-text-secondary); font-size: var(--font-size-caption); font-variant-numeric: tabular-nums; }
 .rules-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
-.rule { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; border: 1px solid var(--color-border); border-radius: 10px; background: #fff; }
+.rule { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-bg-base); }
 .rule:hover { border-color: var(--color-border-strong); }
 .rule--off .rule__body { opacity: .5; }
 .rule--dragging { opacity: .4; }
