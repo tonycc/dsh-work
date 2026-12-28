@@ -122,6 +122,17 @@ export function inspectMessageForSecrets(text: string, policy: DataProtectionPol
   }
 }
 
+/** 保存管理员写的文字时的检查：密钥与输入预检同一口径；另外指出是否含个人信息、企业词表中的词。与模型部署在哪无关。 */
+export function inspectSavedText(text: string, policy: DataProtectionPolicy): { secret: boolean; warnings: Array<'personal' | 'term'> } {
+  const secret = inspectMessageForSecrets(text, policy).secretCount > 0
+  try {
+    const found = new Set([...detectValues([text], policy).values()].map(info => info.category))
+    return { secret, warnings: (['personal', 'term'] as const).filter(category => found.has(category)) }
+  } catch (error) {
+    throw new DataProtectionUnavailableError(`数据防护识别失败：${error instanceof Error ? error.name : 'unknown'}`)
+  }
+}
+
 /**
  * 流式还原：把本请求映射内的占位符换回原值，映射之外的占位符形式原样保留。
  * 只扣住“可能是某个已知占位符开头”的尾部，其余立即放行。每个文本字段各用一个实例。
