@@ -122,12 +122,14 @@ export function inspectMessageForSecrets(text: string, policy: DataProtectionPol
   }
 }
 
-/** 保存管理员写的文字时的检查：密钥与输入预检同一口径；另外指出是否含个人信息、企业词表中的词。与模型部署在哪无关。 */
+/**
+ * 保存管理员写的文字时的检查：是否含密钥、个人信息、企业词表中的词，与模型部署在哪无关。
+ * 密钥按网关遮盖的口径（比输入预检宽，含“密码是 20261228”这类取值）：这类文字存下来，发往外部模型时也会被遮盖。
+ */
 export function inspectSavedText(text: string, policy: DataProtectionPolicy): { secret: boolean; warnings: Array<'personal' | 'term'> } {
-  const secret = inspectMessageForSecrets(text, policy).secretCount > 0
   try {
     const found = new Set([...detectValues([text], policy).values()].map(info => info.category))
-    return { secret, warnings: (['personal', 'term'] as const).filter(category => found.has(category)) }
+    return { secret: found.has('secret'), warnings: (['personal', 'term'] as const).filter(category => found.has(category)) }
   } catch (error) {
     throw new DataProtectionUnavailableError(`数据防护识别失败：${error instanceof Error ? error.name : 'unknown'}`)
   }

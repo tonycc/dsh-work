@@ -8,6 +8,8 @@ test('全局规则：名称与内容按码点计字数，拒绝空白与存不�
   assert.equal(normalizeRuleName('😀'.repeat(40)).length, 80)
   assert.throws(() => normalizeRuleName('字'.repeat(41)), /40 字/)
   assert.throws(() => normalizeRuleName(' '), /名称/)
+  assert.throws(() => normalizeRuleName('a\0b'), /名称含有无法保存/)
+  assert.throws(() => normalizeRuleName('a\ud83d'), /名称含有无法保存/)
   assert.equal(normalizeRuleContent(' 第一行\r\n第二行 '), '第一行\n第二行')
   assert.ok(normalizeRuleContent('😀'.repeat(2000)))
   assert.throws(() => normalizeRuleContent('字'.repeat(2001)), /2000 字/)

@@ -127,6 +127,15 @@ test('含密钥的规则拒绝保存（名称与内容都查），个人信息�
   const secret = ['sk', randomUUID().replaceAll('-', '') + 'Ab9'].join('-')
   await assert.rejects(rules.create({ name: '接口', content: `调用时用 api_key=${secret}` }, admin, 't'), { status: 422, code: 'DATA_POLICY_BLOCKED' })
   await assert.rejects(rules.create({ name: secret.slice(0, 40), content: '正常内容' }, admin, 't'), { status: 422 })
+  // 只有一类字符的取值，输入预检不拦、网关会遮盖，保存规则时同样拒绝。
+  for (const content of ['登录密码是 20261228', 'password=letmeinplease']) {
+    await assert.rejects(rules.create({ name: '口令', content }, admin, 't'), { status: 422 }, content)
+  }
+  // 谈到密码、密钥的规则照常保存。
+  for (const content of ['不要在回答中给出密码、API Key 或 token。', '员工问密码怎么重置时，请他联系 IT 服务台。', '密码：一律不得写进文档。', '不得透露 password 与密钥。']) {
+    assert.deepEqual((await rules.create({ name: '保密要求', content }, admin, 't')).warnings, [], content)
+  }
+  await database`delete from agent_global_rules`
   const id = await create('正常内容')
   await assert.rejects(rules.update(id, { content: `api_key=${secret}` }, admin, 't'), { status: 422 })
   assert.deepEqual((await rules.list(admin)).map(rule => rule.content), ['正常内容'])

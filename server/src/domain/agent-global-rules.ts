@@ -28,9 +28,15 @@ export function ruleLength(text: string): number {
   return [...text].length
 }
 
+/** PostgreSQL 的 text 与 jsonb 存不了 NUL 和半个代理对。 */
+function assertStorable(text: string, label: string): void {
+  if (text.includes('\0') || /\p{Surrogate}/u.test(text)) throw invalidRequest(`${label}含有无法保存的字符`)
+}
+
 export function normalizeRuleName(value: unknown): string {
   const name = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : ''
   if (!name) throw invalidRequest('请填写规则名称')
+  assertStorable(name, '规则名称')
   if (ruleLength(name) > globalRuleLimits.name) throw invalidRequest(`规则名称不能超过 ${globalRuleLimits.name} 字`)
   return name
 }
@@ -38,8 +44,7 @@ export function normalizeRuleName(value: unknown): string {
 export function normalizeRuleContent(value: unknown): string {
   const content = typeof value === 'string' ? value.replaceAll('\r\n', '\n').trim() : ''
   if (!content) throw invalidRequest('请填写规则内容')
-  // PostgreSQL 的 text 与 jsonb 存不了 NUL 和半个代理对。
-  if (content.includes('\0') || /\p{Surrogate}/u.test(content)) throw invalidRequest('规则内容含有无法保存的字符')
+  assertStorable(content, '规则内容')
   if (ruleLength(content) > globalRuleLimits.content) throw invalidRequest(`规则内容不能超过 ${globalRuleLimits.content} 字`)
   return content
 }
