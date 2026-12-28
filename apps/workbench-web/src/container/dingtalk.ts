@@ -84,15 +84,6 @@ export function setContainerTitle(title: string) {
   void loadDingTalkJsApi().then(dd => dd?.biz?.navigation?.setTitle?.({ title }))
 }
 
-/** 关闭微应用；钉钉外退回浏览器后退。 */
-export function closeContainerPage() {
-  if (isDingTalkContainer() && window.dd?.biz?.navigation?.close) {
-    window.dd.biz.navigation.close({})
-    return
-  }
-  window.history.back()
-}
-
 const flashKey = 'dsh-work:dingtalk-flash'
 const ticketKey = 'dsh-work:dingtalk-binding-ticket'
 export type DingTalkFlash = 'bound' | 'bound_after_change' | 'not_bound'
