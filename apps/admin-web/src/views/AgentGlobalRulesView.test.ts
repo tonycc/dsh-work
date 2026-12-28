@@ -82,6 +82,39 @@ describe('全局规则页', () => {
     expect(document.body.textContent).toContain('内容含个人信息，发给外部模型时会被遮盖')
   })
 
+  it('只提交改过的字段；保存返回前不能关闭或删除；停用的规则不说生效', async () => {
+    let finish!: (value: { id: string; warnings: [] }) => void
+    const update = vi.spyOn(adminApi, 'updateAgentGlobalRule').mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const wrapper = await mountView(page([rule('1', { enabled: false })]))
+    await wrapper.get('.rule__body').trigger('click')
+    await flushPromises()
+    await wrapper.get('.rule-form input').setValue('新名称')
+    await button(wrapper, '保存')!.trigger('click')
+    expect(update).toHaveBeenCalledWith('1', { name: '新名称' })
+    expect(button(wrapper, '取消')!.attributes('disabled')).toBeDefined()
+    expect(button(wrapper, '删除')!.attributes('disabled')).toBeDefined()
+    await wrapper.get('.el-drawer__close-btn').trigger('click')
+    expect(wrapper.get('.el-drawer').isVisible()).toBe(true)
+    finish({ id: '1', warnings: [] })
+    await flushPromises()
+    const notices = [...document.querySelectorAll('.el-message')].map(item => item.textContent)
+    expect(notices.at(-1)).toBe('已保存')
+  })
+
+  it('保存失败后按服务端状态刷新列表；名称的连续空白算一个字', async () => {
+    vi.spyOn(adminApi, 'updateAgentGlobalRule').mockRejectedValue(new Error('规则不存在或已被删除'))
+    const wrapper = await mountView(page([rule('1'), rule('2')]))
+    await wrapper.get('.rule__body').trigger('click')
+    await flushPromises()
+    await wrapper.get('.rule-form input').setValue(`${'字'.repeat(20)}   ${'字'.repeat(19)}`)
+    expect(button(wrapper, '保存')!.attributes('disabled')).toBeUndefined()
+    vi.mocked(adminApi.getAgentGlobalRules).mockResolvedValue(page([rule('2')]))
+    await button(wrapper, '保存')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.rule')).toHaveLength(1)
+    expect(wrapper.get('.rule-form__error').text()).toBe('规则不存在或已被删除')
+  })
+
   it('启停、拖动与方向键排序', async () => {
     const update = vi.spyOn(adminApi, 'updateAgentGlobalRule').mockResolvedValue({ id: '1', warnings: [] })
     const reorder = vi.spyOn(adminApi, 'reorderAgentGlobalRules').mockResolvedValue({ reordered: true })

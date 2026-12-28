@@ -32,6 +32,12 @@ test('平台管理员新建、停用、排序和删除全局规则', async ({ pa
 
   await rows.nth(1).dragTo(rows.nth(0))
   await expect(rows.nth(0)).toContainText('对外称呼')
+  // 移动后焦点留在手柄上，可以接着按方向键。
+  await rows.nth(1).getByRole('button', { name: /^移动/ }).press('ArrowUp')
+  await expect(rows.nth(0)).toContainText('应用统一发布')
+  await expect(rows.nth(0).getByRole('button', { name: /^移动/ })).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(rows.nth(0)).toContainText('对外称呼')
   await rows.nth(0).getByRole('switch').locator('..').click()
   await expect(page.getByLabel('已启用规则合计字数')).toHaveText('12 / 4000')
   await page.reload()

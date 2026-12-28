@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Rank } from '@element-plus/icons-vue'
 
@@ -27,16 +27,19 @@ const limits = computed(() => data.value?.limits ?? { name: 40, content: 2000, e
 /** 与服务端一致：一个表情算一个字。 */
 const length = (text: string) => [...text].length
 const enabledTotal = (list: AgentGlobalRule[]) => list.reduce((sum, rule) => sum + (rule.enabled ? length(rule.content) : 0), 0)
+/** 正在编辑的规则的启用状态以最新列表为准：打开抽屉时启停可能还没返回。 */
+const editingEnabled = computed(() => !editing.value || (rules.value.find(rule => rule.id === editing.value?.id) ?? editing.value).enabled)
 const usage = computed(() => enabledTotal(rules.value))
 
 const contentError = computed(() => {
   const size = length(form.content.trim())
   if (size > limits.value.content) return `超过 ${limits.value.content} 字`
   const others = enabledTotal(rules.value.filter(rule => rule.id !== editing.value?.id))
-  if ((editing.value?.enabled ?? true) && others + size > limits.value.enabledTotal) return `已启用规则合计将超过 ${limits.value.enabledTotal} 字`
+  if (editingEnabled.value && others + size > limits.value.enabledTotal) return `已启用规则合计将超过 ${limits.value.enabledTotal} 字`
   return ''
 })
-const nameTooLong = computed(() => length(form.name.trim()) > limits.value.name)
+/** 与服务端一致：连续空白算一个字。 */
+const nameTooLong = computed(() => length(form.name.trim().replace(/\s+/g, ' ')) > limits.value.name)
 const canSave = computed(() => Boolean(form.name.trim() && form.content.trim()) && !contentError.value && !nameTooLong.value)
 
 const WARNINGS: Record<GlobalRuleWarning, string> = { personal: '个人信息', term: '企业保密词' }
@@ -82,22 +85,36 @@ function open(rule: AgentGlobalRule | null) {
 
 async function save() {
   if (!canSave.value || busy.value) return
+  const before = editing.value
+  // 只提交改过的字段，不把打开抽屉后别人改过的另一项写回旧值。
+  const input = {
+    ...(form.name !== before?.name ? { name: form.name } : {}),
+    ...(form.content !== before?.content ? { content: form.content } : {}),
+  }
+  if (!Object.keys(input).length) {
+    drawerOpen.value = false
+    return
+  }
   busy.value = true
   saveError.value = ''
   try {
-    const input = { name: form.name, content: form.content }
-    const { warnings } = editing.value
-      ? await adminApi.updateAgentGlobalRule(editing.value.id, input)
-      : await adminApi.createAgentGlobalRule(input)
+    const { warnings } = before
+      ? await adminApi.updateAgentGlobalRule(before.id, input)
+      : await adminApi.createAgentGlobalRule({ name: form.name, content: form.content })
     drawerOpen.value = false
     if (warnings.length) ElMessage.warning({ message: `已保存。内容含${warnings.map(item => WARNINGS[item]).join('、')}，发给外部模型时会被遮盖`, duration: 6000 })
-    else ElMessage.success('已保存，下一次运行起生效')
-    await load()
+    else ElMessage.success(editingEnabled.value ? '已保存，下一次运行起生效' : '已保存')
   } catch (cause) {
     saveError.value = message(cause, '保存失败')
   } finally {
+    await load()
     busy.value = false
   }
+}
+
+/** 保存返回前不能关闭，否则结果会落到之后打开的另一条规则上。 */
+function beforeClose(done: () => void) {
+  if (!busy.value) done()
 }
 
 function toggle(rule: AgentGlobalRule) {
@@ -107,9 +124,9 @@ function toggle(rule: AgentGlobalRule) {
 
 async function remove() {
   const rule = editing.value
-  if (!rule) return
+  if (!rule || busy.value) return
   try {
-    await ElMessageBox.confirm('所有 AI 同事从下一次运行起不再遵守这条规则。', `删除“${rule.name}”？`, {
+    await ElMessageBox.confirm(editingEnabled.value ? '所有 AI 同事从下一次运行起不再遵守这条规则。' : '', `删除“${rule.name}”？`, {
       type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消', confirmButtonClass: 'el-button--danger',
     })
   } catch {
@@ -126,6 +143,20 @@ function move(id: string, to: number) {
   if (from < 0 || to < 0 || to >= ids.length || from === to) return
   ids.splice(to, 0, ...ids.splice(from, 1))
   return apply(() => adminApi.reorderAgentGlobalRules(ids), '顺序已保存')
+}
+
+/** 列表重排会让手柄失去焦点，放回去才能连续按方向键。 */
+async function moveByKey(event: KeyboardEvent, id: string, to: number) {
+  const handle = event.currentTarget as HTMLElement
+  await move(id, to)
+  await nextTick()
+  handle.focus()
+}
+
+function startDrag(event: DragEvent, id: string) {
+  draggedId.value = id
+  // Firefox 要有数据才开始拖动。
+  event.dataTransfer?.setData('text/plain', id)
 }
 
 function drop(index: number) {
@@ -152,12 +183,12 @@ onMounted(load)
           v-for="(rule, index) in rules" :key="rule.id" class="rule"
           :class="{ 'rule--off': !rule.enabled, 'rule--dragging': draggedId === rule.id, 'rule--target': targetId === rule.id && draggedId !== rule.id }"
           :draggable="canEdit"
-          @dragstart="draggedId = rule.id" @dragend="draggedId = targetId = null"
+          @dragstart="startDrag($event, rule.id)" @dragend="draggedId = targetId = null"
           @dragover.prevent="targetId = rule.id" @drop.prevent="drop(index)"
         >
           <button
             v-if="canEdit" type="button" class="rule__handle" :aria-label="`移动“${rule.name}”，按上下方向键`"
-            @keydown.up.prevent="move(rule.id, index - 1)" @keydown.down.prevent="move(rule.id, index + 1)"
+            @keydown.up.prevent="moveByKey($event, rule.id, index - 1)" @keydown.down.prevent="moveByKey($event, rule.id, index + 1)"
           ><el-icon><Rank /></el-icon></button>
           <span class="rule__index">{{ index + 1 }}</span>
           <component :is="canEdit ? 'button' : 'div'" :type="canEdit ? 'button' : undefined" class="rule__body" @click="open(rule)">
@@ -173,7 +204,7 @@ onMounted(load)
       </el-empty>
     </section>
 
-    <el-drawer v-model="drawerOpen" size="min(520px, 100vw)" :title="editing ? '编辑规则' : '新建规则'">
+    <el-drawer v-model="drawerOpen" size="min(520px, 100vw)" :title="editing ? '编辑规则' : '新建规则'" :close-on-click-modal="false" :before-close="beforeClose">
       <el-form label-position="top" class="rule-form" @submit.prevent="save">
         <el-form-item label="名称" :error="nameTooLong ? `超过 ${limits.name} 字` : ''">
           <el-input v-model="form.name" />
@@ -186,9 +217,9 @@ onMounted(load)
       <p v-if="saveError" class="rule-form__error" role="alert">{{ saveError }}</p>
       <template #footer>
         <div class="rule-form__footer">
-          <el-button v-if="editing" link type="danger" @click="remove">删除</el-button>
+          <el-button v-if="editing" link type="danger" :disabled="busy" @click="remove">删除</el-button>
           <span />
-          <el-button @click="drawerOpen = false">取消</el-button>
+          <el-button :disabled="busy" @click="drawerOpen = false">取消</el-button>
           <el-button type="primary" :loading="busy" :disabled="!canSave" @click="save">保存</el-button>
         </div>
       </template>

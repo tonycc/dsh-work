@@ -1623,7 +1623,6 @@ export interface PlatformConfig {
   overview: { entries: RuntimeParameterEntry[]; timeoutChains: TimeoutChain[] }
 }
 
-/** 出站白名单条目（执行容器出站白名单方案 5.4）。 */
 /** 全局规则：所有 AI 同事共同遵守的企业规则。 */
 export interface AgentGlobalRule {
   id: string
@@ -1644,6 +1643,7 @@ export interface AgentGlobalRulesPage {
 /** 保存时只提示、不拦截的内容（GR9）。 */
 export type GlobalRuleWarning = 'personal' | 'term'
 
+/** 出站白名单条目（执行容器出站白名单方案 5.4）。 */
 export interface EgressAllowlistEntry {
   id: string
   host: string
