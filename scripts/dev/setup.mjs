@@ -10,7 +10,7 @@ import { createConnection } from 'node:net'
 import { resolve } from 'node:path'
 import {
   DEV_DATABASE, DSH_GIT_URL, devProjectName, diskLow, dshBuildEnv, dshMismatch, formatGiB, isDevDatabase, locateDsh,
-  majorAtLeast, managedDshHome, nodeVersionSupported, parseEnv, pendingMigrations, prepareEnv, reviewEnv, runtimeTarget,
+  majorAtLeast, managedDshHome, nodeVersionSupported, parseEnv, pendingMigrations, prepareEnv, reviewEnv,
   setEnvValue, shouldInstallDsh,
 } from './local-setup.mjs'
 
@@ -211,40 +211,32 @@ if (sql) {
 }
 
 // 4. DSH Runtime
-let target
-try {
-  target = runtimeTarget(lock, env)
-} catch (error) {
-  report('fail', error.message)
+const label = `DSH ${lock.version}`
+if (env.DSH_EXPECTED_VERSION && env.DSH_EXPECTED_VERSION !== lock.version) {
+  report('fail', `.env 的 DSH_EXPECTED_VERSION=${env.DSH_EXPECTED_VERSION}`, `Runtime Lock 要求 ${lock.version}`)
 }
-if (target) {
-  const label = `DSH ${target.version}`
-  if (env.DSH_EXPECTED_VERSION && env.DSH_EXPECTED_VERSION !== target.version) {
-    report('fail', `.env 的 DSH_EXPECTED_VERSION=${env.DSH_EXPECTED_VERSION}`, `Runtime Lock（${target.name}）要求 ${target.version}`)
-  }
-  if (env.DSH_EXPECTED_COMMIT && env.DSH_EXPECTED_COMMIT !== target.commit) {
-    report('fail', '.env 的 DSH_EXPECTED_COMMIT 与 Runtime Lock 不一致', target.commit.slice(0, 12))
-  }
-  const location = locateDsh(root, env)
-  if (location.command) report('info', `${label}：使用 DSH_RUNTIME_COMMAND，启动时校验`)
-  else {
-    const guide = '见 docs/release/dsh-runtime-delivery.md'
-    const found = inspectDsh(location.home)
-    const mismatch = dshMismatch(found, target)
-    if (!mismatch) report('ok', label, location.home)
-    else if (checkOnly || !shouldInstallDsh(root, location, mismatch)) {
-      if (mismatch === 'missing') report('fail', `${label}：找不到 DSH checkout ${location.home}`, '运行 pnpm dev:setup 自动安装')
-      else if (mismatch === 'version') report('fail', `${label}：${location.home} 是 ${found.version}`, checkOnly ? '运行 pnpm dev:setup' : guide)
-      else report('fail', `${label}：${location.home} 的提交 ${found.commit?.slice(0, 12) ?? '未知'}`, `需要 ${target.commit.slice(0, 12)}`)
-    } else {
-      const home = managedDshHome(root, target.version)
-      if (installDsh(target, home)) {
-        // 写绝对路径：相对路径会按服务进程的工作目录 server/ 解析。
-        writeFileSync(envPath, setEnvValue(readFileSync(envPath, 'utf8'), 'DSH_RUNTIME_HOME', home), { mode: 0o600 })
-        report('ok', label, home)
-        if (process.env.DSH_RUNTIME_HOME !== undefined && process.env.DSH_RUNTIME_HOME !== home) {
-          report('warn', '当前 Shell 设置的 DSH_RUNTIME_HOME 优先于 .env', '取消设置后服务才会使用新安装的 DSH')
-        }
+if (env.DSH_EXPECTED_COMMIT && env.DSH_EXPECTED_COMMIT !== lock.commit) {
+  report('fail', '.env 的 DSH_EXPECTED_COMMIT 与 Runtime Lock 不一致', lock.commit.slice(0, 12))
+}
+const location = locateDsh(root, env)
+if (location.command) report('info', `${label}：使用 DSH_RUNTIME_COMMAND，启动时校验`)
+else {
+  const guide = '见 docs/release/dsh-runtime-delivery.md'
+  const found = inspectDsh(location.home)
+  const mismatch = dshMismatch(found, lock)
+  if (!mismatch) report('ok', label, location.home)
+  else if (checkOnly || !shouldInstallDsh(root, location, mismatch)) {
+    if (mismatch === 'missing') report('fail', `${label}：找不到 DSH checkout ${location.home}`, '运行 pnpm dev:setup 自动安装')
+    else if (mismatch === 'version') report('fail', `${label}：${location.home} 是 ${found.version}`, checkOnly ? '运行 pnpm dev:setup' : guide)
+    else report('fail', `${label}：${location.home} 的提交 ${found.commit?.slice(0, 12) ?? '未知'}`, `需要 ${lock.commit.slice(0, 12)}`)
+  } else {
+    const home = managedDshHome(root, lock.version)
+    if (installDsh(lock, home)) {
+      // 写绝对路径：相对路径会按服务进程的工作目录 server/ 解析。
+      writeFileSync(envPath, setEnvValue(readFileSync(envPath, 'utf8'), 'DSH_RUNTIME_HOME', home), { mode: 0o600 })
+      report('ok', label, home)
+      if (process.env.DSH_RUNTIME_HOME !== undefined && process.env.DSH_RUNTIME_HOME !== home) {
+        report('warn', '当前 Shell 设置的 DSH_RUNTIME_HOME 优先于 .env', '取消设置后服务才会使用新安装的 DSH')
       }
     }
   }
@@ -303,14 +295,12 @@ function installDsh(target, home) {
 }
 
 // 升级后 .dsh/ 下的旧版本保留以便回退，每个约 2 GiB：列出来，由用户决定何时删除。
-if (target) {
-  const managedRoot = resolve(root, '.dsh')
-  const inUse = env.DSH_RUNTIME_HOME === undefined ? undefined : resolve(root, 'server', env.DSH_RUNTIME_HOME)
-  const stale = existsSync(managedRoot)
-    ? readdirSync(managedRoot).filter(name => name !== target.version && resolve(managedRoot, name) !== inUse)
-    : []
-  if (stale.length > 0) report('info', `.dsh/ 下保留旧版本 ${stale.join('、')}`, `确认不再回退后可删除，例如 rm -rf .dsh/${stale[0]}`)
-}
+const managedRoot = resolve(root, '.dsh')
+const inUse = env.DSH_RUNTIME_HOME === undefined ? undefined : resolve(root, 'server', env.DSH_RUNTIME_HOME)
+const stale = existsSync(managedRoot)
+  ? readdirSync(managedRoot).filter(name => name !== lock.version && resolve(managedRoot, name) !== inUse)
+  : []
+if (stale.length > 0) report('info', `.dsh/ 下保留旧版本 ${stale.join('、')}`, `确认不再回退后可删除，例如 rm -rf .dsh/${stale[0]}`)
 
 // 5. 执行镜像
 const image = env.DSH_WORK_EXECUTION_IMAGE

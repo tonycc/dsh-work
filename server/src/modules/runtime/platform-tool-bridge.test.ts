@@ -162,6 +162,22 @@ test('authorization probe distinguishes revocation from an unavailable authoriza
   } finally { await bridge.close() }
 })
 
+test('authorization: only tools DSH runs in parallel skip the wait for searches; an unnamed tool waits', async () => {
+  const scopes: unknown[] = []
+  const bridge = await createPlatformToolBridge({}, 1, async scope => { scopes.push(scope) }, undefined, undefined, async () => ({}))
+  const probe = (path: string, headers: Record<string, string>) => new Promise<void>((resolve, reject) => {
+    const outgoing = request({ socketPath: bridge.socket, path, method: 'POST', headers }, response => { response.resume().on('end', resolve) })
+    outgoing.on('error', reject)
+    outgoing.end('{}')
+  })
+  try {
+    for (const name of ['grep', 'read', 'write', 'bash']) await probe('/authorize-execution', { 'x-dsh-tool-name': name })
+    await probe('/authorize-execution', {})
+    await probe('/subprocess/exec', {})
+    assert.deepEqual(scopes, [true, true, false, false, false, true].map(ignoreSearches => ({ ignoreSearches })))
+  } finally { await bridge.close() }
+})
+
 test('platform bridge validates input and output with stable error envelopes', async () => {
   let calls = 0
   const bridge = await createPlatformToolBridge({ sample: {

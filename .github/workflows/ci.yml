@@ -30,7 +30,7 @@ jobs:
       - name: Set up pnpm and Node.js
         uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2.1.0
         with:
-          runtime: node@22.19.0
+          runtime: node@24.24.0
           cache: true
           install: false
 
@@ -56,7 +56,7 @@ jobs:
       - name: Set up pnpm and Node.js
         uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2.1.0
         with:
-          runtime: node@22.19.0
+          runtime: node@24.24.0
           cache: true
           install: false
 
@@ -100,7 +100,7 @@ jobs:
       - name: Set up pnpm and Node.js
         uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2.1.0
         with:
-          runtime: node@22.19.0
+          runtime: node@24.24.0
           cache: true
           install: false
 
@@ -154,7 +154,7 @@ jobs:
       - name: Set up pnpm and Node.js
         uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2.1.0
         with:
-          runtime: node@22.19.0
+          runtime: node@24.24.0
           cache: true
           install: false
 

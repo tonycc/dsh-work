@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import { chmod, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { PARALLEL_READ_TOOLS } from './builtin-tools.ts'
 import {
   classifyPlatformToolError,
   compileToolContract,
@@ -44,11 +45,16 @@ export interface PlatformToolOperationLifecycle {
   }): Promise<void>
 }
 
+/** `ignoreSearches`：只读调用与容器命令不等待在途的文件搜索；命令由执行容器排队（DSH 0.4 升级适配方案 4.5）。 */
+export interface ToolAuthorizationScope {
+  ignoreSearches?: boolean
+}
+
 /** Per-Attempt local transport. No credentials, model calls or agent loop live here. */
 export async function createPlatformToolBridge(
   tools: Record<string, PlatformToolRegistration>,
   limit: number,
-  authorize?: () => Promise<void>,
+  authorize?: (scope?: ToolAuthorizationScope) => Promise<void>,
   operations?: PlatformToolOperationLifecycle,
   /** Runtime 紧急停用的内置工具：只拒绝这一次调用，不终止 Attempt。 */
   toolDisabled?: (toolName: string) => Promise<boolean>,
@@ -85,9 +91,9 @@ export async function createPlatformToolBridge(
           return
         }
         try {
-          await authorize()
           const toolHeader = request.headers['x-dsh-tool-name']
           const toolName = (Array.isArray(toolHeader) ? toolHeader[0] : toolHeader)?.trim()
+          await authorize({ ignoreSearches: toolName !== undefined && PARALLEL_READ_TOOLS.has(toolName) })
           if (toolName && toolDisabled) {
             let disabled: boolean
             try { disabled = await toolDisabled(toolName) } catch {
@@ -139,7 +145,7 @@ export async function createPlatformToolBridge(
         response.once('close', () => { if (!response.writableFinished) disconnected.abort() })
         try {
           const body = await readBody(request)
-          await authorizeTool(authorize)
+          await authorizeTool(authorize && (() => authorize({ ignoreSearches: true })))
           const result = await subprocess(body, AbortSignal.any([controller.signal, disconnected.signal]))
           response.end(JSON.stringify(result))
         } catch (error) {

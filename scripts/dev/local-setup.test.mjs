@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import test from 'node:test'
 import {
   DEV_DATABASE, devProjectName, diskLow, dshBuildEnv, dshMismatch, isDevDatabase, locateDsh, majorAtLeast, managedDshHome,
-  nodeVersionSupported, parseEnv, pendingMigrations, prepareEnv, reviewEnv, runtimeTarget, setEnvValue, shouldInstallDsh,
+  nodeVersionSupported, parseEnv, pendingMigrations, prepareEnv, reviewEnv, setEnvValue, shouldInstallDsh,
 } from './local-setup.mjs'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -45,7 +45,6 @@ test('没有 .env 时从模板生成可启动的配置', () => {
   assert.equal(values.DSH_CREDENTIAL_MASTER_KEY, secrets.credentialMasterKey)
   assert.equal(values.DSH_CREDENTIAL_MASTER_KEY_ID, 'v1')
   assert.equal(values.DSH_RUNTIME_COMPATIBILITY, undefined)
-  assert.equal(runtimeTarget(lock, values).version, lock.version)
   assert.equal(values.DSH_EXPECTED_VERSION, lock.version)
   assert.equal(values.DSH_EXPECTED_COMMIT, lock.commit)
   assert.deepEqual(reviewEnv(values), { errors: [], warnings: [] })
@@ -67,10 +66,11 @@ test('已有 .env 只追加缺失的密钥，不改已有值', () => {
 })
 
 test('reviewEnv 区分拒绝启动与警告', () => {
-  const { errors, warnings } = reviewEnv({ DSH_WORK_SESSION_SECRET: 'replace-with-at-least-32-random-characters', DSH_WORK_AUTH_MODE: 'prototype', DSH_WORK_ADMIN_BOOTSTRAP_ENABLED: 'false' })
+  const { errors, warnings } = reviewEnv({ DSH_WORK_SESSION_SECRET: 'replace-with-at-least-32-random-characters', DSH_WORK_AUTH_MODE: 'prototype', DSH_RUNTIME_COMPATIBILITY: 'legacy-0.1.1-rc.2', DSH_WORK_ADMIN_BOOTSTRAP_ENABLED: 'false' })
   assert.ok(errors.includes('缺少 DSH_WORK_DATABASE_URL'))
   assert.ok(errors.includes('DSH_WORK_SESSION_SECRET 仍是占位值'))
   assert.ok(errors.includes('删除 DSH_WORK_AUTH_MODE=prototype'))
+  assert.ok(errors.some(error => error.includes('删除 DSH_RUNTIME_COMPATIBILITY')))
   assert.ok(warnings.some(warning => warning.includes('DSH_WORK_ADMIN_BOOTSTRAP_ENABLED')))
   assert.ok(reviewEnv({ DSH_WORK_SESSION_SECRET: 'short' }).errors.includes('DSH_WORK_SESSION_SECRET 少于 32 个字符'))
 })
@@ -80,17 +80,13 @@ test('模板不再包含已移除的变量或开发电脑路径', () => {
   assert.doesNotMatch(template, /^[^#]*\/Users\//m)
 })
 
-test('版本、Runtime 目标、磁盘与迁移判断', () => {
+test('版本、磁盘与迁移判断', () => {
   assert.equal(nodeVersionSupported('22.18.0'), false)
   assert.equal(nodeVersionSupported('22.19.0'), true)
   assert.equal(nodeVersionSupported('23.9.0'), false)
   assert.equal(nodeVersionSupported('v24.0.0'), true)
   assert.equal(majorAtLeast('26.1.4', 26), true)
   assert.equal(majorAtLeast('25.0.0', 26), false)
-  assert.equal(runtimeTarget(lock, {}).version, lock.version)
-  const [mode, target] = Object.entries(lock.compatibility)[0]
-  assert.equal(runtimeTarget(lock, { DSH_RUNTIME_COMPATIBILITY: mode }).commit, target.commit)
-  assert.throws(() => runtimeTarget(lock, { DSH_RUNTIME_COMPATIBILITY: 'missing' }))
   const gib = 1024 ** 3
   assert.equal(diskLow(15 * gib, 228 * gib), true)
   assert.equal(diskLow(30 * gib, 228 * gib), false)

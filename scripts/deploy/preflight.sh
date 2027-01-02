@@ -44,7 +44,7 @@ node_supported=$("${node_bin}" -p "const [major,minor]=process.versions.node.spl
 
 [[ "${NODE_ENV:-}" == production ]] || fail "NODE_ENV must be production"
 [[ -z "${DSH_RUNTIME_COMPATIBILITY:-}" ]] \
-  || fail "DSH_RUNTIME_COMPATIBILITY is development-only and must be unset in production"
+  || fail "DSH_RUNTIME_COMPATIBILITY has been removed; delete it from runtime.env"
 [[ "${DSH_WORK_AUTH_MODE:-}" != prototype ]] || fail "prototype authentication is forbidden in production"
 [[ "${DSH_WORK_COOKIE_SECURE:-}" == true ]] || fail "secure cookies are mandatory"
 [[ "${DSH_WORK_SERVER_HOST:-}" == 127.0.0.1 ]] || fail "the native server must bind only to 127.0.0.1"

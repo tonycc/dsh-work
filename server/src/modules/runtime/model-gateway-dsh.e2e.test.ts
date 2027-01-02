@@ -33,7 +33,7 @@ const projectRoot = resolve(import.meta.dirname, '../../../..')
 const VENDOR_SECRET = 'sk-p1-vendor-secret'
 const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 
-type Behaviour = { status: number; body?: unknown } | 'answer' | 'search-then-answer' | 'read-image-then-answer' | 'echo-placeholder'
+type Behaviour = { status: number; body?: unknown } | 'answer' | 'search-then-answer' | 'read-image-then-answer' | 'delegate-then-answer' | 'echo-placeholder'
 
 interface UpstreamRequest { path: string; authorization: string | undefined; apiKey: string | undefined; model: string }
 
@@ -177,12 +177,18 @@ describe('受控 DSH 经平台模型网关执行（MR-S2 P1）', { skip, timeout
     const toolResults = (parsed.messages ?? []).filter(message => message.role === 'tool').length
     const searching = behaviour === 'search-then-answer' && toolResults === 0
     const readingImage = behaviour === 'read-image-then-answer' && toolResults === 0
+    const inSubagent = body.includes('独立子任务')
+      && !(parsed.messages ?? []).some(message => message.role === 'user' && JSON.stringify(message).includes('请委派'))
+    const delegating = behaviour === 'delegate-then-answer' && toolResults === 0 && !inSubagent
     if (body.includes('data:image/')) imageStoredDuringRun = existsSync(join(imageAttempt(), 'images', 'attachments', 'v1'))
     if (readingImage) await placeImage()
     const delta = readingImage
       ? { role: 'assistant', content: null, tool_calls: [{ index: 0, id: 'call_image', type: 'function', function: { name: 'read_image', arguments: JSON.stringify({ file_path: 'work/page-1.png' }) } }] }
       : searching
       ? { role: 'assistant', content: null, tool_calls: [{ index: 0, id: 'call_search', type: 'function', function: { name: 'web_search', arguments: JSON.stringify({ queries: ['dsh-work 模型网关'] }) } }] }
+      : delegating
+      ? { role: 'assistant', content: null, tool_calls: [{ index: 0, id: 'call_delegate', type: 'function', function: { name: 'delegate_task', arguments: JSON.stringify({ description: '子任务', prompt: '独立子任务：回答即可' }) } }] }
+      : behaviour === 'delegate-then-answer' && inSubagent ? { role: 'assistant', content: '子 Agent 的结果' }
       : { role: 'assistant', content: behaviour === 'echo-placeholder' ? `号码是 ${body.match(/\{\{PERSONAL_[a-z2-7]{10}\}\}/)?.[0] ?? '未遮盖'}` : 'P1 回答完成' }
     response.writeHead(200, { 'content-type': 'text/event-stream' })
     const chunk = (choices: unknown[], extra: object = {}) => response.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 0, model: parsed.model, choices, ...extra })}\n\n`)
@@ -192,7 +198,7 @@ describe('受控 DSH 经平台模型网关执行（MR-S2 P1）', { skip, timeout
       return
     }
     chunk([{ index: 0, delta, finish_reason: null }])
-    chunk([{ index: 0, delta: {}, finish_reason: searching || readingImage ? 'tool_calls' : 'stop' }])
+    chunk([{ index: 0, delta: {}, finish_reason: searching || readingImage || delegating ? 'tool_calls' : 'stop' }])
     chunk([], { usage: { prompt_tokens: 120, completion_tokens: 8, total_tokens: 128, prompt_tokens_details: { cached_tokens: 64 } } })
     response.end('data: [DONE]\n\n')
   }
@@ -355,10 +361,21 @@ describe('受控 DSH 经平台模型网关执行（MR-S2 P1）', { skip, timeout
     }
     // 看过的图片不留在共享 DSH_HOME，也随 Attempt 工作区删除。
     assert.equal(existsSync(join(root, 'dsh-home', 'attachments')), false)
+    // 会话列表缓存含首条员工消息原文，同样不留在共享 DSH_HOME（DSH 0.4 升级适配方案 4.2）。
+    assert.equal(existsSync(join(root, 'dsh-home', 'storages', 'session_projcache')), false)
     assert.equal(imageStoredDuringRun, true, '图片写入 Attempt 目录')
     const attempt = imageAttempt()
     assert.equal(existsSync(join(attempt, 'manifest.json')), true)
     assert.equal(existsSync(join(attempt, 'images')), false)
+  })
+
+  it('停用会话列表缓存后委派子任务照常返回结果', async () => {
+    upstreamBodies.length = 0
+    const { result, requests: sent } = await run('run-p1-delegate', 'delegate-then-answer', ['delegate_task'], '请委派')
+    assert.equal(result.status, 'completed', result.errorMessage ?? undefined)
+    assert.ok(sent.length >= 3, '主 Agent、子 Agent、主 Agent')
+    assert.match(upstreamBodies.at(-1) ?? '', /子 Agent 的结果/)
+    assert.equal(existsSync(join(root, 'dsh-home', 'storages', 'session_projcache')), false)
   })
 
   it('工具目录探测与 MCP 连接检查不发出模型请求', async () => {

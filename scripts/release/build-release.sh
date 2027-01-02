@@ -67,7 +67,6 @@ cp "${project_root}/server/package.json" "${bundle}/server/package.json"
 cp -R "${project_root}/server/dist" "${bundle}/server/dist"
 cp -R "${project_root}/server/migrations" "${bundle}/server/migrations"
 cp "${project_root}/server/config/dsh/acp-managed-credentials.cordis.yml" "${bundle}/server/config/dsh/"
-cp "${project_root}/server/config/dsh/acp-managed-credentials.legacy.cordis.yml" "${bundle}/server/config/dsh/"
 cp "${project_root}/server/config/dsh/dsh-work-tool-policy.js" "${bundle}/server/config/dsh/"
 cp "${project_root}/server/config/dsh/runtime-lock.json" "${bundle}/server/config/dsh/"
 # Execution container mode (execution isolation): the overlay template and remote subprocess plugin

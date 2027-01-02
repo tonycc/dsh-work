@@ -101,7 +101,7 @@ describe('每 Attempt patch 生成器（模型路由方案 4.4）', () => {
     })
   })
 
-  it('非 DeepSeek 官方的路由不设置 DeepSeek 思考格式、推理档位与容量', async () => {
+  it('非 DeepSeek 官方的路由不设置 DeepSeek 思考格式、推理档位与输出上限，只固定上下文窗口', async () => {
     await withDirectory(async (directory) => {
       const patchPath = join(directory, 'attempt.patch.yml')
       await prepareAttemptProcess(base, {
@@ -115,7 +115,7 @@ describe('每 Attempt patch 生成器（模型路由方案 4.4）', () => {
       }, patchPath)
       const entries = parse(await readFile(patchPath, 'utf8')) as PatchEntry[]
       const providers = (entries.find(entry => entry.id === 'llm-pi-ai')?.config as { providers: Record<string, { models: unknown }> }).providers
-      assert.deepEqual(providers['dshw-acme-llm']?.models, [{ id: 'acme-large' }])
+      assert.deepEqual(providers['dshw-acme-llm']?.models, [{ id: 'acme-large', contextWindow: 262_144 }])
       assert.equal(Object.hasOwn(providers['dshw-acme-llm'] ?? {}, 'reasoning'), false)
     })
   })

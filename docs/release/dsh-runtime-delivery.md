@@ -1,23 +1,18 @@
 # DSH Runtime 交付基线
 
-更新时间：2026-09-08
+更新时间：2027-01-03
 
 ## 1. 固定版本与兼容结论
 
-dsh-work 只支持下表两个经过精确锁定的 DSH Runtime，不接受宽泛的 `0.1.x` 版本范围：
+dsh-work 只支持下表经过精确锁定的 DSH Runtime，不接受宽泛的 `0.1.x` 版本范围：
 
-| 使用范围 | Version | Commit | Adapter |
-| --- | --- | --- | --- |
-| Mac mini 生产默认 | `0.1.2-rc.1` | `76fda729799fe9b3848dbe2c211d4b231032b81e` | `official-acp-profile` |
-| 本地开发显式兼容 | `0.1.1-rc.2` | `b150a551b8d465e31e418e1b2eaf5e79bbb7d28e` | `legacy-acp-demo` |
+| Version | Commit | Adapter |
+| --- | --- | --- |
+| `0.1.2-rc.1` | `76fda729799fe9b3848dbe2c211d4b231032b81e` | `official-acp-profile` |
 
-两者都使用 ACP protocol version 1。一次服务进程只选择一个 Runtime；“双版本支持”表示同一份
-dsh-work 代码可在不同环境选择其中之一，并不表示同时运行两个 DSH。上游没有名为 `0.1.0`
-的稳定版本，本地兼容目标是已经核验的 `0.1.1-rc.2`。
+使用 ACP protocol version 1。`0.1.1-rc.2` 的本地兼容模式已于 2027-01-03 移除。
 
-该版本不是对旧 `0.1.1-rc.2` 启动入口的就地替换：上游已经删除
-`packages/examples/acp-demo` 和 `examples/acp-agent/cordis.yml`，并以正式
-`dsh --profile acp` 入口替代。dsh-work 因此通过源码 checkout 执行：
+dsh-work 通过源码 checkout 执行正式的 `dsh --profile acp` 入口：
 
 ```bash
 node --import tsx/esm apps/cli/src/bin.ts \
@@ -30,16 +25,6 @@ Session 持久化目录和 Tool Policy。依据见固定 Commit 的
 [CLI 文档](https://github.com/deepseek-ai/deepseek-harness/blob/76fda729799fe9b3848dbe2c211d4b231032b81e/apps/cli/README.zh.md)、
 [CLI 行为参考](https://github.com/deepseek-ai/deepseek-harness/blob/76fda729799fe9b3848dbe2c211d4b231032b81e/apps/cli/reference/README.zh.md)
 和 [ACP profile 文档](https://github.com/deepseek-ai/deepseek-harness/blob/76fda729799fe9b3848dbe2c211d4b231032b81e/packages/bundle/acp-app/README.zh.md)。
-
-本地旧版没有正式 `acp` profile，只有显式选择兼容模式时才使用：
-
-```bash
-node --import tsx packages/examples/acp-demo/src/bin.ts \
-  --config /absolute/path/to/generated-legacy-overlay.yml
-```
-
-旧版 Overlay 包含固定 Commit 中的 `examples/acp-agent/cordis.yml`，再应用同一套模型、
-Session 持久化和 Tool Policy 约束。不得根据目录是否存在自动猜测 Adapter。
 
 dsh-work 不复制或 Fork DSH 源码，也不直接依赖 DSH 内部模块。DSH checkout、
 `DSH_HOME` 和 dsh-work 发布目录必须彼此独立。
@@ -105,27 +90,21 @@ DSH `0.1.2-rc.1` 的引擎要求是 Node `22.19+` 或 `24+`；不能用旧 Node 
 DSH_RUNTIME_HOME=/Users/deploy/services/deepseek-harness
 DSH_EXPECTED_VERSION=0.1.2-rc.1
 DSH_EXPECTED_COMMIT=76fda729799fe9b3848dbe2c211d4b231032b81e
-# DSH_RUNTIME_COMPATIBILITY 必须保持未设置
 DSH_HOME=/Users/deploy/.dsh
 ```
 
 服务端同时读取 Release 内的 `server/config/dsh/runtime-lock.json`、上游
 `package.json` 和 Git HEAD。环境值、Release Lock、已安装 Version 或 Commit 任一不一致，
 服务端和部署预检都会失败关闭，不能通过修改 `runtime.env` 绕过 Release Lock。
-生产部署预检会明确拒绝 `DSH_RUNTIME_COMPATIBILITY`。
+已移除的 `DSH_RUNTIME_COMPATIBILITY` 仍有设置时，服务端和部署预检都会拒绝。
 
 本地开发默认由 `./install.sh`（内部运行 `pnpm dev:setup`）安装：找不到符合 Runtime Lock 的 checkout 时，按本节步骤下载并构建到仓库内 `.dsh/<version>/`，并写入 `DSH_RUNTIME_HOME`（见[开发与测试](../development/development.md)）。下面的手工配置只在使用已有 checkout 时需要。
 
-本地现有 checkout 使用以下显式配置：
-
 ```bash
-DSH_RUNTIME_HOME=/Users/max/projects/deepseek-harness
-DSH_RUNTIME_COMPATIBILITY=legacy-0.1.1-rc.2
-DSH_EXPECTED_VERSION=0.1.1-rc.2
-DSH_EXPECTED_COMMIT=b150a551b8d465e31e418e1b2eaf5e79bbb7d28e
+DSH_RUNTIME_HOME=/absolute/path/to/deepseek-harness
+DSH_EXPECTED_VERSION=0.1.2-rc.1
+DSH_EXPECTED_COMMIT=76fda729799fe9b3848dbe2c211d4b231032b81e
 ```
-
-兼容模式只在非生产环境有效；未知模式、遗漏模式、Version 或 Commit 不匹配都会拒绝启动。
 
 正式 ACP profile 首次启动时会在 `$DSH_HOME/profiles/acp` 初始化随附模板。**模型路由生效后
 （MR-S2 + DLP-S1）DSH 不再持有厂商密钥**：厂商密钥由管理员在管理端“模型管理”录入，以
@@ -144,8 +123,7 @@ DSH 只拿到本 Attempt 的短期令牌（环境变量 `DSH_WORK_MODEL_GATEWAY_
 - Session JSONL 写入 dsh-work 的受控数据目录；
 - dsh-work Tool Policy 在执行前强制 Manifest Allowlist、工作区边界和审批关联。
 
-本地旧版使用独立的 `acp-managed-credentials.legacy.cordis.yml`，避免把两代配置结构混在
-同一个文件中。两个 Overlay 都不保存模型密钥。
+Overlay 不保存模型密钥。
 
 ### 3.1 会话遥测强制关闭
 

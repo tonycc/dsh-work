@@ -64,13 +64,13 @@ test('missing or malformed contracts report failures instead of passing', t => {
   assert.match(failures(root, 'contracts'), /runtime-manifest.schema.json 不是有效 JSON/)
 })
 
-test('runtime checks reject version drift and production compatibility', t => {
+test('runtime checks reject version drift and the removed compatibility mode', t => {
   const root = fixture(t)
-  editJson(root, 'server/config/dsh/runtime-lock.json', lock => { lock.commit = 'changed'; lock.compatibility.broken = null })
+  editJson(root, 'server/config/dsh/runtime-lock.json', lock => { lock.commit = 'changed' })
   appendFileSync(join(root, 'deploy/runtime.env.example'), '\nDSH_RUNTIME_COMPATIBILITY=legacy\n')
   assert.match(failures(root, 'runtime'), /完整 Commit SHA/)
   assert.match(failures(root, 'runtime'), /生产 DSH Commit 与 Lock 不一致/)
-  assert.match(failures(root, 'runtime'), /生产模板不得启用开发兼容模式/)
+  assert.match(failures(root, 'runtime'), /生产模板不得启用已删除的 DSH 兼容模式/)
 })
 
 test('runtime checks reject unpinned execution image inputs', t => {
