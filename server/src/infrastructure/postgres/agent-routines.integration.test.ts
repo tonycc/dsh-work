@@ -28,7 +28,9 @@ let orchestration: RunOrchestrationService
 let runs: PostgresRunRepository
 
 class HoldingRuntime implements AgentRuntimePort {
+  readonly started = new Set<string>()
   async execute(manifest: RuntimeManifest): Promise<RuntimeExecutionHandle> {
+    this.started.add(manifest.run_id)
     return { runId: manifest.run_id, attemptId: manifest.attempt_id,
       acceptedAt: new Date().toISOString(), done: new Promise(() => undefined) }
   }
@@ -41,6 +43,7 @@ class HoldingRuntime implements AgentRuntimePort {
   }
   async close() {}
 }
+const runtime = new HoldingRuntime()
 
 before(async () => {
   throwaway = await createThrowawayDatabase({ namePrefix: 'dsh_work_agent_routine', maxConnections: 8 })
@@ -58,11 +61,20 @@ before(async () => {
   const conversations = new PostgresConversationRepository(database)
   orchestration = new RunOrchestrationService(runs, conversations,
     new ModelGovernanceService(new PostgresModelGovernanceRepository(database)),
-    new HoldingRuntime(), undefined, undefined, new PostgresAgentService(database),
+    runtime, undefined, undefined, new PostgresAgentService(database),
     undefined, authorization, { tasks: new PostgresTaskRepository(database) })
   service = new AgentRoutineService(database, authorization, runs, orchestration, conversations)
 })
 after(async () => { await throwaway?.dispose() })
+
+/** 派发在后台进行：等执行前的授权复核通过、交给 Runtime 之后再暂停，否则复核会把这次运行收敛为失败。 */
+async function waitForStart(runId: string) {
+  const deadline = Date.now() + 10_000
+  while (!runtime.started.has(runId)) {
+    if (Date.now() > deadline) throw new Error(`运行未开始：${runId}`)
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+}
 
 test('AE-05 Agent routine pins Agent initiator, recipient, version and budget without a Session', async () => {
   const [workspace] = await database<{ id: string }[]>`
@@ -110,6 +122,7 @@ test('AE-05 Agent routine pins Agent initiator, recipient, version and budget wi
   // "今日" in the prompt means the routine's local day: the Manifest carries its schedule zone.
   assert.equal(row?.manifest.timezone, 'Asia/Taipei')
   await assertCurrentExecutionAuthorization(authorization, undefined, row!.manifest)
+  await waitForStart(first.runId!)
   await service.setStatus('U00008', agentId, routine.id, 'paused')
   await assert.rejects(assertCurrentExecutionAuthorization(authorization, undefined, row!.manifest))
   await service.setStatus('U00008', agentId, routine.id, 'disabled')
