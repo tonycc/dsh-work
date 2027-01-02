@@ -209,13 +209,13 @@ test('quiescence: a cancelled command stays busy until cleanup finished, even af
   }
   const containers = new AttemptExecutionContainers(backend, { image, user: '501:20' })
   const controller = new AbortController()
-  const pending = containers.exec('a1', '/ws', command(), controller.signal)
+  const pending = assert.rejects(containers.exec('a1', '/ws', command(), controller.signal), { name: 'AbortError' })
   await waitFor(() => backend.commands.length === 1)
   controller.abort()
+  await pending
   await waitFor(() => backend.quiesced.length === 1)
   assert.equal(await containers.waitUntilIdle('a1', 50), 'busy', 'the sweep after a cancel is still running')
   finishSweep(true)
-  await assert.rejects(pending, (error: unknown) => error instanceof Error && error.name === 'AbortError')
   assert.equal(await containers.waitUntilIdle('a1', 1000), 'idle')
 })
 
@@ -254,10 +254,11 @@ test('parallel searches: a timed-out search sweeps once, after the others; later
   await assert.rejects(abandoned, { name: 'AbortError' }, 'a queued search can be cancelled')
 
   finish.get('other')!({})
-  await waitFor(() => backend.quiesced.length === 1)
+  assert.equal((await other).exitCode, 0, 'a finished search does not wait for the sweep')
+  assert.equal(backend.quiesced.length, 1)
+  assert.equal(await containers.waitUntilIdle('a1', 30), 'busy', 'the sweep is still running')
   assert.equal(finish.size, 2, 'nothing starts while the sweep is due or running')
   sweep()
-  await other
   await waitFor(() => finish.has('late'))
   finish.get('late')!({})
   await late
@@ -267,6 +268,25 @@ test('parallel searches: a timed-out search sweeps once, after the others; later
   assert.equal(backend.quiesced.length, 1, 'one sweep for the batch')
   assert.equal(finish.has('abandoned'), false)
   assert.equal(await containers.waitUntilIdle('a1', 1000), 'idle')
+})
+
+test('parallel searches: a search never overtakes a command queued before it', async () => {
+  const { containers, run, finish, sweep } = controlledSearches()
+  const slow = run('slow')
+  await waitFor(() => finish.size === 1)
+  const bash = containers.exec('a1', '/ws', command({ argv: ['bash', 'bash'] }), new AbortController().signal)
+  const late = run('late')
+  finish.get('slow')!({ timedOut: true })
+  await slow
+  sweep()
+  await waitFor(() => finish.has('bash'))
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(finish.has('late'), false, 'the sweep after bash would kill it')
+  finish.get('bash')!({})
+  await bash
+  await waitFor(() => finish.has('late'))
+  finish.get('late')!({})
+  await late
 })
 
 test('parallel searches: commands wait for running searches, and a failed sweep refuses the queued ones', async () => {

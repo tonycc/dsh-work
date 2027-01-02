@@ -95,7 +95,7 @@ interface AttemptState {
   egress?: Promise<EgressAttachment | null>
   /** Commands still running or still being followed by a quiescence check. */
   inflight: Map<Promise<unknown>, { search: boolean }>
-  /** Searches that have started (queued ones are not here) and have not finished, sweep included. */
+  /** Searches that have started (queued ones are not here) and have not finished, and their running sweep. */
   searches: Set<Promise<unknown>>
   activeSearches: number
   /** A search timed out or failed: the last search still running sweeps, and nothing new starts until then. */
@@ -124,7 +124,8 @@ export type ExecutionContainerIdleState = 'idle' | 'busy' | 'failed'
  * Searches (ripgrep behind glob and grep) only read, so DSH may run them side by side
  * (DSH 0.4 upgrade plan 4.5). The sweep kills every process in the container: it runs
  * once, after the last search of the batch. Every other command waits for searches and
- * sweep to finish; a search waits only when a sweep is due.
+ * sweep to finish; a search waits only when a sweep is due or another command came before it.
+ * Results are returned before the sweep; the Attempt stays busy until the sweep is done.
  */
 export class AttemptExecutionContainers {
   readonly image: string
@@ -228,20 +229,36 @@ export class AttemptExecutionContainers {
   }
 
   private async runQueued(state: AttemptState, command: ContainerCommand, search: boolean, signal: AbortSignal): Promise<ContainerCommandResult> {
-    while (search ? state.sweepDue : state.searches.size > 0) {
-      await settledOrAborted([...state.searches], signal)
-      assertUsable(state)
-    }
+    // A search may not overtake a command: that command's own sweep would kill it.
+    const earlier = search ? [...state.inflight].flatMap(([work, entry]) => entry.search ? [] : [work]) : []
+    if (earlier.length) await settledOrAborted(earlier, signal)
+    while (search ? state.sweepDue : state.searches.size > 0) await settledOrAborted([...state.searches], signal)
+    assertUsable(state)
     if (!search) return this.runAndSettle(state, command, signal)
     // Counted before the first await, so a sweep can never start while a search is on its way.
     state.activeSearches += 1
-    const work = this.runAndSettle(state, command, signal).finally(async () => {
-      state.activeSearches -= 1
-      if (state.activeSearches > 0 || !state.sweepDue) return
-      try { await this.sweepSearches(state) } finally { state.sweepDue = false }
-    })
+    const work = this.runAndSettle(state, command, signal)
     state.searches.add(work)
-    try { return await work } finally { state.searches.delete(work) }
+    try {
+      return await work
+    } finally {
+      state.activeSearches -= 1
+      if (state.activeSearches === 0 && state.sweepDue) this.startSearchSweep(state)
+      state.searches.delete(work)
+    }
+  }
+
+  /** Tracked as in-flight work of its own, so a finished search does not hold its result back for it. */
+  private startSearchSweep(state: AttemptState) {
+    const sweep = this.sweepSearches(state)
+      .catch(error => { console.warn('execution container sweep failed', error instanceof Error ? error.message : String(error)) })
+      .finally(() => {
+        state.sweepDue = false
+        state.searches.delete(sweep)
+        state.inflight.delete(sweep)
+      })
+    state.searches.add(sweep)
+    state.inflight.set(sweep, { search: true })
   }
 
   private async sweepSearches(state: AttemptState) {

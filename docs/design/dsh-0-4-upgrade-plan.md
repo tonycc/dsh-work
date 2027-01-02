@@ -140,13 +140,16 @@ MCP 输入 Schema 摘要的算法不变。实测两版摘要一致，已确认�
   | 会话过期、没有执行 | `MCP_SERVER_UNAVAILABLE` | `session expired; this call was not run` | 失败 |
   | 服务返回错误或明确拒绝 | `MCP_TOOL_ERROR` 及其余 | — | 失败 |
 
+  待确认（DU-S2 前）：`MCP_INVALID_RESULT` 表示服务已应答但结果不符合 Schema，写操作可能已生效，现归入“其余 → 失败”，与旧版相同；评审建议改记“未知”。
+
   只有超时与响应前断开做过实测，其余来自源码。旧版把传输中断记为“失败”，新版改为“未知”是顺带修正。
 - **日志缺失：** 运行正常结束却找不到会话日志时写入诊断（服务日志 `dsh session log missing`，终态事件 `session_log_missing: true`，工具调用数为空而不是 0），不再等同于“没有用量、没有工具调用”。
 - **调度检查**（`attempt-execution-containers.ts`）：`PARALLEL_READ_TOOLS`（`builtin-tools.ts`）加入 `glob`、`grep`，并同时改等待与清扫。授权复核和命令启动前原来最多等在途命令 3 秒，超时即拒绝，因此一个慢搜索会使同批的搜索、`read`、`web_search` 等失败；搜索超时后的清扫还会杀掉容器内其他进程。DU-S1 改为：
   - 可并行的只读工具在授权复核和启动时都不等待在途搜索；
   - `bash`、`write`、`edit` 等独占工具与 Attempt 收尾，须等搜索和清扫都结束；
   - 同批搜索都结束后只清扫一次；清扫待执行或进行中时，新命令（含搜索）一律等待；
-  - 等待搜索和清扫放在命令排队中，以搜索自身的 30 秒时限为界，不套用 3 秒上限。
+  - 排在搜索后面的命令不被后到的搜索越过；成功的搜索不等别人触发的清扫，直接返回；
+  - 容器命令的等待放在命令排队中，以搜索自身的 30 秒时限为界；独占工具的授权复核另给搜索与清扫 25 秒，不套用 3 秒上限。
 - **执行容器叠加层：** `dsh-work-remote-subprocess.js` 补 `control: undefined`，并让 `terminalEnvironment()` 明确报不支持；`permission` 与 `bash-sandbox` 的停用写法不变。
 - **Node 判断：** `preflight.sh`、`install.sh`、`setup.mjs`、`local-setup.mjs` 及其测试、CI 与发布工作流、`README.md`、`development.md`、交付基线与部署手册。
 - **版本锁：** `runtime-lock.json`、`deploy/runtime.env.example`、`.env.example`、`scripts/checks/runtime.mjs` 与交付基线。不新增迁移：`runtimes.runtime_version` 由健康检查回写，管理端优先显示实时版本；新增迁移反而会使发布失败后不能自动恢复旧版。

@@ -139,7 +139,7 @@ DSH `0.1.2-rc.1` 的 base bundle 默认挂载 `session-telemetry-otel`，模式�
 
 调用方传入任何 `DSH_TELEMETRY_*` 覆盖项都会直接报错。不只设置 `DSH_TELEMETRY_MODE`，是因为
 任一 patch 层写死 `mode` 就会整体替换该行配置；不在 dsh-work Overlay 中停用该行，是因为
-`$DSH_HOME` 是宿主共享配置，Overlay 也可能被探针替换，而旧版 Adapter 使用另一份 Overlay。
+`$DSH_HOME` 是宿主共享配置，Overlay 也可能被探针替换。
 `--dump-config` 不应用该开关，仍会显示原始行配置，验证以实际启动为准。上游如更名开关或该行 id，
 升级验收必须重新确认（见第 5 节）。
 
@@ -147,7 +147,7 @@ DSH `0.1.2-rc.1` 的 base bundle 默认挂载 `session-telemetry-otel`，模式�
 
 `scripts/deploy/preflight.sh` 在切换应用版本前验证：
 
-1. 未启用任何开发兼容模式，DSH checkout 的 Version、Commit 与生产主 Lock 完全相同；
+1. DSH checkout 的 Version、Commit 与生产主 Lock 完全相同；
 2. `apps/cli/src/bin.ts`、`apps/cli/lib/bin.js`、`acp-app` bundle、`tsx` 依赖存在；
 3. DSH tracked files 没有本地修改；
 4. 生成的 Overlay 只写入 dsh-work 数据目录，Tool Policy 使用已验证的绝对路径；
@@ -158,7 +158,7 @@ DSH `0.1.2-rc.1` 的 base bundle 默认挂载 `session-telemetry-otel`，模式�
 协议、settings/credentials provider 和 Session 持久化组合能够启动，但不证明模型凭据有效，
 也不证明真实模型、Tool、取消、并发或产物链路已通过。
 
-本地服务启动也会对选中的旧版 Adapter 执行同样的 `initialize + session/new` 检查，但不会
+本地服务启动也会执行同样的 `initialize + session/new` 检查，但不会
 放宽生产部署脚本。每次切换版本后都应重新运行该检查。
 
 ## 5. 升级验收与回滚
@@ -186,7 +186,7 @@ DSH_RUNTIME_HOME=/Users/deploy/services/deepseek-harness pnpm probe:concurrency
 
 执行容器（执行隔离方案 3.7、4.9，为必需）还依赖 DSH 的工具调度：升级后先在开发机配置执行镜像启动一次，确认 `/health` 的 `executionContainer` 为 `available`（启动检查会核对工具目录中的 `dshScheduling`）；并在新版本源码中确认 `bash`、`write`、`edit`、`str_replace_editor` 与会启动容器代码的平台工具仍未定义 `isConcurrencySafe`。启动检查只按样例参数探测，不能替代这项源码核对。
 
-应用 Release 的回滚不会自动降级 DSH。生产环境不能把本地兼容模式当成回滚开关；若要恢复
+应用 Release 的回滚不会自动降级 DSH。若要恢复
 旧生产 DSH，必须选择生产主 Lock 与其匹配的旧 dsh-work Release，并在维护窗口恢复对应
 checkout。
 

@@ -762,7 +762,8 @@ export function checkWebFetchUrl(socketPath, signal, url) {
 function authorizeCurrentExecution(socketPath, signal, toolName) {
   if (!socketPath) return Promise.resolve('denied')
   return new Promise(resolve => {
-    const timeout = globalThis.AbortSignal.timeout(6000)
+    // 平台最多等在途命令 3 秒，再等搜索清扫 25 秒（dsh-acp-runtime-adapter.ts）。
+    const timeout = globalThis.AbortSignal.timeout(35_000)
     const req = request({ socketPath, path: '/authorize-execution', method: 'POST',
       headers: typeof toolName === 'string' && /^[A-Za-z0-9_.-]{1,200}$/.test(toolName) ? { 'x-dsh-tool-name': toolName } : {},
       signal: signal ? globalThis.AbortSignal.any([signal, timeout]) : timeout }, response => {

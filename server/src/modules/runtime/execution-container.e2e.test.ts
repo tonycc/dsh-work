@@ -10,7 +10,7 @@ import { verifyWorkspaceArtifacts } from './artifact-verifier.ts'
 import { AttemptExecutionContainers, resolveExecutionContainerUser } from './attempt-execution-containers.ts'
 import { DockerExecutionBackend } from './docker-execution-backend.ts'
 import { preflightDshRuntime, resolveDshRuntimeInstallation, withExecutionContainerOverlay } from './dsh-runtime-installation.ts'
-import { createPlatformToolBridge } from './platform-tool-bridge.ts'
+import { createPlatformToolBridge, type ToolAuthorizationScope } from './platform-tool-bridge.ts'
 import { createRemoteSubprocessGateway, type ContainerCommandAudit } from './remote-subprocess-gateway.ts'
 import { minimalXlsx } from '../../testing/office-fixtures.ts'
 import { ContainerArtifactTextExtractor } from '../workbench/application/container-artifact-text-extractor.ts'
@@ -142,7 +142,11 @@ test('DSH glob/grep/bash run inside the Attempt execution container and stay con
 
   const audits: ContainerCommandAudit[] = []
   const attemptId = 'e2e-attempt'
-  const bridge = await createPlatformToolBridge({}, 20, undefined, undefined, undefined, createRemoteSubprocessGateway({
+  // Like the Runtime Adapter: a command starts only once the previous one has been stopped and swept.
+  const whenIdle = async (scope?: ToolAuthorizationScope) => {
+    assert.equal(await containers.waitUntilIdle(attemptId, 30_000, scope), 'idle')
+  }
+  const bridge = await createPlatformToolBridge({}, 20, whenIdle, undefined, undefined, createRemoteSubprocessGateway({
     workspace,
     run: (command, signal) => containers.exec(attemptId, workspace, command, signal),
     onCommand: audit => audits.push(audit),

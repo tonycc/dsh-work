@@ -87,6 +87,11 @@ const DEFAULT_MCP_STARTUP_REPORT_GRACE_MS = 5_000
 export const DEFAULT_TERMINAL_RECORD_RETENTION_MS = 60_000
 /** Within the policy's 6 s authorization probe; cleanup normally takes 0.1–0.4 s (plan 3.7). */
 const EXECUTION_CONTAINER_IDLE_WAIT_MS = 3_000
+/**
+ * 独占工具等待搜索结束并清扫的上限：DSH 在 30 秒时放弃搜索，平台随后还要终止进程并清扫，各最多约 10 秒。
+ * 工具策略 `authorizeCurrentExecution` 的请求超时必须大于两个等待之和。
+ */
+const EXECUTION_CONTAINER_SEARCH_WAIT_MS = 25_000
 /** End-of-Attempt or checkpoint reads have no probe deadline; a killed command plus a sweep fit well within this. */
 const EXECUTION_CONTAINER_SETTLE_WAIT_MS = 30_000
 /** DSH 失败可能来自模型调用的通用错误码：只有这些才按网关记录改判（模型路由方案 4.7）。 */
@@ -1461,7 +1466,9 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
     remoteExecution: NonNullable<DshAcpRuntimeAdapterConfiguration['remoteExecution']>,
     ignoreSearches: boolean,
   ): Promise<void> {
-    const state = await remoteExecution.waitUntilIdle(record.manifest.attempt_id, EXECUTION_CONTAINER_IDLE_WAIT_MS, { ignoreSearches })
+    const attemptId = record.manifest.attempt_id
+    let state = await remoteExecution.waitUntilIdle(attemptId, EXECUTION_CONTAINER_IDLE_WAIT_MS, { ignoreSearches: true })
+    if (!ignoreSearches && state === 'idle') state = await remoteExecution.waitUntilIdle(attemptId, EXECUTION_CONTAINER_SEARCH_WAIT_MS)
     if (state === 'idle') return
     if (state === 'failed') {
       if (!record.terminal) {

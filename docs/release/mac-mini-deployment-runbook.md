@@ -339,7 +339,7 @@ bash "${DWP_BUNDLE}/scripts/deploy/preflight.sh" "${DWP_ROOT}" "${DWP_BUNDLE}"
 ```
 
 预检会核对 Node、身份配置、数据库连接串、证书链/IP SAN/私钥匹配、异机挂载、磁盘、DSH
-生产主版本及构建，拒绝本地兼容模式，并完成一次不发送 Prompt 的 ACP 握手和临时 Session
+生产主版本及构建，并完成一次不发送 Prompt 的 ACP 握手和临时 Session
 创建。首次部署也要求异机目录已就绪。
 
 确认这次安装获准后，部署前面已验证的指定版本：
