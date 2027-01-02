@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { after, before, test } from 'node:test'
+import { runCommand } from '../../modules/runtime/docker-execution-backend.ts'
+import { EGRESS_PROXY_NAME } from '../../modules/runtime/execution-egress-network.ts'
 import { createThrowawayDatabase, type ThrowawayDatabase } from './test-database.ts'
 
 /**
@@ -91,6 +93,8 @@ async function startApplication(extra: NodeJS.ProcessEnv) {
         child.kill('SIGTERM'); await Promise.race([exited, delay(5000)])
         if (child.exitCode === null && child.signalCode === null) { child.kill('SIGKILL'); await exited }
       }
+      // The shared egress proxy outlives the service and still mounts this directory; macOS refuses to delete it until then.
+      if (extra.DSH_WORK_EXECUTION_IMAGE === image) await runCommand('docker', ['rm', '-f', EGRESS_PROXY_NAME], 15_000)
       await rm(root, { recursive: true, force: true })
     } }
 }

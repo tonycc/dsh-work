@@ -107,6 +107,9 @@ test('Session Log tolerates an in-progress trailing record but rejects corrupt c
   assert.equal(await readSessionEvidence(root), undefined, 'Tool events alone are not usage evidence')
   await writeFile(log, '{broken}\n')
   await assert.rejects(readSessionEvidence(root), SyntaxError)
+  // DSH 0.4 names the log by format version; an older log beside it is stale and not read.
+  await writeFile(join(root, 'session.v4.jsonl'), '{"type":"tool/call"}\n')
+  assert.equal(await readSessionEvidence(root), undefined)
 })
 
 test('artifact verification rejects input mutation and missing output marker', async t => {

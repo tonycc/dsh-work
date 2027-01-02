@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { dependencyUnavailable, invalidRequest, stateConflict } from '../../domain/request-errors.ts'
-import { builtinTools } from './builtin-tools.ts'
+import { builtinTools, PARALLEL_READ_TOOLS } from './builtin-tools.ts'
 import type { ContainerCommand, ContainerCommandResult, ExecutionBackend, PythonModuleIndex } from './execution-backend.ts'
 import type { ExecutionTool } from './execution-toolchain.ts'
 import type { EgressAttachment } from './execution-egress-network.ts'
@@ -94,7 +94,12 @@ interface AttemptState {
   /** 本 Attempt 的出站网络，第一条命令前接入一次；静止恢复重建的容器接回同一网络。null 为不出站。 */
   egress?: Promise<EgressAttachment | null>
   /** Commands still running or still being followed by a quiescence check. */
-  inflight: Set<Promise<unknown>>
+  inflight: Map<Promise<unknown>, { search: boolean }>
+  /** Searches that have started (queued ones are not here) and have not finished, and their running sweep. */
+  searches: Set<Promise<unknown>>
+  activeSearches: number
+  /** A search timed out or failed: the last search still running sweeps, and nothing new starts until then. */
+  sweepDue: boolean
   /** Quiescence could not be restored and the container could not be removed: no further commands. */
   failed: boolean
   /** Why the Attempt can run no further commands: quiescence, or the workspace far over its cap (plan 4.7). */
@@ -115,6 +120,12 @@ export type ExecutionContainerIdleState = 'idle' | 'busy' | 'failed'
  * finished the Attempt is busy (`waitUntilIdle`), so the host never touches the
  * workspace while container code may still run. If even removal fails the Attempt
  * is marked failed and every later command or idle wait reports it.
+ *
+ * Searches (ripgrep behind glob and grep) only read, so DSH may run them side by side
+ * (DSH 0.4 upgrade plan 4.5). The sweep kills every process in the container: it runs
+ * once, after the last search of the batch. Every other command waits for searches and
+ * sweep to finish; a search waits only when a sweep is due or another command came before it.
+ * Results are returned before the sweep; the Attempt stays busy until the sweep is done.
  */
 export class AttemptExecutionContainers {
   readonly image: string
@@ -206,34 +217,73 @@ export class AttemptExecutionContainers {
     let state = this.attempts.get(attemptId)
     if (state && state.workspace !== workspace) throw invalidRequest('同一 Attempt 的执行容器只能挂载一个工作区')
     if (!state) {
-      state = { attemptId, workspace, inflight: new Set(), failed: false }
+      state = { attemptId, workspace, inflight: new Map(), searches: new Set(), activeSearches: 0, sweepDue: false, failed: false }
       this.attempts.set(attemptId, state)
     }
-    if (state.failed) {
-      throw stateConflict(state.failureReason === 'workspace_limit'
-        ? `工作区超出 ${formatBytes(WORKSPACE_LIMITS.failBytes)}，本 Attempt 不能再执行命令`
-        : '执行容器无法恢复静止，本 Attempt 不能再执行命令')
-    }
-    const work = this.runAndSettle(state, command, signal)
-    state.inflight.add(work)
+    assertUsable(state)
+    const search = isReadOnlyCommand(command)
+    const work = this.runQueued(state, command, search, signal)
+    state.inflight.set(work, { search })
     void work.then(() => undefined, () => undefined).finally(() => state!.inflight.delete(work))
     return work
+  }
+
+  private async runQueued(state: AttemptState, command: ContainerCommand, search: boolean, signal: AbortSignal): Promise<ContainerCommandResult> {
+    // A search may not overtake a command: that command's own sweep would kill it.
+    const earlier = search ? [...state.inflight].flatMap(([work, entry]) => entry.search ? [] : [work]) : []
+    if (earlier.length) await settledOrAborted(earlier, signal)
+    while (search ? state.sweepDue : state.searches.size > 0) await settledOrAborted([...state.searches], signal)
+    assertUsable(state)
+    if (!search) return this.runAndSettle(state, command, signal)
+    // Counted before the first await, so a sweep can never start while a search is on its way.
+    state.activeSearches += 1
+    const work = this.runAndSettle(state, command, signal)
+    state.searches.add(work)
+    try {
+      return await work
+    } finally {
+      state.activeSearches -= 1
+      if (state.activeSearches === 0 && state.sweepDue) this.startSearchSweep(state)
+      state.searches.delete(work)
+    }
+  }
+
+  /** Tracked as in-flight work of its own, so a finished search does not hold its result back for it. */
+  private startSearchSweep(state: AttemptState) {
+    const sweep = this.sweepSearches(state)
+      .catch(error => { console.warn('execution container sweep failed', error instanceof Error ? error.message : String(error)) })
+      .finally(() => {
+        state.sweepDue = false
+        state.searches.delete(sweep)
+        state.inflight.delete(sweep)
+      })
+    state.searches.add(sweep)
+    state.inflight.set(sweep, { search: true })
+  }
+
+  private async sweepSearches(state: AttemptState) {
+    const container = state.container
+    if (!container) return
+    const { keeperPid } = await container.ready
+    await this.restoreQuiescence(state, container, keeperPid)
   }
 
   /**
    * Resolves once no command of the Attempt is running or settling: `idle`, or
    * `failed` when quiescence could not be restored; `busy` when `timeoutMs` passed first.
+   * `ignoreSearches`: searches and their sweep do not count; they never write to the workspace.
    */
-  async waitUntilIdle(attemptId: string, timeoutMs: number): Promise<ExecutionContainerIdleState> {
+  async waitUntilIdle(attemptId: string, timeoutMs: number, options: { ignoreSearches?: boolean } = {}): Promise<ExecutionContainerIdleState> {
     const state = this.attempts.get(attemptId)
     if (!state) return 'idle'
     const deadline = Date.now() + timeoutMs
-    while (state.inflight.size) {
+    const pending = () => [...state.inflight].flatMap(([work, { search }]) => options.ignoreSearches && search ? [] : [work])
+    while (pending().length) {
       const remaining = deadline - Date.now()
       if (remaining <= 0) return state.failed ? 'failed' : 'busy'
       let timer: NodeJS.Timeout | undefined
       await Promise.race([
-        Promise.allSettled([...state.inflight]),
+        Promise.allSettled(pending()),
         new Promise(resolve => { timer = setTimeout(resolve, remaining) }),
       ])
       if (timer) clearTimeout(timer)
@@ -250,7 +300,7 @@ export class AttemptExecutionContainers {
     }
     this.attempts.delete(attemptId)
     try {
-      await Promise.allSettled([...state.inflight])
+      await Promise.allSettled([...state.inflight.keys()])
       const container = state.container
       if (!container) return
       await container.ready.catch(() => undefined)
@@ -325,16 +375,15 @@ export class AttemptExecutionContainers {
 
   private async runReadOnly(state: AttemptState, command: ContainerCommand, signal: AbortSignal): Promise<ContainerCommandResult> {
     const container = this.containerFor(state)
-    const { keeperPid } = await container.ready
-    let result: ContainerCommandResult | undefined
+    await container.ready
     try {
-      result = await this.backend.exec(container.name, command, signal)
+      const result = await this.backend.exec(container.name, command, signal)
+      if (result.timedOut) state.sweepDue = true
+      return result
     } catch (error) {
-      await this.restoreQuiescence(state, container, keeperPid)
+      state.sweepDue = true
       throw error
     }
-    if (result.timedOut) await this.restoreQuiescence(state, container, keeperPid)
-    return result
   }
 
   /** Far over the cap: no further commands, and the container is removed (plan 4.7, decision 3). */
@@ -454,12 +503,6 @@ function limitNotice(limit: 'workspace' | 'disk', usage: WorkspaceUsage) {
 }
 
 /**
- * The only registry tools DSH may run alongside others (plan 3.7, 4.1): they read but never start container code.
- * web_fetch (web fetch plan) only reads the network and returns text; it never touches the workspace.
- */
-const PARALLEL_ALLOWED = new Set(['read', 'read_image', 'web_search', 'web_fetch'])
-
-/**
  * Admission check for the quiescence guarantee (plan 3.7): in the DSH composition this
  * service runs, `bash` and every dsh-work registry tool other than plain reads must be
  * scheduled exclusively, so no tool touches the workspace while container code runs.
@@ -472,9 +515,33 @@ export function assertExclusiveToolScheduling(
   const relevant = new Set([...registryNames, 'bash'])
   const violations = tools
     .filter(tool => relevant.has(tool.id))
-    .filter(tool => tool.dshScheduling !== 'exclusive' && !(tool.dshScheduling === 'parallel' && PARALLEL_ALLOWED.has(tool.id)))
+    .filter(tool => tool.dshScheduling !== 'exclusive' && !(tool.dshScheduling === 'parallel' && PARALLEL_READ_TOOLS.has(tool.id)))
     .map(tool => `${tool.id}（${tool.dshScheduling ?? '未报告'}）`)
   if (violations.length) throw dependencyUnavailable(`DSH 工具调度不满足执行容器的静止保证：${violations.join('、')}`)
+}
+
+function assertUsable(state: AttemptState) {
+  if (!state.failed) return
+  throw stateConflict(state.failureReason === 'workspace_limit'
+    ? `工作区超出 ${formatBytes(WORKSPACE_LIMITS.failBytes)}，本 Attempt 不能再执行命令`
+    : '执行容器无法恢复静止，本 Attempt 不能再执行命令')
+}
+
+/** Waits for `work` to settle; rejects as soon as the caller gives up. */
+async function settledOrAborted(work: Promise<unknown>[], signal: AbortSignal) {
+  signal.throwIfAborted()
+  let onAbort: (() => void) | undefined
+  try {
+    await Promise.race([
+      Promise.allSettled(work),
+      new Promise<never>((_resolve, reject) => {
+        onAbort = () => { reject(signal.reason as Error) }
+        signal.addEventListener('abort', onAbort, { once: true })
+      }),
+    ])
+  } finally {
+    if (onAbort) signal.removeEventListener('abort', onAbort)
+  }
 }
 
 /** ripgrep 只读并退出；`--pre` / `--pre-glob` 会为每个文件执行外部程序，按普通命令处理。 */

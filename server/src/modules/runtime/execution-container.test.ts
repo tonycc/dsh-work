@@ -209,14 +209,100 @@ test('quiescence: a cancelled command stays busy until cleanup finished, even af
   }
   const containers = new AttemptExecutionContainers(backend, { image, user: '501:20' })
   const controller = new AbortController()
-  const pending = containers.exec('a1', '/ws', command(), controller.signal)
+  const pending = assert.rejects(containers.exec('a1', '/ws', command(), controller.signal), { name: 'AbortError' })
   await waitFor(() => backend.commands.length === 1)
   controller.abort()
+  await pending
   await waitFor(() => backend.quiesced.length === 1)
   assert.equal(await containers.waitUntilIdle('a1', 50), 'busy', 'the sweep after a cancel is still running')
   finishSweep(true)
-  await assert.rejects(pending, (error: unknown) => error instanceof Error && error.name === 'AbortError')
   assert.equal(await containers.waitUntilIdle('a1', 1000), 'idle')
+})
+
+/** Searches that finish when the test says so; `argv[1]` names them. */
+function controlledSearches() {
+  const backend = new FakeExecBackend()
+  const finish = new Map<string, (result: Partial<ContainerCommandResult>) => void>()
+  backend.execBehavior = (command, signal) => new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => { reject(new DOMException('Aborted', 'AbortError')) }, { once: true })
+    finish.set(command.argv[1]!, result => { resolve({ exitCode: 0, stdout: '', stderr: '', truncated: false, timedOut: false, ...result }) })
+  })
+  let finishSweep: (clean: boolean) => void = () => {}
+  backend.quiesce = name => { backend.quiesced.push(name); return new Promise<boolean>(resolve => { finishSweep = resolve }) }
+  const containers = new AttemptExecutionContainers(backend, { image, user: '501:20' })
+  const run = (name: string, signal = new AbortController().signal) => containers.exec('a1', '/ws', command({ argv: ['rg', name] }), signal)
+  return { backend, containers, run, finish, sweep: (clean = true) => { finishSweep(clean) } }
+}
+
+test('parallel searches: a timed-out search sweeps once, after the others; later commands wait for the sweep', async () => {
+  const { backend, containers, run, finish, sweep } = controlledSearches()
+  const slow = run('slow')
+  const other = run('other')
+  await waitFor(() => finish.size === 2)
+  assert.equal(await containers.waitUntilIdle('a1', 100, { ignoreSearches: true }), 'idle', 'a parallel read is not held up')
+  assert.equal(await containers.waitUntilIdle('a1', 30), 'busy', 'an exclusive tool is')
+
+  finish.get('slow')!({ timedOut: true })
+  assert.equal((await slow).timedOut, true)
+  assert.deepEqual(backend.quiesced, [], 'sweeping now would kill the other search')
+
+  const late = run('late')
+  const bash = containers.exec('a1', '/ws', command({ argv: ['bash', 'bash'] }), new AbortController().signal)
+  const gaveUp = new AbortController()
+  const abandoned = run('abandoned', gaveUp.signal)
+  gaveUp.abort()
+  await assert.rejects(abandoned, { name: 'AbortError' }, 'a queued search can be cancelled')
+
+  finish.get('other')!({})
+  assert.equal((await other).exitCode, 0, 'a finished search does not wait for the sweep')
+  assert.equal(backend.quiesced.length, 1)
+  assert.equal(await containers.waitUntilIdle('a1', 30), 'busy', 'the sweep is still running')
+  assert.equal(finish.size, 2, 'nothing starts while the sweep is due or running')
+  sweep()
+  await waitFor(() => finish.has('late'))
+  finish.get('late')!({})
+  await late
+  await waitFor(() => finish.has('bash'))
+  finish.get('bash')!({})
+  await bash
+  assert.equal(backend.quiesced.length, 1, 'one sweep for the batch')
+  assert.equal(finish.has('abandoned'), false)
+  assert.equal(await containers.waitUntilIdle('a1', 1000), 'idle')
+})
+
+test('parallel searches: a search never overtakes a command queued before it', async () => {
+  const { containers, run, finish, sweep } = controlledSearches()
+  const slow = run('slow')
+  await waitFor(() => finish.size === 1)
+  const bash = containers.exec('a1', '/ws', command({ argv: ['bash', 'bash'] }), new AbortController().signal)
+  const late = run('late')
+  finish.get('slow')!({ timedOut: true })
+  await slow
+  sweep()
+  await waitFor(() => finish.has('bash'))
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(finish.has('late'), false, 'the sweep after bash would kill it')
+  finish.get('bash')!({})
+  await bash
+  await waitFor(() => finish.has('late'))
+  finish.get('late')!({})
+  await late
+})
+
+test('parallel searches: commands wait for running searches, and a failed sweep refuses the queued ones', async () => {
+  const { backend, containers, run, finish, sweep } = controlledSearches()
+  const first = run('first')
+  await waitFor(() => finish.size === 1)
+  const bash = containers.exec('a1', '/ws', command({ argv: ['bash', 'bash'] }), new AbortController().signal)
+  const refused = assert.rejects(bash, /无法恢复静止/)
+  backend.removeFailures = 1
+  finish.get('first')!({ timedOut: true })
+  await waitFor(() => backend.quiesced.length === 1)
+  assert.equal(finish.has('bash'), false)
+  sweep(false)
+  await first
+  await refused
+  assert.equal(await containers.waitUntilIdle('a1', 1000, { ignoreSearches: true }), 'failed')
 })
 
 test('quiescence: if even removal fails the Attempt is failed and refuses further commands', async () => {
@@ -348,6 +434,9 @@ test('admission: only plain reads may run alongside other tools; bash and writes
   assert.throws(() => assertExclusiveToolScheduling(withMode('grep', undefined)), /grep（未报告）/, 'an unreported mode fails closed')
   assert.throws(() => assertExclusiveToolScheduling([...catalog, { id: 'python_execute', dshScheduling: 'parallel' as const }]), /python_execute/)
   assertExclusiveToolScheduling(withMode('read', 'exclusive'))
+  // DSH 0.4 runs searches in parallel; the container coordinates them (upgrade plan 4.5).
+  assertExclusiveToolScheduling(withMode('grep', 'parallel'))
+  assertExclusiveToolScheduling(withMode('glob', 'parallel'))
 })
 
 test('execution container posture is fixed and mounts the workspace at the same path', () => {
@@ -414,9 +503,8 @@ test('execution container overlay is appended to every DSH process of the instal
     await writeFile(join(projectRoot, 'server/config/dsh/execution-container.cordis.patch.yml'), await readFile(join(real, 'execution-container.cordis.patch.yml')))
     await writeFile(join(projectRoot, 'server/config/dsh/dsh-work-remote-subprocess.js'), await readFile(join(real, 'dsh-work-remote-subprocess.js')))
     const installation = {
-      adapter: 'official-acp-profile',
       process: { command: 'node', args: ['apps/cli/src/bin.ts', '--profile', 'acp', '--patch', '/base.yml'], cwd: '/dsh' },
-    } as DshRuntimeInstallation
+    } as unknown as DshRuntimeInstallation
     const patched = await withExecutionContainerOverlay(installation, { projectRoot, env: { DSH_WORK_DATA_ROOT: 'data' } })
     const overlay = join(projectRoot, 'data/dsh-config/execution-container.cordis.patch.yml')
     assert.deepEqual(patched.process.args.slice(-2), ['--patch', overlay])
@@ -431,7 +519,7 @@ test('execution container overlay is appended to every DSH process of the instal
     assert.match(text, /- id: bash-local\n\s+name: '@deepseek-ai\/dsh-bash-local'/)
     assert.match(text, /maxTimeoutMs: 600000/)
     assert.doesNotMatch(text, /- id: (fs-sandbox|sandbox-policy|sandbox|approval)\n\s+disabled: true/, 'the file fence and approval stay on')
-    await assert.rejects(withExecutionContainerOverlay({ ...installation, adapter: 'legacy-acp-demo' } as DshRuntimeInstallation, { projectRoot }), /官方 acp Profile/)
+    await assert.rejects(withExecutionContainerOverlay({ ...installation, process: { ...installation.process, args: ['bin.ts'] } }, { projectRoot }), /官方 acp Profile/)
   } finally {
     await rm(projectRoot, { recursive: true, force: true })
   }

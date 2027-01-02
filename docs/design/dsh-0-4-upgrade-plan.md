@@ -1,7 +1,7 @@
 # DSH 0.4 升级适配方案
 
-**状态：** 2027-01-02 DU1～DU10 全部按建议确认，DU-S0 实测完成，决策不变；DU-S1～S3 未实施，运行锁仍为 `0.1.2-rc.1`。<br>
-**更新日期：** 2027-01-02 写回 DU-S0 实测结果<br>
+**状态：** 2027-01-02 DU1～DU10 全部按建议确认，DU-S0 实测完成，决策不变；2027-01-03 DU-S1 完成；DU-S2、DU-S3 未实施，运行锁仍为 `0.1.2-rc.1`。<br>
+**更新日期：** 2027-01-03 DU-S1 实施<br>
 **依据：** DSH `0.1.2-rc.1`（`76fda729`）与 `0.4.0-rc.2`（`29eacede0b60be1d4943f53ab40854d55a207ffd`）的源码对照，以及 DU-S0 在本机临时目录用假模型上游的实测（第 6 节）。**没有用真实模型，也没有在生产主机验证。**<br>
 **关联：** [DSH Runtime 交付基线](../release/dsh-runtime-delivery.md)、[Runtime 执行优化方案](runtime-execution-optimization-plan.md)、[架构总览第 9 节](../development/overview.md#9-身份安全与数据边界)。
 
@@ -140,13 +140,16 @@ MCP 输入 Schema 摘要的算法不变。实测两版摘要一致，已确认�
   | 会话过期、没有执行 | `MCP_SERVER_UNAVAILABLE` | `session expired; this call was not run` | 失败 |
   | 服务返回错误或明确拒绝 | `MCP_TOOL_ERROR` 及其余 | — | 失败 |
 
+  待确认（DU-S2 前）：`MCP_INVALID_RESULT` 表示服务已应答但结果不符合 Schema，写操作可能已生效，现归入“其余 → 失败”，与旧版相同；评审建议改记“未知”。
+
   只有超时与响应前断开做过实测，其余来自源码。旧版把传输中断记为“失败”，新版改为“未知”是顺带修正。
-- **日志缺失：** 运行正常结束却找不到会话日志时写入诊断，不再等同于“没有用量、没有工具调用”。
-- **调度检查**（`attempt-execution-containers.ts`）：`PARALLEL_ALLOWED` 加入 `glob`、`grep`，并同时改等待与清扫。授权复核和命令启动前现在最多等在途命令 3 秒，超时即拒绝，因此一个慢搜索会使同批的搜索、`read`、`web_search` 等失败；搜索超时后的清扫还会杀掉容器内其他进程。改为：
+- **日志缺失：** 运行正常结束却找不到会话日志时写入诊断（服务日志 `dsh session log missing`，终态事件 `session_log_missing: true`，工具调用数为空而不是 0），不再等同于“没有用量、没有工具调用”。
+- **调度检查**（`attempt-execution-containers.ts`）：`PARALLEL_READ_TOOLS`（`builtin-tools.ts`）加入 `glob`、`grep`，并同时改等待与清扫。授权复核和命令启动前原来最多等在途命令 3 秒，超时即拒绝，因此一个慢搜索会使同批的搜索、`read`、`web_search` 等失败；搜索超时后的清扫还会杀掉容器内其他进程。DU-S1 改为：
   - 可并行的只读工具在授权复核和启动时都不等待在途搜索；
   - `bash`、`write`、`edit` 等独占工具与 Attempt 收尾，须等搜索和清扫都结束；
   - 同批搜索都结束后只清扫一次；清扫待执行或进行中时，新命令（含搜索）一律等待；
-  - 等待搜索和清扫放在命令排队中，以搜索自身的 30 秒时限为界，不套用 3 秒上限。
+  - 排在搜索后面的命令不被后到的搜索越过；成功的搜索不等别人触发的清扫，直接返回；
+  - 容器命令的等待放在命令排队中，以搜索自身的 30 秒时限为界；独占工具的授权复核另给搜索与清扫 25 秒，不套用 3 秒上限。
 - **执行容器叠加层：** `dsh-work-remote-subprocess.js` 补 `control: undefined`，并让 `terminalEnvironment()` 明确报不支持；`permission` 与 `bash-sandbox` 的停用写法不变。
 - **Node 判断：** `preflight.sh`、`install.sh`、`setup.mjs`、`local-setup.mjs` 及其测试、CI 与发布工作流、`README.md`、`development.md`、交付基线与部署手册。
 - **版本锁：** `runtime-lock.json`、`deploy/runtime.env.example`、`.env.example`、`scripts/checks/runtime.mjs` 与交付基线。不新增迁移：`runtimes.runtime_version` 由健康检查回写，管理端优先显示实时版本；新增迁移反而会使发布失败后不能自动恢复旧版。
@@ -156,11 +159,13 @@ MCP 输入 Schema 摘要的算法不变。实测两版摘要一致，已确认�
 | 切片 | 内容 | 完成条件 |
 | --- | --- | --- |
 | DU-S0（已完成） | 临时目录安装并构建新版，做最小验证，不合入代码 | 第 6 节逐项有结论 |
-| DU-S1 | 与版本无关、旧版下即可合入：两种会话日志（含探针）、MCP 新旧失败文字、日志缺失诊断、并行搜索的调度检查与容器等待、停用 `session-projection-cache`（先在旧版验证）、非官方路由的上下文窗口、CI 与发布工作流的 Node 版本、删除 `legacy` 模式 | 旧版受控 DSH 套件仍通过 |
+| DU-S1（已完成） | 与版本无关、旧版下即可合入：两种会话日志（含探针）、MCP 新旧失败文字、日志缺失诊断、并行搜索的调度检查与容器等待、停用 `session-projection-cache`（先在旧版验证）、非官方路由的上下文窗口、CI 与发布工作流的 Node 版本、删除 `legacy` 模式 | 旧版受控 DSH 套件仍通过 |
 | DU-S2 | 切换：补丁、工具策略、取页提供方、委派、组合自检、版本锁与 Node 预检，同一个 PR | 第 7 节全部通过 |
 | DU-S3 | 更新交付基线与部署手册，同步下游并升级生产 | 维护窗口内完成预检与真实任务 |
 
 Node 预检不在 DU-S1 收紧：生产的 Node 到 DU-S3 才升级，提前收紧会挡住期间的所有发版。
+
+DU-S1 在 DSH `0.1.2-rc.1` 上的验证：受控套件（模型网关、用量、个人授权、取页、执行容器、出站）通过；停用 `session-projection-cache` 后能启动、执行和委派，`$DSH_HOME/storages/session_projcache` 不再出现，恢复该行则重新写入。旧版的 `glob`、`grep` 仍为独占调度，并行部分只有单元测试，真实并行在 DU-S2 复测。
 
 DU-S2 不拆开合并：只换锁或只换插件，主分支都无法运行。
 

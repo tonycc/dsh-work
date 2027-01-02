@@ -68,9 +68,7 @@ function devDatabaseUrl(password, database = DEV_DATABASE.database) {
  */
 export function prepareEnv(template, existing, lock, secrets = generatedSecrets()) {
   if (existing === null) {
-    // 新环境按 Runtime Lock 的正式版本（DSH Runtime 指南安装的版本），不沿用模板里的开发兼容模式。
-    let text = template.replace(/^DSH_RUNTIME_COMPATIBILITY=/m, '# DSH_RUNTIME_COMPATIBILITY=')
-    text = setEnvValue(text, 'DSH_EXPECTED_VERSION', lock.version)
+    let text = setEnvValue(template, 'DSH_EXPECTED_VERSION', lock.version)
     text = setEnvValue(text, 'DSH_EXPECTED_COMMIT', lock.commit)
     text = setEnvValue(text, 'DSH_WORK_DATABASE_URL', devDatabaseUrl(secrets.databasePassword))
     text = text.replace(/^DSH_WORK_DATABASE_URL=.*$/m, line => `${line}\n# pnpm dev:setup 用 scripts/dev/compose.yaml 管理这个库；改用自己的数据库时删除下一行。\nDSH_WORK_DEV_POSTGRES=compose`)
@@ -102,6 +100,7 @@ export function reviewEnv(values) {
   if (secret && secret.length < 32) errors.push('DSH_WORK_SESSION_SECRET 少于 32 个字符')
   else if (secret && placeholderSecret.test(secret)) errors.push('DSH_WORK_SESSION_SECRET 仍是占位值')
   if (values.DSH_WORK_AUTH_MODE === 'prototype') errors.push('删除 DSH_WORK_AUTH_MODE=prototype')
+  if (values.DSH_RUNTIME_COMPATIBILITY) errors.push('删除 DSH_RUNTIME_COMPATIBILITY：旧版 DSH 兼容模式已移除')
   if (!values.DSH_CREDENTIAL_MASTER_KEY) warnings.push('未设置 DSH_CREDENTIAL_MASTER_KEY，无法保存 MCP、知识库与钉钉凭据')
   const legacy = Object.keys(values).filter(key => ignoredLegacy.test(key) || (key === 'DSH_WORK_AUTH_MODE' && values[key] !== 'prototype'))
   if (legacy.length > 0) warnings.push(`已不再读取，可删除：${legacy.join('、')}`)
@@ -118,15 +117,6 @@ export function nodeVersionSupported(version) {
 export function majorAtLeast(version, minimum) {
   const major = Number(/^v?(\d+)/.exec(version ?? '')?.[1])
   return Number.isFinite(major) && major >= minimum
-}
-
-/** 按 DSH_RUNTIME_COMPATIBILITY 从 Runtime Lock 选出本地目标。 */
-export function runtimeTarget(lock, env) {
-  const mode = env.DSH_RUNTIME_COMPATIBILITY
-  if (!mode) return { name: 'lock', ...lock }
-  const target = lock.compatibility?.[mode]
-  if (!target) throw new Error(`Runtime Lock 没有兼容模式 ${mode}`)
-  return { name: mode, ...target }
 }
 
 /** 与 workspace-usage.ts 的默认门槛一致：max(10 GiB, 总容量 10%)。 */

@@ -41,6 +41,12 @@ export const DEEPSEEK_ROUTE_DEFAULTS = Object.freeze({
   maxTokens: 256_000,
 })
 
+/**
+ * 其他路由的上下文窗口。DSH 0.1.2 的默认值即为 262,144，0.4 改为 1,000,000，会让长对话压缩过晚而超出模型上限，
+ * 因此显式写出。不写 maxTokens：写出后会成为每次请求的输出上限（DSH 0.4 升级适配方案 4.2）。
+ */
+const OTHER_ROUTE_CONTEXT_WINDOW = 262_144
+
 /** 平台声明的 pi-ai 路由名统一加前缀，避免与 DSH 内置路由同名（模型路由方案 4.3）。 */
 export function dshRouteName(providerKey: string): string {
   return `dshw-${providerKey}`
@@ -76,7 +82,7 @@ export async function prepareAttemptProcess(
   const { connections, modelRoute } = input
   if (!connections.length && !modelRoute) return { ...base, env: { ...base.env, ...extraEnvironment } }
   if (!base.args.includes('--profile')) {
-    throw invalidRequest(modelRoute ? '当前 DSH 兼容模式不支持平台模型路由' : '当前 DSH 兼容模式不支持受控 MCP Patch')
+    throw invalidRequest(modelRoute ? 'DSH 启动参数缺少 --profile，不支持平台模型路由' : 'DSH 启动参数缺少 --profile，不支持受控 MCP Patch')
   }
   const environment: Record<string, string> = { ...base.env, ...extraEnvironment }
   const rows: string[] = []
@@ -163,7 +169,7 @@ function modelRouteRows(input: AttemptModelRoutePatch): string[] {
       '              thinkingFormat: deepseek',
       '              supportsReasoningEffort: true',
       '              maxTokensField: max_tokens',
-    ] : []),
+    ] : [`            contextWindow: ${OTHER_ROUTE_CONTEXT_WINDOW}`]),
     '',
     '- id: acp',
     "  name: '@deepseek-ai/dsh-acp'",

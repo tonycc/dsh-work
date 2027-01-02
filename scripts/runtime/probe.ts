@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { AcpJsonRpcClient, type AcpProcessConfiguration } from '../../server/src/modules/runtime/acp-json-rpc-client.ts'
 import { resolveDshRuntimeInstallation } from '../../server/src/modules/runtime/dsh-runtime-installation.ts'
+import { selectSessionLog } from '../../server/src/modules/runtime/dsh-session-logs.ts'
 import { redactSensitiveText } from '../../server/src/security/safe-observability.ts'
 
 const modes = ['handshake', 'model', 'tool', 'artifact', 'cancel', 'concurrency'] as const
@@ -237,8 +238,9 @@ async function findSessionLogs(directory: string): Promise<string[]> {
   for (const entry of entries) {
     const path = join(directory, entry.name)
     if (entry.isDirectory()) paths.push(...await findSessionLogs(path))
-    else if (entry.isFile() && entry.name === 'session.jsonl') paths.push(path)
   }
+  const log = selectSessionLog(entries.filter(entry => entry.isFile()).map(entry => entry.name))
+  if (log) paths.push(join(directory, log))
   return paths
 }
 

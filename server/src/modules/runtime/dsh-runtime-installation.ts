@@ -5,10 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, resolve } from 'node:path'
 
 import { AcpJsonRpcClient } from './acp-json-rpc-client.ts'
-import {
-  createManagedDshAcpProcessConfiguration,
-  type DshAcpAdapter,
-} from './dsh-acp-process-configuration.ts'
+import { createManagedDshAcpProcessConfiguration } from './dsh-acp-process-configuration.ts'
 import type { AcpProcessConfiguration } from './acp-json-rpc-client.ts'
 
 interface RuntimeIdentity {
@@ -17,21 +14,12 @@ interface RuntimeIdentity {
   protocolVersion: number
 }
 
-interface RuntimeTarget extends RuntimeIdentity {
-  adapter: DshAcpAdapter
-}
-
-interface CompatibilityRuntimeTarget extends RuntimeTarget {
-  scope: 'development'
-}
-
-interface RuntimeLock extends RuntimeTarget {
-  compatibility?: Record<string, CompatibilityRuntimeTarget>
+interface RuntimeLock extends RuntimeIdentity {
+  adapter: 'official-acp-profile'
 }
 
 interface RuntimeMetadata extends RuntimeIdentity {
   name?: string
-  acpConfig?: string
 }
 
 export interface DshRuntimeInstallation {
@@ -40,8 +28,6 @@ export interface DshRuntimeInstallation {
   commit: string
   protocolVersion: number
   launchMode: 'source-checkout' | 'managed-distribution'
-  adapter: DshAcpAdapter
-  compatibilityMode: string | null
   process: AcpProcessConfiguration
 }
 
@@ -60,8 +46,10 @@ export async function resolveDshRuntimeInstallation(
     'server/config/dsh/runtime-lock.json',
   ))
   assertRuntimeLock(lock)
-  const { target, compatibilityMode } = selectRuntimeTarget(lock, env)
-  assertExpectedRuntimeLockEnvironment(env, target)
+  if (env['DSH_RUNTIME_COMPATIBILITY']) {
+    throw new Error(`DSH_RUNTIME_COMPATIBILITY has been removed; unset it and use DSH ${lock.version}`)
+  }
+  assertExpectedRuntimeLockEnvironment(env, lock)
 
   const home = resolve(env['DSH_RUNTIME_HOME'] ?? env['DSH_REPOSITORY'] ?? resolve(
     options.projectRoot,
@@ -73,57 +61,42 @@ export async function resolveDshRuntimeInstallation(
   await access(home, constants.R_OK)
   const metadata = launchMode === 'managed-distribution'
     ? await readJson<RuntimeMetadata>(resolve(home, 'dsh-runtime.json'))
-    : await readSourceMetadata(home, target.protocolVersion)
+    : await readSourceMetadata(home, lock.protocolVersion)
 
-  if (metadata.version !== target.version) {
-    throw new Error(`DSH runtime version mismatch: expected ${target.version}, received ${metadata.version}`)
+  if (metadata.version !== lock.version) {
+    throw new Error(`DSH runtime version mismatch: expected ${lock.version}, received ${metadata.version}`)
   }
-  if (metadata.commit !== target.commit) {
-    throw new Error(`DSH runtime commit mismatch: expected ${target.commit}, received ${metadata.commit}`)
+  if (metadata.commit !== lock.commit) {
+    throw new Error(`DSH runtime commit mismatch: expected ${lock.commit}, received ${metadata.commit}`)
   }
-  if (metadata.protocolVersion !== target.protocolVersion) {
-    throw new Error(`DSH ACP protocol mismatch: expected ${target.protocolVersion}, received ${metadata.protocolVersion}`)
+  if (metadata.protocolVersion !== lock.protocolVersion) {
+    throw new Error(`DSH ACP protocol mismatch: expected ${lock.protocolVersion}, received ${metadata.protocolVersion}`)
   }
 
-  const deploymentConfigFilename = target.adapter === 'legacy-acp-demo'
-    ? 'acp-managed-credentials.legacy.cordis.yml'
-    : 'acp-managed-credentials.cordis.yml'
   const deploymentConfigTemplate = resolve(
     options.projectRoot,
-    `server/config/dsh/${deploymentConfigFilename}`,
+    'server/config/dsh/acp-managed-credentials.cordis.yml',
   )
   await access(deploymentConfigTemplate, constants.R_OK)
-  const acpBaseConfig = target.adapter === 'legacy-acp-demo'
-    ? resolve(home, metadata.acpConfig ?? 'examples/acp-agent/cordis.yml')
-    : undefined
-  if (acpBaseConfig) await access(acpBaseConfig, constants.R_OK)
   const dataRoot = resolve(options.projectRoot, env['DSH_WORK_DATA_ROOT'] ?? '.runtime')
   const dshSessionsRoot = resolve(
     options.projectRoot,
     env['DSH_WORK_DSH_SESSIONS_ROOT'] ?? resolve(dataRoot, 'dsh-sessions'),
   )
-  const deploymentConfig = await writeDeploymentOverlay(
-    dataRoot,
-    deploymentConfigTemplate,
-    acpBaseConfig,
-  )
+  const deploymentConfig = await writeDeploymentOverlay(dataRoot, deploymentConfigTemplate)
 
   let command: string | undefined
   let args: string[] | undefined
   if (configuredCommand) {
     command = isAbsolute(configuredCommand) ? configuredCommand : resolve(options.projectRoot, configuredCommand)
     await access(command, constants.X_OK)
-    args = target.adapter === 'legacy-acp-demo'
-      ? [...parseStringArray(env['DSH_RUNTIME_ARGS_JSON']), '--config', deploymentConfig]
-      : [
-          ...parseStringArray(env['DSH_RUNTIME_ARGS_JSON']),
-          '--profile',
-          'acp',
-          '--patch',
-          deploymentConfig,
-        ]
-  } else if (target.adapter === 'legacy-acp-demo') {
-    await access(resolve(home, 'packages/examples/acp-demo/src/bin.ts'), constants.R_OK)
+    args = [
+      ...parseStringArray(env['DSH_RUNTIME_ARGS_JSON']),
+      '--profile',
+      'acp',
+      '--patch',
+      deploymentConfig,
+    ]
   } else {
     await access(resolve(home, 'apps/cli/src/bin.ts'), constants.R_OK)
     await access(resolve(home, 'packages/bundle/acp-app/cordis.patch.yml'), constants.R_OK)
@@ -135,16 +108,12 @@ export async function resolveDshRuntimeInstallation(
     commit: metadata.commit,
     protocolVersion: metadata.protocolVersion,
     launchMode,
-    adapter: target.adapter,
-    compatibilityMode,
     process: createManagedDshAcpProcessConfiguration({
       runtimeHome: home,
       projectRoot: options.projectRoot,
       command,
       args,
       deploymentConfig,
-      adapter: target.adapter,
-      acpBaseConfig,
       env: {
         DSH_WORK_DSH_SESSIONS_ROOT: dshSessionsRoot,
       },
@@ -152,52 +121,26 @@ export async function resolveDshRuntimeInstallation(
   }
 }
 
-function selectRuntimeTarget(
-  lock: RuntimeLock,
-  env: NodeJS.ProcessEnv,
-): { target: RuntimeTarget; compatibilityMode: string | null } {
-  const compatibilityMode = env['DSH_RUNTIME_COMPATIBILITY']
-  if (!compatibilityMode) return { target: lock, compatibilityMode: null }
-  if (env['NODE_ENV'] === 'production') {
-    throw new Error('DSH_RUNTIME_COMPATIBILITY is development-only and forbidden in production')
-  }
-  const target = lock.compatibility?.[compatibilityMode]
-  if (!target) {
-    throw new Error(`Unsupported DSH_RUNTIME_COMPATIBILITY mode: ${compatibilityMode}`)
-  }
-  return { target, compatibilityMode }
-}
-
-function assertExpectedRuntimeLockEnvironment(env: NodeJS.ProcessEnv, target: RuntimeTarget) {
+function assertExpectedRuntimeLockEnvironment(env: NodeJS.ProcessEnv, lock: RuntimeLock) {
   const expectedVersion = env['DSH_EXPECTED_VERSION']
-  if (expectedVersion !== undefined && expectedVersion !== target.version) {
-    throw new Error(`DSH_EXPECTED_VERSION must match selected runtime ${target.version}, received ${expectedVersion}`)
+  if (expectedVersion !== undefined && expectedVersion !== lock.version) {
+    throw new Error(`DSH_EXPECTED_VERSION must match the runtime lock ${lock.version}, received ${expectedVersion}`)
   }
   const expectedCommit = env['DSH_EXPECTED_COMMIT']
-  if (expectedCommit !== undefined && expectedCommit !== target.commit) {
-    throw new Error(`DSH_EXPECTED_COMMIT must match selected runtime ${target.commit}, received ${expectedCommit}`)
+  if (expectedCommit !== undefined && expectedCommit !== lock.commit) {
+    throw new Error(`DSH_EXPECTED_COMMIT must match the runtime lock ${lock.commit}, received ${expectedCommit}`)
   }
 }
 
-async function writeDeploymentOverlay(
-  dataRoot: string,
-  templatePath: string,
-  acpBaseConfig?: string,
-): Promise<string> {
-  let rendered = await readFile(templatePath, 'utf8')
-  if (acpBaseConfig) {
-    if (!rendered.includes('__DSH_ACP_BASE_CONFIG__')) {
-      throw new Error(`DSH legacy deployment overlay has no base config placeholder: ${templatePath}`)
-    }
-    rendered = rendered.replace('__DSH_ACP_BASE_CONFIG__', JSON.stringify(acpBaseConfig))
-  }
+async function writeDeploymentOverlay(dataRoot: string, templatePath: string): Promise<string> {
+  const template = await readFile(templatePath, 'utf8')
   const toolPolicySource = resolve(dirname(templatePath), 'dsh-work-tool-policy.js')
   await access(toolPolicySource, constants.R_OK)
-  const withToolPolicy = rendered.replace(
+  const withToolPolicy = template.replace(
     '__DSH_WORK_TOOL_POLICY_MODULE__',
     JSON.stringify(toolPolicySource),
   )
-  if (withToolPolicy === rendered) {
+  if (withToolPolicy === template) {
     throw new Error(`DSH deployment overlay template has no tool policy placeholder: ${templatePath}`)
   }
   const directory = resolve(dataRoot, 'dsh-config')
@@ -216,7 +159,7 @@ export async function withExecutionContainerOverlay(
   installation: DshRuntimeInstallation,
   options: ResolveDshRuntimeInstallationOptions,
 ): Promise<DshRuntimeInstallation> {
-  if (installation.adapter !== 'official-acp-profile' || !installation.process.args.includes('--profile')) {
+  if (!installation.process.args.includes('--profile')) {
     throw new Error('执行容器模式需要官方 acp Profile 启动方式')
   }
   const env = options.env ?? process.env
@@ -323,17 +266,9 @@ function parseStringArray(value: string | undefined): string[] {
 }
 
 function assertRuntimeLock(value: RuntimeLock): void {
-  assertRuntimeTarget(value, 'primary')
-  for (const [mode, target] of Object.entries(value.compatibility ?? {})) {
-    assertRuntimeTarget(target, `compatibility.${mode}`)
-    if (target.scope !== 'development') throw new Error(`DSH runtime lock ${mode} must be development-only`)
-  }
-}
-
-function assertRuntimeTarget(value: RuntimeTarget, label: string): void {
   if (!value.version || !/^[0-9a-f]{40}$/.test(value.commit) || value.protocolVersion !== 1
-    || !['official-acp-profile', 'legacy-acp-demo'].includes(value.adapter)) {
-    throw new Error(`DSH runtime lock is invalid: ${label}`)
+    || value.adapter !== 'official-acp-profile') {
+    throw new Error('DSH runtime lock is invalid')
   }
 }
 

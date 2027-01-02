@@ -464,7 +464,7 @@ async function emitPermissionRequest(requestId: number, sessionId: string) {
         { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
         { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
       ],
-      // DSH 0.1.1-rc.2 sends only the stable call id. dsh-work obtains the
+      // Some DSH versions send only the stable call id. dsh-work obtains the
       // governed arguments from the policy log written before asking.
       toolCall: { toolCallId: callId },
     },

@@ -27,7 +27,7 @@ pnpm test:e2e
 `pnpm dev:setup` 自动完成下面的第 1～4 步；`pnpm dev:doctor` 只检查不修改，可在服务异常时先跑一遍。脚本行为：
 
 - 检查 Node、pnpm、Docker 版本与磁盘余量（低于 max(10 GiB, 10%) 时 Agent 的命令会被拒绝）。
-- 没有 `.env` 时从模板生成：随机的 `DSH_WORK_SESSION_SECRET`、`DSH_CREDENTIAL_MASTER_KEY`，数据库指向 `scripts/dev/compose.yaml` 管理的本机 PostgreSQL（默认 `127.0.0.1:15439`，标记为 `DSH_WORK_DEV_POSTGRES=compose`），`DSH_WORK_TEST_DATABASE_URL` 指向同一实例的 `postgres` 维护库；DSH 目标取 Runtime Lock 的正式版本（不启用开发兼容模式），与 [Runtime 指南](../release/dsh-runtime-delivery.md) 安装的版本一致。已有 `.env` 只补缺失的 Session Secret 与凭据主密钥。
+- 没有 `.env` 时从模板生成：随机的 `DSH_WORK_SESSION_SECRET`、`DSH_CREDENTIAL_MASTER_KEY`，数据库指向 `scripts/dev/compose.yaml` 管理的本机 PostgreSQL（默认 `127.0.0.1:15439`，标记为 `DSH_WORK_DEV_POSTGRES=compose`），`DSH_WORK_TEST_DATABASE_URL` 指向同一实例的 `postgres` 维护库；DSH 目标取 Runtime Lock 的正式版本，与 [Runtime 指南](../release/dsh-runtime-delivery.md) 安装的版本一致。已有 `.env` 只补缺失的 Session Secret 与凭据主密钥。
 - 只为空数据库执行迁移；已有数据的库只报告待执行的迁移数，由服务启动时执行，执行前自行备份。
 - 还没有管理员时，在交互终端里调用 `auth:bootstrap`；非交互环境只提示命令；`--no-admin` 时只提示。`--no-next` 成功时不打印启动命令与访问地址（`install.sh` 以 `--no-admin --no-next` 调用，自己启动服务并打印）。
 - 按服务端的规则找 DSH（`DSH_RUNTIME_COMMAND`，否则 `DSH_RUNTIME_HOME` / `DSH_REPOSITORY`，否则 `../deepseek-harness`），核对版本与提交是否符合 Runtime Lock。没找到、未显式配置，或配置指向 `.dsh/` 下的旧版本时，下载锁定提交到 `.dsh/<version>/`，`pnpm install --frozen-lockfile`、`pnpm run build`、核验后把绝对路径写入 `.env` 的 `DSH_RUNTIME_HOME`；显式配置的其他 checkout 版本不符时只报错，不覆盖。GitHub 不通时在 `.env` 设置 `DSH_GIT_URL` 改用镜像。`.dsh/` 不在平台数据根 `.runtime/` 下，不随业务数据备份。升级后旧版本保留在 `.dsh/` 下以便回退，脚本会列出，确认不再回退后手动删除。
@@ -47,12 +47,12 @@ pnpm test:e2e
 
 个人应用目录默认接受所有合法 `http:` / `https:` 地址（含本地 `.localhost` 与企业内网 HTTP 地址），无需额外环境开关；仅严格拒绝危险协议（如 `javascript:`、`data:`、`file:`、`ftp:`）、带账号密码（含空 `@`）、空主机名、空白/控制字符与超长地址或片段，服务端永不向应用地址发起网络请求（零 SSRF）。
 
-本地完整模式与生产部署使用两套环境文件，且允许 DSH Runtime 目标不同：
+本地完整模式与生产部署使用两套环境文件，DSH 版本都必须匹配 Runtime Lock：
 
-- 本地开发使用仓库根目录 `.env`，默认对应 [`.env.example`](../../.env.example) 中的开发兼容 Runtime，可显式设置 `DSH_RUNTIME_COMPATIBILITY=legacy-0.1.1-rc.2`。
-- 生产部署使用 `runtime.env`，从 [`deploy/runtime.env.example`](../../deploy/runtime.env.example) 复制，必须匹配生产主 Lock 的正式 Runtime，且 `DSH_RUNTIME_COMPATIBILITY` 必须保持未设置。
+- 本地开发使用仓库根目录 `.env`，从 [`.env.example`](../../.env.example) 复制。
+- 生产部署使用 `runtime.env`，从 [`deploy/runtime.env.example`](../../deploy/runtime.env.example) 复制，旧版的 `DSH_RUNTIME_COMPATIBILITY` 已移除，设置后服务与预检都会拒绝启动。
 
-不要把生产 `runtime.env` 直接复制到本地，也不要把本地 `.env` 当作生产模板。两者的 DSH 路径、版本锁、认证入口和端口约束都不同。
+不要把生产 `runtime.env` 直接复制到本地，也不要把本地 `.env` 当作生产模板。两者的 DSH 路径、认证入口和端口约束都不同。
 
 冒烟测试身份不能证明生产权限正确。
 

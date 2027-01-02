@@ -949,6 +949,45 @@ describe('DSH ACP Runtime Adapter', () => {
       await rm(root, { recursive: true, force: true })
     }
   })
+  it('marks a completed Run whose session log is missing instead of reporting zero tool calls', async () => {
+    const adapter = await createAdapter()
+    const execution = await adapter.execute(manifest('run-log-missing', 'attempt-log-missing'))
+    const events: RuntimeEvent[] = []
+    adapter.subscribe('run-log-missing', event => { events.push(event) })
+    await execution.done
+    const metadata = events.find(event => event.event_type === 'run.completed')?.safe_metadata
+    assert.equal(metadata?.['session_log_missing'], true)
+    assert.equal(metadata?.['tool_call_count'], null)
+    assert.equal(metadata?.['usage_source'], 'unavailable')
+  })
+
+  it('reads the DSH 0.4 session log format, and only the newest log of a session', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-work-session-v4-'))
+    try {
+      const line = (type: string, data: unknown) => JSON.stringify({ type, data })
+      const call = (callId: string) => line('tool/call', { turn: 1, step: 1, callId, name: 'mcp__crm__put', arguments: {} })
+      const result = (callId: string, text: string, isError: boolean, code?: string) => line('tool/result', {
+        turn: 1, step: 1, ...(code ? { error: { name: 'Error', code } } : {}),
+        message: { role: 'tool', toolCallId: callId, isError, content: [{ type: 'text', text }] },
+      })
+      const end = line('turn/end', { turn: 1, reason: { kind: 'completed' } })
+      await writeFile(join(root, 'session.jsonl'), [call('old'), result('old', '{}', false), end, ''].join('\n'))
+      await writeFile(join(root, 'session.v4.jsonl'), [
+        call('ok'), result('ok', '{}', false),
+        call('denied'), result('denied', 'Error: business failure', true, 'MCP_TOOL_ERROR'),
+        call('hang'), result('hang', 'Error: MCP tool "hang" failed: REQUEST_TIMEOUT: Request timed out', true, 'MCP_TIMEOUT'),
+        call('skipped'), result('skipped', 'Error: tool call aborted before dispatch', true, 'ABORTED_BEFORE_DISPATCH'),
+        end, '',
+      ].join('\n'))
+      const evidence = await readSessionEvidence(root, ['crm'])
+      assert.deepEqual(Object.fromEntries(evidence!.mcpInvocations.map(item => [item.callId, item.result])), {
+        ok: 'success', denied: 'failed', hang: 'unknown', skipped: 'failed',
+      })
+      assert.equal(evidence!.toolResultCount, 4)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
   it('rejects unverified model requirements before creating files or starting a Worker', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-work-model-admission-'))
     const adapter = new DshAcpRuntimeAdapter({
@@ -1473,7 +1512,6 @@ describe('DSH ACP Runtime Adapter', () => {
 
     assert.equal(configuration.cwd, '/opt/dsh-runtime')
     assert.equal(configuration.env?.['DEEPSEEK_API_KEY'], undefined)
-    assert.equal(configuration.env?.['DSH_ACP_BASE_CONFIG'], undefined)
     assert.deepEqual(configuration.args, [
       '--import',
       'tsx/esm',
@@ -1483,27 +1521,6 @@ describe('DSH ACP Runtime Adapter', () => {
       '--patch',
       '/opt/dsh-work/server/config/dsh/acp-managed-credentials.cordis.yml',
     ])
-  })
-
-  it('uses the legacy ACP example only for the explicit compatibility adapter', () => {
-    const configuration = createManagedDshAcpProcessConfiguration({
-      runtimeHome: '/opt/dsh-runtime',
-      projectRoot: '/opt/dsh-work',
-      adapter: 'legacy-acp-demo',
-      acpBaseConfig: '/opt/dsh-runtime/examples/acp-agent/cordis.yml',
-    })
-
-    assert.deepEqual(configuration.args, [
-      '--import',
-      'tsx',
-      'packages/examples/acp-demo/src/bin.ts',
-      '--config',
-      '/opt/dsh-work/server/config/dsh/acp-managed-credentials.legacy.cordis.yml',
-    ])
-    assert.equal(
-      configuration.env?.['DSH_ACP_BASE_CONFIG'],
-      '/opt/dsh-runtime/examples/acp-agent/cordis.yml',
-    )
   })
 
   it('accepts a managed command without requiring a sibling source checkout', () => {
@@ -1535,8 +1552,6 @@ describe('DSH ACP Runtime Adapter', () => {
     assert.equal(installation.version, '0.1.2-rc.1')
     assert.equal(installation.commit, fixture.commit)
     assert.equal(installation.launchMode, 'managed-distribution')
-    assert.equal(installation.adapter, 'official-acp-profile')
-    assert.equal(installation.compatibilityMode, null)
     assert.deepEqual(installation.process.args.slice(0, 4), ['--version', '--profile', 'acp', '--patch'])
     assert.equal(installation.process.args[4], join(dataRoot, 'dsh-config/acp-managed-credentials.cordis.yml'))
     assert.equal(installation.process.env?.['DSH_WORK_DSH_SESSIONS_ROOT'], sessionsRoot)
@@ -1561,8 +1576,6 @@ describe('DSH ACP Runtime Adapter', () => {
     assert.equal(installation.version, '0.1.2-rc.1')
     assert.equal(installation.commit, fixture.commit)
     assert.equal(installation.launchMode, 'source-checkout')
-    assert.equal(installation.adapter, 'official-acp-profile')
-    assert.equal(installation.compatibilityMode, null)
     assert.deepEqual(installation.process.args.slice(0, 6), [
       '--import',
       'tsx/esm',
@@ -1572,76 +1585,17 @@ describe('DSH ACP Runtime Adapter', () => {
       '--patch',
     ])
     assert.equal(installation.process.args[6], join(dataRoot, 'dsh-config/acp-managed-credentials.cordis.yml'))
-    assert.equal(installation.process.env?.['DSH_ACP_BASE_CONFIG'], undefined)
   })
 
-  it('resolves the exact legacy source checkout only through the development compatibility mode', async () => {
-    const fixture = await createLegacySourceCheckoutFixture()
-    const dataRoot = join(fixture.projectRoot, 'persistent-data')
-    const installation = await resolveDshRuntimeInstallation({
-      projectRoot: fixture.projectRoot,
-      env: {
-        NODE_ENV: 'development',
-        DSH_RUNTIME_HOME: fixture.runtimeHome,
-        DSH_RUNTIME_COMPATIBILITY: 'legacy-0.1.1-rc.2',
-        DSH_EXPECTED_VERSION: '0.1.1-rc.2',
-        DSH_EXPECTED_COMMIT: fixture.commit,
-        DSH_WORK_DATA_ROOT: dataRoot,
-      },
-    })
-
-    assert.equal(installation.version, '0.1.1-rc.2')
-    assert.equal(installation.commit, fixture.commit)
-    assert.equal(installation.adapter, 'legacy-acp-demo')
-    assert.equal(installation.compatibilityMode, 'legacy-0.1.1-rc.2')
-    assert.deepEqual(installation.process.args, [
-      '--import',
-      'tsx',
-      'packages/examples/acp-demo/src/bin.ts',
-      '--config',
-      join(dataRoot, 'dsh-config/acp-managed-credentials.legacy.cordis.yml'),
-    ])
-    assert.equal(
-      installation.process.env?.['DSH_ACP_BASE_CONFIG'],
-      join(fixture.runtimeHome, 'examples/acp-agent/cordis.yml'),
-    )
-    const generatedOverlay = await readFile(
-      join(dataRoot, 'dsh-config/acp-managed-credentials.legacy.cordis.yml'),
-      'utf8',
-    )
-    assert.doesNotMatch(generatedOverlay, /__DSH_(?:ACP_BASE_CONFIG|WORK_TOOL_POLICY_MODULE)__/)
-    assert.match(generatedOverlay, new RegExp(escapeRegExp(join(fixture.runtimeHome, 'examples/acp-agent/cordis.yml'))))
-  })
-
-  it('does not select the legacy Runtime implicitly', async () => {
-    const fixture = await createLegacySourceCheckoutFixture()
-    await assert.rejects(resolveDshRuntimeInstallation({
-      projectRoot: fixture.projectRoot,
-      env: { DSH_RUNTIME_HOME: fixture.runtimeHome },
-    }), /version mismatch/)
-  })
-
-  it('rejects the legacy compatibility mode in production', async () => {
-    const fixture = await createLegacySourceCheckoutFixture()
-    await assert.rejects(resolveDshRuntimeInstallation({
-      projectRoot: fixture.projectRoot,
-      env: {
-        NODE_ENV: 'production',
-        DSH_RUNTIME_HOME: fixture.runtimeHome,
-        DSH_RUNTIME_COMPATIBILITY: 'legacy-0.1.1-rc.2',
-      },
-    }), /development-only and forbidden in production/)
-  })
-
-  it('rejects an unknown compatibility mode', async () => {
+  it('rejects the removed compatibility mode instead of ignoring it', async () => {
     const fixture = await createSourceCheckoutFixture()
     await assert.rejects(resolveDshRuntimeInstallation({
       projectRoot: fixture.projectRoot,
       env: {
         DSH_RUNTIME_HOME: fixture.runtimeHome,
-        DSH_RUNTIME_COMPATIBILITY: 'legacy-any-version',
+        DSH_RUNTIME_COMPATIBILITY: 'legacy-0.1.1-rc.2',
       },
-    }), /Unsupported DSH_RUNTIME_COMPATIBILITY mode/)
+    }), /DSH_RUNTIME_COMPATIBILITY has been removed/)
   })
 
   it('fails closed when the managed DSH version differs from the runtime lock', async () => {
@@ -1665,7 +1619,7 @@ describe('DSH ACP Runtime Adapter', () => {
         DSH_EXPECTED_VERSION: '0.1.2-rc.2',
         DSH_EXPECTED_COMMIT: fixture.commit,
       },
-    }), /DSH_EXPECTED_VERSION must match selected runtime/)
+    }), /DSH_EXPECTED_VERSION must match the runtime lock/)
   })
 
   it('negotiates ACP and creates a disposable Session before serving traffic', async () => {
@@ -1675,8 +1629,6 @@ describe('DSH ACP Runtime Adapter', () => {
       commit: '0'.repeat(40),
       protocolVersion: 1,
       launchMode: 'managed-distribution',
-      adapter: 'official-acp-profile',
-      compatibilityMode: null,
       process: {
         command: process.execPath,
         args: ['--experimental-strip-types', mockWorker],
@@ -2445,7 +2397,7 @@ describe('DSH ACP Runtime Adapter', () => {
     assert.equal(result.status, 'completed', result.errorMessage ?? undefined)
   })
 
-  it('uses the trusted policy log when DSH 0.1.1-rc.2 sends only a tool call id for durable approval', async () => {
+  it('uses the trusted policy log when DSH sends only a tool call id for durable approval', async () => {
     let capturedContext: DurablePermissionContext | undefined
     const adapter = await createAdapter(500, undefined, undefined, {
       permissionDecision: async (_request, _manifest, context) => {
@@ -2965,61 +2917,20 @@ async function createSourceCheckoutFixture() {
   return { projectRoot, runtimeHome, commit }
 }
 
-async function createLegacySourceCheckoutFixture() {
-  const root = await mkdtemp(join(tmpdir(), 'dsh-work-legacy-source-runtime-test-'))
-  const projectRoot = join(root, 'dsh-work')
-  const runtimeHome = join(root, 'deepseek-harness')
-  await mkdir(join(runtimeHome, 'packages/examples/acp-demo/src'), { recursive: true })
-  await mkdir(join(runtimeHome, 'examples/acp-agent'), { recursive: true })
-  await writeFile(join(runtimeHome, 'package.json'), JSON.stringify({ version: '0.1.1-rc.2' }))
-  await writeFile(join(runtimeHome, 'packages/examples/acp-demo/src/bin.ts'), '// legacy source launcher fixture\n')
-  await writeFile(join(runtimeHome, 'examples/acp-agent/cordis.yml'), '[]\n')
-  execFileSync('git', ['init', '--quiet'], { cwd: runtimeHome })
-  execFileSync('git', ['add', '.'], { cwd: runtimeHome })
-  execFileSync('git', [
-    '-c', 'commit.gpgSign=false',
-    '-c', 'user.name=dsh-work-test',
-    '-c', 'user.email=dsh-work-test@example.invalid',
-    'commit', '--quiet', '-m', 'legacy runtime fixture',
-  ], { cwd: runtimeHome })
-  const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: runtimeHome, encoding: 'utf8' }).trim()
-  await writeRuntimeProjectConfiguration(
-    projectRoot,
-    '76fda729799fe9b3848dbe2c211d4b231032b81e',
-    commit,
-  )
-  return { projectRoot, runtimeHome, commit }
-}
-
 async function writeRuntimeProjectConfiguration(
   projectRoot: string,
   commit: string,
-  legacyCommit = 'b150a551b8d465e31e418e1b2eaf5e79bbb7d28e',
 ) {
   const configDirectory = join(projectRoot, 'server/config/dsh')
   await mkdir(configDirectory, { recursive: true })
   await writeFile(join(configDirectory, 'runtime-lock.json'), JSON.stringify({
     version: '0.1.2-rc.1', commit, protocolVersion: 1, adapter: 'official-acp-profile',
-    compatibility: {
-      'legacy-0.1.1-rc.2': {
-        version: '0.1.1-rc.2', commit: legacyCommit, protocolVersion: 1,
-        adapter: 'legacy-acp-demo', scope: 'development',
-      },
-    },
   }))
   await writeFile(
     join(configDirectory, 'acp-managed-credentials.cordis.yml'),
     '- insert:\n    - id: policy\n      name: __DSH_WORK_TOOL_POLICY_MODULE__\n',
   )
-  await writeFile(
-    join(configDirectory, 'acp-managed-credentials.legacy.cordis.yml'),
-    '- id: base\n  name: cordis:include\n  config:\n    path: __DSH_ACP_BASE_CONFIG__\n    patches:\n      - insert:\n          - id: policy\n            name: __DSH_WORK_TOOL_POLICY_MODULE__\n',
-  )
   await writeFile(join(configDirectory, 'dsh-work-tool-policy.js'), 'export function apply() {}\n')
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 function manifest(runId: string, attemptId: string, message = 'summarize inventory'): RuntimeManifest {

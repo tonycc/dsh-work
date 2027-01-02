@@ -10,7 +10,7 @@ import {
   type AcpProcessConfiguration,
   type AcpSessionUpdate,
 } from './acp-json-rpc-client.ts'
-import { createPlatformToolBridge, type PlatformToolOperationLifecycle } from './platform-tool-bridge.ts'
+import { createPlatformToolBridge, type PlatformToolOperationLifecycle, type ToolAuthorizationScope } from './platform-tool-bridge.ts'
 import { verifyWorkspaceArtifacts } from './artifact-verifier.ts'
 import { createRemoteSubprocessGateway, type ContainerCommandAudit } from './remote-subprocess-gateway.ts'
 import { assertRealWorkspaceDirectory } from '../../infrastructure/storage/workspace-directory.ts'
@@ -19,6 +19,8 @@ import type { ExecutionTool } from './execution-toolchain.ts'
 import { formatBytes, WORKSPACE_LIMITS } from './workspace-usage.ts'
 import { ATTEMPT_IMAGES_DIRECTORY, retireAttemptWorkspace, sweepAttemptWorkspaces } from './attempt-workspace-retention.ts'
 import { collectDiagnosticMatches, type DiagnosticRuleMatch } from './dsh-diagnostic-rules.ts'
+import { selectSessionLog } from './dsh-session-logs.ts'
+import { isMcpCallUnanswered } from './mcp-call-outcome.ts'
 import {
   MAX_TOOL_CALL_EVENTS,
   liveToolCallSummary,
@@ -85,6 +87,11 @@ const DEFAULT_MCP_STARTUP_REPORT_GRACE_MS = 5_000
 export const DEFAULT_TERMINAL_RECORD_RETENTION_MS = 60_000
 /** Within the policy's 6 s authorization probe; cleanup normally takes 0.1–0.4 s (plan 3.7). */
 const EXECUTION_CONTAINER_IDLE_WAIT_MS = 3_000
+/**
+ * 独占工具等待搜索结束并清扫的上限：DSH 在 30 秒时放弃搜索，平台随后还要终止进程并清扫，各最多约 10 秒。
+ * 工具策略 `authorizeCurrentExecution` 的请求超时必须大于两个等待之和。
+ */
+const EXECUTION_CONTAINER_SEARCH_WAIT_MS = 25_000
 /** End-of-Attempt or checkpoint reads have no probe deadline; a killed command plus a sweep fit well within this. */
 const EXECUTION_CONTAINER_SETTLE_WAIT_MS = 30_000
 /** DSH 失败可能来自模型调用的通用错误码：只有这些才按网关记录改判（模型路由方案 4.7）。 */
@@ -297,7 +304,7 @@ export interface DshAcpRuntimeAdapterConfiguration {
   remoteExecution?: {
     exec(attemptId: string, workspace: string, command: ContainerCommand, signal: AbortSignal): Promise<ContainerCommandResult>
     /** 静止保证（方案 3.7）：命令及其后的静止确认都结束前为 busy；静止无法恢复时为 failed。 */
-    waitUntilIdle(attemptId: string, timeoutMs: number): Promise<'idle' | 'busy' | 'failed'>
+    waitUntilIdle(attemptId: string, timeoutMs: number, options?: { ignoreSearches?: boolean }): Promise<'idle' | 'busy' | 'failed'>
     release(attemptId: string): Promise<void>
     /** 不能再执行命令的原因：静止无法恢复，或工作区远超上限（方案 4.7）。 */
     failureReason?(attemptId: string): 'quiescence' | 'workspace_limit' | undefined
@@ -870,9 +877,10 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
       const remoteExecution = this.configuration.remoteExecution
       // Container mode: every tool's authorization probe first waits until the Attempt
       // container is quiescent, so the host never touches the workspace while container code runs.
+      // Read-only calls do not wait for running searches; commands queue inside the container instead.
       const authorizeTool = remoteExecution
-        ? async () => {
-          await this.awaitExecutionContainerIdle(record, remoteExecution)
+        ? async (scope?: ToolAuthorizationScope) => {
+          await this.awaitExecutionContainerIdle(record, remoteExecution, scope?.ignoreSearches === true)
           await this.verifyExecutionAuthorization(record)
         }
         : this.configuration.authorizeExecution ? () => this.verifyExecutionAuthorization(record) : undefined
@@ -1052,6 +1060,10 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
         join(record.snapshot.attemptDirectory, 'sessions'),
         record.manifest.mcp_connections?.map(connection => connection.server_name) ?? [],
       )
+      // 找不到会话日志不等于没有用量和工具调用：DSH 升级改了日志位置或文件名时只有这里能看出来。
+      const sessionLogMissing = evidence === undefined
+        && (await findSessionLogs(join(record.snapshot.attemptDirectory, 'sessions'))).length === 0
+      if (sessionLogMissing) console.warn(`dsh session log missing: ${record.manifest.attempt_id}`)
       await this.recordMcpInvocations(record, evidence)
       await this.verifyExecutionAuthorization(record)
       if (record.terminal) return
@@ -1070,8 +1082,8 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
         first_output_ms: record.firstOutputMs === undefined ? null : Math.round(record.firstOutputMs),
         input_tokens: evidence?.inputTokens ?? null,
         output_tokens: evidence?.outputTokens ?? null,
-        tool_call_count: evidence?.toolCallCount ?? 0,
-        tool_result_count: evidence?.toolResultCount ?? 0,
+        tool_call_count: sessionLogMissing ? null : evidence?.toolCallCount ?? 0,
+        tool_result_count: sessionLogMissing ? null : evidence?.toolResultCount ?? 0,
         tool_failed_count: toolCalls.failed,
         ...(toolCalls.omitted > 0 ? { tool_calls_omitted: toolCalls.omitted } : {}),
         artifact_count: artifacts.length,
@@ -1080,6 +1092,7 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
         worker_rss_kb: workerResources?.rssKb ?? null,
         worker_cpu_ms: workerResources?.cpuMs ?? null,
         usage_source: evidence ? 'dsh-session-log' : 'unavailable',
+        ...(sessionLogMissing ? { session_log_missing: true } : {}),
         token_usage_source: evidence?.inputTokens !== null && evidence?.inputTokens !== undefined
           && evidence.outputTokens !== null && evidence.outputTokens !== undefined
           ? 'dsh-session-log'
@@ -1451,8 +1464,11 @@ export class DshAcpRuntimeAdapter implements AgentRuntimePort {
   private async awaitExecutionContainerIdle(
     record: ExecutionRecord,
     remoteExecution: NonNullable<DshAcpRuntimeAdapterConfiguration['remoteExecution']>,
+    ignoreSearches: boolean,
   ): Promise<void> {
-    const state = await remoteExecution.waitUntilIdle(record.manifest.attempt_id, EXECUTION_CONTAINER_IDLE_WAIT_MS)
+    const attemptId = record.manifest.attempt_id
+    let state = await remoteExecution.waitUntilIdle(attemptId, EXECUTION_CONTAINER_IDLE_WAIT_MS, { ignoreSearches: true })
+    if (!ignoreSearches && state === 'idle') state = await remoteExecution.waitUntilIdle(attemptId, EXECUTION_CONTAINER_SEARCH_WAIT_MS)
     if (state === 'idle') return
     if (state === 'failed') {
       if (!record.terminal) {
@@ -2219,21 +2235,25 @@ function isAbortedTurnEnd(value: unknown): boolean {
   return isRecord(value) && isRecord(value['reason']) && value['reason']['kind'] === 'aborted'
 }
 
-/** MCP SDK 的 RequestTimeout：请求已发出但响应没有回来，超时和取消都走这个错误。 */
-const MCP_NO_RESPONSE_ERROR = /MCP error -32001\b/
-
 /** 实时步骤与审计同一口径：中断或没等到响应的 MCP 调用，不能显示为“调用失败”。未派发的调用确定没有执行。 */
 export function isUnconfirmedMcpFailure(toolName: string, content: unknown, interrupted: boolean): boolean {
   if (!toolName.startsWith('mcp__')) return false
-  const text = JSON.stringify(content ?? '')
+  const text = toolUpdateText(content)
   if (text.includes('aborted before dispatch')) return false
-  return interrupted || MCP_NO_RESPONSE_ERROR.test(text)
+  return interrupted || isMcpCallUnanswered(text)
 }
 
-function toolResultOutcome(result: { failed: boolean; notDispatched: boolean; text: string }): 'success' | 'failed' | 'unknown' {
+/** ACP 工具更新的文字：`[{ type: 'content', content: { type: 'text', text } }]`。 */
+function toolUpdateText(content: unknown): string {
+  if (!Array.isArray(content)) return ''
+  return content.flatMap(item => isRecord(item) && isRecord(item['content']) && typeof item['content']['text'] === 'string'
+    ? [item['content']['text']] : []).join('\n')
+}
+
+function toolResultOutcome(result: ToolResultEvidence): 'success' | 'failed' | 'unknown' {
   if (!result.failed) return 'success'
   if (result.notDispatched) return 'failed'
-  return MCP_NO_RESPONSE_ERROR.test(result.text) ? 'unknown' : 'failed'
+  return isMcpCallUnanswered(result.text, result.errorCode) ? 'unknown' : 'failed'
 }
 
 function markInterruptedCalls(
@@ -2249,15 +2269,28 @@ function toolResultText(block: Record<string, unknown>): string {
   return block['content'].flatMap(item => isRecord(item) && typeof item['text'] === 'string' ? [item['text']] : []).join('\n')
 }
 
-function readToolResult(value: unknown): { callId: string; failed: boolean; notDispatched: boolean; text: string } | undefined {
+interface ToolResultEvidence {
+  callId: string
+  failed: boolean
+  notDispatched: boolean
+  text: string
+  errorCode?: string
+}
+
+function readToolResult(value: unknown): ToolResultEvidence | undefined {
   if (!isRecord(value)) return undefined
-  const notDispatched = isRecord(value['error']) && value['error']['code'] === 'ABORTED_BEFORE_DISPATCH'
-  if (typeof value['callId'] === 'string') return { callId: value['callId'], failed: value['isError'] === true, notDispatched, text: '' }
+  const code = isRecord(value['error']) ? value['error']['code'] : undefined
+  const common = { notDispatched: code === 'ABORTED_BEFORE_DISPATCH', ...(typeof code === 'string' ? { errorCode: code } : {}) }
+  if (typeof value['callId'] === 'string') return { callId: value['callId'], failed: value['isError'] === true, text: '', ...common }
   const message = isRecord(value['message']) ? value['message'] : undefined
+  // DSH 0.4（日志 v4）：调用标识与结果直接在 message 上，不再包一层 tool-result。
+  if (message && typeof message['toolCallId'] === 'string') {
+    return { callId: message['toolCallId'], failed: message['isError'] === true, text: toolResultText(message), ...common }
+  }
   const content = Array.isArray(message?.['content']) ? message['content'] : []
   for (const block of content) {
     if (isRecord(block) && block['type'] === 'tool-result' && typeof block['toolCallId'] === 'string') {
-      return { callId: block['toolCallId'], failed: block['isError'] === true, notDispatched, text: toolResultText(block) }
+      return { callId: block['toolCallId'], failed: block['isError'] === true, text: toolResultText(block), ...common }
     }
   }
   return undefined
@@ -2473,8 +2506,9 @@ async function findSessionLogs(directory: string): Promise<string[]> {
   for (const entry of entries) {
     const path = join(directory, entry.name)
     if (entry.isDirectory()) paths.push(...await findSessionLogs(path))
-    else if (entry.isFile() && entry.name === 'session.jsonl') paths.push(path)
   }
+  const log = selectSessionLog(entries.filter(entry => entry.isFile()).map(entry => entry.name))
+  if (log) paths.push(join(directory, log))
   return paths
 }
 

@@ -96,6 +96,12 @@ export const builtinTools: readonly BuiltinTool[] = [
   { name: 'app_shortcut_remove', label: '移除个人应用入口', source: 'platform', effect: 'write', risk: 'low', assembly: 'personal-conversation', constraints: [appDeveloperOnly, '仅个人对话，只移除发起员工本人的应用目录入口'] },
 ]
 
+/**
+ * DSH 可以与其他工具并行执行的内置工具（执行隔离方案 3.7、4.1，DSH 0.4 升级适配方案 4.5）：都不写工作区。
+ * glob、grep 在执行容器内运行 ripgrep，由执行容器协调搜索、清扫与其他命令；其余不启动容器命令。
+ */
+export const PARALLEL_READ_TOOLS: ReadonlySet<string> = new Set(['read', 'read_image', 'glob', 'grep', 'web_search', 'web_fetch'])
+
 /** 只在员工发起的对话中由平台装配，Skill 不能声明。 */
 const conversationAssemblies: ReadonlySet<BuiltinTool['assembly']> = new Set(['personal-conversation', 'employee-conversation'])
 
