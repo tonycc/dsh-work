@@ -160,6 +160,7 @@ test('AE-05 event replay is idempotent and historical results stay with the orig
     eventType: 'inventory.changed', source: 'test', eventId: '1',
   })
   assert.equal(first.admissionStatus, 'accepted')
+  await waitForStart(first.runId!)
   assert.deepEqual(first.triggerEvidence, {
     actorUserId: 'U00008', eventType: 'inventory.changed', source: 'test', eventId: '1',
   })
