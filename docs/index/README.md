@@ -27,7 +27,7 @@
 | 已实现（GR1～GR9，迁移 0189）：全局规则，所有 AI 同事共同遵守的企业规则 | [全局规则方案](../design/global-rules-plan.md) |
 | 独立账号登录 | [独立登录](../release/local-authentication.md) |
 | 安装、验证与升级执行内核 | [DSH Runtime](../release/dsh-runtime-delivery.md) |
-| 待确认（DU1～DU10），未实施：执行内核从 DSH 0.1.2-rc.1 升级到 0.4.0-rc.2 | [DSH 0.4 升级适配方案](../design/dsh-0-4-upgrade-plan.md) |
+| 方案已确认（DU1～DU10），未实施：执行内核从 DSH 0.1.2-rc.1 升级到 0.4.0-rc.2 | [DSH 0.4 升级适配方案](../design/dsh-0-4-upgrade-plan.md) |
 | 发布、首次安装、升级、备份、恢复及地址变更 | [Mac mini 部署手册](../release/mac-mini-deployment-runbook.md) |
 
 浏览器验收目录见 [e2e/TEST-CATALOG.md](../../e2e/TEST-CATALOG.md)。某次跑测结果放 PR、发布说明或仓库外证据，不进工作树。
