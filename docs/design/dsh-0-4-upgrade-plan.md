@@ -1,6 +1,6 @@
 # DSH 0.4 升级适配方案
 
-**状态：** 待确认（第 3 节 DU1～DU8）；未实施，运行锁仍为 `0.1.2-rc.1`。<br>
+**状态：** 待确认（第 3 节 DU1～DU10）；未实施，运行锁仍为 `0.1.2-rc.1`。<br>
 **更新日期：** 2027-01-02 首版<br>
 **依据：** DSH `0.1.2-rc.1`（`76fda729`）与 `0.4.0-rc.2`（`29eacede0b60be1d4943f53ab40854d55a207ffd`）的源码对照。**没有安装或运行新版**，标“待实测”的结论须在 DU-S0 核实。<br>
 **关联：** [DSH Runtime 交付基线](../release/dsh-runtime-delivery.md)、[Runtime 执行优化方案](runtime-execution-optimization-plan.md)、[架构总览第 9 节](../development/overview.md#9-身份安全与数据边界)。
@@ -28,7 +28,12 @@
 | 未指定搜索提供方时，名称不是 `deepseek-official`、`deepseek-account` 的路由改用 `deepseek-search-api`；平台路由名为 `dshw-*` | `DSH_HOME` 中有 DeepSeek Key 时，查询词连同员工最近一次提问直接发往 DeepSeek，绕过模型网关、数据防护与计量；没有 Key 时搜索失败 |
 | `system-prompt` 的 `persona` 改为 `personaPrefix`、`personaSuffix`，未知键不报错 | Agent 说明、全局规则与平台安全规则整段丢失 |
 | `dsh-settings-file` 已删除；补丁行的包名与目标不一致时跳过，只有警告。新的 `settings` 首次启动把 `$DSH_HOME/settings.yaml` 改名为 `.imported` 并写入共享 profile | 每 Attempt 的设置隔离不再生效；共享目录被改写，退回旧版时读不到原设置 |
-| 会话日志格式 v0 → v4，文件名 `session.jsonl` → `session.v4.jsonl`；`tool/result` 的 `toolCallId`、`isError` 从 `message.content[0]` 移到 `message` | 用量、工具与 MCP 调用证据、审批恢复检查点读不到 |
+| `web-fetch-http` 不再校验解析后的地址，可访问本机、内网与云元数据地址；平台的 `web-fetch-check.ts` 只拦 IP 字面量，域名一直依赖 DSH 校验 | 员工消息或搜索结果中的域名（含 `localhost`）只要解析到内网，`web_fetch` 就能读到内部服务 |
+| base 默认停用 `fs-observation-policy` | `write`、`edit` 不再要求先读，也不检查文件是否已被改动，可能覆盖较新的内容 |
+| `web_search`、`web_fetch` 按 Agent 判断就绪后才可见，且不触发 `tools/change` | 裁剪先执行时看不到它们，未授权的工具仍会展示给模型（调用仍被拒绝）；目录探测误报缺失 |
+| MCP 失败文字改为 `MCP tool "…" failed: …`，不再含 `MCP error -32001` | 超时、断线等“结果未知”的调用被记为“失败”，员工或模型可能重复执行写操作 |
+| `llm-pi-ai` 默认上下文窗口由 262,144 改为 1,000,000 | 平台只为 DeepSeek 官方路由写容量，其他路由压缩过晚，长对话超出模型上限 |
+| 会话日志格式 v0 → v4，文件名 `session.jsonl` → `session.v4.jsonl`；`tool/result` 的 `toolCallId`、`isError` 从 `message.content[0]` 移到 `message` | 用量、工具与 MCP 调用证据、审批恢复检查点读不到；`scripts/runtime/probe.ts` 的探针同样失败 |
 
 ### 2.2 明确失败
 
@@ -61,13 +66,16 @@
 | DU6 | `glob`、`grep` 可并行 | 接受，加入 `PARALLEL_ALLOWED`：两者只运行只读的 `rg`，不会与 `bash`、写入同时运行 | 无配置可改回独占，只能改写 DSH 的工具定义 |
 | DU7 | `str_replace_editor` | 在平台补丁中重新挂载，行为不变 | 下线该工具：已发布 Agent 的工具清单随之变化 |
 | DU8 | Node | 开发、CI、发布与生产统一到 24.x（≥ 24.22.3） | 允许 26.13.1+：预检同样放行，但不作为基线 |
+| DU9 | `web_fetch` 的内网防护 | 平台插件注册自己的取页提供方：解析域名后只接受公网地址，并把连接固定到已校验的地址，每次重定向重新校验 | 就绪前停用 `web_fetch`；只在调用前解析一次域名不可取，连接时会再次解析，可被绕过 |
+| DU10 | 先读后写检查 | 重新启用 `fs-observation-policy`，保持现有行为 | 接受新默认：少一次读取，但失去防覆盖保护 |
 
 ## 4. 改动
 
 ### 4.1 部署补丁（`acp-managed-credentials.cordis.yml`）
 
 - `system-prompt`：`persona` 改为 `personaPrefix`，取值不变。
-- `web`：补丁会替换整段 `config`，须同时写 `searchProvider: deepseek-official` 与 `fetchProvider: http`。
+- `web`：补丁会替换整段 `config`，须同时写 `searchProvider: deepseek-official` 与 `fetchProvider: dsh-work-public-http`（DU9，见 4.3），并停用 `web-fetch-http`。
+- `fs-observation-policy` 写 `disabled: false`。
 - 停用 `web-deepseek-api`、`settings`、`config-editor`、`plugin-manager`、`mcp-resources`、`agent-team`、`tool-agent-team`、`session-search-sqlite`。有依赖而不能停用的，在 DU-S0 记录原因与替代限制。
 - 插入 `@deepseek-ai/dsh-tool-str-replace-editor`。
 
@@ -77,6 +85,8 @@
 
 删除 `settings` 行。新版 `llm-pi-ai` 只读取自己那一行的配置，`--patch` 在 profile 与 `DSH_HOME` 补丁之后应用并替换整段 `config`，由此隔离共享配置。`settingsPath` 参数一并删除。
 
+DeepSeek 官方以外的路由显式写 `contextWindow: 262144`，保持现有压缩时机。不写 `maxTokens`：写出后会成为每次请求的输出上限。
+
 ### 4.3 工具策略（`dsh-work-tool-policy.js`）
 
 | 现用接口 | 改为 |
@@ -84,6 +94,10 @@
 | `agent/session-start` | `agent/created`。它在 Agent 装配完成后、处理排队输入之前依次等待监听器，裁剪能赶在首个模型请求之前；监听器抛错会使创建失败 |
 | `ctx.tools.schemas(scope)` | `ctx.tools.getAll(scope)`，只取 `name`、`description`、`parameters` |
 | `ctx.tools.executionMode()` | 对 `getAll` 得到的定义调用 `isConcurrencySafe(args)`，仅严格等于 `true` 记为 `parallel`，缺失、抛错均为 `exclusive`，与 DSH 自身判定一致 |
+
+裁剪名单取 `getAll()` 与 `getAll(scope)` 的名称并集，不依赖 `web_search`、`web_fetch` 是否已就绪；目录同样用并集生成。两者的实际可见性以首个模型请求中的工具清单为准，列入新增用例。
+
+**取页提供方**（DU9）放在独立插件中，用 `ctx.web.registerFetchProvider` 注册，只依赖 Node 内置模块，沿用旧版的地址校验、重定向、大小与超时规则。
 
 MCP 输入 Schema 摘要的算法不变。须在 DU-S0 用同一 MCP 服务比对两版摘要：不一致时已确认的工具会全部被拒，需要管理员重新确认，应停下来先定处理方式。
 
@@ -102,6 +116,8 @@ MCP 输入 Schema 摘要的算法不变。须在 DU-S0 用同一 MCP 服务比�
 2.1 节的问题都能通过现有预检，因此工具目录探测增加一项组合检查，工具策略经 `loader` 读取实际挂载结果并随目录写出：
 
 - `web` 的搜索提供方为 `deepseek-official`，`web-deepseek-api` 未启用；
+- 取页提供方为 `dsh-work-public-http`，`web-fetch-http` 未启用；
+- `fs-observation-policy` 已启用；
 - `settings`、`config-editor` 与 `plugin-manager` 未启用；
 - `system-prompt` 的 `personaPrefix` 等于传入的探测标记。
 
@@ -109,21 +125,24 @@ MCP 输入 Schema 摘要的算法不变。须在 DU-S0 用同一 MCP 服务比�
 
 ### 4.5 平台侧
 
-- **会话日志**（`dsh-acp-runtime-adapter.ts`）：识别 `session.jsonl` 与 `session.vN.jsonl`；同一目录有多个版本时只读最高版本，避免重复计数。`readToolResult` 同时支持两种结构。
+- **会话日志**（`dsh-acp-runtime-adapter.ts`）：识别 `session.jsonl` 与 `session.vN.jsonl`；同一目录有多个版本时只读最高版本，避免重复计数。`readToolResult` 同时支持两种结构。`scripts/runtime/probe.ts` 的 `findSessionLogs` 采用相同规则。
+- **MCP 结果未知：** 会话日志按错误码 `MCP_TIMEOUT`、`MCP_CONNECTION_CLOSED` 判断，实时步骤同时识别新旧文字；日志是否保留错误码待实测。
 - **日志缺失：** 运行正常结束却找不到会话日志时写入诊断，不再等同于“没有用量、没有工具调用”。
 - **调度检查**（`attempt-execution-containers.ts`）：`PARALLEL_ALLOWED` 加入 `glob`、`grep`。授权复核会等待同一 Attempt 的在途命令，须实测并行搜索不会误报“执行容器仍在清理”。
 - **执行容器叠加层：** `dsh-work-remote-subprocess.js` 补 `control: undefined`，并让 `terminalEnvironment()` 明确报不支持；`permission` 与 `bash-sandbox` 的停用写法待实测。
-- **Node 判断：** `preflight.sh`、`local-setup.mjs`、部署手册与 CI、发布工作流。
-- **版本锁：** `runtime-lock.json`、`deploy/runtime.env.example`、`.env.example`、`scripts/checks/runtime.mjs`、交付基线，并新增一条迁移更新 `runtimes.runtime_version`。迁移号在实施时取上游与下游都未占用的下一个。
+- **Node 判断：** `preflight.sh`、`install.sh`、`setup.mjs`、`local-setup.mjs` 及其测试、CI 与发布工作流、`README.md`、`development.md`、交付基线与部署手册。
+- **版本锁：** `runtime-lock.json`、`deploy/runtime.env.example`、`.env.example`、`scripts/checks/runtime.mjs` 与交付基线。不新增迁移：`runtimes.runtime_version` 由健康检查回写，管理端优先显示实时版本；新增迁移反而会使发布失败后不能自动恢复旧版。
 
 ## 5. 切片
 
 | 切片 | 内容 | 完成条件 |
 | --- | --- | --- |
-| DU-S0 | 临时目录安装并构建新版，做最小验证，不合入代码 | 第 6 节“待实测”逐项有结论；需要改变 DU1～DU8 的先停下来确认 |
-| DU-S1 | 与版本无关、旧版下即可合入：两种会话日志、日志缺失诊断、`PARALLEL_ALLOWED`、Node 基线、删除 `legacy` 模式 | 旧版受控 DSH 套件仍通过 |
-| DU-S2 | 切换：补丁、工具策略、委派、组合自检、版本锁与迁移，同一个 PR | 第 7 节全部通过 |
+| DU-S0 | 临时目录安装并构建新版，做最小验证，不合入代码 | 第 6 节“待实测”逐项有结论；需要改变 DU1～DU10 的先停下来确认 |
+| DU-S1 | 与版本无关、旧版下即可合入：两种会话日志（含探针）、MCP 新旧失败文字、日志缺失诊断、`PARALLEL_ALLOWED`、非官方路由的上下文窗口、CI 与发布工作流的 Node 版本、删除 `legacy` 模式 | 旧版受控 DSH 套件仍通过 |
+| DU-S2 | 切换：补丁、工具策略、取页提供方、委派、组合自检、版本锁与 Node 预检，同一个 PR | 第 7 节全部通过 |
 | DU-S3 | 更新交付基线与部署手册，同步下游并升级生产 | 维护窗口内完成预检与真实任务 |
+
+Node 预检不在 DU-S1 收紧：生产的 Node 到 DU-S3 才升级，提前收紧会挡住期间的所有发版。
 
 DU-S2 不拆开合并：只换锁或只换插件，主分支都无法运行。
 
@@ -139,7 +158,9 @@ DU-S2 不拆开合并：只换锁或只换插件，主分支都无法运行。
 6. `read`、`write`、`edit`、`bash` 的结果文字与错误码变化，是否影响平台的步骤显示与错误归类；
 7. 系统提示词、工具说明变化带来的 Token 与首次响应差异；
 8. 模型重试、供应商中途停住与 401、429、5xx 的错误归类；
-9. 多个 Attempt 并发时，共享 `DSH_HOME` 是否有写入冲突。
+9. 多个 Attempt 并发时，共享 `DSH_HOME` 是否有写入冲突；
+10. 会话日志中 MCP 失败结果是否保留错误码；
+11. 首个模型请求中的工具清单不含未授权的 `web_search`、`web_fetch`。
 
 ## 7. 验证
 
@@ -161,6 +182,10 @@ DU-S2 不拆开合并：只换锁或只换插件，主分支都无法运行。
 
 - `DSH_HOME` 放入假的 DeepSeek Key，把 DSH 进程的外发流量引到记录代理：联网搜索只到网关，没有其他外发请求；
 - 网关收到的系统提示词包含 Agent 说明、全局规则与平台安全规则；
+- `web_fetch` 拒绝 `localhost`、解析到内网的域名，以及重定向到内网的公网网址；
+- 未授权的 `web_search`、`web_fetch` 不出现在首个模型请求中；
+- 未读取或读取后已被改动的文件，`write`、`edit` 被拒绝；
+- MCP 超时与连接中断记为“结果未知”；
 - 组合自检逐项被破坏时，平台拒绝运行；
 - 子 Agent 的人设、禁用工具、不可再委派、取消与创建失败；
 - v0 与 v4 会话日志各一份真实样本，用量、MCP 证据与审批检查点一致。
@@ -171,11 +196,17 @@ DU-S2 不拆开合并：只换锁或只换插件，主分支都无法运行。
 
 **上线：**
 
-1. 在生产主机安装符合 DU8 的 Node，新建独立的 DSH 目录与 `DSH_HOME`，完成构建；旧目录都不动；
-2. 排空执行中的 Attempt，备份数据库与 `runtime.env`；
-3. 更新 `DSH_RUNTIME_HOME`、`DSH_HOME`、`DSH_EXPECTED_VERSION`、`DSH_EXPECTED_COMMIT` 后发布；
-4. 预检与组合自检通过后，各跑一个普通对话、联网搜索和文件成果任务。
+1. 先把其他待执行的数据库迁移单独发版，使本次发布不含迁移；
+2. 在生产主机安装符合 DU8 的 Node，新建独立的 DSH 目录与 `DSH_HOME`，完成构建；旧目录都不动；
+3. 排空执行中的 Attempt，备份数据库与 `runtime.env`；
+4. 更新 `DSH_RUNTIME_HOME`、`DSH_HOME`、`DSH_EXPECTED_VERSION`、`DSH_EXPECTED_COMMIT` 后发布；
+5. 预检与组合自检通过后，各跑一个普通对话、联网搜索和文件成果任务。
 
-发布监视器会自动部署新版本，运行锁不符时预检失败。因此第 1 步须先于下游发版完成，第 3 步在维护窗口内进行。
+发布监视器会自动部署新版本，运行锁不符时预检失败。因此第 1、2 步须先于本次下游发版完成，第 4 步在维护窗口内进行。
 
-**回滚：** 恢复旧 dsh-work 发布包、旧 `runtime.env`、旧 DSH 目录与旧 `DSH_HOME`。Node 24.22.3+ 同时满足旧版要求，不必退回。版本号迁移不改变表结构，回滚后须把 `runtimes.runtime_version` 改回。平台不跨 Attempt 恢复 DSH 会话，新旧会话日志不需要互相转换。
+**回滚**，顺序不能颠倒：
+
+1. 还原旧 `runtime.env`（旧 DSH 目录、旧 `DSH_HOME`、旧版本与 Commit）；
+2. 执行 `rollback.sh <旧版本>`。
+
+先回滚发布包会因版本与锁不符而无法启动。发布脚本失败时只会尝试重启旧发布包，不会还原 `runtime.env`，同样要先做第 1 步。Node 24.22.3+ 也满足旧版要求，不必退回。平台不跨 Attempt 恢复 DSH 会话，新旧会话日志不需要互相转换。
