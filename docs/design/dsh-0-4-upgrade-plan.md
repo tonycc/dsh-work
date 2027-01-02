@@ -41,7 +41,7 @@
 | 差异 | 不处理的后果 |
 | --- | --- |
 | `agent/session-start`、`ctx.tools.schemas()`、`ctx.tools.executionMode()` 已移除 | 工具目录不生成，启动检查失败，所有运行被拒；共享凭据的 MCP 工具校验抛错 |
-| `glob`、`grep` 改为可并行 | `assertExclusiveToolScheduling` 判定不满足静止保证，执行容器不可用；只放行仍不够，一个慢搜索会使同批搜索失败（4.5） |
+| `glob`、`grep` 改为可并行 | `assertExclusiveToolScheduling` 判定不满足静止保证，执行容器不可用；只放行仍不够，一个慢搜索会使同批的只读工具失败（4.5） |
 | `ctx.subagents.start()` 已移除，启动请求不再接受 `persona`、`toolFilter` | `delegate_task` 不可用 |
 | base 不再挂载 `str_replace_editor`（包仍随 CLI 安装） | 平台登记的该工具缺失 |
 | 引擎要求 `^24.22.3 \|\| >=26.13.1` | 现有预检放行 22.19+ 与任意 24+，CI 为 22.19.0、发布为 24.18.1，都不满足 |
@@ -80,7 +80,7 @@
 - 停用 `web-deepseek-api`、`settings`、`config-editor`、`plugin-manager`、`mcp-resources`、`agent-team`、`tool-agent-team`、`session-search-sqlite`，以及实测新增的 `tool-subagent-control`、`tool-subagent`、`tool-subagent-fork`（协作提示的来源）与 `session-projection-cache`（见下）。全部停用后 profile 能启动，委派子任务不受影响。
 - 插入 `@deepseek-ai/dsh-tool-str-replace-editor`。
 
-**会话缓存：** `session-projection-cache` 在共享的 `$DSH_HOME/storages/session_projcache/sessions/` 为每个会话留一个文件，含员工消息原文，不随 Attempt 删除。旧版已是如此，不是升级引入的；平台不使用 DSH 的会话列表，停用即可，新版实测停用后不再写入。已积累的文件是否删除由管理员决定。
+**会话缓存：** `session-projection-cache` 在共享的 `$DSH_HOME/storages/session_projcache/sessions/` 为每个会话留一个文件，含首条员工消息原文，不随 Attempt 删除。旧版实测也是如此，不是升级引入的；平台不使用 DSH 的会话列表，停用即可，新版实测停用后不再写入。已积累的文件是否删除由管理员决定。
 
 `deepseek-official` 搜索沿用现有 `web-search-deepseek` 行，地址为网关、凭据为本 Attempt 令牌。
 
@@ -121,7 +121,7 @@ MCP 输入 Schema 摘要的算法不变。实测两版摘要一致，已确认�
 - `web` 的搜索提供方为 `deepseek-official`，`web-deepseek-api` 未启用；
 - 取页提供方为 `dsh-work-public-http`，`web-fetch-http` 未启用；
 - `fs-observation-policy` 已启用；
-- `settings`、`config-editor` 与 `plugin-manager` 未启用；
+- `settings`、`config-editor`、`plugin-manager`、`session-projection-cache` 与三个 `tool-subagent*` 未启用；
 - `system-prompt` 的 `personaPrefix` 等于传入的探测标记。
 
 任一项不符或没有报告时，平台判定 DSH 不可用，不接受运行。报告不含提示词正文或凭据，目录 `formatVersion` 升为 4。
@@ -129,11 +129,24 @@ MCP 输入 Schema 摘要的算法不变。实测两版摘要一致，已确认�
 ### 4.5 平台侧
 
 - **会话日志**（`dsh-acp-runtime-adapter.ts`）：识别 `session.jsonl` 与 `session.vN.jsonl`；同一目录有多个版本时只读最高版本，避免重复计数。`readToolResult` 同时支持两种结构。`scripts/runtime/probe.ts` 的 `findSessionLogs` 采用相同规则。
-- **MCP 结果未知：** 会话日志读取 `tool/result` 的 `error.code`（实测保留），`MCP_TIMEOUT`、`MCP_CONNECTION_CLOSED` 记为未知；实时步骤没有错误码，须识别 `REQUEST_TIMEOUT`、`CONNECTION_CLOSED` 与旧版的 `MCP error -32001`。HTTP 传输中途断开时错误码是 `MCP_REQUEST_FAILED`、文字是 `TypeError: fetch failed`，该错误码也用于服务端明确拒绝，不能只凭它判断，要结合 `fetch failed` 识别。旧版把这种断开记为“失败”，改为“未知”是顺带修正。
+- **MCP 结果未知：** 会话日志按 `tool/result` 的 `error.code` 判断（实测保留），实时步骤没有错误码，按文字判断，两处口径须一致。旧版格式没有错误码和 `MCP tool "…" failed:` 前缀，只保留现有的 `MCP error -32001` 规则，下表只用于新版格式。
+
+  | 情况 | 错误码 | 文字 | 记为 |
+  | --- | --- | --- | --- |
+  | 超时 | `MCP_TIMEOUT` | `REQUEST_TIMEOUT` | 未知 |
+  | 在途时连接关闭 | `MCP_CONNECTION_CLOSED` | `CONNECTION_CLOSED`、`MCP connection closed`、`MCP transport closed`、`session expired; this call returned no result` | 未知 |
+  | HTTP 传输中断 | `MCP_REQUEST_FAILED` | 带前缀，且为 `TypeError: fetch failed` 或 `TypeError: terminated` | 未知 |
+  | 没有连上 | `MCP_REQUEST_FAILED` | 同上，但原因为 `ECONNREFUSED`、`ENOTFOUND` 等 | 失败 |
+  | 会话过期、没有执行 | `MCP_SERVER_UNAVAILABLE` | `session expired; this call was not run` | 失败 |
+  | 服务返回错误或明确拒绝 | `MCP_TOOL_ERROR` 及其余 | — | 失败 |
+
+  只有超时与响应前断开做过实测，其余来自源码。旧版把传输中断记为“失败”，新版改为“未知”是顺带修正。
 - **日志缺失：** 运行正常结束却找不到会话日志时写入诊断，不再等同于“没有用量、没有工具调用”。
-- **调度检查**（`attempt-execution-containers.ts`）：`PARALLEL_ALLOWED` 加入 `glob`、`grep`，并同时改两处，否则一个搜索超过 3 秒，同批其余搜索就会失败：
-  - 授权复核与命令启动前最多等待在途命令 3 秒。搜索之间不再互相等待；其他命令和 Attempt 收尾仍须等搜索与清扫都结束。
-  - 搜索超时或中止后的清扫会杀掉容器内其他进程。须等同批搜索都结束后只清扫一次；清扫待执行或进行中时，任何新命令（含搜索）都要等待。
+- **调度检查**（`attempt-execution-containers.ts`）：`PARALLEL_ALLOWED` 加入 `glob`、`grep`，并同时改等待与清扫。授权复核和命令启动前现在最多等在途命令 3 秒，超时即拒绝，因此一个慢搜索会使同批的搜索、`read`、`web_search` 等失败；搜索超时后的清扫还会杀掉容器内其他进程。改为：
+  - 可并行的只读工具在授权复核和启动时都不等待在途搜索；
+  - `bash`、`write`、`edit` 等独占工具与 Attempt 收尾，须等搜索和清扫都结束；
+  - 同批搜索都结束后只清扫一次；清扫待执行或进行中时，新命令（含搜索）一律等待；
+  - 等待搜索和清扫放在命令排队中，以搜索自身的 30 秒时限为界，不套用 3 秒上限。
 - **执行容器叠加层：** `dsh-work-remote-subprocess.js` 补 `control: undefined`，并让 `terminalEnvironment()` 明确报不支持；`permission` 与 `bash-sandbox` 的停用写法不变。
 - **Node 判断：** `preflight.sh`、`install.sh`、`setup.mjs`、`local-setup.mjs` 及其测试、CI 与发布工作流、`README.md`、`development.md`、交付基线与部署手册。
 - **版本锁：** `runtime-lock.json`、`deploy/runtime.env.example`、`.env.example`、`scripts/checks/runtime.mjs` 与交付基线。不新增迁移：`runtimes.runtime_version` 由健康检查回写，管理端优先显示实时版本；新增迁移反而会使发布失败后不能自动恢复旧版。
@@ -160,20 +173,20 @@ DU-S2 不拆开合并：只换锁或只换插件，主分支都无法运行。
 | 项 | 结论 |
 | --- | --- |
 | 1. 联网搜索 | 固定 `deepseek-official` 后经 `http://127.0.0.1` 网关与 Attempt 令牌完成；`DSH_HOME` 放假 DeepSeek Key 时没有其他外发。对照：不固定时，凭据更新触发重新检查后，DSH 尝试连接 `api.deepseek.com`（已拦截） |
-| 2. 停用各行 | 4.1 节各行按预期停用或启用，profile 能启动并完成任务；工具策略能经 `loader` 读到每行的状态，4.4 节的自检可行 |
+| 2. 停用各行 | 4.1 节各行按预期停用或启用，profile 能启动并完成任务；工具策略能经 `loader` 读到每行的启停状态；4.4 节所需的配置取值没有试读 |
 | 3. 委派子任务 | 子 Agent 首个请求带新人设，不含禁用工具；取消后约 0.2 秒结束，之后没有新请求 |
 | 4. MCP Schema 摘要 | 两版一致（含枚举、默认值与嵌套数组） |
-| 5. 并行搜索 | 短搜索并行正常。一个搜索卡住时，同批其余搜索全部失败；按 4.5 节试改后恢复正常，4 个搜索执行中取消也全部停止、无残留 |
-| 6. 工具结果 | `read`、`write`、`edit` 文字相同；`str_replace_editor` 的参数错误多了 `invalid arguments:` 前缀，不影响归类。未读或读后已变的文件，`write` 被拒绝。`bash` 只经执行容器套件覆盖 |
+| 5. 并行搜索 | 短搜索并行正常。一个搜索卡住时，同批其余搜索全部失败；试改等待与清扫后恢复正常，4 个搜索执行中取消也全部停止、无残留。慢搜索与 `read` 同批、`write` 等待清扫未试 |
+| 6. 工具结果 | `read`、`write`、`edit` 文字相同，只是 `read` 显示解析符号链接后的真实路径；`str_replace_editor` 的参数错误多了 `invalid arguments:` 前缀，不影响归类。未读或读后已变的文件，`write` 被拒绝。`bash` 只经执行容器套件覆盖 |
 | 7. 提示词与首个请求 | 11 个工具时，系统提示由 6,655 减为 4,594 字符，工具定义由 11,184 减为 10,010 字符。从开始执行到发出首个模型请求的中位数由约 1.9 秒增到 2.4 秒（各 10 次）。未用真实模型，没有 Token 与首字时间 |
 | 8. 错误归类 | 重试、中途停住、断线与 400、401、402、429、5xx 都符合预期 |
 | 9. 并发 | 6 个 Attempt 并发全部完成，无写入冲突；发现会话缓存问题（4.1） |
 | 10. MCP 错误码 | 会话日志保留 `error.code`；HTTP 中途断开为 `MCP_REQUEST_FAILED`（4.5） |
 | 11. 首个请求的工具 | 只授权 `read` 时清单只有 `read`；强行调用未授权的 `web_fetch` 被拒绝 |
 
-受控套件：模型网关 13 项、用量 4 项、MCP 授权 6 项、执行容器 5 项、出站白名单 3 项全部通过，其中模型网关的 1 项先改了夹具（第 7 节）。
+受控套件：模型网关 13 项、用量 4 项、MCP 授权 6 项、执行容器 5 项、出站白名单 3 项通过。模型网关的 1 项改了夹具，并放宽了“对照运行必须完成”的断言：请求确实到达陷阱地址，但假上游格式不符，对照运行本身失败（第 7 节）。
 
-读取网页 1 项**未通过**：试验用取页提供方的拒绝文字与用例期望不同（4.3）。本机代理把公网域名解析到保留地址，新提供方读取真实公网网页、重定向复核都没有验证，留给 DU-S2。
+读取网页 1 项**未通过**：试验用取页提供方的拒绝文字与用例期望不同（4.3）。本机代理把公网域名解析到保留地址，新提供方读取真实公网网页、重定向复核都没有验证；该用例停在第一组断言，后面对搜索文字中的网址和含个人信息网址的拒绝也没有执行到。都留给 DU-S2。
 
 ## 7. 验证
 
@@ -189,7 +202,7 @@ DU-S2 不拆开合并：只换锁或只换插件，主分支都无法运行。
 | `pnpm test:web-fetch:e2e` | 读取网页的服务端复核 |
 | `pnpm test:execution-container:e2e`、`pnpm test:egress:e2e` | 命令隔离、并行搜索、出站白名单 |
 
-现有 `model-gateway` 用例“工具目录探测与 MCP 连接检查不发出模型请求”的对照组经 `settings.yaml` 改地址，`settings` 停用后失效，须改用追加补丁覆盖 `llm-deepseek`；该适配器现在请求 `/v1/messages`。
+现有 `model-gateway` 用例“工具目录探测与 MCP 连接检查不发出模型请求”的对照组经 `settings.yaml` 改地址，`settings` 停用后失效，须改用追加补丁覆盖 `llm-deepseek`；该适配器现在请求 `/v1/messages`，假上游须按 Messages SSE 格式应答，并保留“对照运行必须完成”的断言。
 
 会启动 Docker 或真实 DSH 的套件逐个运行，避免负载过高造成超时误判。
 
@@ -200,8 +213,9 @@ DU-S2 不拆开合并：只换锁或只换插件，主分支都无法运行。
 - `web_fetch` 拒绝 `localhost`、解析到内网的域名，以及重定向到内网的公网网址；
 - 未授权的 `web_search`、`web_fetch` 不出现在首个模型请求中；
 - 未读取或读取后已被改动的文件，`write`、`edit` 被拒绝；
-- MCP 超时、连接关闭与 HTTP 传输中断记为“结果未知”，服务端明确拒绝记为“失败”；
-- 一批并行搜索中有的超时，其余正常返回；随后的命令不被清扫误杀；
+- 4.5 节 MCP 归类表逐行覆盖，实时步骤与会话日志结论相同；传输中断分响应前与响应正文中两种；
+- 慢搜索与其他搜索、`read` 同批时，其余正常返回；同批超过 10 个搜索且有一个超时，后续搜索与命令不被清扫误杀、也不被误拒；
+- 首个模型请求不含协作提示（`You are the root agent`）；
 - `DSH_HOME` 运行后不留下会话缓存；
 - 组合自检逐项被破坏时，平台拒绝运行；
 - 子 Agent 的人设、禁用工具、不可再委派、取消与创建失败；
